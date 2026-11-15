@@ -73,5 +73,14 @@ check("text goes white on either", QBFill.foreground(hovering: true, selected: f
 check("a disabled control ignores the pointer",
       QBFill.background(hovering: true, selected: false, enabled: false) == .clear)
 
+// The relay's manifest, byte for byte as it answers: what every download to this
+// Mac starts from. It once failed to decode for every file, so nothing came down.
+let relayManifest = #"{"path": "/queue/_scratch/bulk", "is_dir": true, "files": [{"rel": "Ep 01.mkv", "size": 1}, {"rel": "Ep 02.mkv", "size": 1}], "bytes": 2}"#
+let m = Manifest.from(Data(relayManifest.utf8))
+check("the relay's manifest decodes", m != nil)
+check("a folder's manifest lists its files", m?.isDir == true && m?.files.map(\.rel) == ["Ep 01.mkv", "Ep 02.mkv"] && m?.bytes == 2)
+let oneFile = #"{"path": "/queue/Movies/A.mkv", "is_dir": false, "files": [{"rel": "A.mkv", "size": 88246893816}], "bytes": 88246893816}"#
+check("a single big file's manifest decodes", Manifest.from(Data(oneFile.utf8))?.files.first?.size == 88246893816)
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

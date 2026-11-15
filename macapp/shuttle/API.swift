@@ -138,7 +138,7 @@ actor RelayAPI {
             if http.statusCode >= 400 {
                 return .refused(serverMessage(data) ?? "Relay answered \(http.statusCode)")
             }
-            guard let m = try? Wire.decoder.decode(Manifest.self, from: data) else {
+            guard let m = Manifest.from(data) else {
                 return .refused("Could not read that manifest")
             }
             return .manifest(m)

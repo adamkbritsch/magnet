@@ -446,6 +446,14 @@ struct Manifest: Decodable, Equatable {
         case path, files, bytes
         case isDir = "is_dir"
     }
+
+    /// The relay's `GET /v1/manifest` body. A plain decoder, NOT `Wire.decoder`: that
+    /// one converts snake_case keys first, so "is_dir" arrives as "isDir" and never
+    /// matches the key above -- every download to this Mac failed with "Could not
+    /// read that manifest" until this was split out.
+    static func from(_ data: Data) -> Manifest? {
+        try? JSONDecoder().decode(Manifest.self, from: data)
+    }
 }
 
 enum ManifestOutcome { case manifest(Manifest); case refused(String); case unreachable(String) }
