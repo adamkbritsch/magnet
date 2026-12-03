@@ -117,6 +117,10 @@ final class WebController: NSObject, ObservableObject {
     private var toastClear: DispatchWorkItem?
     private var challengeTimeout: DispatchWorkItem?
     private let sender = MagnetSender()
+    /// Translates pages in another language, when Settings asks for it.
+    let translator = PageTranslator()
+    /// Saves the sign-ins typed into sites, and fills them in next time.
+    let passwords = SitePasswords()
 
     /// Where magnet links are pushed. Often a reverse proxy in front of the client
     /// rather than the client itself, which is what makes this work on networks that
@@ -125,6 +129,9 @@ final class WebController: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        passwords.onSaved = { [weak self] host in
+            self?.showToast("Saved your sign-in for \(host)", isError: false)
+        }
         rebuild(proxies: [], ruleLists: [])
     }
 
@@ -149,12 +156,23 @@ final class WebController: NSObject, ObservableObject {
         config.userContentController.add(self, contentWorld: .defaultClient,
                                          name: TrustedClicks.handlerName)
 
+        // Each in its own world: the page can neither see these scripts nor call them.
+        config.userContentController.addUserScript(SitePasswords.userScript())
+        config.userContentController.add(passwords, contentWorld: SitePasswords.world,
+                                         name: SitePasswords.handlerName)
+        config.userContentController.add(translator, contentWorld: PageTranslator.world,
+                                         name: PageTranslator.handlerName)
+
         let old = webView
         // The content controller retains its message handlers, and the handler is
         // this object, which owns the web view: an uncleared handler is a cycle and
         // every rebuild would leak the previous web view.
         old?.configuration.userContentController.removeScriptMessageHandler(
             forName: TrustedClicks.handlerName, contentWorld: .defaultClient)
+        old?.configuration.userContentController.removeScriptMessageHandler(
+            forName: SitePasswords.handlerName, contentWorld: SitePasswords.world)
+        old?.configuration.userContentController.removeScriptMessageHandler(
+            forName: PageTranslator.handlerName, contentWorld: PageTranslator.world)
         let fresh = WKWebView(frame: .zero, configuration: config)
         fresh.allowsBackForwardNavigationGestures = true
         fresh.allowsMagnification = true
@@ -168,6 +186,8 @@ final class WebController: NSObject, ObservableObject {
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
         fresh.navigationDelegate = self
         fresh.uiDelegate = self
+        translator.webView = fresh
+        translator.reset()
 
         observations = [
             fresh.observe(\.estimatedProgress, options: [.new]) { [weak self] v, _ in
@@ -438,20 +458,29 @@ extension WebController: WKNavigationDelegate {
             NavigationLog.write("torrent", "\(isMagnet ? "magnet" : NavigationLog.describe(url)) "
                 + "main frame: \(isMainFrame), real click: "
                 + "\(RedirectGuard.clickMatches(destination: url, clicks: trustedClicks, now: Date()))")
-            decisionHandler(.cancel)
-            // An advert in a frame does not get to add torrents to your client.
-            guard isMainFrame else { return }
-            // A real click on a link to this exact torrent, seen by the in-page
-            // listener that a page cannot lie to.
-            guard RedirectGuard.clickMatches(destination: url, clicks: trustedClicks,
-                                             now: Date()) else { return }
-            // A `.torrent` is a URL the CLIENT goes and fetches, so an untrusted one
-            // turns the seedbox into a fetcher for whatever address a page chooses.
-            if !isMagnet,
-               !DownloadManager.shared.isTrustedFileHost(url, pageURL: webView.url) {
+            // An advert in a frame does not get to add torrents to your client, and
+            // only a real click on a link to this exact torrent counts, seen by the
+            // in-page listener that a page cannot lie to.
+            guard isMainFrame,
+                  RedirectGuard.clickMatches(destination: url, clicks: trustedClicks, now: Date()) else {
+                decisionHandler(.cancel)
                 return
             }
-            handleMagnet(url)
+            if isMagnet {
+                decisionHandler(.cancel)
+                handleMagnet(url)
+                return
+            }
+            // A `.torrent` is fetched HERE, with this browser's session -- the seedbox
+            // fetching the URL itself fails on any site that wants a sign-in or a
+            // Cloudflare check -- and only from a trusted host. The download step
+            // sends the file to the seedbox rather than saving it.
+            guard DownloadManager.shared.isTrustedFileHost(url, pageURL: webView.url) else {
+                decisionHandler(.cancel)
+                return
+            }
+            navigationWasClicked = true
+            decisionHandler(.allow)
             return
         }
         decisionHandler(.allow)
@@ -476,6 +505,15 @@ extension WebController: WKNavigationDelegate {
             // never opens a connection at all.
             let url = navigationResponse.response.url
             if DownloadManager.shared.isPreApproved(url) {
+                decisionHandler(.download)
+                return
+            }
+            // A torrent goes to the seedbox, never onto this disk, so there is no file
+            // here to ask about (one that is not a real torrent is thrown away).
+            if DownloadManager.isTorrent(filename: navigationResponse.response.suggestedFilename ?? "",
+                                         mime: navigationResponse.response.mimeType),
+               AppSettings.shared.qbBase != nil {
+                approvedResponse = (url, Date())
                 decisionHandler(.download)
                 return
             }
@@ -531,8 +569,11 @@ extension WebController: WKNavigationDelegate {
             manager.attach(download, page: page)
             return
         }
-        // A host approved once is not asked about again; everything else asks.
-        if !manager.isPreApproved(url) {
+        // A host approved once is not asked about again, nor a torrent, which goes to
+        // the seedbox rather than this disk; everything else asks.
+        let torrent = DownloadManager.isTorrent(filename: url?.lastPathComponent ?? "", mime: nil)
+            && AppSettings.shared.qbBase != nil
+        if !manager.isPreApproved(url) && !torrent {
             let approved = DownloadManager.approve(
                 filename: url?.lastPathComponent ?? "",
                 host: url?.host ?? "an unknown host",
@@ -552,6 +593,7 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         NavigationLog.write("commit", NavigationLog.describe(webView.url))
+        translator.reset()
         // Spent. It covered this navigation and its redirects; it does not extend to
         // whatever the page does once it is on screen.
         chain.appInitiated = false
@@ -561,6 +603,7 @@ extension WebController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         NavigationLog.write("finish", NavigationLog.describe(webView.url))
         navigationInFlight = false
+        translator.pageLoaded()
         // The challenge page reloads itself when solved, so this fires again with
         // the real page and clears the flag.
         webView.evaluateJavaScript("document.title") { [weak self] value, _ in

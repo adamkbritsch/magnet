@@ -196,6 +196,8 @@ final class AppSettings: ObservableObject {
     /// How large sites are drawn. Trackers are dense pages laid out for monitors that
     /// are no longer the ones anyone owns, so the default is a little over life size.
     @Published var siteZoom: Double { didSet { put("site.zoom", siteZoom) } }
+    /// Pages in another language are translated into this Mac's language as they load.
+    @Published var translatePages: Bool { didSet { put("site.translate", translatePages) } }
     nonisolated static let defaultSiteZoom: Double = 1.05
     nonisolated static let siteZoomRange: ClosedRange<Double> = 0.5...3.0
 
@@ -259,6 +261,7 @@ final class AppSettings: ObservableObject {
         mirrorRefreshHours = hours > 0 ? hours : 6
 
         siteZoom = Config.siteZoom
+        translatePages = Config.translatePages
 
         loading = false
     }
@@ -366,6 +369,8 @@ enum Config {
     }
 
     /// The zoom a launch would start at, clamped the same way the live setting is.
+    static var translatePages: Bool { UserDefaults.standard.bool(forKey: "site.translate") }
+
     static var siteZoom: Double {
         let stored = d.double(forKey: "site.zoom")
         guard stored > 0 else { return AppSettings.defaultSiteZoom }

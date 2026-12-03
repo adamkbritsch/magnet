@@ -1,6 +1,16 @@
 import Foundation
 import Security
 
+/// One sign-in saved from a site (see SitePasswords).
+struct SiteLogin: Codable, Equatable {
+    /// "https://host" or "https://host:port": a sign-in saved over HTTPS is never
+    /// handed to the same host over plain HTTP, nor to any other host.
+    var origin: String
+    var user: String
+    var pass: String
+    var saved: Date
+}
+
 /// Every sign-in Magnet keeps, in ONE Keychain item that Magnet itself creates.
 ///
 /// Why one. Magnet is signed without a Team ID, so macOS ties each Keychain approval to
@@ -23,6 +33,8 @@ enum SecretVault {
     struct Contents: Codable, Equatable {
         var proxy: Pair?
         var qbittorrent: Pair?
+        /// Sign-ins saved from sites as you use them (see SitePasswords).
+        var sites: [SiteLogin]?
     }
 
     static var service: String { "\(Config.bundleID).signins" }

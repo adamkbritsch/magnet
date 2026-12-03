@@ -239,6 +239,31 @@ actor MagnetSender {
         }
     }
 
+    /// A downloaded .torrent file, uploaded to the client the way the WebUI's "Add
+    /// torrent file" does. Same sign-in and one retry as a magnet.
+    func sendTorrent(_ data: Data, filename: String, base: URL, credentials: QBCredentials) async -> MagnetResult {
+        do {
+            if sid == nil { sid = try await login(base: base, credentials: credentials) }
+            do {
+                try await addFile(data, filename: filename, base: base)
+            } catch {
+                sid = try await login(base: base, credentials: credentials)
+                try await addFile(data, filename: filename, base: base)
+            }
+            return .added((filename as NSString).deletingPathExtension)
+        } catch let e as MagnetError {
+            return .failed(e.message)
+        } catch {
+            return .failed((error as NSError).localizedDescription)
+        }
+    }
+
+    /// A real torrent, not a file wearing the name: a bencoded dictionary with an
+    /// info dictionary in it. Checked before anything is sent or kept.
+    nonisolated static func isTorrentData(_ data: Data) -> Bool {
+        data.first == UInt8(ascii: "d") && data.range(of: Data("4:infod".utf8)) != nil
+    }
+
     private struct MagnetError: Error { let message: String }
 
     /// Returns the `Cookie:` header value for the session, not a bare token: the
@@ -288,6 +313,37 @@ actor MagnetSender {
         // Sent back under the name it arrived with. Hardcoding `SID=` worked until the
         // cookie was renamed to QBT_SID_<port>, after which every call was unauthorised
         // no matter how well the sign-in had gone.
+        if let sid { req.setValue(sid, forHTTPHeaderField: "Cookie") }
+        req.httpBody = body
+
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw MagnetError(message: "No response") }
+        if http.statusCode == 403 { throw MagnetError(message: "Session expired") }
+        guard QBSession.accepted(http.statusCode) else {
+            throw MagnetError(message: "qBittorrent returned HTTP \(http.statusCode)")
+        }
+        let text = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().contains("fail") {
+            throw MagnetError(message: "qBittorrent refused the torrent")
+        }
+    }
+
+    private func addFile(_ torrent: Data, filename: String, base: URL) async throws {
+        guard let url = URL(string: "api/v2/torrents/add", relativeTo: base) else {
+            throw MagnetError(message: "Bad qBittorrent URL")
+        }
+        let boundary = "----x1337app\(UUID().uuidString)"
+        let safeName = filename.replacingOccurrences(of: "\"", with: "'")
+        var body = Data()
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"torrents\"; filename=\"\(safeName)\"\r\n".utf8))
+        body.append(Data("Content-Type: application/x-bittorrent\r\n\r\n".utf8))
+        body.append(torrent)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let sid { req.setValue(sid, forHTTPHeaderField: "Cookie") }
         req.httpBody = body
 

@@ -234,5 +234,14 @@ FileManager.default.createFile(atPath: second.path, contents: Data("x".utf8))
 let third = DownloadManager.unique(first)
 check("second collision avoided too", third != first && third != second)
 
+// A .torrent goes to the seedbox: known by its name or by the type the server gives it.
+check("a .torrent is a torrent", DownloadManager.isTorrent(filename: "Show.S01E01.torrent", mime: nil))
+check("so is a file served as one", DownloadManager.isTorrent(filename: "download.php", mime: "application/x-bittorrent"))
+check("an mkv is not", !DownloadManager.isTorrent(filename: "Show.S01E01.mkv", mime: "video/x-matroska"))
+let realTorrent = Data("d8:announce10:http://x/a4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee".utf8)
+check("a real torrent's bytes are recognised", MagnetSender.isTorrentData(realTorrent))
+check("an executable named .torrent is not", !MagnetSender.isTorrentData(Data([0x4D, 0x5A, 0x90, 0x00] + Array("4:infod".utf8))))
+check("an HTML error page is not", !MagnetSender.isTorrentData(Data("<html>Not found</html>".utf8)))
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

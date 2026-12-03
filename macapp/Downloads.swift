@@ -51,6 +51,10 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private var names: [WKDownload: String] = [:]
     private var pages: [WKDownload: URL] = [:]
+    /// .torrent downloads, parked in a temporary file until they are sent to the
+    /// seedbox: they never become a file in the library.
+    private var torrents: [WKDownload: URL] = [:]
+    private let seedbox = MagnetSender()
     private var mounting = false
 
     /// Set when a mount attempt fails. The app then stops trying for the rest of the
@@ -554,6 +558,43 @@ final class DownloadManager: NSObject, ObservableObject {
         if let page { pages[download] = page }
     }
 
+    /// A .torrent goes to the seedbox's qBittorrent, not into the library. Something
+    /// that only claims to be a torrent is thrown away: it was let through without the
+    /// usual download question because a real one never touches this disk.
+    nonisolated static func isTorrent(filename: String, mime: String?) -> Bool {
+        filename.lowercased().hasSuffix(".torrent") || mime?.lowercased() == "application/x-bittorrent"
+    }
+
+    private func sendToSeedbox(_ temp: URL, name: String) {
+        let data = (try? Data(contentsOf: temp)) ?? Data()
+        try? FileManager.default.removeItem(at: temp)
+        guard MagnetSender.isTorrentData(data) else {
+            announce("\(name) is not a real torrent file \u{2014} not sent or saved", isError: true)
+            return
+        }
+        guard let base = AppSettings.shared.qbBase else {
+            announce("No torrent client configured \u{2014} open Settings", isError: true)
+            return
+        }
+        announce("Sending \(name) to the seedbox\u{2026}", isError: false)
+        QBCredentialStore.withCredentials { [weak self] creds in
+            guard let self else { return }
+            guard let creds else {
+                self.announce("No qBittorrent sign-in saved \u{2014} open Settings", isError: true)
+                return
+            }
+            Task {
+                let result = await self.seedbox.sendTorrent(data, filename: name, base: base, credentials: creds)
+                await MainActor.run {
+                    switch result {
+                    case .added(let n): self.announce("Added to the seedbox: \(n)", isError: false)
+                    case .failed(let why): self.announce("Couldn't add \(name) to the seedbox: \(why)", isError: true)
+                    }
+                }
+            }
+        }
+    }
+
     fileprivate func announce(_ text: String, isError: Bool) {
         onMessage?(text, isError)
     }
@@ -586,6 +627,14 @@ extension DownloadManager: WKDownloadDelegate {
                   suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
         names[download] = suggestedFilename
+        if Self.isTorrent(filename: suggestedFilename, mime: response.mimeType), AppSettings.shared.qbBase != nil {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("magnet-torrents", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let temp = dir.appendingPathComponent(UUID().uuidString + ".torrent")
+            torrents[download] = temp
+            completionHandler(temp)
+            return
+        }
         let category = pages[download].map { Categoriser.category(for: $0) }
         // Local, so this never blocks on a mount and never half-writes over SMB.
         let target = Self.localDestination(for: suggestedFilename, siteCategory: category)
@@ -603,6 +652,11 @@ extension DownloadManager: WKDownloadDelegate {
     }
 
     func downloadDidFinish(_ download: WKDownload) {
+        if let temp = torrents.removeValue(forKey: download) {
+            pages.removeValue(forKey: download)
+            sendToSeedbox(temp, name: names.removeValue(forKey: download) ?? "Torrent")
+            return
+        }
         let name = names.removeValue(forKey: download) ?? "File"
         let category = pages.removeValue(forKey: download).map { Categoriser.category(for: $0) }
         let folder = Self.folder(for: name, siteCategory: category)
@@ -620,6 +674,7 @@ extension DownloadManager: WKDownloadDelegate {
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         let name = names.removeValue(forKey: download) ?? "Download"
         pages.removeValue(forKey: download)
+        if let temp = torrents.removeValue(forKey: download) { try? FileManager.default.removeItem(at: temp) }
         announce("\(name) failed: \(error.localizedDescription)", isError: true)
     }
 }

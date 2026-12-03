@@ -293,6 +293,7 @@ struct RootView: View {
                     }
                     ZStack {
                         WebPane(controller: web, generation: generation)
+                            .modifier(PageTranslationHost(translator: web.translator, settings: settings))
                         if web.isChallenged {
                             Theme.surface
                             VStack(spacing: 12) {
@@ -2015,6 +2016,14 @@ private struct AppearanceTab: View {
                 }
                 .onAppear { zoomText = zoomPercent }
                 .onChange(of: settings.siteZoom) { _, _ in zoomText = zoomPercent }
+
+                SettingRow(label: "Translate pages",
+                           hint: "Pages in another language are translated into "
+                               + "\(Locale.current.localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en") ?? "your language") "
+                               + "as they load, on this Mac. macOS asks once to download each language.") {
+                    Toggle("Translate automatically", isOn: $settings.translatePages)
+                        .toggleStyle(.switch).controlSize(.small)
+                }
 
                 Divider()
 

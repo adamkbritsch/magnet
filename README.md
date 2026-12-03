@@ -110,10 +110,22 @@ because a build without an Apple Team ID is new to the Keychain every time.
 both. Drag a chip to move it to another section, or right-click it for **Move to Section**
 and to pick one of its addresses by hand. This bar is also where automatic TV searches.
 
-**Magnets.** Click a magnet or `.torrent` link and it goes to qBittorrent — only after a
-real click on that link, so a page cannot add torrents on its own. Adding a site to the bar
-also installs its search plugin into qBittorrent, so you can search that site from the
-client too.
+**Magnets and torrent files.** Click a magnet and it goes to qBittorrent — only after a
+real click on that link, so a page cannot add torrents on its own. A `.torrent` file is
+fetched by Magnet itself, with your sign-in to the site, and uploaded to qBittorrent; it
+is never saved on this Mac, and a file that only pretends to be a torrent is thrown away.
+Adding a site to the bar also installs its search plugin into qBittorrent, so you can
+search that site from the client too.
+
+**Saved sign-ins.** Sign in to a site once and Magnet keeps the user name and password, in
+its own Keychain item, for that exact site (`https://` and `http://` count as different
+sites). Next time the site shows a sign-in form, both are filled in. The script that does
+this runs apart from the page, which can neither see it nor ask it for anything.
+
+**Translation.** Turn on Settings → Appearance → **Translate pages** and pages in another
+language are translated into your Mac's language as they load, including text that
+appears afterwards. It is Apple's on-device translation: nothing is sent anywhere, and
+macOS asks once to download each language. Turning it off puts a translated page back.
 
 **The qBittorrent pane.** qBittorrent's own interface: beside the browser in a wide window
 (1480pt or more), above it in a narrower one. Show or hide it with the sidebar button at
