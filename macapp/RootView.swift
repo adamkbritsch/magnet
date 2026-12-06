@@ -43,14 +43,21 @@ struct RootView: View {
                                                   onConflict: onConflict)
             return (r.waiting, r.message)
         }
-        // Automatic's notifications: looked for whichever mode is showing, and a click
-        // opens Automatic at the show it is about.
+        // Automatic's notifications: looked for whatever is showing, and a click opens
+        // Files at the show it is about (its page beside the files), or at Activity.
         AutoNotifier.shared.onAttention = { automatic.attention = $0 }
         AutoNotifier.shared.onOpen = { show in
             NSApp.activate(ignoringOtherApps: true)
-            NotificationCenter.default.post(name: .qbModeAutomatic, object: nil)
-            if let show { automatic.openShow(show) } else { automatic.closeShow(); automatic.pane = .activity }
+            NotificationCenter.default.post(name: .qbModeFiles, object: nil)
+            if let show {
+                automatic.filesPane = nil
+                automatic.openShow(show)
+            } else {
+                automatic.closeShow()
+                automatic.filesPane = .activity
+            }
         }
+        FileTagsFeed.shared.connect(automatic: automatic)
         AutoNotifier.shared.start()
     }
 
@@ -105,7 +112,6 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .qbTogglePane)) { _ in togglePane() }
         .sheet(isPresented: $showSettings, onDismiss: {
             settingsTab = .sites
-            if settings.isAutomatic { NSApp.mainWindow?.makeFirstResponder(nil) }
         }) {
             SettingsPane(routes: routes, bookmarks: bookmarks, blocker: blocker,
                          plugins: plugins, automatic: automatic, sources: sources,
@@ -155,11 +161,10 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .qbHome)) { _ in
             guard !Self.sheetAttached else { return }
             setShuttle(false)
-            settings.mode = "manual"
             goHome()
         }
         .onReceive(NotificationCenter.default.publisher(for: .qbBack)) { _ in
-            if !settings.isAutomatic && !settings.shuttleShown { web.goBack() }
+            if !settings.shuttleShown { web.goBack() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .qbReload)) { _ in
             // The side with the keyboard: Cmd-R while working in qBittorrent reloads
@@ -167,8 +172,8 @@ struct RootView: View {
             if settings.qbPaneVisible && qbPane.hasKeyboardFocus { qbPane.toggleReload() }
             else if settings.shuttleShown {
                 NotificationCenter.default.post(name: .shuttleRefresh, object: nil)
+                if automatic.filesPane != nil { Task { await automatic.refresh() } }
             }
-            else if settings.isAutomatic { Task { await automatic.refresh() } }
             else if web.isLoading { web.stop() } else { web.reload() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .qbSettings)) { _ in
@@ -246,7 +251,8 @@ struct RootView: View {
                 ShuttleView(stores: shuttle, inTitlebar: inTitlebar, gutter: gutter,
                             paneAxis: paneAxis, onTogglePane: togglePane,
                             onToggleShuttle: toggleShuttle,
-                            onSettings: { settingsTab = .files; showSettings = true })
+                            onSettings: { settingsTab = .files; showSettings = true },
+                            chrome: filesChrome)
                     .opacity(filesOn ? 1 : 0)
                     .allowsHitTesting(filesOn)
                     .accessibilityHidden(!filesOn)
@@ -257,6 +263,15 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.2), value: web.toast)
     }
 
+    /// Automatic, inside Files: its strip, its views over the panes, a show's page beside them.
+    private var filesChrome: FilesChrome {
+        let openSettings = { settingsTab = .automatic; showSettings = true }
+        return FilesChrome(strip: AnyView(FilesAutoStrip(model: automatic, openSettings: openSettings)),
+                           cover: AnyView(FilesAutoCover(model: automatic, settings: settings,
+                                                         openSettings: openSettings)),
+                           side: AnyView(FilesShowPanel(model: automatic)))
+    }
+
     private func browserColumn(inTitlebar: Bool, gutter: Bool, paneAxis: PaneSplit.Axis) -> some View {
         VStack(spacing: 0) {
             TopBar(routes: routes, web: web, bookmarks: bookmarks,
@@ -264,24 +279,9 @@ struct RootView: View {
                    showSettings: $showSettings, inTitlebar: inTitlebar, gutter: gutter,
                    paneAxis: paneAxis, onTogglePane: togglePane,
                    onToggleShuttle: toggleShuttle,
-                   onHome: { settings.mode = "manual"; goHome() })
+                   onHome: { goHome() })
             Divider().overlay(Theme.hairline)
-            // The browser stays mounted while Automatic mode is showing, so its page,
-            // history and scroll position are exactly where they were on the way back.
-            ZStack {
-                content
-                    .opacity(settings.isAutomatic ? 0 : 1)
-                    .allowsHitTesting(!settings.isAutomatic)
-                    .accessibilityHidden(settings.isAutomatic)
-                    // Hidden is not enough: its default buttons would still answer Return.
-                    .disabled(settings.isAutomatic)
-                if settings.isAutomatic {
-                    AutomaticView(model: automatic, settings: settings) {
-                        settingsTab = .automatic
-                        showSettings = true
-                    }
-                }
-            }
+            content
         }
         .background(Theme.surface)
     }
@@ -417,14 +417,8 @@ private struct AutomaticTriggers: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // Polls only while Automatic is actually on screen, not covered by Files.
-            .onAppear { automatic.setActive(settings.isAutomatic && !settings.shuttleShown) }
-            .onChange(of: settings.mode) { _, _ in
-                automatic.setActive(settings.isAutomatic && !settings.shuttleShown)
-                // The main window, not the key one: with Settings open the key window is
-                // the sheet, and the hidden web view would keep the keyboard.
-                if settings.isAutomatic { (NSApp.mainWindow ?? NSApp.keyWindow)?.makeFirstResponder(nil) }
-            }
+            // Polls only while Files (where Automatic now lives) is on screen.
+            .onAppear { automatic.setActive(settings.shuttleShown) }
             .onChange(of: bookmarks.visible.map(\.id)) { _, _ in syncSources() }
             .onChange(of: settings.homeURL) { _, _ in syncSources() }
             // Typed a character at a time: act once the address has settled.
@@ -446,16 +440,14 @@ private struct AutomaticTriggers: ViewModifier {
                     $0.isVisible && !$0.isSheet && $0.occlusionState.contains(.visible)
                 })
             }
-            // Cmd-1 and Cmd-2 ask to see Manual or Automatic, so Files gets out of the way.
+            // Cmd-1 and Cmd-2: Manual (the browser) or Files.
             .onReceive(NotificationCenter.default.publisher(for: .qbModeManual)) { _ in
                 guard (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil else { return }
                 settings.shuttleShown = false
-                settings.mode = "manual"
             }
-            .onReceive(NotificationCenter.default.publisher(for: .qbModeAutomatic)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .qbModeFiles)) { _ in
                 guard (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil else { return }
-                settings.shuttleShown = false
-                settings.mode = "automatic"
+                settings.shuttleShown = true
             }
     }
 }
@@ -511,7 +503,8 @@ private struct FilesTriggers: ViewModifier {
         if on { mounted = true }
         ShuttlePresence.shared.visible = on
         store.setVisible(on)
-        automatic.setActive(settings.isAutomatic && !on)
+        automatic.setActive(on)
+        FileTagsFeed.shared.setActive(on)
         guard resign, let window = NSApp.mainWindow ?? NSApp.keyWindow else { return }
         var view = window.firstResponder as? NSView
         while let current = view {
@@ -624,11 +617,12 @@ private struct TopBar: View {
                                      action: onTogglePane)
                     }
 
-                    if !settings.isAutomatic {
-                        ChromeButton(symbol: "chevron.left", help: "Back") { web.goBack() }
-                            .opacity(web.canGoBack ? 1 : 0.3)
-                            .disabled(!web.canGoBack)
-                    }
+                    // The window's one switch, in the same place on Files' bar.
+                    ModeSwitch(files: false, onToggle: onToggleShuttle)
+
+                    ChromeButton(symbol: "chevron.left", help: "Back") { web.goBack() }
+                        .opacity(web.canGoBack ? 1 : 0.3)
+                        .disabled(!web.canGoBack)
 
                     Button(action: onHome) {
                         HStack(spacing: 6) {
@@ -646,7 +640,7 @@ private struct TopBar: View {
                     .contextMenu {
                         if let home = AppSettings.shared.home {
                             InstanceMenuItems(url: home,
-                                              open: { settings.mode = "manual"; web.load($0) },
+                                              open: { web.load($0) },
                                               report: { web.showToast($0, isError: $1) })
                             Button("Copy Address") {
                                 NSPasteboard.general.clearContents()
@@ -656,25 +650,12 @@ private struct TopBar: View {
                             }
                             Divider()
                         }
-                        Button("Reload") { settings.mode = "manual"; web.reload() }
+                        Button("Reload") { web.reload() }
                         Button("Settings\u{2026}") { showSettings = true }
                     }
 
-                    // Manual is the browser; Automatic is new episodes arriving on their
-                    // own. The same window, the same sites: the bar's sites are where
-                    // Automatic mode searches.
-                    QBTabs(selection: $settings.mode,
-                           options: [("manual", "Manual"), ("automatic", "Automatic")])
-                    .frame(width: 168)
-                    .help("Manual: browse and pick (\u{2318}1). Automatic: new episodes of the shows you follow (\u{2318}2).")
-
                     Spacer(minLength: 8)
 
-                    if settings.isAutomatic {
-                        ChromeButton(symbol: "arrow.clockwise", help: "Refresh") {
-                            Task { await automatic.refresh() }
-                        }
-                    } else {
                     ShieldPill(blocker: blocker)
                     RoutePill(routes: routes, showSettings: $showSettings)
                     // The way out. Everything here goes through the NAS, so when a
@@ -689,10 +670,6 @@ private struct TopBar: View {
                                  help: web.isLoading ? "Stop" : "Reload") {
                         web.isLoading ? web.stop() : web.reload()
                     }
-                    }
-                    // Files covers this whole pane, bar included; its own bar has the
-                    // same switch in the same place.
-                    ShuttlePill(isOn: false, action: onToggleShuttle)
                     // Settings used to be reachable only from the route pill's menu
                     // and Cmd-comma, which is no way to find a seven-tab pane.
                     ChromeButton(symbol: "gearshape", help: "Settings") {
@@ -703,7 +680,7 @@ private struct TopBar: View {
                 .frame(height: inTitlebar ? Theme.titlebarBandHeight : Theme.barHeight)
                 .frame(maxHeight: .infinity, alignment: .top)
 
-                if web.isLoading && !settings.isAutomatic {
+                if web.isLoading {
                     GeometryReader { geo in
                         Rectangle().fill(Theme.accent)
                             .frame(width: geo.size.width * max(0.02, web.progress), height: 2)
@@ -713,9 +690,7 @@ private struct TopBar: View {
             }
             .frame(height: Theme.barHeight)
 
-            if !settings.isAutomatic {
-                BookmarkBar(bookmarks: bookmarks, web: web)
-            }
+            BookmarkBar(bookmarks: bookmarks, web: web)
         }
         .animation(.easeInOut(duration: 0.18), value: web.isLoading)
     }

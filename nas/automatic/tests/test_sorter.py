@@ -155,6 +155,13 @@ class Sorting(unittest.TestCase):
     def kinds(self, n=20):
         return [e["kind"] for e in self.store.events(n)]
 
+    def test_a_shows_folder_is_named_both_ways(self):
+        here = os.path.join(self.here["Disk2"], "Show (2020)")
+        relay = "/queue/Disk2/TV-Shows/Show (2020)"
+        self.assertEqual(self.s.relay_folder(here), relay)
+        self.assertEqual(self.s.sonarr_folder(relay), here)
+        self.assertIsNone(self.s.sonarr_folder("/queue/Disk2/Movies/Film"), "not a TV library folder")
+
     # -- categories ------------------------------------------------------------------
     def test_tv_and_movies_start_with_every_volumes_folders(self):
         cats = {c["name"]: c for c in self.s.categories()}

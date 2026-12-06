@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-// The screens of Automatic mode. The pane strip takes the bookmark bar's place, in
-// the same material and height, so switching modes changes what is in the window
-// and not the shape of it. Status is a tinted capsule with coloured type -- never a
+// Automatic's screens, inside Files: a strip of views under Files' bar (Files itself
+// first), each view laid over the panes, and a show's page beside them. Status is a tinted capsule with coloured type -- never a
 // stripe down the side of a row -- and controls that cannot do anything right now
 // are hidden rather than shown disabled.
 
@@ -15,88 +14,122 @@ private enum Tint {
     static let check = Color(nsColor: .systemPurple)
 }
 
-struct AutomaticView: View {
+/// Automatic's strip at the top of Files: Files itself, then Automatic's views, then
+/// the NAS's state and Pause; under it, anything that needs you. Nothing at all without
+/// the NAS service.
+struct FilesAutoStrip: View {
+    @ObservedObject var model: AutomaticModel
+    let openSettings: () -> Void
+
+    var body: some View {
+        if model.configured {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    chip(nil, title: "Files", symbol: "folder", count: nil)
+                    ForEach(AutoPane.allCases) { pane in
+                        chip(pane, title: pane.title, symbol: pane.symbol, count: model.count(pane))
+                    }
+                    Spacer(minLength: 8)
+                    AutoHealthLine(model: model)
+                    pause
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(Theme.chrome)
+                Divider().overlay(Theme.hairline)
+                AutoBanners(model: model, openSettings: openSettings)
+            }
+        }
+    }
+
+    private func chip(_ pane: AutoPane?, title: String, symbol: String, count: Int?) -> some View {
+        Button {
+            // A show's page opened beside the files stays; one opened over a view closes.
+            if pane != nil || model.filesPane != nil { model.closeShow() }
+            model.filesPane = pane
+            if pane == .activity { Task { await model.loadActivity() } }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .medium))
+                Text(title).font(.system(size: 11.5, weight: .medium))
+                if let count {
+                    Text("\(count)").font(.system(size: 9, weight: .semibold)).monospacedDigit()
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.12)))
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 21)
+        }
+        .buttonStyle(QBTabButtonStyle(selected: model.filesPane == pane))
+    }
+
+    // Only against a NAS that knows how to pause.
+    @ViewBuilder private var pause: some View {
+        if model.overview?.paused != nil {
+            if model.busy.contains("pause") {
+                ProgressView().controlSize(.mini).frame(width: 70)
+            } else {
+                Button { Task { await model.setPaused(!model.paused) } } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.system(size: 9))
+                        Text(model.paused ? "Resume" : "Pause").font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 21)
+                }
+                .buttonStyle(QBTabButtonStyle(selected: false))
+                .help(model.paused
+                      ? "Start searching, downloading and copying again"
+                      : "Stop searching for, starting and copying anything new. Downloads under way finish.")
+            }
+        }
+    }
+}
+
+/// One of Automatic's views, laid over Files' panes while its chip is chosen. A show's
+/// page opens over the view it was opened from.
+struct FilesAutoCover: View {
     @ObservedObject var model: AutomaticModel
     @ObservedObject var settings: AppSettings
     let openSettings: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.configured {
-                AutoPaneBar(model: model)
-                Divider().overlay(Theme.hairline)
-                AutoBanners(model: model, openSettings: openSettings)
-                ZStack {
-                    // A show's page opens over whichever pane it was opened from.
-                    if let id = model.openShowID {
-                        AutoShowPage(model: model, showID: id)
-                    } else {
-                        switch model.pane {
-                        case .following: AutoFollowingView(model: model)
-                        case .upcoming: AutoComingUpView(model: model)
-                        case .activity: AutoActivityView(model: model)
-                        case .seedbox: AutoSeedboxView(model: model)
-                        case .blocked: AutoBlockedView(model: model)
-                        case .suggestions: AutoSuggestionsView(model: model)
-                        }
+        if model.configured, let pane = model.filesPane {
+            ZStack {
+                if let id = model.openShowID {
+                    AutoShowPage(model: model, showID: id)
+                } else {
+                    switch pane {
+                    case .following: AutoFollowingView(model: model)
+                    case .upcoming: AutoComingUpView(model: model)
+                    case .activity: AutoActivityView(model: model)
+                    case .suggestions: AutoSuggestionsView(model: model)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                AutoSetupView(hasAddress: settings.automaticBase != nil, openSettings: openSettings)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.surface)
         }
-        .background(Theme.surface)
     }
 }
 
-/// Where the bookmark bar would be: one chip per pane, then the NAS's state.
-private struct AutoPaneBar: View {
+/// A show's page beside the files, when it was opened from them (a row's tag, or a
+/// notification).
+struct FilesShowPanel: View {
     @ObservedObject var model: AutomaticModel
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(AutoPane.allCases) { pane in
-                Button { model.closeShow(); model.pane = pane } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: pane.symbol).font(.system(size: 10.5, weight: .medium))
-                        Text(pane.title).font(.system(size: 11.5, weight: .medium))
-                        if let n = model.count(pane) {
-                            Text("\(n)").font(.system(size: 9, weight: .semibold)).monospacedDigit()
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Capsule().fill(Color.primary.opacity(0.12)))
-                        }
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(height: 21)
-                }
-                .buttonStyle(QBTabButtonStyle(selected: model.pane == pane))
+        if model.configured, model.filesPane == nil, let id = model.openShowID {
+            HStack(spacing: 0) {
+                Divider().overlay(Theme.hairline)
+                AutoShowPage(model: model, showID: id, compact: true)
+                    .frame(width: 440)
+                    .frame(maxHeight: .infinity)
+                    .background(Theme.surface)
             }
-            Spacer(minLength: 8)
-            AutoHealthLine(model: model)
-            // Only against a NAS that knows how to pause.
-            if model.overview?.paused != nil {
-                if model.busy.contains("pause") {
-                    ProgressView().controlSize(.mini).frame(width: 70)
-                } else {
-                    Button { Task { await model.setPaused(!model.paused) } } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.system(size: 9))
-                            Text(model.paused ? "Resume" : "Pause").font(.system(size: 11, weight: .medium))
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: 21)
-                    }
-                    .buttonStyle(QBTabButtonStyle(selected: false))
-                    .help(model.paused
-                          ? "Start searching, downloading and copying again"
-                          : "Stop searching for, starting and copying anything new. Downloads under way finish.")
-                }
-            }
+            .transition(.move(edge: .trailing))
         }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .background(Theme.chrome)
     }
 }
 
@@ -151,7 +184,7 @@ private struct AutoBanners: View {
             }
             ForEach(copies.prefix(3)) { a in
                 AutoBanner(symbol: "exclamationmark.triangle", text: "\(a.title). \(a.detail)", tint: Tint.bad,
-                           action: ("Show", { model.closeShow(); model.pane = .seedbox }))
+                           action: ("Show", { model.closeShow(); model.filesPane = nil }))
             }
             if let err = model.error {
                 AutoBanner(symbol: "wifi.exclamationmark", text: err, tint: Tint.bad,
@@ -282,27 +315,6 @@ private struct AutoHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
-
-private struct AutoSetupView: View {
-    let hasAddress: Bool
-    let openSettings: () -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "tv").font(.system(size: 36, weight: .light)).foregroundStyle(.tertiary)
-            Text("Automatic downloads run on your NAS").font(.system(size: 17, weight: .semibold))
-            Text(hasAddress
-                 ? "Magnet has the NAS address but no API token. Run nas/automatic/deploy.sh --token, or paste the token in Settings \u{2192} Automatic."
-                 : "Deploy nas/automatic to the NAS, then give Magnet its address and API token in Settings \u{2192} Automatic. New episodes of the shows you follow are then found and downloaded to the seedbox on their own.")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).frame(maxWidth: 460)
-            Button("Settings\u{2026}", action: openSettings).keyboardShortcut(.defaultAction)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - Following
 
 private struct AutoFollowingView: View {
     @ObservedObject var model: AutomaticModel
@@ -558,57 +570,6 @@ private struct AutoEpisodeRow: View {
     }
 }
 
-// MARK: - Seedbox
-
-private struct AutoSeedboxView: View {
-    @ObservedObject var model: AutomaticModel
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                AutoHeader(title: "Seedbox", subtitle: subtitle)
-                let torrents = model.overview?.seedbox.torrents ?? []
-                if model.overview != nil && torrents.isEmpty {
-                    if autoCopy && model.overview?.seedbox.removeAfterCopy == true {
-                        AutoEmpty(symbol: "checkmark.circle", title: "Nothing on the seedbox",
-                                  message: "Episodes appear here while they download, and leave once they are in their show folder on the NAS.")
-                    } else {
-                        AutoEmpty(symbol: "arrow.down.circle", title: "Nothing downloaded yet",
-                                  message: autoCopy
-                                    ? "Episodes appear here as they download, and each goes to its show folder on the NAS when it finishes."
-                                    : "Episodes appear here as they download. Nothing moves to the NAS until you choose Bring to NAS.")
-                    }
-                }
-                VStack(spacing: 0) {
-                    ForEach(torrents) { t in
-                        AutoTorrentRow(model: model, t: t, failure: lastFailure(t))
-                        Divider().overlay(Theme.hairline)
-                    }
-                }
-            }
-            .padding(24)
-        }
-    }
-
-    private var autoCopy: Bool { model.overview?.seedbox.autoCopy == true }
-
-    private var subtitle: String {
-        let days = model.overview?.scout?.windowDays ?? 7
-        var s = autoCopy
-            ? "The first copy of each episode downloads as soon as one exists and goes to its show folder on the NAS; for the next \(days) days a better one replaces it, Dolby Vision first."
-            : "The first copy of each episode downloads as soon as one exists; for the next \(days) days a better one replaces it, Dolby Vision first. Bring an episode to the NAS when you want it in Plex."
-        if let free = model.overview?.seedbox.freeBytes { s += " \(AutoFormat.bytes(free)) free on the seedbox." }
-        return s
-    }
-
-    private func lastFailure(_ t: AutoTorrent) -> String? {
-        guard let tr = model.overview?.transfers.first(where: { $0.hash == t.hash }), tr.status == "failed" else { return nil }
-        let message = tr.message.isEmpty ? "The copy to the NAS failed." : tr.message
-        // Still the NAS's to retry: say so, so the missing button reads as patience.
-        return t.copyStatus == "waiting" ? "\(message) Magnet tries again by itself." : message
-    }
-}
-
 private struct AutoTorrentRow: View {
     @ObservedObject var model: AutomaticModel
     let t: AutoTorrent
@@ -715,74 +676,6 @@ private struct AutoTorrentRow: View {
 }
 
 // MARK: - Blocked
-
-private struct AutoBlockedView: View {
-    @ObservedObject var model: AutomaticModel
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                AutoHeader(title: "Blocked",
-                           subtitle: "Releases refused before they downloaded (anything carrying an .exe or another executable, or without an episode-size video), and downloads dropped because they stopped moving. Sonarr blocklists each one and takes the next best.")
-                let items = model.overview?.blocked ?? []
-                if model.overview != nil && items.isEmpty {
-                    AutoEmpty(symbol: "hand.raised", title: "Nothing blocked",
-                              message: "Every release so far has been video and subtitles only.")
-                }
-                VStack(spacing: 0) {
-                    ForEach(items) { b in
-                        AutoBlockedRow(b: b)
-                        Divider().overlay(Theme.hairline)
-                    }
-                }
-            }
-            .padding(24)
-        }
-    }
-}
-
-private struct AutoBlockedRow: View {
-    let b: AutoBlocked
-    @State private var open = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(b.name.isEmpty ? b.hash : b.name).font(.system(size: 12.5, weight: .semibold))
-                        .lineLimit(1).truncationMode(.middle)
-                    Text(b.reason.prefix(1).uppercased() + b.reason.dropFirst())
-                        .font(.system(size: 11.5)).foregroundStyle(Tint.bad)
-                }
-                Spacer(minLength: 10)
-                if let at = b.at.flatMap(AutoDate.parse) {
-                    Text(at.formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                }
-                if b.blocklisted {
-                    AutoChip(text: "Blocklisted in Sonarr")
-                } else if b.telling == true {
-                    AutoChip(text: "Telling Sonarr", tint: Tint.warn)
-                } else {
-                    AutoChip(text: "Not a Sonarr grab")
-                }
-            }
-            if !b.files.isEmpty {
-                DisclosureGroup(isExpanded: $open) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(b.files, id: \.self) { f in
-                            Text(f).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .padding(.top, 3)
-                } label: {
-                    Text(b.files.count == 1 ? "1 file" : "\(b.files.count) files").font(.system(size: 10.5))
-                }
-            }
-        }
-        .padding(.vertical, 9)
-    }
-}
 
 // MARK: - Suggestions
 
@@ -1141,6 +1034,8 @@ private struct AutoStoryCard: View {
 private struct AutoShowPage: View {
     @ObservedObject var model: AutomaticModel
     let showID: Int
+    /// Laid out for the panel beside Files rather than a whole pane.
+    var compact = false
     @State private var confirmUnfollow = false
     @State private var opened: Set<Int>?
 
@@ -1149,8 +1044,9 @@ private struct AutoShowPage: View {
             VStack(alignment: .leading, spacing: 22) {
                 Button { model.closeShow() } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text(model.pane.title)
+                        Image(systemName: model.filesPane == nil ? "xmark" : "chevron.left")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(model.filesPane?.title ?? "Close")
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .contentShape(Rectangle())
@@ -1171,7 +1067,8 @@ private struct AutoShowPage: View {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(60)
                 }
             }
-            .padding(24)
+            .padding(compact ? 16 : 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .confirmationDialog("Stop following \(model.showDetail?.show.title ?? "")?", isPresented: $confirmUnfollow) {
             Button("Stop Following", role: .destructive) {
@@ -1190,10 +1087,10 @@ private struct AutoShowPage: View {
         let eps = d.seasons.filter { $0.season > 0 }.flatMap(\.episodes)
         let aired = eps.filter(\.aired).count
         let held = eps.filter(\.hasFile).count
-        return HStack(alignment: .top, spacing: 20) {
-            AutoPoster(url: d.show.poster, width: 128)
+        return HStack(alignment: .top, spacing: compact ? 14 : 20) {
+            AutoPoster(url: d.show.poster, width: compact ? 84 : 128)
             VStack(alignment: .leading, spacing: 7) {
-                Text(d.show.title).font(.system(size: 24, weight: .bold))
+                Text(d.show.title).font(.system(size: compact ? 19 : 24, weight: .bold))
                 Text([d.show.year.flatMap { $0 > 0 ? String($0) : nil }, d.show.network, d.show.status?.capitalized]
                         .compactMap { $0 }.joined(separator: " \u{00B7} "))
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -1205,14 +1102,23 @@ private struct AutoShowPage: View {
                     Text(o).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(4)
                         .frame(maxWidth: 560, alignment: .leading)
                 }
-                HStack(spacing: 8) {
-                    AutoChip(text: "\(held) of \(aired) aired episodes in the library",
-                             tint: held >= aired && aired > 0 ? Tint.ok : .secondary, symbol: "film.stack")
-                    if d.show.monitored == true {
-                        Button("Stop Following", role: .destructive) { confirmUnfollow = true }.controlSize(.small)
+                let chip = AutoChip(text: compact ? "\(held) of \(aired) aired in the library"
+                                                  : "\(held) of \(aired) aired episodes in the library",
+                                    tint: held >= aired && aired > 0 ? Tint.ok : .secondary, symbol: "film.stack")
+                let stop = Button("Stop Following", role: .destructive) { confirmUnfollow = true }.controlSize(.small)
+                if compact {
+                    VStack(alignment: .leading, spacing: 8) {
+                        chip
+                        if d.show.monitored == true { stop }
                     }
+                    .padding(.top, 4)
+                } else {
+                    HStack(spacing: 8) {
+                        chip
+                        if d.show.monitored == true { stop }
+                    }
+                    .padding(.top, 4)
                 }
-                .padding(.top, 4)
             }
             Spacer(minLength: 0)
         }
@@ -1233,10 +1139,17 @@ private struct AutoShowPage: View {
             HStack(spacing: 10) {
                 Picker("New episodes", selection: Binding(
                     get: { d.show.quality ?? "" },
-                    set: { level in Task { await model.setQuality(d.show, level: level) } })) {
+                    set: { level in
+                        guard !level.isEmpty else { return }
+                        Task { await model.setQuality(d.show, level: level) }
+                    })) {
+                    // A pop-up needs something to show for a show on Sonarr's own profile.
+                    if compact && d.show.quality == nil {
+                        Text("Sonarr\u{2019}s \u{201C}\(d.profile ?? "own")\u{201D}").tag("")
+                    }
                     ForEach(d.levels) { l in Text(Self.levelNames[l.id] ?? l.title).tag(l.id) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .modifier(LevelPickerStyle(compact: compact))
                 .disabled(model.busy.contains("quality-\(showID)"))
                 if model.busy.contains("quality-\(showID)") { ProgressView().controlSize(.small) }
             }
@@ -1285,7 +1198,7 @@ private struct AutoShowPage: View {
                                                seedbox: d.seedbox.first {
                                                    $0.season == ep.season && $0.episode == ep.episode && $0.verdict != "rejected"
                                                },
-                                               paused: d.paused)
+                                               paused: d.paused, compact: compact)
                             Divider().overlay(Theme.hairline)
                         }
                     }
@@ -1308,7 +1221,7 @@ private struct AutoShowPage: View {
             HStack {
                 Text("Recent activity").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button("All Activity") { model.closeShow(); model.pane = .activity }
+                Button("All Activity") { model.closeShow(); model.filesPane = .activity }
                     .buttonStyle(.link).font(.system(size: 11))
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -1324,39 +1237,73 @@ private struct AutoShowEpisodeRow: View {
     let show: String
     let seedbox: AutoTorrent?
     let paused: Bool
+    var compact = false
     @State private var hovering = false
 
     /// Aired and missing while still followed: always worth a button.
     private var waiting: Bool { ep.aired && !ep.hasFile && seedbox == nil && ep.monitored }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(ep.episode.map { String(format: "E%02d", $0) } ?? "")
-                .font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ep.title?.isEmpty == false ? ep.title! : "TBA").font(.system(size: 12.5))
-                HStack(spacing: 8) {
-                    if let d = ep.airDate {
-                        Text(d.formatted(date: .abbreviated, time: .omitted)).font(.system(size: 10.5)).foregroundStyle(.tertiary)
-                    }
-                    if let until = ep.lookingUntil {
-                        Text("Looking for a better copy until \(AutoFormat.relativeDay(until))")
-                            .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                    }
-                    if let fmt = ep.format {
-                        Text([fmt, ep.file?.size.map { AutoFormat.bytes($0) }].compactMap { $0 }
-                            .joined(separator: " \u{00B7} "))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(ep.formatState == "off" ? AnyShapeStyle(Tint.warn) : AnyShapeStyle(.tertiary))
-                    }
+        if compact { stacked } else { wide }
+    }
+
+    /// The panel beside Files: what it is above, where it stands below.
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                code
+                details
+                Spacer(minLength: 8)
+                searchButton
+            }
+            status.padding(.leading, 46)
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private var code: some View {
+        Text(ep.episode.map { String(format: "E%02d", $0) } ?? "")
+            .font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+            .frame(width: 36, alignment: .leading)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(ep.title?.isEmpty == false ? ep.title! : "TBA").font(.system(size: 12.5))
+            HStack(spacing: 8) {
+                if let d = ep.airDate {
+                    Text(d.formatted(date: .abbreviated, time: .omitted)).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+                if let until = ep.lookingUntil {
+                    Text("Looking for a better copy until \(AutoFormat.relativeDay(until))")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                if let fmt = ep.format {
+                    Text([fmt, ep.file?.size.map { AutoFormat.bytes($0) }].compactMap { $0 }
+                        .joined(separator: " \u{00B7} "))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(ep.formatState == "off" ? AnyShapeStyle(Tint.warn) : AnyShapeStyle(.tertiary))
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var searchButton: some View {
+        if ep.aired && !paused && (waiting || hovering || model.busy.contains("search-\(ep.id)")) {
+            AutoSearchButton(model: model, episodeId: ep.id, hasCopy: ep.hasFile, label: "\(show) \(ep.code)")
+        }
+    }
+
+    private var wide: some View {
+        HStack(spacing: 12) {
+            code
+            details
             Spacer(minLength: 12)
             status
-            if ep.aired && !paused && (waiting || hovering || model.busy.contains("search-\(ep.id)")) {
-                AutoSearchButton(model: model, episodeId: ep.id, hasCopy: ep.hasFile, label: "\(show) \(ep.code)")
-            }
+            searchButton
         }
         .padding(.vertical, 7)
         .contentShape(Rectangle())
@@ -1386,6 +1333,18 @@ private struct AutoShowEpisodeRow: View {
             AutoChip(text: "Not aired yet")
         } else {
             AutoChip(text: "Not in the library").opacity(0.7)
+        }
+    }
+}
+
+/// The show page's level picker: segmented across a pane, a pop-up in the panel.
+private struct LevelPickerStyle: ViewModifier {
+    let compact: Bool
+    func body(content: Content) -> some View {
+        if compact {
+            content.pickerStyle(.menu).labelsHidden().fixedSize()
+        } else {
+            content.pickerStyle(.segmented).labelsHidden().fixedSize()
         }
     }
 }

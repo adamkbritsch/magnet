@@ -130,27 +130,3 @@ enum ShuttleMigration {
         return copied
     }
 }
-
-/// The switch that puts Shuttle over the right-hand pane and takes it away again.
-/// Drawn the same in Magnet's bar and in Shuttle's, at the same place, so turning it
-/// off is a click on the spot that turned it on.
-struct ShuttlePill: View {
-    let isOn: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "folder")
-                    .font(.system(size: 11.5, weight: .medium))
-                Text("Files")
-                    .font(.system(size: 12, weight: isOn ? .semibold : .medium))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-        }
-        .buttonStyle(QBTabButtonStyle(selected: isOn, resting: Theme.pillFill))
-        .help((isOn ? "Hide" : "Show") + " Files (\u{2318}3)")
-        .accessibilityLabel(isOn ? "Hide Files" : "Show Files")
-    }
-}

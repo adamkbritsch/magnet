@@ -152,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Manual", action: #selector(showManual), keyEquivalent: "1").target = self
-        viewMenu.addItem(withTitle: "Automatic", action: #selector(showAutomatic), keyEquivalent: "2").target = self
+        viewMenu.addItem(withTitle: "Files", action: #selector(showFiles), keyEquivalent: "2").target = self
         viewMenu.addItem(.separator())
         // Control-Command-S is the standard Show/Hide Sidebar key.
         let pane = viewMenu.addItem(withTitle: "Show qBittorrent", action: #selector(toggleQBittorrent),
@@ -180,8 +180,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // field would cancel a transfer.
         let filesItem = NSMenuItem()
         let filesMenu = NSMenu(title: "Files")
-        filesMenu.addItem(withTitle: "Show Files", action: #selector(toggleFiles), keyEquivalent: "3").target = self
-        filesMenu.addItem(.separator())
         let send = filesMenu.addItem(withTitle: "Send Selection", action: #selector(filesSend), keyEquivalent: "\r")
         send.keyEquivalentModifierMask = [.command]
         send.target = self
@@ -224,10 +222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func reload() { NotificationCenter.default.post(name: .qbReload, object: nil) }
     @objc private func recheck() { NotificationCenter.default.post(name: .qbRecheck, object: nil) }
     @objc private func showManual() { NotificationCenter.default.post(name: .qbModeManual, object: nil) }
-    @objc private func showAutomatic() { NotificationCenter.default.post(name: .qbModeAutomatic, object: nil) }
+    @objc private func showFiles() { NotificationCenter.default.post(name: .qbModeFiles, object: nil) }
     @objc private func toggleQBittorrent() { NotificationCenter.default.post(name: .qbTogglePane, object: nil) }
 
-    @objc private func toggleFiles() { post(.shuttleToggle) }
     @objc private func filesSend() { post(.shuttleSend) }
     @objc private func filesUp() { post(.shuttleUp) }
     @objc private func filesStop() { post(.shuttleCancel) }
@@ -251,11 +248,8 @@ extension AppDelegate: NSMenuItemValidation {
         }
         let flags = MenuState.shared.flags
         switch item.action {
-        case #selector(toggleFiles):
-            item.title = AppSettings.shared.shuttleShown ? "Hide Files" : "Show Files"
-            // Never under a sheet: see RootView.sheetAttached.
-            return (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil
-        case #selector(showManual), #selector(showAutomatic), #selector(goHome):
+        // Never under a sheet: see RootView.sheetAttached.
+        case #selector(showManual), #selector(showFiles), #selector(goHome):
             return (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil
         // Keys a text field uses itself stand aside for one, even inside Files.
         case #selector(filesSend): return shuttleKeysAllowed(editingKey: true) && flags.canSend

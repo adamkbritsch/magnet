@@ -585,6 +585,17 @@ class Sorter:
             return None
         return b + "/" + content[len(a) + 1:]
 
+    def relay_folder(self, sonarr_path):
+        """Where Files sees a folder Sonarr names, or None."""
+        if not sonarr_path or not self.library:
+            return None
+        return self._relay_path(self.library.to_host(sonarr_path.rstrip("/")))
+
+    def sonarr_folder(self, relay_path):
+        """Where Sonarr sees a folder Files names, or None when it is not in a TV library."""
+        host = self._host_path((relay_path or "").rstrip("/"))
+        return self.library.from_host(host) if host and self.library else None
+
     def _host_path(self, relay_path):
         for prefix, host in self.relay_map.items():
             if relay_path == prefix or relay_path.startswith(prefix + "/"):

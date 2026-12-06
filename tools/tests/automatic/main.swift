@@ -241,18 +241,14 @@ MainActor.assumeIsolated {
 
     print("Test 5 - settings")
     let s = AppSettings.shared
-    check("Manual by default", s.mode == "manual" && !s.isAutomatic)
     check("no NAS service by default", s.automaticBase == nil && Config.automaticBase == nil)
     s.automaticServer = "not a url"
     check("a bare word is not an address", s.automaticBase == nil)
     s.automaticServer = "http://nas.example:8790"
     check("a real address is kept", s.automaticBase?.host == "nas.example" && Config.automaticBase?.port == 8790)
-    s.mode = "automatic"
-    check("mode persists", UserDefaults.standard.string(forKey: "ui.mode") == "automatic")
     s.resetAll()
     check("resetAll clears the new keys",
-          UserDefaults.standard.string(forKey: "automatic.server") == nil
-          && UserDefaults.standard.string(forKey: "ui.mode") == nil)
+          UserDefaults.standard.string(forKey: "automatic.server") == nil)
 }
 
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")

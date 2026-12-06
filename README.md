@@ -15,7 +15,7 @@ window:
    handles files a site offers you directly.
 3. **Automatic TV** — follow a show, and each new episode is downloaded when it airs.
 
-In the app these are **Manual** (⌘1), **Files** (⌘3) and **Automatic** (⌘2).
+In the app these are **Manual** (⌘1) and **Files** (⌘2); automatic TV lives inside Files.
 
 A *seedbox* is a rented server that runs your torrent client — Magnet works with
 qBittorrent. A *NAS* is the storage box at home where your library lives. The browser
@@ -46,7 +46,7 @@ needs neither; the file downloader and automatic TV use both.
   ask you first. They download to this Mac, then move to a shared folder on your NAS,
   sorted into TV, Games, Books and so on by the kind of site they came from.
 
-### 3. Automatic TV (Automatic)
+### 3. Automatic TV (in Files)
 
 - **Follow a show** and each new episode is found and downloaded to your seedbox when it
   airs.
@@ -58,6 +58,9 @@ needs neither; the file downloader and automatic TV use both.
   closely in the first two days, when 4K and Dolby Vision releases usually appear.
 - **Each episode goes into your library by itself** as soon as it finishes downloading,
   and a better copy found later replaces it.
+- **Every file says what it is.** Files tags each show, movie and episode with its
+  category, on the seedbox, the NAS and this Mac. Right-click a show's tag to follow it,
+  and a wrong tag to change it.
 - **You can see and steer all of it:** a history of everything it did, a page per show
   with what the library holds and in what quality, a pause switch, a search on demand,
   per-show quality ("wait for 4K", "wait for Dolby Vision"), and a Mac notification when
@@ -220,6 +223,7 @@ folder open on the other.
   | Queuing something from a torrent that has not finished | The torrent goes to the top of the queue and starts; the copy waits for it on the NAS |
   | A copy of a torrent finishing on the NAS | The torrent is tagged **On NAS** |
   | Right-click → **Show in qBittorrent** | The qBittorrent pane opens, filtered to that torrent |
+- **Every row says what it is** (see [Categories in Files](#categories-in-files)).
 - **Renaming a seedbox item makes a renamed copy.** It copies the item to the folder open in
   the other pane under the new name; the original keeps its name, so it keeps seeding.
 - **Deletes on the seedbox or NAS are permanent** (the confirmation says so). On this Mac
@@ -230,6 +234,24 @@ folder open on the other.
   running. NAS transfers carry on regardless.
 - **Stopping an upload** to the NAS cuts it off at once; one to the seedbox lets the current
   file finish, so no half-written file is left looking complete.
+
+### Categories in Files
+
+With the NAS service set up (Settings → Automatic), Files has a **Category** column beside
+each name and size: TV, Movies, or a category of your own (Settings → Categories). Where a
+row's tag comes from depends on the side it is on:
+
+| Side | The tag is | Changing it |
+|---|---|---|
+| **Seedbox** | The torrent's qBittorrent category, which is what the NAS sorts by, with how its copy to the NAS is going beside it. A torrent with none shows what its name suggests, outlined. Automatic's own episodes are TV and are left to Automatic. | Sets the category. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". |
+| **NAS** | Where it is: inside one of a category's folders. Things directly in the folder are tagged; anything deeper (a show's seasons and episodes) is dimmed. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied. |
+| **This Mac** | What the name suggests, outlined. | Sends it to that category's NAS folder with the most free space. |
+
+A followed show's tag has a bell. Right-click a show's tag (or the row) to **Follow** it,
+**Unfollow** it or open its **Show Page** beside the files. Following from a NAS folder
+gives Sonarr that very folder, so new episodes land beside the old ones; the show is
+recognised by the folder's name and year, and when the name could be more than one show,
+Magnet asks which. Movies have no Follow.
 
 **Set it up.** Files talks to the **Shuttle relay**, a small service you run on your NAS
 that does the copying. Install it from the Shuttle repository (in the same GitHub account
@@ -260,17 +282,17 @@ remember. Without a share, or while it is unreachable, files stay on this Mac.
 
 Automatic TV is built on two free tools you run on your NAS: **Sonarr**, which keeps track
 of TV shows and orders each new episode, and **Prowlarr**, which tells Sonarr how to search
-each torrent site. Magnet adds a small service beside them (`nas/automatic`) and the
-**Automatic** screens in the app.
+each torrent site. Magnet adds a small service beside them (`nas/automatic`) and Automatic's views at the
+top of Files.
 
-Follow a show in the **Following** tab. From then on:
+Follow a show in **Following**, or right-click its folder's tag in Files. From then on:
 
 1. **When an episode airs,** Magnet asks Sonarr to search the sites in your site bar, and
    keeps asking for two days or until a copy turns up.
 2. **The release is checked before it downloads.** Anything with a program in it, no
    episode-size video, or a sample beside an archive is refused, and the next best is tried.
-3. **It downloads to your seedbox** and appears in Automatic's **Seedbox** tab (the list of
-   episode downloads — not a pane in Files).
+3. **It downloads to your seedbox** and appears on Files' seedbox side, tagged TV, with how
+   its copy to the NAS is going.
 4. **It goes into your library when it finishes.** Sonarr copies it into the show's
    folder on the NAS, and once it is there the torrent and its files are removed from
    the seedbox.
@@ -279,13 +301,13 @@ Follow a show in the **Following** tab. From then on:
    old one is deleted unless Sonarr's recycle bin is set) and the worse one on the
    seedbox.
 
-| Tab | Shows |
+The strip at the top of Files switches between the files and Automatic's views:
+
+| View | Shows |
 |---|---|
 | **Following** | Your shows. Click one for its page; search to follow another; right-click one to stop following (nothing is deleted). |
 | **Coming Up** | The last three days and next four weeks, and where each episode is. An aired episode still waiting has **Search Now**. |
-| **Activity** | Everything Automatic did, episode by episode: releases found and refused, downloads, upgrades, copies to the library, season folders. Filter to what is in the library, refused, or needs a look. |
-| **Seedbox** | Each episode download until it reaches the NAS, and what made it good. |
-| **Blocked** | Releases that were refused or dropped, and why. |
+| **Activity** | Everything Automatic did, episode by episode: releases found and refused, downloads, upgrades, copies to the library, season folders. Filter to what is in the library, refused (releases blocked for an executable or no real video, or dropped for stalling), or needs a look. |
 | **Suggestions** | Shows still airing that you picked in the browser or watch in Plex. |
 
 **A show's page** lists its seasons and episodes: which are in the library and in what
@@ -316,14 +338,14 @@ has are matched: one you deleted stays deleted. A release the check refuses (a f
 an `.exe` in it, say) is followed by the next best, up to three; with none in the format
 yet, it says so and nothing changes.
 
-**Pause** (at the right of the tab strip) stops Automatic searching for, starting or
+**Pause** (at the right of the strip) stops Automatic searching for, starting or
 copying anything new; downloads already under way finish. A release Sonarr sends while
 paused is still checked, and starts when you resume.
 
-**Notifications.** While Magnet is open, whichever mode is showing, it looks at the NAS
+**Notifications.** While Magnet is open, whatever is showing, it looks at the NAS
 every two minutes and tells you when a new episode is ready in the library, when a better
 copy replaced one, and when something needs you (a copy that gave up, a refused seedbox
-sign-in). Click one to open the show. Turn each off in Settings → Automatic.
+sign-in). Click one to open Files with the show's page beside it. Turn each off in Settings → Automatic.
 
 Only new episodes are fetched; following a show never downloads its back catalogue.
 
@@ -440,10 +462,9 @@ Plex see, at Sonarr's own paths — it reads them from the two containers, named
 
 | Keys | Does |
 |---|---|
-| ⌘1 / ⌘2 | Manual (the browser) / Automatic |
-| ⌘3 | Show or hide Files |
+| ⌘1 / ⌘2 | Manual (the browser) / Files |
 | ⌃⌘S | Show or hide the qBittorrent pane |
-| ⌘R | Reload what you are using — the page, Files, Automatic, or qBittorrent when it has the keyboard; on a page still loading, stop it |
+| ⌘R | Reload what you are using — the page, Files (and the Automatic view showing), or qBittorrent when it has the keyboard; on a page still loading, stop it |
 | ⌘[ | Back |
 | ⇧⌘H | Home |
 | ⌘, | Settings |

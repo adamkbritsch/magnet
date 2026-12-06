@@ -268,7 +268,7 @@ extension Notification.Name {
     static let qbSettings = Notification.Name("qb.settings")
     static let qbRecheck = Notification.Name("qb.recheck")
     static let qbModeManual = Notification.Name("qb.mode.manual")
-    static let qbModeAutomatic = Notification.Name("qb.mode.automatic")
+    static let qbModeFiles = Notification.Name("qb.mode.files")
     static let qbTogglePane = Notification.Name("qb.pane.toggle")
     static let qbCredentialsChanged = Notification.Name("qb.credentials.changed")
 }

@@ -26,6 +26,8 @@ struct ShuttleView: View {
     let onToggleShuttle: () -> Void
     /// Shuttle's settings are a tab of Magnet's Settings now.
     let onSettings: () -> Void
+    /// The app's own parts of Files: Automatic's strip, its views and the show page.
+    let chrome: FilesChrome
     @ObservedObject private var presence = ShuttlePresence.shared
     /// qBittorrent, as Files hears it (fed by QBWatcher).
     @ObservedObject private var link = SeedboxLink.shared
@@ -104,13 +106,15 @@ struct ShuttleView: View {
     @State private var newFolderName = ""
     /// Which transfer ⌘⌫ cancels.
     @State private var selectedTransfer: Int?
+    /// A NAS item waiting on "Move into <category>?".
+    @State private var recategorizing: PendingRecategory?
 
     /// Cheap to call on every pass of Magnet's body: nothing is created here. The
     /// StateObject wrappers only ever keep the first value, and it is the same object
     /// every time anyway.
     init(stores: ShuttleStores, inTitlebar: Bool, gutter: Bool, paneAxis: PaneSplit.Axis,
          onTogglePane: @escaping () -> Void, onToggleShuttle: @escaping () -> Void,
-         onSettings: @escaping () -> Void) {
+         onSettings: @escaping () -> Void, chrome: FilesChrome = FilesChrome()) {
         _store = StateObject(wrappedValue: stores.store)
         _seedbox = StateObject(wrappedValue: stores.seedbox)
         _dest = StateObject(wrappedValue: stores.dest)
@@ -128,6 +132,7 @@ struct ShuttleView: View {
         self.onTogglePane = onTogglePane
         self.onToggleShuttle = onToggleShuttle
         self.onSettings = onSettings
+        self.chrome = chrome
     }
 
     var body: some View {
@@ -137,6 +142,7 @@ struct ShuttleView: View {
                    onSettings: onSettings,
                    onRefresh: { Task { await refreshAll() } })
             Divider().overlay(ShuttleTheme.hairline)
+            chrome.strip
             if let missing = setupGap {
                 SetupCard(missing: missing, open: onSettings)
             }
@@ -319,6 +325,7 @@ struct ShuttleView: View {
         .task {
             guard !booted else { return }
             booted = true
+            FileTags.shared.say = { [store] text, isError in store.show(text, isError: isError) }
             // The Keychain's first read can cost seconds after a rebuild; start()
             // awaits the token before the first request, and the window is already
             // on screen by then so the cost is invisible.
@@ -349,6 +356,9 @@ struct ShuttleView: View {
         .onChange(of: presence.visible) { _, visible in if visible { refreshOnReturn() } }
         .modifier(SeedboxFollow(batch: link.batch, landing: store.landedIn,
                                 onBatch: applySeedbox, onLanding: tagCopied))
+        .modifier(FileTagsPrompts(recategorizing: $recategorizing, onMove: { p in
+            Task { await moveEach([p.entry], into: p.folder, pane: p.pane, tree: p.tree) }
+        }))
         .onChange(of: sheetIsOpen) { _, open in
             if open && !presence.visible {
                 NotificationCenter.default.post(name: .shuttleReveal, object: nil)
@@ -423,6 +433,13 @@ struct ShuttleView: View {
     }
 
     private var content: some View {
+        HStack(spacing: 0) {
+            panes
+            chrome.side
+        }
+    }
+
+    private var panes: some View {
         ZStack(alignment: .bottom) {
             // The split tree stays mounted in EVERY status, and the offline and
             // probing UI is drawn OVER it rather than replacing it.
@@ -443,6 +460,10 @@ struct ShuttleView: View {
             SplitTree(root: splitLayout, hitSlop: ShuttleTheme.dividerHitSlop, handle: splits)
 
             statusOverlay
+
+            // Automatic's views, over the panes rather than instead of them: the split
+            // tree stays mounted for the same reason as above.
+            chrome.cover
 
             if let toast = store.toast {
                 Text(toast.text)
@@ -571,6 +592,7 @@ struct ShuttleView: View {
                                onReplaceWith: { confirmReplace(with: $0) },
                                onMoveToFolder: { beginMoveToFolder($0, in: browse, tree: tree) },
                                onDownloadToMac: { downloadToMac($0, from: browse) },
+                               onSetCategory: { recategorize($0, into: $1, in: browse, tree: tree) },
                                isFavorite: { favs.contains($0) },
                                onToggleFavorite: { favs.toggle($0) },
                                onFavoriteCurrentFolder: {
@@ -887,6 +909,37 @@ struct ShuttleView: View {
                        destName: name == e.name ? nil : name, onConflict: .rename, direction: .download)
         }
         tab = .queued
+    }
+
+    /// The Category column's change, done the way the side it is on allows: the
+    /// seedbox's torrent gets the category (and the NAS sorts it), a NAS item moves into
+    /// the category's folder on its own volume, a Mac item is sent to the category.
+    private func recategorize(_ e: Entry, into c: FileTags.Category, in pane: BrowseStore, tree: TreeStore) {
+        switch pane.kind {
+        case .seedbox:
+            guard let t = link.torrent(owning: e.path), let set = link.actions?.setCategory else {
+                store.show("qBittorrent is not connected", isError: true)
+                return
+            }
+            Task {
+                guard await set(t.hash, c.name) else {
+                    store.show("qBittorrent did not take the category \(c.name)", isError: true)
+                    return
+                }
+                let next = c.folders.isEmpty ? ""
+                    : t.finished ? "; the NAS copies it next" : "; the NAS copies it once it finishes"
+                store.show("\(t.name) is now \(c.name)" + next, isError: false)
+                await FileTags.shared.actions?.refresh()
+            }
+        case .nas:
+            guard let folder = FileTags.sameVolume(c, as: e.path) else { return }
+            recategorizing = PendingRecategory(entry: e, category: c, folder: folder, pane: pane, tree: tree)
+        case .mac:
+            guard let folder = FileTags.shared.roomiest(c) else { return }
+            local.send(src: e.path, srcName: e.name, destDir: folder, direction: .upload)
+            tab = .queued
+            store.show("Sending \(e.name) to \(c.name) on \(FileTags.volumeName(folder))", isError: false)
+        }
     }
 
     /// qBittorrent changed something on the seedbox: the panes showing it follow. A
@@ -1438,10 +1491,10 @@ private struct TopBar: View {
                                  isOn: shown,
                                  action: onTogglePane)
                 }
+                ModeSwitch(files: true, onToggle: onToggleShuttle)
                 statusPill
                 Spacer(minLength: 8)
                 ChromeButton(symbol: "arrow.clockwise", help: "Refresh (\u{2318}R)", action: onRefresh)
-                ShuttlePill(isOn: true, action: onToggleShuttle)
                 ChromeButton(symbol: "gearshape", help: "Files settings (\u{2318},)", action: onSettings)
             }
             .padding(.horizontal, 12)
@@ -1818,5 +1871,71 @@ private struct SeedboxFollow: ViewModifier {
         content
             .onChange(of: batch) { _, b in onBatch(b) }
             .onChange(of: landing) { _, l in onLanding(l) }
+    }
+}
+
+/// What the app lays into Files around its panes: a strip under the bar, a view over
+/// the panes, and a panel beside them. Each draws nothing while it has nothing to show,
+/// and all three are empty in a build without Automatic.
+struct FilesChrome {
+    var strip = AnyView(EmptyView())
+    var cover = AnyView(EmptyView())
+    var side = AnyView(EmptyView())
+}
+
+/// The window's one switch between the browser and Files, in the same place on both
+/// bars: Manual (\u{2318}1) and Files (\u{2318}2).
+struct ModeSwitch: View {
+    let files: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        QBTabs(selection: Binding(get: { files ? "files" : "manual" },
+                                  set: { if ($0 == "files") != files { onToggle() } }),
+               options: [("manual", "Manual"), ("files", "Files")])
+            .frame(width: 140)
+            .help("Manual: browse and pick (\u{2318}1). Files: the seedbox, the NAS and the shows you follow (\u{2318}2).")
+    }
+}
+
+/// A NAS item waiting on "Move into <category>?".
+struct PendingRecategory: Identifiable {
+    let id = UUID()
+    let entry: Entry
+    let category: FileTags.Category
+    let folder: String
+    let pane: BrowseStore
+    let tree: TreeStore
+}
+
+/// The Category column's questions: which show a name is, and whether to move a NAS
+/// item into another category's folder. Its own modifier, so Files' body stays one the
+/// compiler can check.
+private struct FileTagsPrompts: ViewModifier {
+    @Binding var recategorizing: PendingRecategory?
+    let onMove: (PendingRecategory) -> Void
+    @ObservedObject private var tags = FileTags.shared
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $tags.picking) { p in
+                ShowPickerSheet(picking: p, onPick: { c in
+                    tags.picking = nil
+                    Task { await tags.follow(c, folder: p.folder) }
+                }, onCancel: { tags.picking = nil })
+            }
+            .confirmationDialog(recategorizing.map { "Move \u{201C}\($0.entry.name)\u{201D} into \($0.category.name)?" } ?? "",
+                                isPresented: Binding(get: { recategorizing != nil },
+                                                     set: { if !$0 { recategorizing = nil } }),
+                                titleVisibility: .visible, presenting: recategorizing) { p in
+                Button("Move") {
+                    recategorizing = nil
+                    onMove(p)
+                }
+                Button("Cancel", role: .cancel) { recategorizing = nil }
+            } message: { p in
+                Text("It moves to \(FileTags.volumeName(p.folder))\u{2019}s \((p.folder as NSString).lastPathComponent) "
+                     + "folder, on the same volume, so nothing is copied. Plex finds it there on its next scan.")
+            }
     }
 }

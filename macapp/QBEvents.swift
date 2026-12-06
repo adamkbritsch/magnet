@@ -136,6 +136,7 @@ final class QBWatcher {
                 filesPath(t.contentPath).map { SeedboxLink.Torrent(hash: h, name: t.name, path: $0, finished: t.finished) }
             }
             SeedboxLink.shared.publish(found.changes, torrents: torrents, messages: found.messages)
+            FileTags.shared.setSeedboxCategories(raw.mapValues { $0["category"] as? String ?? "" })
         } catch {
             // qBittorrent not answering: its own pane says so; look again next time.
         }
@@ -157,7 +158,15 @@ final class QBWatcher {
                 _ = await self.send("api/v2/torrents/createTags", ["tags": tag])
                 _ = await self.send("api/v2/torrents/addTags", ["hashes": h, "tags": tag])
             },
-            show: { [weak self] name in self?.showInPane?(name) })
+            show: { [weak self] name in self?.showInPane?(name) },
+            setCategory: { [weak self] h, category in
+                guard let self else { return false }
+                // The category has to exist on the seedbox before a torrent can have it.
+                _ = await self.send("api/v2/torrents/createCategory", ["category": category])
+                let ok = await self.send("api/v2/torrents/setCategory", ["hashes": h, "category": category])
+                if ok { await self.poll() }
+                return ok
+            })
     }
 
     private func send(_ path: String, _ form: [String: String]) async -> Bool {

@@ -228,6 +228,27 @@ struct AutoCategory: Codable, Hashable, Identifiable {
     }
 }
 
+/// What Files tags its rows with (GET /v1/library).
+struct AutoLibrary: Codable {
+    struct Show: Codable {
+        let id: Int
+        let tvdbId: Int?
+        let title: String
+        let year: Int?
+        let folder: String?
+        let following: Bool
+    }
+    struct Copy: Codable {
+        let status: String?
+        let why: String?
+    }
+    let automatic: String
+    let categories: [AutoCategory]
+    let free: [String: Int64]
+    let torrents: [String: Copy]
+    let shows: [Show]
+}
+
 struct AutoCategories: Codable {
     let categories: [AutoCategory]
     /// Free bytes by NAS volume ("/queue/<volume>").
@@ -581,9 +602,15 @@ struct AutoClient: Sendable {
         try decode([AutoShow].self, await request("POST", "v1/suggestions", body: ["picks": picks], timeout: 120))
     }
 
-    func follow(tvdbId: Int) async throws -> AutoShow {
-        try decode(AutoShow.self, await request("POST", "v1/follow", body: ["tvdbId": tvdbId], timeout: 90))
+    /// `folder`: the NAS folder (as Files sees it) that already holds the show.
+    func follow(tvdbId: Int, folder: String? = nil) async throws -> AutoShow {
+        var body: [String: Any] = ["tvdbId": tvdbId]
+        if let folder { body["folder"] = folder }
+        return try decode(AutoShow.self, await request("POST", "v1/follow", body: body, timeout: 90))
     }
+
+    /// What Files tags its rows with.
+    func library() async throws -> AutoLibrary { try decode(AutoLibrary.self, await request("GET", "v1/library")) }
 
     func unfollow(id: Int) async throws { _ = try await request("POST", "v1/unfollow", body: ["id": id]) }
 
@@ -798,8 +825,9 @@ final class AutoSourceSync: ObservableObject {
 
 // MARK: - State behind Automatic mode
 
+/// Automatic's views, in the strip at the top of Files (after Files itself).
 enum AutoPane: String, CaseIterable, Identifiable {
-    case following, upcoming, activity, seedbox, blocked, suggestions
+    case following, upcoming, activity, suggestions
     var id: String { rawValue }
 
     var title: String {
@@ -807,8 +835,6 @@ enum AutoPane: String, CaseIterable, Identifiable {
         case .following: return "Following"
         case .upcoming: return "Coming Up"
         case .activity: return "Activity"
-        case .seedbox: return "Seedbox"
-        case .blocked: return "Blocked"
         case .suggestions: return "Suggestions"
         }
     }
@@ -818,8 +844,6 @@ enum AutoPane: String, CaseIterable, Identifiable {
         case .following: return "tv"
         case .upcoming: return "calendar"
         case .activity: return "list.bullet.rectangle"
-        case .seedbox: return "arrow.down.circle"
-        case .blocked: return "hand.raised"
         case .suggestions: return "sparkles.tv"
         }
     }
@@ -831,7 +855,8 @@ final class AutomaticModel: ObservableObject {
     @Published var error: String?
     @Published var loading = false
     @Published var lastRefresh: Date?
-    @Published var pane: AutoPane = .following
+    /// The view showing in Files: nil for Files itself, else one of Automatic's.
+    @Published var filesPane: AutoPane?
 
     @Published var suggestions: [AutoShow] = []
     @Published var suggestionsLoaded = false
@@ -870,16 +895,12 @@ final class AutomaticModel: ObservableObject {
         case .following: return o.following.isEmpty ? nil : o.following.count
         case .upcoming: return nil
         case .activity: return attention.isEmpty ? nil : attention.count
-        case .seedbox:
-            let ready = o.seedbox.torrents.filter(\.canBringToNAS).count
-            return ready > 0 ? ready : nil
-        case .blocked: return o.blocked.isEmpty ? nil : o.blocked.count
         case .suggestions: return suggestionsLoaded && !suggestions.isEmpty ? suggestions.count : nil
         }
     }
 
-    /// Polls only while Automatic mode is showing in a window that can be seen: not in
-    /// Manual mode, not minimized, not hidden, not on another Space.
+    /// Polls only while Files is showing in a window that can be seen: not in Manual,
+    /// not minimized, not hidden, not on another Space.
     func setActive(_ active: Bool) {
         wantActive = active
         apply()
@@ -921,7 +942,7 @@ final class AutomaticModel: ObservableObject {
             overview = o
             error = nil
             lastRefresh = Date()
-            if pane == .activity { await loadActivity() }
+            if filesPane == .activity { await loadActivity() }
             if let id = openShowID { await loadShow(id) }
         } catch is CancellationError {
         } catch {

@@ -94,6 +94,9 @@ struct FileTable: View {
     var onMoveToFolder: ([Entry]) -> Void = { _ in }
     /// NAS side only: copy these straight to this Mac.
     var onDownloadToMac: (([Entry]) -> Void)? = nil
+    /// The Category column's change: give a seedbox torrent this category, move a NAS
+    /// item into its folder, or send a Mac item to it.
+    var onSetCategory: ((Entry, FileTags.Category) -> Void)? = nil
     /// Whether a path is already saved, so the menu item can say which way it goes
     /// rather than making you find out by clicking.
     var isFavorite: (String) -> Bool = { _ in false }
@@ -106,6 +109,7 @@ struct FileTable: View {
     @State private var sortOrder = [KeyPathComparator(\Entry.sortName)]
     @State private var customization = TableColumnCustomization<Entry>()
     @State private var loadedCustomization = false
+    @ObservedObject private var tags = FileTags.shared
 
     private var defaultsKey: String { "shuttle.table.columns.\(paneKey)" }
 
@@ -176,6 +180,10 @@ struct FileTable: View {
                 .width(min: 62, ideal: 78, max: 160)
                 .alignment(.trailing)
                 .customizationID("size")
+
+                TableColumn("Category") { e in categoryCell(e) }
+                    .width(min: 60, ideal: 110, max: 320)
+                    .customizationID("category")
 
                 TableColumn("Filetype", sortUsing: KeyPathComparator(\Entry.sortKind)) { e in
                     Text(e.kindLabel).font(.system(size: 11.5)).lineLimit(1)
@@ -390,6 +398,9 @@ struct FileTable: View {
                let t = SeedboxLink.shared.torrent(owning: items[0].path), let show = SeedboxLink.shared.actions?.show {
                 Button("Show in qBittorrent") { show(t.name) }
             }
+            if items.count == 1, tags.library != nil {
+                categoryRowItems(items[0])
+            }
             if items.count == 1, let e = items.first {
                 Button(isFavorite(e.path) ? "Remove from Favorites" : "Add to Favorites") {
                     onToggleFavorite(e)
@@ -413,6 +424,125 @@ struct FileTable: View {
                ? "Remove This Folder from Favorites"
                : "Add This Folder to Favorites") { onFavoriteCurrentFolder() }
         Button("Copy Current Path") { copy([browse.path]) }
+    }
+
+    // MARK: - The Category column
+
+    @ViewBuilder
+    private func categoryCell(_ e: Entry) -> some View {
+        if let tag = tags.tag(for: e, on: browse.kind) {
+            HStack(spacing: 6) {
+                CategoryPill(tag: tag)
+                    .help(origin(tag))
+                    .contextMenu { tagMenu(e, tag) }
+                if let status = tag.status {
+                    Text(status).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail).help(status)
+                }
+            }
+        }
+    }
+
+    /// Right-clicking a row's tag.
+    @ViewBuilder
+    private func tagMenu(_ e: Entry, _ tag: FileTags.Tag) -> some View {
+        Text(origin(tag))
+        showItems(tag)
+        if !tag.automatic, onSetCategory != nil, canRecategorize(e) {
+            Divider()
+            changeItems(e, tag)
+        }
+    }
+
+    /// The same, in the row's own menu.
+    @ViewBuilder
+    private func categoryRowItems(_ e: Entry) -> some View {
+        let tag = tags.tag(for: e, on: browse.kind)
+        showItems(tag)
+        if tag?.automatic != true, onSetCategory != nil, canRecategorize(e) {
+            Menu("Category") {
+                if let tag {
+                    Text(origin(tag))
+                    Divider()
+                }
+                changeItems(e, tag)
+            }
+        }
+        Divider()
+    }
+
+    /// The NAS's volumes and category folders stay where they are; on the Mac anything
+    /// can be sent.
+    private func canRecategorize(_ e: Entry) -> Bool {
+        switch browse.kind {
+        case .mac: return true
+        case .nas: return rowsAreActionable && !tags.holdsCategoryFolder(e.path)
+        case .seedbox: return rowsAreActionable
+        }
+    }
+
+    @ViewBuilder
+    private func showItems(_ tag: FileTags.Tag?) -> some View {
+        if let tag, tag.kind == "tv", tags.canFollow {
+            if let show = tag.show, show.following {
+                Button("Unfollow \(show.title)") { tags.unfollow(show) }
+            } else if !tag.automatic, let name = tag.show?.title ?? tag.showName, !name.isEmpty {
+                Button("Follow \(name)") { tags.follow(tag) }
+            }
+            if let show = tag.show {
+                Button("Show Page") { tags.actions?.openShow(show.id) }
+            }
+            if tags.canBring(tag) {
+                Button("Bring to NAS") { tags.bringToNAS(tag) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func changeItems(_ e: Entry, _ tag: FileTags.Tag?) -> some View {
+        if let lib = tags.library, let onSetCategory {
+            ForEach(lib.categories.filter { tag?.guessed == true || $0 != tag?.category }) { c in
+                let target = changeTarget(e, c)
+                Button(target.label) { onSetCategory(e, c) }.disabled(!target.possible)
+            }
+        }
+    }
+
+    /// What choosing a category does here, in so many words.
+    private func changeTarget(_ e: Entry, _ c: FileTags.Category) -> (label: String, possible: Bool) {
+        switch browse.kind {
+        case .seedbox:
+            guard let t = SeedboxLink.shared.torrent(owning: e.path) else {
+                return ("\(c.name): not part of a torrent", false)
+            }
+            guard !c.folders.isEmpty else { return ("\(c.name): no NAS folder yet, so nothing is copied", true) }
+            let then = c.removeAfter ? ", then removes it from the seedbox" : ""
+            return ("\(c.name): " + (t.finished ? "copies to the NAS now" : "copies to the NAS when it finishes")
+                    + then, true)
+        case .nas:
+            guard let f = FileTags.sameVolume(c, as: e.path) else {
+                return ("\(c.name) has no folder on \(FileTags.volumeName(e.path))", false)
+            }
+            return ("Move into \(c.name) on \(FileTags.volumeName(f))\u{2026}", true)
+        case .mac:
+            guard let f = tags.roomiest(c) else { return ("\(c.name) has no NAS folder yet", false) }
+            return ("Send to the NAS\u{2019}s \(c.name) folder on \(FileTags.volumeName(f))", true)
+        }
+    }
+
+    private func origin(_ tag: FileTags.Tag) -> String {
+        switch tag.origin {
+        case .torrent(let cat):
+            if tag.automatic { return "Automatic\u{2019}s: it goes to its show\u{2019}s folder by itself" }
+            return "The seedbox\u{2019}s \(cat) category" + (tag.inherited ? ", from its torrent" : "")
+        case .place(let folder):
+            let where_ = "\(FileTags.volumeName(folder))\u{2019}s \((folder as NSString).lastPathComponent) folder"
+            return tag.inherited ? "Inside \(where_)" : "In \(where_)"
+        case .name:
+            return browse.kind == .seedbox
+                ? "No category on the seedbox yet; the name looks like \(tag.label)"
+                : "Going by its name, this looks like \(tag.label)"
+        }
     }
 
     private func addLabel(_ items: [Entry]) -> String {

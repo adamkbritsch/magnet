@@ -132,15 +132,12 @@ final class AppSettings: ObservableObject {
     @Published var notifyArrived: Bool { didSet { put("automatic.notify.arrived", notifyArrived) } }
     @Published var notifyUpgraded: Bool { didSet { put("automatic.notify.upgraded", notifyUpgraded) } }
     @Published var notifyAttention: Bool { didSet { put("automatic.notify.attention.on", notifyAttention) } }
-    /// Which side of the app is showing: "manual" (the browser) or "automatic".
-    @Published var mode: String { didSet { put("ui.mode", mode) } }
 
     var automaticBase: URL? {
         let s = automaticServer.trimmingCharacters(in: .whitespaces)
         guard !s.isEmpty, let url = URL(string: s), url.host != nil else { return nil }
         return url
     }
-    var isAutomatic: Bool { mode == "automatic" }
 
     // MARK: Download archive
 
@@ -242,7 +239,6 @@ final class AppSettings: ObservableObject {
         notifyArrived = d.object(forKey: "automatic.notify.arrived") as? Bool ?? true
         notifyUpgraded = d.object(forKey: "automatic.notify.upgraded") as? Bool ?? true
         notifyAttention = d.object(forKey: "automatic.notify.attention.on") as? Bool ?? true
-        mode = d.string(forKey: "ui.mode") == "automatic" ? "automatic" : "manual"
 
         nasHost = d.string(forKey: "nas.host") ?? ""
         nasShare = d.string(forKey: "nas.share") ?? ""

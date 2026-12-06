@@ -179,3 +179,58 @@ class Controls(Harness):
         self.assertEqual(out["show"]["quality"], "first")
         self.assertEqual([l["id"] for l in out["levels"]], ["first", "4k", "dv"])
         self.assertEqual(out["profile"], "Magnet")
+
+
+class FakeSorter:
+    """Files' view of the TV folders: /queue/Disk2/TV-Shows is Sonarr's /tv."""
+    def relay_folder(self, path):
+        return "/queue/Disk2/TV-Shows" + path[len("/tv"):] if path and path.startswith("/tv") else None
+
+    def sonarr_folder(self, relay):
+        base = "/queue/Disk2/TV-Shows"
+        return "/tv" + relay[len(base):] if relay.startswith(base + "/") else None
+
+    def automatic_category(self):
+        return "tv-sonarr"
+
+    def view(self):
+        return {"categories": [{"name": "TV", "kind": "tv", "folders": ["/queue/Disk2/TV-Shows"], "remove_after": True}],
+                "free": {"/queue/Disk2": 9}, "floor": 1,
+                "torrents": {"a" * 40: {"status": "copying", "name": "x", "category": "TV"}}}
+
+
+class Library(Controls):
+    def setUp(self):
+        super().setUp()
+        self.api.sorter = FakeSorter()
+        self.sn.roots = [{"path": "/tv", "freeSpace": 5, "unmappedFolders": [
+            {"name": "Other (2019)", "path": "/tv/Other (2019)"}]}]
+        self.sn.lookups["tvdb:77"] = [{"title": "Other", "year": 2019, "tvdbId": 77, "images": []}]
+
+    def test_the_library_names_each_shows_folder_as_files_sees_it(self):
+        out = self.api.library()
+        self.assertEqual(out["categories"][0]["folders"], ["/queue/Disk2/TV-Shows"])
+        self.assertEqual(out["automatic"], "tv-sonarr")
+        show = out["shows"][0]
+        self.assertEqual((show["title"], show["folder"], show["following"]), ("Show", "/queue/Disk2/TV-Shows/Show", True))
+        self.assertEqual(out["torrents"]["a" * 40]["status"], "copying")
+
+    def test_a_frozen_sonarr_keeps_the_last_shows(self):
+        self.api.library()
+        self.sn.alive = False
+        self.api._library_shows = (0.0, self.api._library_shows[1])
+        out = self.api.library()
+        self.assertTrue(out["sonarr_error"])
+        self.assertEqual([s["title"] for s in out["shows"]], ["Show"])
+
+    def test_following_from_a_folder_uses_that_folder(self):
+        added = self.api.follow(77, "/queue/Disk2/TV-Shows/Other (2019) copy")
+        self.assertEqual(added["path"], "/tv/Other (2019) copy", "the folder right-clicked, not a name match")
+
+    def test_following_without_a_folder_still_finds_one_by_name(self):
+        added = self.api.follow(77)
+        self.assertEqual(added["path"], "/tv/Other (2019)")
+
+    def test_a_folder_outside_the_tv_library_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.api.follow(77, "/queue/Disk2/Movies/Other")

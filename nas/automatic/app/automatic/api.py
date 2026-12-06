@@ -17,6 +17,7 @@ import datetime as dt
 import hmac
 import http.server
 import json
+import os
 import re
 import threading
 import time
@@ -93,6 +94,7 @@ class API:
         self._login_attempts = []
         self._profiles = (0.0, {})
         self._titles = (0.0, {})
+        self._library_shows = (0.0, [])   # (when, shows), for Files' Category column
 
     # -- Sonarr helpers ----------------------------------------------------------
     def profile_id(self):
@@ -300,8 +302,44 @@ class API:
             out.append(show)
         return out
 
-    def follow(self, tvdb_id):
+    def library(self):
+        """What Files tags its rows with: each category's NAS folders, every show Sonarr
+        has at the folder Files sees it in, and where each seedbox torrent's copy stands.
+        The shows are the last ones read while Sonarr is frozen for a stream."""
+        out = {"automatic": os.environ.get("QB_CATEGORY", "tv-sonarr"), "categories": [], "free": {},
+               "torrents": {}, "shows": [], "sonarr_error": None}
+        if self.sorter:
+            view = self.sorter.view()
+            out["automatic"] = self.sorter.automatic_category()
+            out["free"] = view["free"]
+            out["categories"] = [{"name": c["name"], "kind": c["kind"], "folders": c["folders"],
+                                  "remove_after": c.get("remove_after", True)} for c in view["categories"]]
+            out["torrents"] = {h: {"status": e.get("status"), "why": e.get("why"), "category": e.get("category")}
+                               for h, e in view["torrents"].items()}
+        when, shows = self._library_shows
+        try:
+            if time.time() - when > 20 or not shows:
+                self.need_sonarr()
+                shows = [{"id": s["id"], "tvdbId": s.get("tvdbId"), "title": s.get("title"), "year": s.get("year"),
+                          "folder": self.sorter.relay_folder(s.get("path")) if self.sorter else None,
+                          "following": bool(s.get("monitored")), "ended": s.get("status") == "ended"}
+                         for s in self.sonarr.get("series") or []]
+                self._library_shows = (time.time(), shows)
+        except SonarrError as e:
+            out["sonarr_error"] = str(e)
+        out["shows"] = shows
+        return out
+
+    def follow(self, tvdb_id, folder=None):
+        """Follow a show for its new episodes. `folder` is the NAS folder (as Files sees
+        it) that already holds the show, when the follow came from that folder."""
         self.need_sonarr()
+        self._library_shows = (0.0, self._library_shows[1])
+        here = None
+        if folder:
+            here = self.sorter.sonarr_folder(folder) if self.sorter else None
+            if not here:
+                raise ValueError("that folder is not in one of the TV folders Sonarr can see")
         profile = self.profile_id()
         if profile is None:
             raise SonarrError(f"Sonarr has no '{PROFILE_NAME}' quality profile; run setup_sonarr.py")
@@ -321,13 +359,13 @@ class API:
             raise SonarrError(f"no show with TVDB id {tvdb_id}")
         s = found[0]
         roots = self.sonarr.get("rootfolder")
-        path = None
-        want = _norm(s["title"])
-        for root in roots:
-            for folder in root.get("unmappedFolders", []):
-                if _norm(folder["name"]) == want and (not s.get("year") or str(s["year"]) in folder["name"]
-                                                      or "(" not in folder["name"]):
-                    path = folder["path"]
+        path = here
+        want = _norm(s["title"]) if not here else None
+        for root in roots if want else []:
+            for unmapped in root.get("unmappedFolders", []):
+                if _norm(unmapped["name"]) == want and (not s.get("year") or str(s["year"]) in unmapped["name"]
+                                                        or "(" not in unmapped["name"]):
+                    path = unmapped["path"]
         body = dict(s, qualityProfileId=profile, monitored=True, seasonFolder=True, monitorNewItems="all",
                     addOptions={"monitor": "future", "searchForMissingEpisodes": False,
                                 "searchForCutoffUnmetEpisodes": False})
@@ -341,6 +379,7 @@ class API:
 
     def unfollow(self, series_id):
         self.need_sonarr()
+        self._library_shows = (0.0, self._library_shows[1])
         s = self.sonarr.get(f"series/{series_id}")
         s["monitored"] = False
         self.sonarr.call("PUT", f"series/{series_id}", body=s)
@@ -1125,8 +1164,10 @@ def make_handler(api):
                 if method == "GET" and path == "/v1/show":
                     return self._json(200, api.show(int(q["id"])))
                 body = self._body() if method == "POST" else {}
+                if method == "GET" and path == "/v1/library":
+                    return self._json(200, api.library())
                 if method == "POST" and path == "/v1/follow":
-                    return self._json(200, api.follow(int(body["tvdbId"])))
+                    return self._json(200, api.follow(int(body["tvdbId"]), body.get("folder") or None))
                 if method == "POST" and path == "/v1/unfollow":
                     return self._json(200, api.unfollow(int(body["id"])))
                 if method == "POST" and path == "/v1/suggestions":

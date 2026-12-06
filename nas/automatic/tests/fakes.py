@@ -186,6 +186,8 @@ class FakeSonarr(_Server):
         self.series = {}      # series id -> /series/{id}
         self.manual = {}      # folder -> what /manualimport finds in it
         self.series_puts = [] # bodies PUT to /series/{id}
+        self.lookups = {}     # term -> what /series/lookup finds
+        self.roots = []       # /rootfolder
         self.alive = True
         super().__init__(_SonarrHandler)
 
@@ -231,6 +233,10 @@ class _SonarrHandler(http.server.BaseHTTPRequestHandler):
             return self._json([dict(f, id=i) for i, f in s.files.items() if f.get("seriesId") == sid])
         if path == "/api/v3/series":
             return self._json(list(s.series.values()))
+        if path == "/api/v3/series/lookup":
+            return self._json(s.lookups.get(params.get("term"), []))
+        if path == "/api/v3/rootfolder":
+            return self._json(s.roots)
         if path.startswith("/api/v3/series/"):
             return self._json(s.series.get(int(path.rsplit("/", 1)[1]), {}))
         if path.startswith("/api/v3/qualityprofile/"):
@@ -285,6 +291,11 @@ class _SonarrHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/v3/command":
             s.commands.append(body)
             return self._json({"id": len(s.commands), "status": "queued"})
+        if self.path == "/api/v3/series":
+            body["id"] = max(s.series or [0]) + 1
+            body.setdefault("path", (body.get("rootFolderPath") or "/tv") + "/" + body.get("title", "x"))
+            s.series[body["id"]] = body
+            return self._json(body)
         if self.path == "/api/v3/qualityprofile":
             body["id"] = max(p.get("id", 0) for p in s.profiles) + 1
             s.profiles.append(body)
