@@ -71,7 +71,7 @@ struct CategoriesTab: View {
     }
 
     private var floorText: String {
-        ByteCountFormatter.string(fromByteCount: data?.floor ?? 50 * 1_073_741_824, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: data?.floor ?? 50_000_000_000, countStyle: .file)
     }
 
     @ViewBuilder

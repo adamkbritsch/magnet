@@ -39,7 +39,7 @@ from .qbit import AuthRejected, UpstreamError
 from .seasons import PADDED, VIDEO, season_of_dir, standard_name
 from .sonarr import SonarrError
 
-FLOOR_BYTES = 50 * 1024 ** 3
+FLOOR_BYTES = 50 * 1000 ** 3     # 50 GB, as Finder counts
 TV, MOVIES, CUSTOM = "tv", "movies", "custom"
 SUBTITLES = (".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup")
 EPISODE = re.compile(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:[^0-9]|$)|(?:^|[^0-9])(\d{1,2})x(\d{2,3})(?:[^0-9]|$)")
@@ -493,7 +493,7 @@ class Sorter:
         else:
             volume = "/".join(show.split("/")[:3])
             if self._free(volume) - size < self.floor:
-                return f"the volume {show} is on has less than {self.floor // 1024 ** 3} GB free"
+                return f"the volume {show} is on has less than {self.floor // 1000 ** 3} GB free"
             # Sonarr can know a show whose folder is not made yet.
             self.relay.mkdir(os.path.dirname(show), os.path.basename(show))
             existing = self._list_dirs(show)
@@ -572,7 +572,7 @@ class Sorter:
         return max(room)[1] if room else None
 
     def _no_room(self, cat, size):
-        return (f"every {cat['name']} folder would drop below {self.floor // 1024 ** 3} GB free "
+        return (f"every {cat['name']} folder would drop below {self.floor // 1000 ** 3} GB free "
                 f"({size / 1024 ** 3:.1f} GB to copy)")
 
     # -- paths ---------------------------------------------------------------------------

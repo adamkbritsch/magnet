@@ -200,7 +200,7 @@ class Sorting(unittest.TestCase):
         self.assertTrue(all(src.startswith("/seedbox/downloads/Film 2011 1080p BluRay/") for _, src, _ in self.relay.jobs))
 
     def test_no_folder_is_filled_past_the_floor(self):
-        self.relay._free = {"/queue/Media": 55 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}
+        self.relay._free = {"/queue/Media": 54 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
         self.s.tick()
         self.assertEqual(self.relay.jobs, [])
