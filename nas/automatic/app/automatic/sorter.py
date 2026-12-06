@@ -294,6 +294,11 @@ class Sorter:
             if cat not in cats:
                 continue
             entry = state.get(h)
+            # Given another category since: it goes where the new one says (once any
+            # copy under way has finished).
+            if entry is not None and entry.get("category") != cat and entry["status"] != "copying":
+                del state[h]
+                entry = None
             if entry is None and qbstate.is_finished(t):
                 state[h] = entry = {"name": t.get("name"), "category": cat, "status": "new", "at": self.now()}
             if entry is None:

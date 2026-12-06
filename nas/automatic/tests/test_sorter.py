@@ -309,6 +309,17 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         self.assertEqual(len(self.relay.jobs), 2)
 
+    def test_a_torrent_given_another_category_is_copied_again(self):
+        self.s.change({"action": "update", "name": "Movies", "remove_after": False})
+        self.s.change({"action": "add", "name": "Keep", "folders": ["/queue/Media/Keep"], "remove_after": False})
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.relay.states[1]["state"] = "done"
+        self.s.tick()
+        self.qb.torrents[0]["category"] = "Keep"
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[-1][2], "/queue/Media/Keep")
+
     def test_paused_nothing_moves(self):
         self.store.put("paused", True)
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
