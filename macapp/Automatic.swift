@@ -615,6 +615,17 @@ struct AutoClient: Sendable {
                                                      timeout: 300))
     }
 
+    struct WhenDone: Codable { let waiting: Bool; let message: String }
+
+    /// A seedbox item qBittorrent has not finished: the NAS copies it, under its
+    /// finished name, once the torrent is complete (at once if it already is).
+    func copyWhenDone(src: String, destDir: String, destName: String?, onConflict: String?) async throws -> WhenDone {
+        var body: [String: Any] = ["src": src, "dest_dir": destDir]
+        if let destName { body["dest_name"] = destName }
+        if let onConflict { body["on_conflict"] = onConflict }
+        return try decode(WhenDone.self, await request("POST", "v1/copy-when-done", body: body, timeout: 60))
+    }
+
     func categories() async throws -> AutoCategories {
         try decode(AutoCategories.self, await request("GET", "v1/categories", timeout: 60))
     }

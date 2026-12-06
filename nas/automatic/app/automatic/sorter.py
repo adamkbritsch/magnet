@@ -29,6 +29,7 @@ import json
 import os
 import re
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,6 +48,8 @@ YEAR = re.compile(r"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)")
 QUALITY = re.compile(r"(?i)\b(?:480p|576p|720p|1080p|2160p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdrip|"
                      r"dvdrip|remux|hdr|x264|x265|h\.?264|h\.?265|hevc)\b")
 SAMPLE = re.compile(r"(?i)(?:^|[^a-z])sample(?:[^a-z]|$)")
+# qBittorrent's name for a file it has not finished ("Append .!qB extension").
+UNFINISHED = re.compile(r"(?i)\.!qb$")
 
 
 class RelayError(Exception):
@@ -87,9 +90,14 @@ class Relay:
                 out[t["path"]] = int(t.get("free_bytes") or 0)
         return out
 
-    def enqueue(self, src, dest_dir):
-        """A copy job; an item already there under that name is skipped, not replaced."""
-        return self.call("POST", "v1/jobs", body={"src": src, "dest_dir": dest_dir, "on_conflict": "skip"})["id"]
+    def enqueue(self, src, dest_dir, dest_name=None, on_conflict="skip"):
+        """A copy job; by default an item already there under that name is skipped."""
+        body = {"src": src, "dest_dir": dest_dir}
+        if on_conflict:
+            body["on_conflict"] = on_conflict
+        if dest_name:
+            body["dest_name"] = dest_name
+        return self.call("POST", "v1/jobs", body=body)["id"]
 
     def job(self, jid):
         """One job, or None when the relay no longer has it."""
@@ -246,6 +254,69 @@ class Sorter:
         self.store.put("sorter.categories", cats)
         return self.view()
 
+    # -- copies that wait for qBittorrent ---------------------------------------------
+    def copy_when_done(self, src, dest_dir, dest_name=None, on_conflict=None):
+        """Files asked for an item qBittorrent has not finished (its name ends ".!qB"),
+        or one the listing showed before it finished. It is copied under its finished
+        name once the torrent it belongs to is complete -- at once if it already is."""
+        if not src.startswith("/seedbox/") or not dest_dir.startswith("/queue/"):
+            raise ValueError("only seedbox items can wait to be copied to the NAS")
+        final = self._finished_name(src)
+        item = {"id": uuid.uuid4().hex, "src": final, "dest_dir": dest_dir.rstrip("/"),
+                "dest_name": self._finished_name(dest_name) if dest_name else None,
+                "on_conflict": on_conflict, "at": self.now()}
+        with_pending = self.store.get("sorter.pending", []) + [item]
+        self.store.put("sorter.pending", with_pending)
+        try:
+            torrents = self.qbit.get_json("/api/v2/torrents/info") or []
+        except (UpstreamError, AuthRejected):
+            torrents = None
+        self._pending(torrents)
+        waiting = any(p["id"] == item["id"] for p in self.store.get("sorter.pending", []))
+        name = os.path.basename(final)
+        if waiting:
+            self.store.event("copy_waiting", "", f"{name}: copies to {dest_dir} once qBittorrent finishes it")
+        return {"waiting": waiting,
+                "message": (f"{name} copies to the NAS once qBittorrent finishes it" if waiting
+                            else f"{name} is finished; copying it to the NAS")}
+
+    @staticmethod
+    def _finished_name(path):
+        return UNFINISHED.sub("", path)
+
+    def _pending(self, torrents):
+        """Starts each waiting copy whose torrent is finished. `torrents` None: the
+        seedbox is not answering, so nothing is decided."""
+        pending = self.store.get("sorter.pending", [])
+        if not pending or torrents is None:
+            return
+        roots = []
+        for t in torrents:
+            root = self._seedbox_path(t)
+            if root:
+                roots.append((self._finished_name(root), t))
+        keep = []
+        for p in pending:
+            src = p["src"]
+            owner = next((t for r, t in roots if src == r or src.startswith(r + "/")), None)
+            ready = qbstate.is_finished(owner) if owner else None
+            try:
+                if ready is None:
+                    # No torrent owns it now: copy it if it is there, else give up after a week.
+                    ready = self.relay.exists(src)
+                    if not ready and self.now() - p["at"] > 7 * 86400:
+                        self.store.event("copy_waiting", "", f"{os.path.basename(src)}: gave up -- "
+                                                             "it never appeared on the seedbox")
+                        continue
+                if ready:
+                    self.relay.enqueue(src, p["dest_dir"], p.get("dest_name"), p.get("on_conflict") or "skip")
+                    self.store.event("sorting", "", f"{os.path.basename(src)}: copying to {p['dest_dir']}")
+                    continue
+            except RelayError as e:
+                self.log(f"sorter: waiting copy of {src}: {e}")
+            keep.append(p)
+        self.store.put("sorter.pending", keep)
+
     def automatic_category(self):
         return os.environ.get("QB_CATEGORY", "tv-sonarr")
 
@@ -274,6 +345,7 @@ class Sorter:
         for name in cats:
             if name not in have:
                 self._qb_create(name)
+        self._pending(torrents)
         state = self.store.get("sorter.torrents", {})
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:

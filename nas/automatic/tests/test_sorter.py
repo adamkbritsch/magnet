@@ -59,9 +59,11 @@ class FakeRelay:
     def exists(self, path):
         return path in self.dirs
 
-    def enqueue(self, src, dest_dir):
+    def enqueue(self, src, dest_dir, dest_name=None, on_conflict="skip"):
         jid = len(self.jobs) + 1
         self.jobs.append((jid, src, dest_dir))
+        self.names = getattr(self, "names", {})
+        self.names[jid] = (dest_name, on_conflict)
         self.states[jid] = {"id": jid, "state": "running"}
         return jid
 
@@ -319,6 +321,42 @@ class Sorting(unittest.TestCase):
         self.qb.torrents[0]["category"] = "Keep"
         self.s.tick()
         self.assertEqual(self.relay.jobs[-1][2], "/queue/Media/Keep")
+
+    # -- copies that wait for qBittorrent ----------------------------------------------
+    def test_an_unfinished_file_is_copied_under_its_finished_name_once_its_torrent_is_done(self):
+        self.torrent("a" * 40, "Show.S01E01.1080p", [("Show.S01E01.1080p/ep.mkv.!qB", GB)], category="tv-sonarr",
+                     done=False)
+        out = self.s.copy_when_done("/seedbox/downloads/Show.S01E01.1080p/ep.mkv.!qB", "/queue/Media/Inbox",
+                                    "ep.mkv.!qB", "rename")
+        self.assertTrue(out["waiting"])
+        self.assertEqual(self.relay.jobs, [])
+        self.qb.torrents[0].update(progress=1.0, state="stoppedUP", amount_left=0)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Show.S01E01.1080p/ep.mkv", "/queue/Media/Inbox")])
+        self.assertEqual(self.relay.names[1], ("ep.mkv", "rename"), "the finished name, the conflict choice kept")
+        self.assertEqual(self.store.get("sorter.pending"), [])
+
+    def test_a_file_the_listing_showed_unfinished_but_now_done_goes_at_once(self):
+        self.torrent("a" * 40, "Film 2011 1080p", [("Film.2011.1080p.mkv", GB)], category="tv-sonarr")
+        out = self.s.copy_when_done("/seedbox/downloads/Film 2011 1080p.!qB", "/queue/Media/Movies")
+        self.assertFalse(out["waiting"])
+        self.assertEqual(self.relay.jobs[0][1], "/seedbox/downloads/Film 2011 1080p")
+
+    def test_with_no_torrent_it_waits_for_the_file_and_gives_up_after_a_week(self):
+        self.s.copy_when_done("/seedbox/downloads/loose.mkv.!qB", "/queue/Media/Inbox")
+        self.assertEqual(self.relay.jobs, [])
+        self.relay.dirs.add("/seedbox/downloads/loose.mkv")
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][1], "/seedbox/downloads/loose.mkv")
+        self.s.copy_when_done("/seedbox/downloads/never.mkv.!qB", "/queue/Media/Inbox")
+        self.now[0] += 8 * 86400
+        self.s.tick()
+        self.assertEqual(self.store.get("sorter.pending"), [])
+        self.assertIn("gave up", self.store.events(1)[0]["message"])
+
+    def test_only_seedbox_items_can_wait_for_the_nas(self):
+        with self.assertRaises(ValueError):
+            self.s.copy_when_done("/queue/Media/x.mkv", "/queue/Media/Inbox")
 
     def test_paused_nothing_moves(self):
         self.store.put("paused", True)

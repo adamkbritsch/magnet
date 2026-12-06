@@ -1037,6 +1037,12 @@ def make_handler(api):
                     return self._json(200, api.set_paused(bool(body["paused"])))
                 if method == "POST" and path == "/v1/search-now":
                     return self._json(200, api.search_now(int(body["episodeId"])))
+                if method == "POST" and path == "/v1/copy-when-done":
+                    if not api.sorter:
+                        return self._json(404, {"error": "waiting copies need the Files relay on the NAS"})
+                    return self._json(200, api.sorter.copy_when_done(str(body["src"]), str(body["dest_dir"]),
+                                                                    body.get("dest_name") or None,
+                                                                    body.get("on_conflict") or None))
                 if path == "/v1/categories":
                     if not api.sorter:
                         return self._json(404, {"error": "categories need the Files relay on the NAS"})

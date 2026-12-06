@@ -905,6 +905,24 @@ struct ShuttleView: View {
                        direction: .upload)
             return nil
         }
+        // Something qBittorrent has not finished (".!qB"), or had not when the list was
+        // drawn: copying it now would take a partial file or a name that has since
+        // gone. The NAS copies it under its finished name once the torrent is done.
+        if seedbox.kind == .seedbox, dest.kind == .nas, name.lowercased().hasSuffix(".!qb") {
+            guard let client = AutoClient.current() else {
+                store.show("\(name) is still downloading on the seedbox. Waiting for it needs Automatic on the NAS "
+                           + "(Settings \u{2192} Automatic).", isError: true)
+                return nil
+            }
+            do {
+                let r = try await client.copyWhenDone(src: path, destDir: destDir, destName: destName,
+                                                      onConflict: onConflict?.rawValue)
+                store.show(r.message, isError: false)
+            } catch {
+                store.show("Could not hand \(name) to the NAS: \(error.localizedDescription)", isError: true)
+            }
+            return nil
+        }
         // Both ends are the relay's, so it moves the bytes itself.
         return await store.send(src: path, destDir: destDir,
                                 onConflict: onConflict, destName: destName)
