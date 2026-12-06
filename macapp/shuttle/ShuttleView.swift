@@ -909,14 +909,13 @@ struct ShuttleView: View {
         // drawn: copying it now would take a partial file or a name that has since
         // gone. The NAS copies it under its finished name once the torrent is done.
         if seedbox.kind == .seedbox, dest.kind == .nas, name.lowercased().hasSuffix(".!qb") {
-            guard let client = AutoClient.current() else {
+            guard let copyWhenDone = FilesHooks.copyWhenDone else {
                 store.show("\(name) is still downloading on the seedbox. Waiting for it needs Automatic on the NAS "
                            + "(Settings \u{2192} Automatic).", isError: true)
                 return nil
             }
             do {
-                let r = try await client.copyWhenDone(src: path, destDir: destDir, destName: destName,
-                                                      onConflict: onConflict?.rawValue)
+                let r = try await copyWhenDone(path, destDir, destName, onConflict?.rawValue)
                 store.show(r.message, isError: false)
             } catch {
                 store.show("Could not hand \(name) to the NAS: \(error.localizedDescription)", isError: true)
@@ -1703,4 +1702,12 @@ struct PendingMoveClash: Identifiable {
     let remaining: [Entry]
     let movedSoFar: Int
     var id: String { item.path }
+}
+
+/// What Files asks of the rest of Magnet, without depending on it.
+enum FilesHooks {
+    /// Copy a seedbox item to the NAS once qBittorrent has finished it: (src, dest folder,
+    /// dest name, on-conflict) -> (still waiting, what to say). Set at launch; nil when
+    /// Automatic is not part of this build.
+    @MainActor static var copyWhenDone: ((String, String, String?, String?) async throws -> (waiting: Bool, message: String))?
 }

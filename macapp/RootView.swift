@@ -90,6 +90,14 @@ struct RootView: View {
             bookmarks.start()
             // Automatic's notifications: looked for whichever mode is showing, and a
             // click opens Automatic at the show it is about.
+            FilesHooks.copyWhenDone = { src, destDir, destName, onConflict in
+                guard let client = AutoClient.current() else {
+                    throw AutoClientError(message: "Set up Automatic first (Settings \u{2192} Automatic)")
+                }
+                let r = try await client.copyWhenDone(src: src, destDir: destDir, destName: destName,
+                                                      onConflict: onConflict)
+                return (r.waiting, r.message)
+            }
             AutoNotifier.shared.onAttention = { automatic.attention = $0 }
             AutoNotifier.shared.onOpen = { show in
                 NSApp.activate(ignoringOtherApps: true)
