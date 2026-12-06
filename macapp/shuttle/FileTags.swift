@@ -4,12 +4,13 @@ import SwiftUI
 /// The Category column: what each row in Files is -- TV, Movies or a category of your
 /// own -- and what can be done about it from there.
 ///
-/// Where a row's category comes from depends on the side it is on:
-/// - Seedbox: its torrent's qBittorrent category, which is what the NAS sorts by. A
-///   torrent with none shows what its name suggests, outlined, until it is given one.
-/// - NAS: where it is. A category folder's own children are tagged outright; anything
-///   deeper inherits the tag, dimmed. Nothing outside a category folder is tagged.
-/// - This Mac: what its name suggests (the NAS sorter's own rules), outlined.
+/// A category is a place, and a row's tag is decided by where it is, nothing else:
+/// - Seedbox: the category's folder under qBittorrent's downloads folder. qBittorrent's
+///   automatic management keeps each category's torrents there (Automatic's own in
+///   "tv-sonarr"), so the folder and the torrent's category are one and the same.
+/// - NAS: the category's folders (Settings > Categories).
+/// A category folder's own children are tagged outright; anything deeper inherits the tag,
+/// dimmed. Nothing outside a category folder is tagged, and this Mac has none.
 ///
 /// The NAS's side of it (the categories, the shows Sonarr has, where each seedbox copy
 /// stands) is fed in by the app; nothing here talks to the network by itself, so the
@@ -80,14 +81,6 @@ final class FileTags: ObservableObject {
         let candidates: [Candidate]
     }
 
-    enum Origin: Equatable {
-        /// The torrent's own category on the seedbox.
-        case torrent(String)
-        /// Where it is on the NAS: inside this category folder.
-        case place(String)
-        /// Only what the name suggests.
-        case name
-    }
 
     struct Tag: Equatable {
         let label: String
@@ -95,11 +88,10 @@ final class FileTags: ObservableObject {
         let kind: String
         /// The category it is in, when it is one of the NAS's.
         let category: Category?
-        let origin: Origin
+        /// The category folder it is in.
+        let place: String
         /// Inside something tagged, rather than tagged itself: drawn dimmed.
         let inherited: Bool
-        /// Not set anywhere, only suggested by the name: drawn outlined.
-        let guessed: Bool
         /// Automatic's own torrent: it is TV, and Automatic decides where it goes.
         let automatic: Bool
         /// The show in Sonarr this is, or is part of.
@@ -129,8 +121,6 @@ final class FileTags: ObservableObject {
     }
 
     @Published private(set) var library: Library?
-    /// qBittorrent's category for each torrent, by hash. Set by the app's watcher.
-    @Published private(set) var seedboxCategories: [String: String] = [:]
     @Published private(set) var automaticRows: [String: AutoRow] = [:]
     @Published var picking: Picking?
     @Published private(set) var busy: Set<String> = []
@@ -139,7 +129,6 @@ final class FileTags: ObservableObject {
     var say: ((String, Bool) -> Void)?
 
     func setLibrary(_ library: Library?) { if self.library != library { self.library = library } }
-    func setSeedboxCategories(_ map: [String: String]) { if seedboxCategories != map { seedboxCategories = map } }
     func setAutomaticRows(_ rows: [String: AutoRow]) { if automaticRows != rows { automaticRows = rows } }
 
     /// Whether Follow and the show page can be offered: the NAS service is there.
@@ -147,47 +136,42 @@ final class FileTags: ObservableObject {
 
     // MARK: - What a row is
 
+    /// Where Files sees qBittorrent's downloads folder.
+    static let seedboxRoot = "/seedbox/downloads"
+
     func tag(for entry: Entry, on kind: BackendKind) -> Tag? {
         guard entry.name != "..", let lib = library else { return nil }
         switch kind {
         case .seedbox: return seedboxTag(entry, lib)
         case .nas: return placeTag(entry, lib)
-        case .mac: return guess(entry.name, lib, inherited: false)
+        case .mac: return nil
         }
     }
 
     private func seedboxTag(_ e: Entry, _ lib: Library) -> Tag? {
-        guard let t = SeedboxLink.shared.torrent(owning: e.path) else {
-            return guess(e.name, lib, inherited: false)
-        }
-        let inherited = SeedboxLink.finishedName(e.path) != t.path
-        let cat = seedboxCategories[t.hash] ?? ""
-        if cat == lib.automatic {
-            let row = automaticRows[t.hash]
-            let show = row?.showID.flatMap { id in lib.shows.first { $0.id == id } }
-                ?? Self.show(named: t.name, in: lib)
+        let root = Self.seedboxRoot
+        guard e.path.hasPrefix(root + "/") else { return nil }
+        let rest = e.path.dropFirst(root.count + 1).split(separator: "/").map(String.init)
+        // The category folder itself, and anything loose in the downloads folder, is untagged.
+        guard rest.count >= 2 else { return nil }
+        let place = root + "/" + rest[0]
+        let inherited = rest.count > 2
+        let t = SeedboxLink.shared.torrent(owning: e.path)
+        let name = t?.name ?? rest[1]
+        if rest[0] == lib.automatic {
+            let row = t.flatMap { automaticRows[$0.hash] }
+            let show = row?.showID.flatMap { id in lib.shows.first { $0.id == id } } ?? Self.show(named: name, in: lib)
             return Tag(label: lib.categories.first { $0.kind == "tv" }?.name ?? "TV", kind: "tv", category: nil,
-                       origin: .torrent(cat), inherited: inherited, guessed: false, automatic: true,
-                       show: show, showName: Self.showTitle(t.name), showFolder: nil,
-                       status: inherited ? nil : row?.status, torrent: t.hash)
+                       place: place, inherited: inherited, automatic: true, show: show,
+                       showName: Self.showTitle(name), showFolder: nil, status: inherited ? nil : row?.status,
+                       torrent: t?.hash)
         }
-        let status = inherited ? nil : lib.copies[t.hash].map(Self.describe)
-        if let c = lib.categories.first(where: { $0.name == cat }) {
-            let tv = c.kind == "tv"
-            return Tag(label: c.name, kind: c.kind, category: c, origin: .torrent(cat), inherited: inherited,
-                       guessed: false, automatic: false, show: tv ? Self.show(named: t.name, in: lib) : nil,
-                       showName: tv ? Self.showTitle(t.name) : nil, showFolder: nil, status: status,
-                       torrent: t.hash)
-        }
-        if !cat.isEmpty {
-            // A qBittorrent category the NAS does not sort: shown as it is.
-            return Tag(label: cat, kind: "custom", category: nil, origin: .torrent(cat), inherited: inherited,
-                       guessed: false, automatic: false, show: nil, showName: nil, showFolder: nil, status: nil,
-                       torrent: t.hash)
-        }
-        var tag = guess(t.name, lib, inherited: inherited)
-        tag?.torrent = t.hash
-        return tag
+        guard let c = lib.categories.first(where: { $0.name == rest[0] }) else { return nil }
+        let tv = c.kind == "tv"
+        return Tag(label: c.name, kind: c.kind, category: c, place: place, inherited: inherited, automatic: false,
+                   show: tv ? Self.show(named: name, in: lib) : nil, showName: tv ? Self.showTitle(name) : nil,
+                   showFolder: nil, status: inherited ? nil : t.flatMap { lib.copies[$0.hash] }.map(Self.describe),
+                   torrent: t?.hash)
     }
 
     private func placeTag(_ e: Entry, _ lib: Library) -> Tag? {
@@ -198,21 +182,19 @@ final class FileTags: ObservableObject {
                 let tv = c.kind == "tv"
                 let folder = f + "/" + top
                 let show = tv ? lib.shows.first { $0.folder == folder } : nil
-                return Tag(label: c.name, kind: c.kind, category: c, origin: .place(f), inherited: rest.count > 1,
-                           guessed: false, automatic: false, show: show, showName: tv ? top : nil,
+                return Tag(label: c.name, kind: c.kind, category: c, place: f, inherited: rest.count > 1,
+                           automatic: false, show: show, showName: tv ? top : nil,
                            showFolder: tv ? folder : nil, status: nil)
             }
         }
         return nil
     }
 
-    private func guess(_ name: String, _ lib: Library, inherited: Bool) -> Tag? {
-        guard let kind = Self.classify(name),
-              let c = lib.categories.first(where: { $0.kind == kind }) else { return nil }
-        let tv = kind == "tv"
-        return Tag(label: c.name, kind: kind, category: c, origin: .name, inherited: inherited, guessed: true,
-                   automatic: false, show: tv ? Self.show(named: name, in: lib) : nil,
-                   showName: tv ? Self.showTitle(name) : nil, showFolder: nil, status: nil)
+    /// Whether the NAS is copying a seedbox torrent right now: moving it would pull the
+    /// files out from under the copy.
+    func copying(_ hash: String?) -> Bool {
+        guard let hash else { return false }
+        return library?.copies[hash]?.status == "copying" || automaticRows[hash]?.status == "Copying to the NAS"
     }
 
     static func show(named name: String, in lib: Library) -> Show? {
@@ -234,7 +216,7 @@ final class FileTags: ObservableObject {
         }
     }
 
-    // MARK: - What a name says (the NAS sorter's rules, sorter.py)
+    // MARK: - Which show a name is (the NAS sorter's rules, sorter.py)
 
     private static func rx(_ p: String) -> NSRegularExpression {
         // swiftlint:disable:next force_try
@@ -242,19 +224,9 @@ final class FileTags: ObservableObject {
     }
     private static let episode = rx(#"(?:^|[^a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:[^0-9]|$)|(?:^|[^0-9])(\d{1,2})x(\d{2,3})(?:[^0-9]|$)"#)
     private static let season = rx(#"(?:^|[^a-z0-9])(?:s(\d{1,2})(?![ ._-]?e\d)(?:[^a-z0-9]|$)|season[ ._-]?(\d{1,2})(?!\d))"#)
-    private static let complete = rx(#"complete[ ._-]series"#)
-    private static let year = rx(#"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)"#)
-    private static let quality = rx(#"\b(?:480p|576p|720p|1080p|2160p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdrip|dvdrip|remux|hdr|x264|x265|h\.?264|h\.?265|hevc)\b"#)
 
     private static func first(_ r: NSRegularExpression, _ s: String) -> NSTextCheckingResult? {
         r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s))
-    }
-
-    /// "tv", "movies" or nil, from a name.
-    static func classify(_ name: String) -> String? {
-        if first(episode, name) != nil || first(season, name) != nil || first(complete, name) != nil { return "tv" }
-        if first(year, name) != nil && first(quality, name) != nil { return "movies" }
-        return nil
     }
 
     /// The part of a release name before its episode or season marker, as words.
@@ -396,9 +368,8 @@ final class FileTags: ObservableObject {
 
 // MARK: - The cell
 
-/// The Category column's pill: tinted by kind, dimmed when inherited, outlined when
-/// only the name suggests it, with a bell on a followed show. Click or right-click it
-/// for what can be done.
+/// The Category column's pill: tinted by kind, dimmed when inherited, with a bell on a
+/// followed show. Right-click it for what can be done.
 struct CategoryPill: View {
     let tag: FileTags.Tag
 
@@ -420,14 +391,7 @@ struct CategoryPill: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
         .frame(height: 16)
-        .background {
-            if tag.guessed {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2]))
-            } else {
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.16))
-            }
-        }
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.16)))
         .opacity(tag.inherited ? 0.45 : 1)
     }
 }

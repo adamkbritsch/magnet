@@ -136,7 +136,6 @@ final class QBWatcher {
                 filesPath(t.contentPath).map { SeedboxLink.Torrent(hash: h, name: t.name, path: $0, finished: t.finished) }
             }
             SeedboxLink.shared.publish(found.changes, torrents: torrents, messages: found.messages)
-            FileTags.shared.setSeedboxCategories(raw.mapValues { $0["category"] as? String ?? "" })
         } catch {
             // qBittorrent not answering: its own pane says so; look again next time.
         }
@@ -163,9 +162,13 @@ final class QBWatcher {
                 guard let self else { return false }
                 // The category has to exist on the seedbox before a torrent can have it.
                 _ = await self.send("api/v2/torrents/createCategory", ["category": category])
-                let ok = await self.send("api/v2/torrents/setCategory", ["hashes": h, "category": category])
-                if ok { await self.poll() }
-                return ok
+                guard await self.send("api/v2/torrents/setCategory", ["hashes": h, "category": category]) else {
+                    return false
+                }
+                // A category is a place: automatic management moves the torrent into its folder.
+                _ = await self.send("api/v2/torrents/setAutoManagement", ["hashes": h, "enable": "true"])
+                await self.poll()
+                return true
             })
     }
 

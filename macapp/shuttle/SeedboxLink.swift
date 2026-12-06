@@ -64,7 +64,8 @@ final class SeedboxLink: ObservableObject {
         var tag: (String, String) async -> Void
         /// Show qBittorrent's pane, filtered to this torrent.
         var show: (String) -> Void
-        /// Give a torrent a qBittorrent category (hash, category).
+        /// Give a torrent a qBittorrent category, which moves it into that category's
+        /// folder (hash, category).
         var setCategory: (String, String) async -> Bool = { _, _ in false }
     }
 

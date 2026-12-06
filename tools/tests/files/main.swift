@@ -130,13 +130,6 @@ MainActor.assumeIsolated {
 
 // The Category column: what a row is, on each side, and what Follow is sure of.
 MainActor.assumeIsolated {
-    // The NAS sorter's own cases (nas/automatic/tests/test_sorter.py), so both agree.
-    check("a year with a quality is a movie", FileTags.classify("Arthur Christmas 2011 MULTi 1080p WEB H264-FW") == "movies"
-          && FileTags.classify("Hunting Season 2013 1080p BluRay x264") == "movies")
-    check("an episode, a season or 1x05 is TV", FileTags.classify("Show.S01E05.1080p.WEB.h264") == "tv"
-          && FileTags.classify("The Bear S03 1080p WEB") == "tv" && FileTags.classify("Show 1x05 HDTV") == "tv")
-    check("anything else is nothing", FileTags.classify("War and Peace Alexander Scourby") == nil
-          && FileTags.classify("Some Album 2011 FLAC") == nil)
     check("a show's title comes before its marker",
           FileTags.showTitle("Its.Always.Sunny.in.Philadelphia.S18E10.1080p") == "Its Always Sunny in Philadelphia"
           && FileTags.showTitle("Doctor.Who.2005.S14E01") == "Doctor Who")
@@ -182,27 +175,28 @@ MainActor.assumeIsolated {
     check("a category folder, or a volume holding one, is never moved into another",
           tags.holdsCategoryFolder("/queue/Disk2/TV-Shows") && tags.holdsCategoryFolder("/queue/Disk3")
           && !tags.holdsCategoryFolder("/queue/Disk2/TV-Shows/Severance (2022)") && !tags.holdsCategoryFolder("/queue/Disk2/TV"))
-    let mac = tags.tag(for: e("/tmp/incoming/Severance.S02E01.1080p.mkv", dir: false), on: .mac)
-    check("on the Mac the name is a guess, and finds the show", mac?.guessed == true && mac?.label == "TV" && mac?.show?.id == 7)
+    check("this Mac has no category folders, so nothing there is tagged, whatever its name",
+          tags.tag(for: e("/tmp/incoming/Severance.S02E01.1080p.mkv", dir: false), on: .mac) == nil)
 
     SeedboxLink.shared.publish([], torrents: [
         .init(hash: "h1", name: "Severance.S02E01.1080p", path: "/seedbox/downloads/tv-sonarr/Severance.S02E01.1080p", finished: true),
-        .init(hash: "h2", name: "Arthur.Christmas.2011.1080p.BluRay", path: "/seedbox/downloads/Arthur.Christmas.2011.1080p.BluRay", finished: true),
+        .init(hash: "h2", name: "Arthur.Christmas.2011.1080p.BluRay", path: "/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay", finished: true),
         .init(hash: "h3", name: "Some.Film.2020.2160p.WEB", path: "/seedbox/downloads/Some.Film.2020.2160p.WEB", finished: false),
     ])
-    tags.setSeedboxCategories(["h1": "tv-sonarr", "h2": "Movies", "h3": ""])
     tags.setAutomaticRows(["h1": .init(showID: 7, status: "Copying to the NAS", canBring: false)])
     let auto = tags.tag(for: e("/seedbox/downloads/tv-sonarr/Severance.S02E01.1080p"), on: .seedbox)
-    check("Automatic's own torrent is TV, followed, with no change offered",
+    check("Automatic's own folder is TV, followed, with no change offered",
           auto?.automatic == true && auto?.show?.id == 7 && auto?.status == "Copying to the NAS" && auto?.torrent == "h1")
-    let film = tags.tag(for: e("/seedbox/downloads/Arthur.Christmas.2011.1080p.BluRay"), on: .seedbox)
-    check("a torrent's category is its tag, with its copy's progress",
-          film?.label == "Movies" && film?.guessed == false && film?.status == "Copying to the NAS")
-    let inside = tags.tag(for: e("/seedbox/downloads/Arthur.Christmas.2011.1080p.BluRay/movie.mkv", dir: false), on: .seedbox)
-    check("a file inside the torrent inherits it, without the progress", inside?.inherited == true && inside?.status == nil)
-    let none = tags.tag(for: e("/seedbox/downloads/Some.Film.2020.2160p.WEB"), on: .seedbox)
-    check("a torrent with no category shows what its name suggests, outlined", none?.guessed == true && none?.label == "Movies"
-          && none?.torrent == "h3")
+    let film = tags.tag(for: e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay"), on: .seedbox)
+    check("a torrent in the Movies folder is Movies, with its copy's progress",
+          film?.label == "Movies" && film?.inherited == false && film?.status == "Copying to the NAS" && tags.copying("h2"))
+    let inside = tags.tag(for: e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay/movie.mkv", dir: false), on: .seedbox)
+    check("a file inside it inherits, without the progress", inside?.inherited == true && inside?.status == nil)
+    check("loose in the downloads folder is untagged, however much its name says Movies",
+          tags.tag(for: e("/seedbox/downloads/Some.Film.2020.2160p.WEB"), on: .seedbox) == nil)
+    check("the category folder itself is untagged", tags.tag(for: e("/seedbox/downloads/Movies"), on: .seedbox) == nil)
+    check("a folder no category owns is untagged",
+          tags.tag(for: e("/seedbox/downloads/Other/Show.S01E01"), on: .seedbox) == nil)
     check("'..' is never tagged",
           tags.tag(for: Entry(name: "..", path: "/queue/Disk2/TV-Shows/Severance (2022)", isDir: true, size: nil, mtime: nil),
                    on: .nas) == nil)

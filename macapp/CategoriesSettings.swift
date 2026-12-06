@@ -23,10 +23,11 @@ struct CategoriesTab: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("When a torrent on the seedbox finishes, it is copied to the NAS folder its category "
-                     + "names. TV and movies get their category by themselves; give any other torrent one in "
-                     + "the qBittorrent pane (right-click \u{2192} Category). A folder whose volume would drop "
-                     + "below \(floorText) free is skipped.")
+                Text("A category is a place: on the seedbox, its own folder in qBittorrent\u{2019}s downloads; on the "
+                     + "NAS, the folders below. When a torrent in a category finishes, it is copied to one of them. "
+                     + "TV and movies get their category by themselves; give any other torrent one by right-clicking "
+                     + "its tag in Files or in the qBittorrent pane. A category made or deleted in qBittorrent is "
+                     + "made or deleted here too. A folder whose volume would drop below \(floorText) free is skipped.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let error {
@@ -170,6 +171,8 @@ struct CategoriesTab: View {
             do {
                 data = try await client.changeCategory(body)
                 error = nil
+                // Files' Category column shows the change at once, not on its next look.
+                await FileTagsFeed.shared.load()
             } catch {
                 self.error = error.localizedDescription
                 await load()

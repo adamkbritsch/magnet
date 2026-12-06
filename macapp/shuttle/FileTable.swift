@@ -501,7 +501,7 @@ struct FileTable: View {
     @ViewBuilder
     private func changeItems(_ e: Entry, _ tag: FileTags.Tag?) -> some View {
         if let lib = tags.library, let onSetCategory {
-            ForEach(lib.categories.filter { tag?.guessed == true || $0 != tag?.category }) { c in
+            ForEach(lib.categories.filter { $0 != tag?.category }) { c in
                 let target = changeTarget(e, c)
                 Button(target.label) { onSetCategory(e, c) }.disabled(!target.possible)
             }
@@ -515,9 +515,12 @@ struct FileTable: View {
             guard let t = SeedboxLink.shared.torrent(owning: e.path) else {
                 return ("\(c.name): not part of a torrent", false)
             }
-            guard !c.folders.isEmpty else { return ("\(c.name): no NAS folder yet, so nothing is copied", true) }
+            guard !tags.copying(t.hash) else { return ("\(c.name): wait until its copy to the NAS finishes", false) }
+            guard !c.folders.isEmpty else {
+                return ("Move into \(c.name) (no NAS folder yet, so nothing is copied)", true)
+            }
             let then = c.removeAfter ? ", then removes it from the seedbox" : ""
-            return ("\(c.name): " + (t.finished ? "copies to the NAS now" : "copies to the NAS when it finishes")
+            return ("Move into \(c.name): " + (t.finished ? "copies to the NAS now" : "copies to the NAS when it finishes")
                     + then, true)
         case .nas:
             guard let f = FileTags.sameVolume(c, as: e.path) else {
@@ -530,19 +533,14 @@ struct FileTable: View {
         }
     }
 
+    /// Where the tag comes from: the folder it is in.
     private func origin(_ tag: FileTags.Tag) -> String {
-        switch tag.origin {
-        case .torrent(let cat):
-            if tag.automatic { return "Automatic\u{2019}s: it goes to its show\u{2019}s folder by itself" }
-            return "The seedbox\u{2019}s \(cat) category" + (tag.inherited ? ", from its torrent" : "")
-        case .place(let folder):
-            let where_ = "\(FileTags.volumeName(folder))\u{2019}s \((folder as NSString).lastPathComponent) folder"
-            return tag.inherited ? "Inside \(where_)" : "In \(where_)"
-        case .name:
-            return browse.kind == .seedbox
-                ? "No category on the seedbox yet; the name looks like \(tag.label)"
-                : "Going by its name, this looks like \(tag.label)"
-        }
+        let folder = (tag.place as NSString).lastPathComponent
+        let where_ = browse.kind == .seedbox
+            ? "the seedbox\u{2019}s \(folder) folder"
+            : "\(FileTags.volumeName(tag.place))\u{2019}s \(folder) folder"
+        if tag.automatic { return "In \(where_): Automatic\u{2019}s, so it goes to its show\u{2019}s folder by itself" }
+        return (tag.inherited ? "Inside " : "In ") + where_
     }
 
     private func addLabel(_ items: [Entry]) -> String {

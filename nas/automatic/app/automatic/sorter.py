@@ -1,7 +1,7 @@
 """Categories: a finished torrent goes to the NAS folder its category names.
 
-A category here is a qBittorrent category on the seedbox, kept in step from Magnet's
-Settings, with one or more NAS folders and a choice of whether the torrent leaves the
+A category here is a qBittorrent category on the seedbox, kept in step both ways with
+Magnet's Settings (made or deleted on either side, it is on both), with NAS folders and a choice of whether the torrent leaves the
 seedbox once its copy is on the NAS. Two are built in and sort themselves:
 
   TV      an episode goes into its show's season folder, on whichever volume already
@@ -13,6 +13,10 @@ seedbox once its copy is on the NAS. Two are built in and sort themselves:
 Any other category copies the torrent as it is into whichever of its folders has the
 most free space. No folder is filled past FLOOR_BYTES of free space; a torrent with
 nowhere to go waits, and says so.
+
+A category is also a place on the seedbox: qBittorrent's automatic management keeps each
+category's torrents in a folder of that name under its downloads folder, so giving a
+torrent a category moves it there, and Files tags a row by the folder it is in.
 
 TV and movies are also assigned by themselves: a torrent added to the seedbox after the
 sorter first ran, with no category, is looked at by name -- an episode or season marker
@@ -317,6 +321,39 @@ class Sorter:
             keep.append(p)
         self.store.put("sorter.pending", keep)
 
+    def _reconcile(self, have):
+        """Keep Magnet's categories and qBittorrent's the same list, both ways: one made
+        in qBittorrent joins (with no NAS folder yet), one deleted there leaves (TV and
+        Movies are built in, so they are made again), and one made in Magnet is made
+        in qBittorrent. Which side changed is told by what qBittorrent had last time."""
+        cats = self.categories()
+        seen = self.store.get("sorter.qb_seen")
+        seen = set(seen) if seen is not None else set(have)
+        names = {c["name"] for c in cats}
+        changed = False
+        # An empty answer after a full one is a seedbox having a moment, not a purge.
+        if have or not seen:
+            for c in [c for c in cats if c["kind"] == CUSTOM and c["name"] in seen and c["name"] not in have]:
+                cats.remove(c)
+                names.discard(c["name"])
+                changed = True
+                self.store.event("category", "", f"category {c['name']} was deleted on the seedbox")
+        for name in sorted(have - names):
+            if name == self.automatic_category() or not name or "/" in name or "\\" in name:
+                continue
+            cats.append({"name": name, "kind": CUSTOM, "folders": [], "remove_after": True})
+            names.add(name)
+            changed = True
+            self.store.event("category", "", f"category {name} came from the seedbox; give it a NAS folder "
+                                             "in Settings > Categories")
+        for c in cats:
+            if c["name"] not in have:
+                self._qb_create(c["name"])
+        if changed:
+            self.store.put("sorter.categories", cats)
+        self.store.put("sorter.qb_seen", sorted(have | names))
+        return cats
+
     def automatic_category(self):
         return os.environ.get("QB_CATEGORY", "tv-sonarr")
 
@@ -342,9 +379,7 @@ class Sorter:
         except (UpstreamError, AuthRejected) as e:
             self.log(f"sorter: seedbox not answering: {e}")
             return
-        for name in cats:
-            if name not in have:
-                self._qb_create(name)
+        cats = {c["name"]: c for c in self._reconcile(have)}
         self._pending(torrents)
         state = self.store.get("sorter.torrents", {})
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
@@ -358,11 +393,15 @@ class Sorter:
                 if kind and by_kind.get(kind):
                     try:
                         self.qbit.post("/api/v2/torrents/setCategory", {"hashes": h, "category": by_kind[kind]})
+                        # A category is a place: qBittorrent's automatic management keeps
+                        # each category's torrents in its own folder, so it moves there.
+                        self.qbit.post("/api/v2/torrents/setAutoManagement", {"hashes": h, "enable": "true"})
                     except (UpstreamError, AuthRejected) as e:
                         self.log(f"sorter: could not set a category on {t.get('name')}: {e}")
                         continue
-                    cat = by_kind[kind]
-                    self.store.event("category", h, f"{t.get('name')}: category {cat}")
+                    self.store.event("category", h, f"{t.get('name')}: category {by_kind[kind]}")
+                    # Copied from its new folder, on the next pass, once it has moved.
+                    continue
             if cat not in cats:
                 continue
             entry = state.get(h)

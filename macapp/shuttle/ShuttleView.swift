@@ -927,8 +927,8 @@ struct ShuttleView: View {
                     return
                 }
                 let next = c.folders.isEmpty ? ""
-                    : t.finished ? "; the NAS copies it next" : "; the NAS copies it once it finishes"
-                store.show("\(t.name) is now \(c.name)" + next, isError: false)
+                    : t.finished ? "; the NAS copies it from there next" : "; the NAS copies it once it finishes"
+                store.show("qBittorrent is moving \(t.name) into \(c.name)" + next, isError: false)
                 await FileTags.shared.actions?.refresh()
             }
         case .nas:

@@ -34,6 +34,11 @@ class FakeQB:
             for t in self.torrents:
                 if t["hash"] == fields["hashes"]:
                     t["category"] = fields["category"]
+        if path.endswith("setAutoManagement"):
+            # Automatic management: the torrent lives in its category's folder.
+            for t in self.torrents:
+                if t["hash"] == fields["hashes"] and t.get("category"):
+                    t["content_path"] = f"/downloads/{t['category']}/{t['name']}"
         if path.endswith("removeCategories"):
             self.cats.pop(fields["categories"], None)
         return "Ok."
@@ -151,6 +156,10 @@ class Sorting(unittest.TestCase):
                                  "progress": 1.0 if done else 0.5, "state": "stoppedUP" if done else "downloading",
                                  "amount_left": 0 if done else 1, "content_path": "/downloads/" + name})
         self.qb.file_lists[h] = [{"name": n, "size": s} for n, s in files]
+        if not category and added is None and so.classify(name):
+            # The pass that gives it TV or Movies moves it into that folder; copies
+            # start from there on the next.
+            self.s.tick()
 
     def kinds(self, n=20):
         return [e["kind"] for e in self.store.events(n)]
@@ -182,6 +191,51 @@ class Sorting(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.change({"action": "add", "name": "X", "folders": ["/somewhere/else"]})
 
+    def test_a_category_is_a_place_the_torrent_moves_into_before_it_is_copied(self):
+        self.qb.torrents.append({"hash": "e" * 40, "name": "Film 2011 1080p BluRay", "category": "", "added_on": T0 + 10,
+                                 "progress": 1.0, "state": "stoppedUP", "amount_left": 0,
+                                 "content_path": "/downloads/Film 2011 1080p BluRay"})
+        self.qb.file_lists["e" * 40] = [{"name": "Film.2011.1080p.mkv", "size": 8 * GB}]
+        self.s.tick()
+        self.assertIn(("/api/v2/torrents/setAutoManagement", {"hashes": "e" * 40, "enable": "true"}), self.qb.posts)
+        self.assertEqual(self.relay.jobs, [], "nothing copied from where it was")
+        self.s.tick()
+        self.assertTrue(self.relay.jobs[0][1].startswith("/seedbox/downloads/Movies/"), self.relay.jobs)
+
+    def test_a_category_made_in_qbittorrent_joins_with_no_folder(self):
+        self.qb.cats["Audiobooks"] = {}
+        self.qb.cats["tv-sonarr"] = {}
+        self.s.tick()
+        cats = {c["name"]: c for c in self.s.categories()}
+        self.assertEqual(cats["Audiobooks"]["folders"], [])
+        self.assertEqual(cats["Audiobooks"]["kind"], so.CUSTOM)
+        self.assertNotIn("tv-sonarr", cats, "Automatic's own category stays Automatic's")
+
+    def test_a_category_deleted_in_qbittorrent_leaves_but_tv_and_movies_come_back(self):
+        self.s.change({"action": "add", "name": "Audiobooks", "folders": ["/queue/Disk3/Audiobooks"]})
+        self.s.tick()
+        del self.qb.cats["Audiobooks"]
+        del self.qb.cats["TV"]
+        self.s.tick()
+        names = {c["name"] for c in self.s.categories()}
+        self.assertNotIn("Audiobooks", names)
+        self.assertIn("TV", self.qb.cats, "built in: made again on the seedbox")
+        self.assertNotIn("Audiobooks", self.qb.cats, "not made again")
+
+    def test_a_category_made_in_magnet_is_made_in_qbittorrent_and_kept(self):
+        self.s.change({"action": "add", "name": "Comics"})
+        self.qb.cats.pop("Comics", None)     # not there yet when the pass looks
+        self.s.tick()
+        self.assertIn("Comics", self.qb.cats)
+        self.assertIn("Comics", {c["name"] for c in self.s.categories()}, "new on this side, not deleted on that")
+
+    def test_an_empty_answer_deletes_nothing(self):
+        self.s.change({"action": "add", "name": "Audiobooks"})
+        self.s.tick()
+        self.qb.cats.clear()
+        self.s.tick()
+        self.assertIn("Audiobooks", {c["name"] for c in self.s.categories()})
+
     # -- assigning -------------------------------------------------------------------
     def test_new_torrents_are_given_tv_or_movies_by_name_and_nothing_else_is_touched(self):
         self.torrent("a" * 40, "Show.S01E05.1080p.WEB", [("Show.S01E05.1080p.WEB.mkv", 2 * GB)], done=False)
@@ -204,7 +258,7 @@ class Sorting(unittest.TestCase):
         dests = {(src.rsplit("/", 1)[1], dest) for _, src, dest in self.relay.jobs}
         self.assertEqual(dests, {("Film.2011.1080p.mkv", "/queue/Disk2/Movies"),
                                  ("Film.2011.1080p.en.srt", "/queue/Disk2/Movies")})
-        self.assertTrue(all(src.startswith("/seedbox/downloads/Film 2011 1080p BluRay/") for _, src, _ in self.relay.jobs))
+        self.assertTrue(all(src.startswith("/seedbox/downloads/Movies/Film 2011 1080p BluRay/") for _, src, _ in self.relay.jobs))
 
     def test_no_folder_is_filled_past_the_floor(self):
         self.relay._free = {"/queue/Media": 54 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}
@@ -233,7 +287,7 @@ class Sorting(unittest.TestCase):
         ((_, src, dest),) = self.relay.jobs
         self.assertEqual(dest, "/queue/Media/TV-Shows/It's Always Sunny in Philadelphia (2005)/Season 18",
                          "the show's volume, not the roomiest one")
-        self.assertEqual(src, "/seedbox/downloads/Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB")
+        self.assertEqual(src, "/seedbox/downloads/TV/Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB")
 
     def test_a_new_season_is_named_like_the_shows_others(self):
         show = os.path.join(self.here["Disk2"], "Show (2019)")

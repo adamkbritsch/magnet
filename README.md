@@ -238,14 +238,16 @@ folder open on the other.
 ### Categories in Files
 
 With the NAS service set up (Settings → Automatic), Files has a **Category** column beside
-each name and size: TV, Movies, or a category of your own (Settings → Categories). Where a
-row's tag comes from depends on the side it is on:
+each name and size: TV, Movies, or a category of your own (Settings → Categories). A
+category is a place, and a row's tag is decided by where it is and nothing else: what is
+directly in a category's folder is tagged, anything deeper (a show's seasons and episodes)
+is dimmed, and anything outside every category folder is not tagged at all.
 
-| Side | The tag is | Changing it |
+| Side | A category's folder | Changing a tag |
 |---|---|---|
-| **Seedbox** | The torrent's qBittorrent category, which is what the NAS sorts by, with how its copy to the NAS is going beside it. A torrent with none shows what its name suggests, outlined. Automatic's own episodes are TV and are left to Automatic. | Sets the category. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". |
-| **NAS** | Where it is: inside one of a category's folders. Things directly in the folder are tagged; anything deeper (a show's seasons and episodes) is dimmed. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied. |
-| **This Mac** | What the name suggests, outlined. | Sends it to that category's NAS folder with the most free space. |
+| **Seedbox** | Its own folder in qBittorrent's downloads folder (Automatic's episodes in `tv-sonarr`). qBittorrent keeps each category's torrents there, so the folder and the torrent's category are one and the same. How its copy to the NAS is going shows beside the tag. | Gives the torrent that category, and qBittorrent moves it into the category's folder. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". Not while its copy to the NAS is running. |
+| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied. |
+| **This Mac** | None, so nothing here is tagged. | Right-click → Category sends it to that category's NAS folder with the most free space. |
 
 A followed show's tag has a bell. Right-click a show's tag (or the row) to **Follow** it,
 **Unfollow** it or open its **Show Page** beside the files. Following from a NAS folder
@@ -352,7 +354,10 @@ Only new episodes are fetched; following a show never downloads its back catalog
 ### Categories
 
 Settings → **Categories** lists the seedbox's qBittorrent categories, kept in step both
-ways, and the NAS folders each one's finished torrents go to. A torrent is copied once it
+ways (a category made or deleted in qBittorrent is made or deleted here, and the other way
+round), and the NAS folders each one's finished torrents go to. A category is also a place
+on the seedbox: giving a torrent one moves it into that category's folder there, and it is
+copied from there. A torrent is copied once it
 has finished downloading; the copy is a Files job (it shows in Files → Transfers), file
 names are kept as they come, and each category says whether the torrent then leaves the
 seedbox (by default it does). No folder is filled past 50 GB of free space on its volume;
@@ -362,7 +367,7 @@ a torrent with nowhere to go waits and says why in Activity.
 |---|---|---|
 | **TV** | By itself, when the name has an episode or season marker | Into its show's season folder, on whichever volume already has the show (found by name, or by Sonarr when it knows the show by another one); a new show gets a folder on the TV folder with the most free space. Season packs are split by episode, samples left out. |
 | **Movies** | By itself, when the name has a year and a quality or source tag | The movie (and its subtitles, without samples or extras) into whichever Movies folder has the most free space. |
-| **Your own** | By you, in the qBittorrent pane (right-click → Category) | Copied as it is into whichever of its folders has the most free space. |
+| **Your own** | By you: right-click its tag in Files, or in the qBittorrent pane (right-click → Category) | Copied as it is into whichever of its folders has the most free space. |
 
 TV and movies pass the gate's file check (no executables, a real video) before anything is
 copied. Only torrents added after categories first ran are given a category by
