@@ -454,3 +454,65 @@ class LeavesTheSeedbox(AutoCopy):
         self.api.check_transfers()
         self.assertNotIn("TBA", self.store.transfers()[0]["message"], "Sonarr's two-day rule cannot be why")
         self.assertNotIn(h, self.store.get("copy.wait", {}))
+
+
+class ImportAnyway(AutoCopy):
+    """Sonarr scores a release when it grabs it and the FILE again when it imports it. An
+    uploader's tag on the file name ("-4P") can set off a banned format the release title
+    never did, and then Sonarr refuses its own upgrade."""
+
+    def library(self, score=500, size=GB // 3):
+        self.sn.has_file.add(5)
+        self.sn.episodes[5] = {"episodeFileId": 77, "seriesId": 9}
+        self.sn.files[77] = {"customFormatScore": score, "size": size, "path": "/tv/Show/Season 01/old.mkv"}
+
+    def refused(self, h, reasons):
+        folder = "/seedbox/downloads/tv-sonarr/" + self.qb.torrents[h]["name"]
+        self.sn.manual[folder] = [{"path": folder + "/Show.S01E05.2160p.WEB-DL.DV-4P.mkv", "series": {"id": 9},
+                                   "episodes": [{"id": 5}], "size": 5 * GB, "quality": {"quality": {"name": "WEBDL-2160p"}},
+                                   "languages": [], "releaseGroup": "4P", "rejections": [{"reason": r} for r in reasons]}]
+
+    def manual_imports(self):
+        return [c for c in self.sn.commands if c.get("name") == "ManualImport"]
+
+    def test_a_copy_refused_only_for_its_file_names_score_is_imported_anyway(self):
+        self.library()
+        h = self.finished(CLEAN, score=2600)
+        self.refused(h, ["Not a Custom Format upgrade for existing episode file(s). New: [Magnet: Obfuscated] "
+                         "(-96200) do not improve on Existing: [Magnet: 1080p] (500)"])
+        self.api.auto_transfer()
+        self.api.check_transfers()
+        (cmd,) = self.manual_imports()
+        self.assertEqual((cmd["importMode"], cmd["files"][0]["episodeIds"]), ("copy", [5]))
+        self.assertEqual(self.store.transfers()[0]["status"], "running", "the same copy, waiting on the import")
+        self.sn.files[77].update(size=5 * GB, path="/tv/Show/Season 01/new.mkv")
+        self.api.check_transfers()
+        self.assertEqual(self.store.transfers()[0]["status"], "done")
+        self.assertIn("imported although Sonarr scored its file's name lower", self.store.events(1)[0]["message"])
+
+    def test_if_the_import_does_not_take_it_says_so(self):
+        self.library()
+        h = self.finished(CLEAN, score=2600)
+        self.refused(h, ["Not a Custom Format upgrade for existing episode file(s)."])
+        self.api.auto_transfer()
+        self.api.check_transfers()
+        self.api.check_transfers()          # the library still holds the old file
+        self.assertEqual(self.store.transfers()[0]["status"], "failed")
+        self.assertIn("even when asked", self.store.transfers()[0]["message"])
+
+    def test_any_other_refusal_is_reported_in_sonarrs_words_and_not_forced(self):
+        self.library()
+        h = self.finished(CLEAN, score=2600)
+        self.refused(h, ["Unable to determine if file is a sample"])
+        self.api.auto_transfer()
+        self.api.check_transfers()
+        self.assertEqual(self.manual_imports(), [])
+        self.assertIn("Sonarr refused it: Unable to determine", self.store.transfers()[0]["message"])
+
+    def test_a_release_no_better_than_the_library_is_not_forced_in(self):
+        self.library(score=2600)
+        h = self.finished(CLEAN, score=2600)
+        self.refused(h, ["Not a Custom Format upgrade for existing episode file(s)."])
+        self.api.auto_transfer()
+        self.api.check_transfers()
+        self.assertEqual(self.manual_imports(), [])

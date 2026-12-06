@@ -37,6 +37,8 @@ LEVELS = {"first": PROFILE_NAME, "4k": PROFILE_NAME + " 4K", "dv": PROFILE_NAME 
 LEVEL_TEXT = {"first": "the first good copy, then better ones", "4k": "only 4K",
               "dv": "only Dolby Vision"}
 SETTLED_EPISODE = re.compile(r"^episode (\d+):")
+# Sonarr's refusals that are about score alone, not about the file being wrong.
+SCORE_ONLY = re.compile(r"(?i)^not a custom format upgrade|^not an upgrade for existing")
 
 
 def _norm(title):
@@ -653,10 +655,32 @@ class API:
     def check_transfers(self):
         running = self.store.running_transfers()
         orders = self.match.hashes(self._grabs_by_hash()) if self.match and running else {}
+        overrides = self.store.get("copy.override", {})
         for tr in running:
             try:
                 c = self.sonarr.command(tr["command_id"])
             except SonarrError:
+                continue
+            ov = overrides.get(tr["hash"])
+            if ov and ov.get("command") == tr["command_id"] and c.get("status") in (
+                    "completed", "failed", "aborted", "cancelled", "orphaned"):
+                try:
+                    landed = self._override_landed(ov, tr["created"])
+                except SonarrError:
+                    continue
+                overrides.pop(tr["hash"], None)
+                self.store.put("copy.override", overrides)
+                if landed:
+                    if self.seasons and self.seasons.enabled():
+                        for eid, path in landed.items():
+                            self.seasons.queue(ov["series"], path, [eid])
+                    self.store.update_transfer(tr["id"], "done", next(iter(landed.values())))
+                    self.store.event("transferred", tr["hash"], f"{tr['name']}: on the NAS -- imported although "
+                                                                f"Sonarr scored its file's name lower ({ov['why']})")
+                else:
+                    why = "Sonarr did not take it even when asked to import it directly"
+                    self.store.update_transfer(tr["id"], "failed", why)
+                    self.store.event("transfer", tr["hash"], f"{tr['name']}: {why}")
                 continue
             if c.get("status") == "completed" and tr["hash"] in orders:
                 # A manual import leaves no record against the download: the episode's
@@ -703,6 +727,17 @@ class API:
                     self.store.update_transfer(tr["id"], "done", next(iter(paths), (None, "imported"))[1])
                     self.store.event("transferred", tr["hash"], f"{tr['name']}: on the NAS")
                     continue
+                if status == "failed" and not until and not imported:
+                    try:
+                        started = self._import_anyway(tr)
+                    except SonarrError:
+                        started = None
+                    if isinstance(started, str):
+                        why = f"Sonarr refused it: {started}"
+                    elif started:
+                        self.store.retarget_transfer(tr["id"], started, "importing it although Sonarr scored "
+                                                                        "its file's name lower")
+                        continue
                 if until:
                     wait = self.store.get("copy.wait", {})
                     wait[tr["hash"]] = until
@@ -712,6 +747,71 @@ class API:
             elif c.get("status") in ("failed", "aborted", "cancelled", "orphaned"):
                 self.store.update_transfer(tr["id"], "failed",
                                            c.get("message") or c.get("exception") or c["status"])
+
+    def _import_anyway(self, tr):
+        """Sonarr's scan imported nothing. Its reasons, from a manual-import look at the
+        download: when the only one is the score it gives the FILE -- lower than the
+        release it grabbed, as when an uploader's tag on the file name ("-4P") sets off
+        a banned format -- the copy is imported anyway, by a manual import, because
+        Sonarr's own judgment of the release was that it beats the library's file.
+        Returns the new command's id, Sonarr's reason (a string) when it is something
+        else, or None."""
+        h = tr["hash"]
+        t = self.gate.known.get(h) or {}
+        content = t.get("content_path") or ""
+        src, dst = self.path_map
+        if not content.startswith(src):
+            return None
+        grabs = self._grabs_by_hash().get(h, [])
+        eps = {r["episodeId"] for r in grabs if r.get("episodeId")}
+        if not eps:
+            return None
+        grab_score = max((r.get("customFormatScore") or 0) for r in grabs)
+        items = self.sonarr.get("manualimport", folder=dst + content[len(src):], filterExistingFiles="false") or []
+        files, reasons, sizes, series = [], [], {}, None
+        for it in items:
+            ids = [e["id"] for e in it.get("episodes") or [] if e.get("id") in eps]
+            why = [str(r.get("reason") if isinstance(r, dict) else r) for r in it.get("rejections") or []]
+            if not ids or any(w.strip().lower().startswith("sample") for w in why):   # a sample file, not the episode
+                continue
+            reasons += why
+            if not why or not all(SCORE_ONLY.search(w) for w in why):
+                continue
+            files.append({"path": it["path"], "seriesId": (it.get("series") or {}).get("id"), "episodeIds": ids,
+                          "quality": it.get("quality"), "languages": it.get("languages") or [],
+                          "releaseGroup": it.get("releaseGroup"), "indexerFlags": it.get("indexerFlags") or 0,
+                          "releaseType": it.get("releaseType") or "singleEpisode"})
+            sizes.update({str(e): it.get("size") or 0 for e in ids})
+            series = (it.get("series") or {}).get("id")
+        other = [w for w in reasons if not SCORE_ONLY.search(w)]
+        if other:
+            return other[0]
+        if not files:
+            return None
+        have = self.sonarr.library_scores([int(e) for e in sizes])
+        if any(grab_score < have.get(int(e), float("-inf")) + self.sonarr.min_upgrade() for e in sizes):
+            return None                 # the library's copy is as good by Sonarr's own reckoning
+        cmd = self.sonarr.call("POST", "command", body={"name": "ManualImport", "importMode": "copy", "files": files})
+        overrides = self.store.get("copy.override", {})
+        overrides[h] = {"command": cmd["id"], "sizes": sizes, "series": series,
+                        "why": "; ".join(dict.fromkeys(w.split(".")[0] for w in reasons))[:160]}
+        self.store.put("copy.override", overrides)
+        return cmd["id"]
+
+    def _override_landed(self, ov, since):
+        """{episode: library path} when every episode's file is now the one imported
+        (its size), else None."""
+        out = {}
+        for eid, size in ov["sizes"].items():
+            eps = self.sonarr.get("episode", episodeIds=[int(eid)]) or []
+            e = eps[0] if eps else {}
+            if not e.get("hasFile") or not e.get("episodeFileId"):
+                return None
+            f = self.sonarr.get(f"episodefile/{e['episodeFileId']}") or {}
+            if not size or f.get("size") != size:
+                return None
+            out[int(eid)] = f.get("path") or f.get("relativePath")
+        return out
 
     def _imported(self, h, since):
         """Sonarr's import records for this download from after `since` (one for each

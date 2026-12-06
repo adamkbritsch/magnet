@@ -113,6 +113,11 @@ class Store:
         return self._exec("INSERT INTO transfers (hash, name, status, command_id, message, created, updated)"
                           " VALUES (?,?,?,?,?,?,?)", (h.lower(), name, "failed", None, message, now, now))
 
+    def retarget_transfer(self, tid, command_id, message=""):
+        """The same copy, now waiting on another Sonarr command."""
+        self._exec("UPDATE transfers SET command_id=?, message=?, updated=? WHERE id=?",
+                   (command_id, message, time.time(), tid))
+
     def update_transfer(self, tid, status, message=""):
         self._exec("UPDATE transfers SET status=?, message=?, updated=? WHERE id=?", (status, message, time.time(), tid))
 
