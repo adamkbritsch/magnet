@@ -1,0 +1,556 @@
+"""Categories: a finished torrent goes to the NAS folder its category names.
+
+A category here is a qBittorrent category on the seedbox, kept in step from Magnet's
+Settings, with one or more NAS folders and a choice of whether the torrent leaves the
+seedbox once its copy is on the NAS. Two are built in and sort themselves:
+
+  TV      an episode goes into its show's season folder, on whichever volume already
+          has the show; a show the library does not have yet gets a new folder on the
+          TV folder with the most free space. Season folders are found the way Plex
+          reads them, and a new one is named like the show's others.
+  Movies  a movie goes to whichever of its folders has the most free space.
+
+Any other category copies the torrent as it is into whichever of its folders has the
+most free space. No folder is filled past FLOOR_BYTES of free space; a torrent with
+nowhere to go waits, and says so.
+
+TV and movies are also assigned by themselves: a torrent added to the seedbox after the
+sorter first ran, with no category, is looked at by name -- an episode or season marker
+makes it TV, a year with a quality or source tag makes it a movie. Anything else is
+left for you to give a category to, in qBittorrent. Torrents that were already on the
+seedbox are never swept up, and Automatic's own category is never touched.
+
+Every copy is a job on the Files relay -- Magnet's own transfer engine, visible in Files
+-> Transfers -- and file names are kept as they come. TV and movies pass the same file
+check the gate makes before anything is copied.
+"""
+
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import qbstate, rules
+from .qbit import AuthRejected, UpstreamError
+from .seasons import PADDED, VIDEO, season_of_dir, standard_name
+from .sonarr import SonarrError
+
+FLOOR_BYTES = 50 * 1024 ** 3
+TV, MOVIES, CUSTOM = "tv", "movies", "custom"
+SUBTITLES = (".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup")
+EPISODE = re.compile(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:[^0-9]|$)|(?:^|[^0-9])(\d{1,2})x(\d{2,3})(?:[^0-9]|$)")
+SEASON = re.compile(r"(?i)(?:^|[^a-z0-9])(?:s(\d{1,2})(?![ ._-]?e\d)(?:[^a-z0-9]|$)|season[ ._-]?(\d{1,2})(?!\d))")
+YEAR = re.compile(r"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)")
+QUALITY = re.compile(r"(?i)\b(?:480p|576p|720p|1080p|2160p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdrip|"
+                     r"dvdrip|remux|hdr|x264|x265|h\.?264|h\.?265|hevc)\b")
+SAMPLE = re.compile(r"(?i)(?:^|[^a-z])sample(?:[^a-z]|$)")
+
+
+class RelayError(Exception):
+    pass
+
+
+class Relay:
+    """The Files relay on the NAS: what Magnet's Files pane transfers with."""
+
+    def __init__(self, base, token, timeout=60):
+        self.base = base.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def call(self, method, path, params=None, body=None):
+        url = f"{self.base}/{path.lstrip('/')}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url, data=data, method=method,
+                                     headers={"Authorization": f"Bearer {self.token}",
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                raw = r.read()
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:300].decode("utf-8", "replace") if e.fp else ""
+            raise RelayError(f"{method} {path}: {e.code} {detail}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise RelayError(f"the Files relay is not answering: {getattr(e, 'reason', e)}") from None
+        return json.loads(raw) if raw else {}
+
+    def free(self):
+        """{"/queue/<name>": free bytes} for each real drop target."""
+        out = {}
+        for t in self.call("GET", "v1/targets").get("targets", []):
+            if t.get("exists") and not t.get("is_test_target"):
+                out[t["path"]] = int(t.get("free_bytes") or 0)
+        return out
+
+    def enqueue(self, src, dest_dir):
+        """A copy job; an item already there under that name is skipped, not replaced."""
+        return self.call("POST", "v1/jobs", body={"src": src, "dest_dir": dest_dir, "on_conflict": "skip"})["id"]
+
+    def job(self, jid):
+        """One job, or None when the relay no longer has it."""
+        try:
+            return self.call("GET", f"v1/jobs/{jid}")
+        except RelayError as e:
+            if ": 404" in str(e) or " 404 " in str(e):
+                return None
+            raise
+
+    def mkdir(self, parent, name):
+        self.call("POST", "v1/mkdir", body={"parent": parent, "name": name, "exist_ok": True})
+        return f"{parent.rstrip('/')}/{name}"
+
+    def exists(self, path):
+        try:
+            self.call("GET", "v1/stat", params={"path": path})
+            return True
+        except RelayError as e:
+            if " 404 " in f" {e} " or ": 404" in str(e):
+                return False
+            raise
+
+
+def classify(name):
+    """TV, MOVIES or None, from a torrent's name."""
+    if EPISODE.search(name) or SEASON.search(name) or re.search(r"(?i)complete[ ._-]series", name):
+        return TV
+    if YEAR.search(name) and QUALITY.search(name):
+        return MOVIES
+    return None
+
+
+def episode_of(name):
+    """(season, episode) from a file or release name, or (season, None) for a season,
+    or None."""
+    m = EPISODE.search(name)
+    if m:
+        s, e = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        return int(s), int(e)
+    m = SEASON.search(name)
+    if m:
+        return int(m.group(1) or m.group(2)), None
+    return None
+
+
+def show_title(name):
+    """The part of a release name before its episode or season marker, as words."""
+    cut = len(name)
+    for rx in (EPISODE, SEASON):
+        m = rx.search(name)
+        if m:
+            cut = min(cut, m.start())
+    title = re.sub(r"[._]+", " ", name[:cut])
+    title = re.sub(r"\s*[\[(]?(?:19|20)\d{2}[\])]?\s*$", "", title)
+    return re.sub(r"\s+", " ", title).strip(" -")
+
+
+def norm(title):
+    """For comparing a show's name with a folder's: no year, case, punctuation or "The"."""
+    t = re.sub(r"\((?:19|20)\d{2}\)", " ", title.lower())
+    t = re.sub(r"[^a-z0-9]+", " ", t.replace("&", " and ").replace("'", ""))
+    t = re.sub(r"^the ", "", t.strip())
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def safe_folder(name):
+    return re.sub(r'[\\/:*?"<>|]+', " ", name).strip().rstrip(".") or "Unknown Show"
+
+
+class Sorter:
+    def __init__(self, qbit, relay, store, sonarr=None, library=None, relay_map=None, plex=None, plex_map=None,
+                 seedbox_map=("/downloads/", "/seedbox/downloads/"), log=print, clock=time.time, floor=FLOOR_BYTES):
+        self.qbit = qbit
+        self.relay = relay
+        self.store = store
+        self.sonarr = sonarr
+        self.library = library          # LibraryMap: TV roots, host > here > plex
+        self.relay_map = relay_map or {}  # "/queue/<name>" -> host path
+        self.plex = plex                # seasons.Plex, or None
+        self.plex_map = plex_map or {}  # host path -> Plex's path
+        self.seedbox_map = seedbox_map  # qBittorrent's save path -> the relay's seedbox path
+        self.log = log
+        self.now = clock
+        self.floor = floor
+        self._sections = (0.0, [])
+
+    # -- the categories ------------------------------------------------------------
+    def categories(self):
+        """[{name, kind, folders, remove_after}], TV and Movies first."""
+        cats = self.store.get("sorter.categories")
+        if cats is None:
+            cats = self._defaults()
+            self.store.put("sorter.categories", cats)
+        return cats
+
+    def _defaults(self):
+        """TV and Movies, with every volume's TV-Shows and Movies folder the relay can see."""
+        tv, movies = [], []
+        try:
+            for target in sorted(self.relay.free()):
+                for sub, into in (("TV-Shows", tv), ("Movies", movies)):
+                    if self.relay.exists(f"{target}/{sub}"):
+                        into.append(f"{target}/{sub}")
+        except RelayError as e:
+            self.log(f"sorter: no default folders yet ({e})")
+        return [{"name": "TV", "kind": TV, "folders": tv, "remove_after": True},
+                {"name": "Movies", "kind": MOVIES, "folders": movies, "remove_after": True}]
+
+    def view(self):
+        try:
+            free = self.relay.free()
+        except RelayError:
+            free = {}
+        return {"categories": self.categories(), "free": free, "floor": self.floor,
+                "torrents": self.store.get("sorter.torrents", {})}
+
+    def change(self, body):
+        """add / update / delete a category, keeping qBittorrent's list in step."""
+        action = body.get("action")
+        name = (body.get("name") or "").strip()
+        cats = self.categories()
+        found = next((c for c in cats if c["name"] == name), None)
+        if not name or "\\" in name or "/" in name:
+            raise ValueError("a category needs a name, without slashes")
+        if name == self.automatic_category():
+            raise ValueError(f"{name} belongs to Automatic")
+        if action == "add":
+            if found:
+                raise ValueError(f"there is already a category called {name}")
+            found = {"name": name, "kind": CUSTOM, "folders": [], "remove_after": True}
+            cats.append(found)
+            self._qb_create(name)
+        elif not found:
+            raise ValueError(f"no category called {name}")
+        if action in ("add", "update"):
+            if "folders" in body:
+                folders = [str(f).rstrip("/") for f in body["folders"] or []]
+                if any(not f.startswith("/queue/") or ".." in f.split("/") for f in folders):
+                    raise ValueError("folders must be NAS folders")
+                found["folders"] = folders
+            if "remove_after" in body:
+                found["remove_after"] = bool(body["remove_after"])
+        elif action == "delete":
+            if found["kind"] != CUSTOM:
+                raise ValueError(f"{name} is built in; it can be left with no folders instead")
+            cats.remove(found)
+            try:
+                self.qbit.post("/api/v2/torrents/removeCategories", {"categories": name})
+            except (UpstreamError, AuthRejected) as e:
+                self.log(f"sorter: could not remove {name} from qBittorrent: {e}")
+        else:
+            raise ValueError(f"unknown action {action!r}")
+        self.store.put("sorter.categories", cats)
+        return self.view()
+
+    def automatic_category(self):
+        return os.environ.get("QB_CATEGORY", "tv-sonarr")
+
+    def _qb_create(self, name):
+        try:
+            self.qbit.post("/api/v2/torrents/createCategory", {"category": name, "savePath": ""})
+        except UpstreamError as e:
+            if "409" not in str(e):     # already there
+                raise
+
+    # -- the pass ------------------------------------------------------------------
+    def tick(self):
+        if self.store.get("paused", False):
+            return
+        started = self.store.get("sorter.since")
+        if started is None:
+            started = self.now()
+            self.store.put("sorter.since", started)
+        cats = {c["name"]: c for c in self.categories()}
+        try:
+            torrents = self.qbit.get_json("/api/v2/torrents/info") or []
+            have = set((self.qbit.get_json("/api/v2/torrents/categories") or {}).keys())
+        except (UpstreamError, AuthRejected) as e:
+            self.log(f"sorter: seedbox not answering: {e}")
+            return
+        for name in cats:
+            if name not in have:
+                self._qb_create(name)
+        state = self.store.get("sorter.torrents", {})
+        by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
+        for t in torrents:
+            h = t["hash"].lower()
+            cat = t.get("category") or ""
+            if cat == self.automatic_category():
+                continue
+            if not cat and (t.get("added_on") or 0) >= started and h not in state:
+                kind = classify(t.get("name") or "")
+                if kind and by_kind.get(kind):
+                    try:
+                        self.qbit.post("/api/v2/torrents/setCategory", {"hashes": h, "category": by_kind[kind]})
+                    except (UpstreamError, AuthRejected) as e:
+                        self.log(f"sorter: could not set a category on {t.get('name')}: {e}")
+                        continue
+                    cat = by_kind[kind]
+                    self.store.event("category", h, f"{t.get('name')}: category {cat}")
+            if cat not in cats:
+                continue
+            entry = state.get(h)
+            if entry is None and qbstate.is_finished(t):
+                state[h] = entry = {"name": t.get("name"), "category": cat, "status": "new", "at": self.now()}
+            if entry is None:
+                continue
+            try:
+                self._advance(t, cats[cat], entry)
+            except RelayError as e:
+                self.log(f"sorter: {t.get('name')}: {e}")
+            except (UpstreamError, AuthRejected) as e:
+                self.log(f"sorter: seedbox: {e}")
+        known = {t["hash"].lower() for t in torrents}
+        # Forget torrents that are gone from the seedbox once their story is over.
+        for h in [h for h, e in state.items() if h not in known and e["status"] in ("done", "removed", "refused")]:
+            if self.now() - state[h].get("at", 0) > 7 * 86400:
+                del state[h]
+        self.store.put("sorter.torrents", state)
+
+    def _advance(self, t, cat, entry):
+        h = t["hash"].lower()
+        if entry["status"] in ("new", "waiting"):
+            if not cat["folders"]:
+                self._wait(entry, h, f"the category {cat['name']} has no NAS folder yet")
+                return
+            plan = self.plan(t, cat)
+            if isinstance(plan, str):
+                if plan.startswith("refused"):
+                    entry.update(status="refused", why=plan, at=self.now())
+                    self.store.event("refused", h, f"{t.get('name')}: not copied -- {plan[len('refused: '):]}")
+                else:
+                    self._wait(entry, h, plan)
+                return
+            jobs = []
+            for src, dest in plan:
+                jobs.append(self.relay.enqueue(src, dest))
+            entry.update(status="copying", jobs=jobs, dests=sorted({d for _, d in plan}), at=self.now(), why=None)
+            self.store.event("sorting", h, f"{t.get('name')}: copying to {', '.join(entry['dests'])}")
+        elif entry["status"] == "copying":
+            mine = [self.relay.job(j) for j in entry["jobs"]]
+            if any(j is not None and j.get("state") in ("queued", "running") for j in mine):
+                return
+            bad = [j for j in mine if j is None or j.get("state") != "done"]
+            if bad:
+                why = "the relay lost the copy" if bad[0] is None else (bad[0].get("error") or bad[0].get("state"))
+                entry.update(status="failed", why=why, at=self.now())
+                self.store.event("sort_failed", h, f"{t.get('name')}: the copy did not finish -- {entry['why']}")
+                return
+            entry.update(status="done", at=self.now())
+            self.store.event("sorted", h, f"{t.get('name')}: on the NAS in {', '.join(entry['dests'])}")
+            self._tell_plex(entry["dests"])
+            if cat.get("remove_after", True):
+                self.qbit.delete([h])
+                entry.update(status="removed", at=self.now())
+                self.store.event("removed", h, f"{t.get('name')}: removed from the seedbox")
+        elif entry["status"] == "failed" and self.now() - entry.get("at", 0) > 30 * 60 and entry.get("tries", 0) < 3:
+            entry.update(status="waiting", tries=entry.get("tries", 0) + 1)
+
+    def _wait(self, entry, h, why):
+        if entry.get("why") != why:
+            self.store.event("sort_waiting", h, f"{entry['name']}: waiting -- {why}")
+        entry.update(status="waiting", why=why, at=self.now())
+
+    # -- where things go ---------------------------------------------------------------
+    def plan(self, t, cat):
+        """[(relay source, relay destination folder)], or a string saying why not now
+        ("refused: ..." when never)."""
+        files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])]
+        root = self._seedbox_path(t)
+        if root is None:
+            return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"
+        if cat["kind"] in (TV, MOVIES):
+            ok, reason, _ = rules.judge(files)
+            if not ok:
+                return f"refused: {reason}"
+        single = len(files) == 1 and "/" not in files[0][0]
+        # Several files with no folder of their own: the content path is the seedbox's
+        # whole download folder, so only the torrent's own files may be copied.
+        loose = not single and all("/" not in n for n, _ in files)
+        base = root
+
+        def src(name):
+            # A one-file torrent's content path IS the file; a folder's files sit under it.
+            if single:
+                return root
+            parts = name.split("/", 1)
+            return f"{base}/{parts[1]}" if len(parts) == 2 else f"{base}/{name}"
+
+        if cat["kind"] == CUSTOM:
+            size = sum(s for _, s in files)
+            dest = self._roomiest(cat["folders"], size)
+            if not dest:
+                return self._no_room(cat, size)
+            return [(src(n), dest) for n, _ in files] if loose else [(root, dest)]
+        videos = [(n, s) for n, s in files if n.lower().endswith(VIDEO) and not SAMPLE.search(os.path.basename(n))]
+        if not videos:
+            return "refused: no video in it apart from samples"
+        if cat["kind"] == MOVIES:
+            biggest = max(s for _, s in videos)
+            keep = [(n, s) for n, s in videos if s >= biggest * 0.4]
+            stems = {os.path.splitext(os.path.basename(n))[0] for n, _ in keep}
+            subs = [(n, s) for n, s in files if n.lower().endswith(SUBTITLES)
+                    and any(os.path.basename(n).startswith(st) for st in stems)]
+            size = sum(s for _, s in keep + subs)
+            dest = self._roomiest(cat["folders"], size)
+            return [(src(n), dest) for n, _ in keep + subs] if dest else self._no_room(cat, size)
+        return self._plan_tv(t, cat, files, videos, src)
+
+    def _plan_tv(self, t, cat, files, videos, src):
+        name = t.get("name") or ""
+        size = sum(s for _, s in videos)
+        show = self._find_show(name, cat)
+        if show is None:
+            title = show_title(name)
+            if not title:
+                return "refused: no show name in the torrent's name"
+            root = self._roomiest(cat["folders"], size)
+            if root is None:
+                return self._no_room(cat, size)
+            show = self.relay.mkdir(root, safe_folder(self._canonical(title)))
+            existing = []
+        else:
+            volume = "/".join(show.split("/")[:3])
+            if self._free(volume) - size < self.floor:
+                return f"the volume {show} is on has less than {self.floor // 1024 ** 3} GB free"
+            # Sonarr can know a show whose folder is not made yet.
+            self.relay.mkdir(os.path.dirname(show), os.path.basename(show))
+            existing = self._list_dirs(show)
+        padded = any(PADDED.match(d) for d in existing)
+        out, made = [], {}
+        whole = episode_of(name)
+        for n, _ in videos:
+            se = episode_of(os.path.basename(n)) or whole
+            if not se:
+                continue
+            season = se[0]
+            if season not in made:
+                folder = next((d for d in sorted(existing) if season_of_dir(d) == season), None)
+                made[season] = self.relay.mkdir(show, folder or standard_name(season, padded))
+            out.append((src(n), made[season]))
+            stem = os.path.splitext(os.path.basename(n))[0]
+            for sn, _ in files:
+                if sn.lower().endswith(SUBTITLES) and os.path.basename(sn).startswith(stem):
+                    out.append((src(sn), made[season]))
+        return out or "refused: no episode in it says which season it belongs to"
+
+    def _find_show(self, name, cat):
+        """The relay path of the show's folder, if the library has the show."""
+        if self.sonarr:
+            try:
+                parsed = self.sonarr.get("parse", title=name) or {}
+                path = ((parsed.get("series") or {}).get("path") or "").rstrip("/")
+                relay = self._relay_path(self.library.to_host(path)) if path and self.library else None
+                if relay and any(relay.startswith(f + "/") for f in cat["folders"]):
+                    return relay
+            except SonarrError:
+                pass
+        want = norm(show_title(name))
+        if not want:
+            return None
+        for folder in cat["folders"]:
+            for d in self._list_dirs(folder):
+                if norm(d) == want:
+                    return f"{folder}/{d}"
+        return None
+
+    def _canonical(self, title):
+        """"Title (Year)" from Sonarr's lookup when it knows the show, else the title."""
+        if self.sonarr:
+            try:
+                hits = self.sonarr.get("series/lookup", term=title) or []
+                if hits and norm(hits[0].get("title") or "") == norm(title):
+                    year = hits[0].get("year")
+                    return f"{hits[0]['title']} ({year})" if year else hits[0]["title"]
+            except SonarrError:
+                pass
+        return title
+
+    def _list_dirs(self, relay_path):
+        host = self._host_path(relay_path)
+        here = self.library.from_host(host) if host and self.library else None
+        try:
+            return [d for d in os.listdir(here) if os.path.isdir(os.path.join(here, d))] if here else []
+        except OSError:
+            return []
+
+    def _free(self, path):
+        volume = "/".join(path.split("/")[:3])
+        try:
+            return self.relay.free().get(volume, 0)
+        except RelayError:
+            return 0
+
+    def _roomiest(self, folders, size):
+        try:
+            free = self.relay.free()
+        except RelayError:
+            return None
+        room = [(free.get("/".join(f.split("/")[:3]), 0), f) for f in folders]
+        room = [(b, f) for b, f in room if b - size >= self.floor]
+        return max(room)[1] if room else None
+
+    def _no_room(self, cat, size):
+        return (f"every {cat['name']} folder would drop below {self.floor // 1024 ** 3} GB free "
+                f"({size / 1024 ** 3:.1f} GB to copy)")
+
+    # -- paths ---------------------------------------------------------------------------
+    def _seedbox_path(self, t):
+        content = (t.get("content_path") or "").rstrip("/")
+        a, b = (x.rstrip("/") for x in self.seedbox_map)
+        if content == a:
+            return b
+        if not content.startswith(a + "/"):
+            return None
+        return b + "/" + content[len(a) + 1:]
+
+    def _host_path(self, relay_path):
+        for prefix, host in self.relay_map.items():
+            if relay_path == prefix or relay_path.startswith(prefix + "/"):
+                return host + relay_path[len(prefix):]
+        return None
+
+    def _relay_path(self, host_path):
+        if not host_path:
+            return None
+        for prefix, host in self.relay_map.items():
+            if host_path == host or host_path.startswith(host + "/"):
+                return prefix + host_path[len(host):]
+        return None
+
+    def _tell_plex(self, folders):
+        if not self.plex:
+            return
+        for folder in folders:
+            host = self._host_path(folder)
+            plex_path = None
+            for h, p in self.plex_map.items():
+                if host and (host == h or host.startswith(h + "/")):
+                    plex_path = p + host[len(h):]
+            if not plex_path:
+                continue
+            try:
+                when, sections = self._sections
+                if self.now() - when > 3600 or not sections:
+                    data = self.plex.get("/library/sections") or {}
+                    sections = [(d.get("key"), [loc.get("path") for loc in d.get("Location") or []])
+                                for d in data.get("Directory") or []]
+                    self._sections = (self.now(), sections)
+                key = next((k for k, locs in sections if any(plex_path == p or plex_path.startswith(p + "/")
+                                                            for p in locs)), None)
+                if key:
+                    self.plex.refresh(key, plex_path)
+            except Exception as e:                 # Plex is told best-effort; the copy stands
+                self.log(f"sorter: Plex not told about {folder}: {e}")
+
+    def run(self, interval=30):
+        while True:
+            try:
+                self.tick()
+            except Exception as e:
+                self.log(f"sorter: {type(e).__name__}: {e}")
+            time.sleep(interval)

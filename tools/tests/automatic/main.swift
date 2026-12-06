@@ -189,6 +189,17 @@ do {
     check("a season's formats decode", false, "\(error)")
 }
 
+print("Test 1e - categories")
+do {
+    let body = #"{"categories": [{"name": "TV", "kind": "tv", "folders": ["/queue/Media/TV-Shows"], "remove_after": true}, {"name": "Audiobooks", "kind": "custom", "folders": [], "remove_after": false}], "free": {"/queue/Media": 1243191480320}, "floor": 53687091200, "torrents": {}}"#
+    let c = try JSONDecoder().decode(AutoCategories.self, from: Data(body.utf8))
+    check("categories decode with their folders and choices", c.categories.map(\.name) == ["TV", "Audiobooks"]
+          && c.categories[0].removeAfter && !c.categories[1].removeAfter && c.categories[0].folders.count == 1)
+    check("free space by volume decodes", c.free["/queue/Media"] == 1243191480320 && c.floor == 53687091200)
+} catch {
+    check("categories decode", false, "\(error)")
+}
+
 print("Test 2 - an older NAS without the sources field still decodes")
 do {
     let older = overviewJSON.replacingOccurrences(of: #""sources": {"sites""#, with: #""ignored": {"sites""#)

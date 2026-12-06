@@ -93,8 +93,30 @@ for m in mounts(env.get("SONARR_CONTAINER") or "sonarr"):
             roots.append(root)
             print("    season folders: " + root[0] + " (Sonarr " + root[1] + ", Plex " + root[2] + ")")
 on = (env.get("SEASON_FOLDERS") or "true").lower() == "true" and bool(roots)
-lines = [l for l in open(".env") if not l.startswith("LIBRARY_MAP=")]
+# Categories copy with the Files relay: its address and token, and which of its
+# /queue folders is which NAS folder, read from its container; Plex's folders too, so
+# a finished copy can be shown to Plex.
+def inspect(name):
+    try:
+        return json.loads(subprocess.check_output(["docker", "inspect", name], stderr=subprocess.DEVNULL))[0]
+    except Exception:
+        return {}
+ri = inspect(env.get("RELAY_CONTAINER") or "seedbox-ftp-relay")
+renv = dict(e.split("=", 1) for e in (ri.get("Config") or {}).get("Env") or [] if "=" in e)
+relay_map = ["/queue/" + m["Destination"].rstrip("/")[len("/srv/tree/queue/"):] + "=" + m["Source"].rstrip("/")
+             for m in ri.get("Mounts", []) if m["Destination"].startswith("/srv/tree/queue/")
+             and not m["Destination"].rstrip("/").endswith("/_scratch")]
+plex_map = [p["Source"].rstrip("/") + "=" + p["Destination"].rstrip("/") for p in plex
+            if p["Source"] and p["Destination"].startswith("/media")]
+extra = {"RELAY_MAP": "|".join(relay_map), "PLEX_MAP": "|".join(plex_map)}
+if renv.get("RELAY_API_TOKEN") and renv.get("RELAY_API_BIND"):
+    extra["RELAY_URL"] = "http://%s:%s" % (renv["RELAY_API_BIND"], renv.get("RELAY_API_PORT") or "8789")
+    extra["RELAY_TOKEN"] = renv["RELAY_API_TOKEN"]
+print("    categories: " + ("Files relay found, %d NAS volumes" % len(relay_map) if "RELAY_URL" in extra
+                             else "no Files relay found -- categories will not copy"))
+lines = [l for l in open(".env") if not l.startswith("LIBRARY_MAP=") and l.split("=", 1)[0] not in extra]
 lines.append("LIBRARY_MAP=" + ("|".join(">".join(r) for r in roots) if on else "") + "\n")
+lines.extend(k + "=" + v + "\n" for k, v in extra.items())
 with open(".env.tmp", "w") as f:
     f.writelines(lines)
 os.chmod(".env.tmp", 0o600)

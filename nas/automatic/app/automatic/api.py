@@ -65,8 +65,9 @@ class API:
     TBA = "Sonarr will not import an episode still titled TBA"
 
     def __init__(self, gate, sonarr, store, token, path_map, plex=None, watched_days=30, log=print, sources=None,
-                 scout=None, auto_copy=True, seasons=None, remove_after_copy=True, match=None):
+                 scout=None, auto_copy=True, seasons=None, remove_after_copy=True, match=None, sorter=None):
         self.auto_copy = auto_copy
+        self.sorter = sorter      # Sorter, or None: categories are not sorted
         self.match = match        # SeasonMatch, or None: seasons are not matched
         self.remove_after_copy = remove_after_copy
         self._not_home = {}       # hash -> when it was last found not wholly in the library
@@ -1036,6 +1037,12 @@ def make_handler(api):
                     return self._json(200, api.set_paused(bool(body["paused"])))
                 if method == "POST" and path == "/v1/search-now":
                     return self._json(200, api.search_now(int(body["episodeId"])))
+                if path == "/v1/categories":
+                    if not api.sorter:
+                        return self._json(404, {"error": "categories need the Files relay on the NAS"})
+                    if method == "POST":
+                        return self._json(200, api.sorter.change(body))
+                    return self._json(200, api.sorter.view())
                 if method == "POST" and path == "/v1/season-match":
                     return self._json(200, api.season_match(int(body["seriesId"]), int(body["season"]),
                                                             body.get("target") or None))

@@ -1,0 +1,248 @@
+import SwiftUI
+
+/// Settings > Categories: the seedbox's categories, and the NAS folders a finished
+/// torrent in each goes to. The NAS does the sorting (nas/automatic/app/automatic/
+/// sorter.py) and keeps qBittorrent's own category list in step with this one.
+struct CategoriesTab: View {
+    /// The Files relay, for browsing NAS folders.
+    let relay: RelayAPI
+
+    @State private var data: AutoCategories?
+    @State private var error: String?
+    @State private var newName = ""
+    @State private var picking: PickTarget?
+    @State private var deleting: AutoCategory?
+
+    private struct PickTarget: Identifiable {
+        let category: String
+        var id: String { category }
+    }
+
+    private var trimmedName: String { newName.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("When a torrent on the seedbox finishes, it is copied to the NAS folder its category "
+                     + "names. TV and movies get their category by themselves; give any other torrent one in "
+                     + "the qBittorrent pane (right-click \u{2192} Category). A folder whose volume would drop "
+                     + "below \(floorText) free is skipped.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error {
+                    Text(error).font(.system(size: 11)).foregroundStyle(.red)
+                }
+                if let data {
+                    ForEach(data.categories) { cat in
+                        card(cat, free: data.free)
+                    }
+                    HStack(spacing: 8) {
+                        TextField("New category", text: $newName)
+                            .textFieldStyle(.roundedBorder).frame(width: 220)
+                            .onSubmit(add)
+                        Button("Add Category", action: add).disabled(trimmedName.isEmpty)
+                    }
+                } else if error == nil {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task { await load() }
+        .sheet(item: $picking) { target in
+            NASFolderPicker(relay: relay) { folder in
+                picking = nil
+                guard let folder, let cat = data?.categories.first(where: { $0.name == target.category }),
+                      !cat.folders.contains(folder) else { return }
+                change(["action": "update", "name": cat.name, "folders": cat.folders + [folder]])
+            }
+        }
+        .confirmationDialog("Delete the category \(deleting?.name ?? "")?",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            if let cat = deleting {
+                Button("Delete", role: .destructive) { change(["action": "delete", "name": cat.name]) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It is removed from the seedbox's categories too. Torrents in it keep their files.")
+        }
+    }
+
+    private var floorText: String {
+        ByteCountFormatter.string(fromByteCount: data?.floor ?? 50 * 1_073_741_824, countStyle: .file)
+    }
+
+    @ViewBuilder
+    private func card(_ cat: AutoCategory, free: [String: Int64]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(cat.name).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if cat.kind == "custom" {
+                    Button("Delete\u{2026}") { deleting = cat }.font(.system(size: 11))
+                }
+            }
+            Text(summary(cat)).font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if cat.folders.isEmpty {
+                Text("No folder yet: nothing in this category is copied.")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+            }
+            ForEach(cat.folders, id: \.self) { folder in
+                HStack(spacing: 8) {
+                    Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(Self.label(folder)).font(.system(size: 12))
+                    if let bytes = free[Self.volume(folder)] {
+                        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " free")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        change(["action": "update", "name": cat.name, "folders": cat.folders.filter { $0 != folder }])
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop using this folder")
+                }
+            }
+            HStack {
+                Button("Add Folder\u{2026}") { picking = PickTarget(category: cat.name) }.font(.system(size: 11))
+                Spacer()
+                Toggle("Remove from the seedbox after copying", isOn: Binding(
+                    get: { cat.removeAfter },
+                    set: { change(["action": "update", "name": cat.name, "remove_after": $0]) }))
+                    .toggleStyle(.checkbox).font(.system(size: 11))
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func summary(_ cat: AutoCategory) -> String {
+        switch cat.kind {
+        case "tv":
+            return "Given to new torrents by themselves. Each episode goes into its show's season folder, on the "
+                + "volume that already has the show; a new show goes to the folder with the most free space."
+        case "movies":
+            return "Given to new torrents by themselves. Each movie goes to the folder with the most free space."
+        default:
+            return "Copied as it is to the folder with the most free space."
+        }
+    }
+
+    /// "/queue/Disk2/Movies" -> "Disk2 > Movies".
+    static func label(_ path: String) -> String {
+        path.split(separator: "/").dropFirst().joined(separator: " \u{203A} ")
+    }
+
+    static func volume(_ path: String) -> String {
+        "/" + path.split(separator: "/").prefix(2).joined(separator: "/")
+    }
+
+    // MARK: - Talking to the NAS
+
+    private func load() async {
+        guard let client = AutoClient.current() else {
+            error = "Set up Automatic first (Settings \u{2192} Automatic): the NAS does the sorting."
+            return
+        }
+        do {
+            data = try await client.categories()
+            error = nil
+        } catch {
+            self.error = "Could not read the categories from the NAS: \(error.localizedDescription)"
+        }
+    }
+
+    private func add() {
+        let name = trimmedName
+        guard !name.isEmpty else { return }
+        newName = ""
+        change(["action": "add", "name": name])
+    }
+
+    private func change(_ body: [String: Any]) {
+        guard let client = AutoClient.current() else { return }
+        Task {
+            do {
+                data = try await client.changeCategory(body)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+                await load()
+            }
+        }
+    }
+}
+
+/// Browses the NAS through the Files relay and hands back the folder chosen, or nil.
+struct NASFolderPicker: View {
+    let relay: RelayAPI
+    let onDone: (String?) -> Void
+
+    @State private var path = "/queue"
+    @State private var folders: [Entry] = []
+    @State private var loading = false
+    @State private var error: String?
+
+    private var atTop: Bool { path == "/queue" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    path = (path as NSString).deletingLastPathComponent
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .disabled(atTop)
+                Text(atTop ? "NAS" : CategoriesTab.label(path))
+                    .font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if loading { ProgressView().controlSize(.small) }
+            }
+            List(folders) { f in
+                Button {
+                    path = f.path
+                } label: {
+                    Label(f.name, systemImage: "folder")
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(minHeight: 260)
+            if let error {
+                Text(error).font(.system(size: 11)).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { onDone(nil) }.keyboardShortcut(.cancelAction)
+                Button(atTop ? "Choose" : "Choose \((path as NSString).lastPathComponent)") { onDone(path) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(atTop)
+            }
+        }
+        .padding(16)
+        .frame(width: 460, height: 420)
+        .task(id: path) { await list() }
+    }
+
+    private func list() async {
+        loading = true
+        defer { loading = false }
+        switch await relay.browse(path, limit: 2000) {
+        case .listing(let l):
+            folders = l.entries.filter { $0.isDir && !$0.name.hasPrefix("_") && !$0.name.hasPrefix(".") }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            error = nil
+        case .refused(let why), .unreachable(let why):
+            folders = []
+            error = why
+        case .unauthorized:
+            folders = []
+            error = "The Files relay refused Magnet's token (Settings \u{2192} Files)."
+        }
+    }
+}

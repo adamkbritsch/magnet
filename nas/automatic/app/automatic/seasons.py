@@ -85,6 +85,9 @@ class LibraryMap:
     def to_host(self, path):
         return self._swap(path, [(h, n) for n, h, _ in self.roots])
 
+    def from_host(self, path):
+        return self._swap(path, [(n, h) for n, h, _ in self.roots])
+
     def covers(self, path):
         return self.to_plex(path) is not None
 

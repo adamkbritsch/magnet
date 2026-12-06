@@ -91,7 +91,9 @@ struct AutoActivity: Codable, Hashable, Identifiable {
 
     var category: Category {
         switch kind {
-        case "transferred", "imported", "kept", "settled", "season", "matched": return .library
+        case "transferred", "imported", "kept", "settled", "season", "matched", "sorted", "removed": return .library
+        case "refused": return .refused
+        case "sort_failed": return .problem
         case "match":
             let d = detail.lowercased()
             return d.contains("gave up") || d.contains("could not") ? .problem : .downloading
@@ -209,6 +211,28 @@ struct AutoFormatGroup: Codable, Hashable {
 struct AutoSeasonFormats: Codable, Hashable {
     let target: String?
     let groups: [AutoFormatGroup]
+}
+
+/// A seedbox category and the NAS folders its finished torrents go to.
+struct AutoCategory: Codable, Hashable, Identifiable {
+    let name: String
+    /// "tv", "movies" (both sort themselves) or "custom".
+    let kind: String
+    let folders: [String]
+    let removeAfter: Bool
+    var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name, kind, folders
+        case removeAfter = "remove_after"
+    }
+}
+
+struct AutoCategories: Codable {
+    let categories: [AutoCategory]
+    /// Free bytes by NAS volume ("/queue/<volume>").
+    let free: [String: Int64]
+    let floor: Int64
 }
 
 struct AutoSeasonMatch: Codable {
@@ -589,6 +613,15 @@ struct AutoClient: Sendable {
     func searchNow(episodeId: Int) async throws -> AutoSearchNow {
         try decode(AutoSearchNow.self, await request("POST", "v1/search-now", body: ["episodeId": episodeId],
                                                      timeout: 300))
+    }
+
+    func categories() async throws -> AutoCategories {
+        try decode(AutoCategories.self, await request("GET", "v1/categories", timeout: 60))
+    }
+
+    /// add / update / delete; the NAS keeps qBittorrent's own list in step.
+    func changeCategory(_ body: [String: Any]) async throws -> AutoCategories {
+        try decode(AutoCategories.self, await request("POST", "v1/categories", body: body, timeout: 60))
     }
 
     /// Starts matching a season on the NAS. The searches run there afterwards.

@@ -306,6 +306,26 @@ sign-in). Click one to open the show. Turn each off in Settings → Automatic.
 
 Only new episodes are fetched; following a show never downloads its back catalogue.
 
+### Categories
+
+Settings → **Categories** lists the seedbox's qBittorrent categories, kept in step both
+ways, and the NAS folders each one's finished torrents go to. A torrent is copied once it
+has finished downloading; the copy is a Files job (it shows in Files → Transfers), file
+names are kept as they come, and each category says whether the torrent then leaves the
+seedbox (by default it does). No folder is filled past 50 GB of free space on its volume;
+a torrent with nowhere to go waits and says why in Activity.
+
+| Category | Gets its category | Where it goes |
+|---|---|---|
+| **TV** | By itself, when the name has an episode or season marker | Into its show's season folder, on whichever volume already has the show (found by name, or by Sonarr when it knows the show by another one); a new show gets a folder on the TV folder with the most free space. Season packs are split by episode, samples left out. |
+| **Movies** | By itself, when the name has a year and a quality or source tag | The movie (and its subtitles, without samples or extras) into whichever Movies folder has the most free space. |
+| **Your own** | By you, in the qBittorrent pane (right-click → Category) | Copied as it is into whichever of its folders has the most free space. |
+
+TV and movies pass the gate's file check (no executables, a real video) before anything is
+copied. Only torrents added after categories first ran are given a category by
+themselves, so nothing already on the seedbox is swept up, and Automatic's own category
+(`tv-sonarr`) is never touched. Plex is told about each folder something lands in.
+
 ### How automatic TV works
 
 - **The gate** is the part of Magnet's service that sits between Sonarr and your real

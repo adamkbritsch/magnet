@@ -9,6 +9,7 @@ import threading
 from .api import API, make_handler as api_handler
 from .gate import Gate, make_handler as gate_handler
 from .match import SeasonMatch
+from .sorter import Relay, Sorter
 from .qbit import QBit
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
@@ -82,10 +83,23 @@ def main():
     if env("SEASON_MATCH", "true").lower() == "true":
         match = SeasonMatch(sonarr_slow, store, log, paused=lambda: store.get("paused", False))
         scout.matching = match.hashes
+    # Categories: finished torrents to the NAS folders their category names, copied by
+    # the Files relay. Off when deploy.sh found no relay.
+    sorter = None
+    if os.environ.get("RELAY_URL") and os.environ.get("RELAY_TOKEN"):
+        def pairs(spec):
+            return dict(p.split("=", 1) for p in (spec or "").split("|") if "=" in p)
+        px = plex_access()
+        sorter = Sorter(qbit, Relay(os.environ["RELAY_URL"], os.environ["RELAY_TOKEN"]), store, sonarr_slow,
+                        library if library.roots else None, relay_map=pairs(os.environ.get("RELAY_MAP")),
+                        plex=Plex(*px) if px else None, plex_map=pairs(os.environ.get("PLEX_MAP")),
+                        seedbox_map=tuple(env("RELAY_SEEDBOX", "/downloads/=/seedbox/downloads/").split("=", 1)),
+                        log=log)
     api = API(gate, sonarr, store, env("API_TOKEN"), (src, dst), plex_access(),
               int(env("SUGGEST_WATCHED_DAYS", "30")), log, sources, scout,
               auto_copy=env("AUTO_COPY", "true").lower() == "true", seasons=seasons,
-              remove_after_copy=env("REMOVE_AFTER_COPY", "true").lower() == "true", match=match)
+              remove_after_copy=env("REMOVE_AFTER_COPY", "true").lower() == "true", match=match,
+              sorter=sorter)
 
     if seasons:
         scout.placing = seasons.busy
@@ -94,6 +108,8 @@ def main():
     if sources:
         threading.Thread(target=sources.run, name="sources", daemon=True).start()
     threading.Thread(target=scout.run, name="scout", daemon=True).start()
+    if sorter:
+        threading.Thread(target=sorter.run, name="sorter", daemon=True).start()
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))

@@ -1,0 +1,316 @@
+import os
+import tempfile
+import unittest
+
+from automatic import sorter as so
+from automatic.seasons import LibraryMap
+from automatic.sonarr import SonarrError
+from automatic.store import Store
+
+GB = 1024 ** 3
+T0 = 1_800_000_000.0
+
+
+class FakeQB:
+    def __init__(self):
+        self.torrents = []          # /torrents/info rows
+        self.cats = {}
+        self.file_lists = {}        # hash -> [{name, size}]
+        self.posts = []
+        self.deleted = []
+
+    def get_json(self, path, params=None):
+        if path.endswith("/torrents/info"):
+            return self.torrents
+        if path.endswith("/torrents/categories"):
+            return self.cats
+        raise AssertionError(path)
+
+    def post(self, path, fields):
+        self.posts.append((path, dict(fields)))
+        if path.endswith("createCategory"):
+            self.cats[fields["category"]] = {}
+        if path.endswith("setCategory"):
+            for t in self.torrents:
+                if t["hash"] == fields["hashes"]:
+                    t["category"] = fields["category"]
+        if path.endswith("removeCategories"):
+            self.cats.pop(fields["categories"], None)
+        return "Ok."
+
+    def files(self, h):
+        return self.file_lists[h]
+
+    def delete(self, hashes):
+        self.deleted.extend(hashes)
+
+
+class FakeRelay:
+    def __init__(self, free):
+        self._free = dict(free)     # "/queue/<name>" -> bytes
+        self.dirs = set()
+        self.jobs = []              # (id, src, dest)
+        self.states = {}
+        self.made = []
+
+    def free(self):
+        return dict(self._free)
+
+    def exists(self, path):
+        return path in self.dirs
+
+    def enqueue(self, src, dest_dir):
+        jid = len(self.jobs) + 1
+        self.jobs.append((jid, src, dest_dir))
+        self.states[jid] = {"id": jid, "state": "running"}
+        return jid
+
+    def job(self, jid):
+        return self.states.get(jid)
+
+    def mkdir(self, parent, name):
+        self.made.append(f"{parent}/{name}")
+        self.dirs.add(f"{parent}/{name}")
+        return f"{parent}/{name}"
+
+
+class FakeSonarr:
+    def __init__(self):
+        self.parsed = {}
+        self.lookups = {}
+        self.down = False
+
+    def get(self, path, **params):
+        if self.down:
+            raise SonarrError("frozen")
+        if path == "parse":
+            return self.parsed.get(params["title"], {})
+        if path == "series/lookup":
+            return self.lookups.get(params["term"], [])
+        return {}
+
+
+class FakePlex:
+    def __init__(self):
+        self.refreshed = []
+
+    def get(self, path):
+        return {"Directory": [{"key": "2", "Location": [{"path": "/media/Movies"}, {"path": "/media/vol2/Movies"}]},
+                              {"key": "4", "Location": [{"path": "/media/TV-Shows"}, {"path": "/media/vol2/TV-Shows"}]}]}
+
+    def refresh(self, section, path):
+        self.refreshed.append((section, path))
+
+
+class Names(unittest.TestCase):
+    def test_what_a_name_says(self):
+        self.assertEqual(so.classify("Arthur Christmas 2011 MULTi 1080p WEB H264-FW"), so.MOVIES)
+        self.assertEqual(so.classify("Hunting Season 2013 1080p BluRay x264"), so.MOVIES)
+        self.assertEqual(so.classify("Show.S01E05.1080p.WEB.h264"), so.TV)
+        self.assertEqual(so.classify("The Bear S03 1080p WEB"), so.TV)
+        self.assertEqual(so.classify("Show 1x05 HDTV"), so.TV)
+        self.assertIsNone(so.classify("War and Peace Alexander Scourby"))
+        self.assertIsNone(so.classify("Some Album 2011 FLAC"), "a year alone is not a movie")
+
+    def test_episode_and_show_from_a_name(self):
+        self.assertEqual(so.episode_of("the.bear.s03e04.mkv"), (3, 4))
+        self.assertEqual(so.episode_of("Show S02 1080p"), (2, None))
+        self.assertEqual(so.show_title("Its.Always.Sunny.in.Philadelphia.S18E10.1080p"), "Its Always Sunny in Philadelphia")
+        self.assertEqual(so.show_title("Doctor.Who.2005.S14E01"), "Doctor Who")
+        self.assertEqual(so.norm("It's Always Sunny in Philadelphia (2005)"), so.norm("Its Always Sunny in Philadelphia"))
+        self.assertEqual(so.norm("The Office (US)"), "office us")
+
+
+class Sorting(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.qb = FakeQB()
+        self.relay = FakeRelay({"/queue/Media": 500 * GB, "/queue/Disk2": 900 * GB, "/queue/Disk3": 60 * GB})
+        for v in ("Media", "Disk2", "Disk3"):
+            self.relay.dirs |= {f"/queue/{v}/TV-Shows", f"/queue/{v}/Movies"}
+        # The TV folders as this service sees them.
+        self.here = {v: os.path.join(self.tmp, v) for v in ("Media", "Disk2", "Disk3")}
+        for d in self.here.values():
+            os.makedirs(d)
+        roots = "|".join(f"/host/{v}/TV-Shows>{self.here[v]}>/media/{v}" for v in self.here)
+        self.sonarr = FakeSonarr()
+        self.plex = FakePlex()
+        self.now = [T0]
+        self.s = so.Sorter(self.qb, self.relay, self.store, self.sonarr, LibraryMap(roots),
+                           relay_map={f"/queue/{v}": f"/host/{v}" for v in self.here},
+                           plex=self.plex, plex_map={"/host/Media/Movies": "/media/Movies",
+                                                     "/host/Media/TV-Shows": "/media/TV-Shows"},
+                           log=lambda m: None, clock=lambda: self.now[0])
+        self.s.tick()          # first pass: categories made, the start time fixed
+
+    def torrent(self, h, name, files, category="", added=None, done=True):
+        self.qb.torrents.append({"hash": h, "name": name, "category": category, "added_on": added or T0 + 10,
+                                 "progress": 1.0 if done else 0.5, "state": "stoppedUP" if done else "downloading",
+                                 "amount_left": 0 if done else 1, "content_path": "/downloads/" + name})
+        self.qb.file_lists[h] = [{"name": n, "size": s} for n, s in files]
+
+    def kinds(self, n=20):
+        return [e["kind"] for e in self.store.events(n)]
+
+    # -- categories ------------------------------------------------------------------
+    def test_tv_and_movies_start_with_every_volumes_folders(self):
+        cats = {c["name"]: c for c in self.s.categories()}
+        self.assertEqual(sorted(cats["TV"]["folders"]), ["/queue/Disk2/TV-Shows", "/queue/Disk3/TV-Shows",
+                                                         "/queue/Media/TV-Shows"])
+        self.assertEqual(len(cats["Movies"]["folders"]), 3)
+        self.assertIn("TV", self.qb.cats, "the category exists on the seedbox too")
+
+    def test_a_custom_category_is_made_on_the_seedbox_and_removed_with_it(self):
+        self.s.change({"action": "add", "name": "Audiobooks", "folders": ["/queue/Disk3/Audiobooks"]})
+        self.assertIn("Audiobooks", self.qb.cats)
+        self.s.change({"action": "delete", "name": "Audiobooks"})
+        self.assertNotIn("Audiobooks", self.qb.cats)
+        with self.assertRaises(ValueError):
+            self.s.change({"action": "delete", "name": "TV"})
+        with self.assertRaises(ValueError):
+            self.s.change({"action": "add", "name": "tv-sonarr"})
+        with self.assertRaises(ValueError):
+            self.s.change({"action": "add", "name": "X", "folders": ["/somewhere/else"]})
+
+    # -- assigning -------------------------------------------------------------------
+    def test_new_torrents_are_given_tv_or_movies_by_name_and_nothing_else_is_touched(self):
+        self.torrent("a" * 40, "Show.S01E05.1080p.WEB", [("Show.S01E05.1080p.WEB.mkv", 2 * GB)], done=False)
+        self.torrent("b" * 40, "Film 2011 1080p BluRay", [("Film 2011 1080p BluRay.mkv", 8 * GB)], done=False)
+        self.torrent("c" * 40, "War and Peace", [("War and Peace/01.mp3", GB)], done=False)
+        self.torrent("d" * 40, "Old.Show.S01E01.1080p", [("Old.Show.S01E01.1080p.mkv", GB)], added=T0 - 3600, done=False)
+        self.torrent("e" * 40, "Show.S01E06.1080p.WEB", [("Show.S01E06.1080p.WEB.mkv", GB)], category="tv-sonarr", done=False)
+        self.s.tick()
+        cats = {t["hash"][0]: t["category"] for t in self.qb.torrents}
+        self.assertEqual(cats, {"a": "TV", "b": "Movies", "c": "", "d": "", "e": "tv-sonarr"},
+                         "what was already on the seedbox, and Automatic's own, are left alone")
+
+    # -- movies ----------------------------------------------------------------------
+    def test_a_movie_goes_to_the_roomiest_folder_without_its_sample(self):
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film 2011 1080p BluRay/Film.2011.1080p.mkv", 8 * GB),
+                                                           ("Film 2011 1080p BluRay/Sample/sample.mkv", 50 * 1024 ** 2),
+                                                           ("Film 2011 1080p BluRay/Film.2011.1080p.en.srt", 90000),
+                                                           ("Film 2011 1080p BluRay/info.nfo", 1000)])
+        self.s.tick()
+        dests = {(src.rsplit("/", 1)[1], dest) for _, src, dest in self.relay.jobs}
+        self.assertEqual(dests, {("Film.2011.1080p.mkv", "/queue/Disk2/Movies"),
+                                 ("Film.2011.1080p.en.srt", "/queue/Disk2/Movies")})
+        self.assertTrue(all(src.startswith("/seedbox/downloads/Film 2011 1080p BluRay/") for _, src, _ in self.relay.jobs))
+
+    def test_no_folder_is_filled_past_the_floor(self):
+        self.relay._free = {"/queue/Media": 55 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [])
+        self.assertEqual(self.kinds(1), ["sort_waiting"])
+        self.relay._free["/queue/Disk3"] = 400 * GB
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk3/Movies", "it goes once there is room")
+
+    def test_a_fake_with_an_executable_is_never_copied(self):
+        self.torrent("a" * 40, "Film 2011 1080p WEB", [("Film 2011 1080p WEB/Film.mkv", 3 * GB),
+                                                        ("Film 2011 1080p WEB/Codec.exe", 2 * 1024 ** 2)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [])
+        self.assertIn("refused", self.kinds(3))
+
+    # -- TV --------------------------------------------------------------------------
+    def test_an_episode_goes_into_its_shows_season_folder_on_the_shows_own_volume(self):
+        show = os.path.join(self.here["Media"], "It's Always Sunny in Philadelphia (2005)")
+        os.makedirs(os.path.join(show, "Season 18"))
+        self.torrent("a" * 40, "Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB",
+                     [("Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB.mkv", 900 * 1024 ** 2)])
+        self.s.tick()
+        ((_, src, dest),) = self.relay.jobs
+        self.assertEqual(dest, "/queue/Media/TV-Shows/It's Always Sunny in Philadelphia (2005)/Season 18",
+                         "the show's volume, not the roomiest one")
+        self.assertEqual(src, "/seedbox/downloads/Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB")
+
+    def test_a_new_season_is_named_like_the_shows_others(self):
+        show = os.path.join(self.here["Disk2"], "Show (2019)")
+        os.makedirs(os.path.join(show, "Season 01"))
+        self.torrent("a" * 40, "Show.S02E01.1080p", [("Show.S02E01.1080p.mkv", GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Show (2019)/Season 02")
+
+    def test_sonarr_knows_the_show_by_another_name(self):
+        os.makedirs(os.path.join(self.here["Disk3"], "The Office (US)", "Season 3"))
+        self.sonarr.parsed["Office.US.S03E01.720p"] = {"series": {"path": self.here["Disk3"] + "/The Office (US)"}}
+        self.torrent("a" * 40, "Office.US.S03E01.720p", [("Office.US.S03E01.720p.mkv", GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk3/TV-Shows/The Office (US)/Season 3")
+
+    def test_a_show_the_library_lacks_is_made_on_the_roomiest_tv_folder(self):
+        self.sonarr.lookups["Severance"] = [{"title": "Severance", "year": 2022}]
+        self.torrent("a" * 40, "Severance.S02E01.2160p.WEB", [("Severance.S02E01.2160p.WEB.mkv", 6 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Severance (2022)/Season 2")
+
+    def test_a_season_pack_is_split_by_episode_and_its_samples_left(self):
+        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
+        pack = "The.Bear.S03.1080p.WEB"
+        self.torrent("a" * 40, pack, [(f"{pack}/The.Bear.S03E0{i}.mkv", GB) for i in (1, 2)]
+                     + [(f"{pack}/The.Bear.S03E01.srt", 5000), (f"{pack}/sample.mkv", 30 * 1024 ** 2)])
+        self.s.tick()
+        got = sorted(src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs)
+        self.assertEqual(got, ["The.Bear.S03E01.mkv", "The.Bear.S03E01.srt", "The.Bear.S03E02.mkv"])
+        self.assertEqual({d for _, _, d in self.relay.jobs}, {"/queue/Media/TV-Shows/The Bear (2022)/Season 3"})
+
+    # -- custom ----------------------------------------------------------------------
+    def test_a_custom_category_copies_the_torrent_as_it_is(self):
+        self.s.change({"action": "add", "name": "Audiobooks",
+                       "folders": ["/queue/Media/Audiobooks", "/queue/Disk3/Audiobooks"]})
+        self.torrent("a" * 40, "War and Peace", [("War and Peace/01.mp3", GB), ("War and Peace/02.mp3", GB)],
+                     category="Audiobooks")
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/War and Peace", "/queue/Media/Audiobooks")])
+
+    def test_loose_files_are_copied_one_by_one_never_the_whole_download_folder(self):
+        self.s.change({"action": "add", "name": "Misc", "folders": ["/queue/Media/Misc"]})
+        self.qb.torrents.append({"hash": "a" * 40, "name": "loose", "category": "Misc", "added_on": T0 + 10,
+                                 "progress": 1.0, "state": "stoppedUP", "amount_left": 0, "content_path": "/downloads"})
+        self.qb.file_lists["a" * 40] = [{"name": "one.bin", "size": 10}, {"name": "two.bin", "size": 10}]
+        self.s.tick()
+        self.assertEqual(sorted(src for _, src, _ in self.relay.jobs),
+                         ["/seedbox/downloads/one.bin", "/seedbox/downloads/two.bin"])
+
+    # -- finishing ---------------------------------------------------------------------
+    def test_a_finished_copy_is_shown_to_plex_and_leaves_the_seedbox(self):
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.relay._free["/queue/Media"] = 950 * GB
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.qb.deleted, [], "not while the copy runs")
+        self.relay.states[1]["state"] = "done"
+        self.s.tick()
+        self.assertEqual(self.plex.refreshed, [("2", "/media/Movies")])
+        self.assertEqual(self.qb.deleted, ["a" * 40])
+        self.assertEqual(self.kinds(3), ["removed", "sorted", "sorting"])
+
+    def test_a_category_can_keep_seeding(self):
+        self.s.change({"action": "update", "name": "Movies", "remove_after": False})
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.relay.states[1]["state"] = "done"
+        self.s.tick()
+        self.assertEqual(self.qb.deleted, [])
+        self.assertEqual(self.store.get("sorter.torrents")["a" * 40]["status"], "done")
+
+    def test_a_failed_copy_is_tried_again_later(self):
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.relay.states[1] = {"id": 1, "state": "failed", "error": "disk full"}
+        self.s.tick()
+        self.assertEqual(self.kinds(1), ["sort_failed"])
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 1, "not at once")
+        self.now[0] += 31 * 60
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 2)
+
+    def test_paused_nothing_moves(self):
+        self.store.put("paused", True)
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [])

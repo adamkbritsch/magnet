@@ -1077,7 +1077,7 @@ private struct SetupView: View {
 // MARK: - Settings
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case sites, connection, client, files, automatic, downloads, mirrors, appearance, blocking, about
+    case sites, connection, client, files, automatic, categories, downloads, mirrors, appearance, blocking, about
     var id: String { rawValue }
 
     var title: String {
@@ -1087,6 +1087,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .client: return "Torrent Client"
         case .files: return "Files"
         case .automatic: return "Automatic"
+        case .categories: return "Categories"
         case .downloads: return "Downloads"
         case .mirrors: return "Mirrors"
         case .appearance: return "Appearance"
@@ -1102,6 +1103,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .client: return "arrow.down.circle"
         case .files: return "folder"
         case .automatic: return "tv"
+        case .categories: return "tag"
         case .downloads: return "internaldrive"
         case .mirrors: return "arrow.triangle.branch"
         case .appearance: return "paintbrush"
@@ -1190,6 +1192,9 @@ struct SettingsPane: View {
                              bookmarks: bookmarks, syncSources: syncSources)
                     .tabItem { Label(SettingsTab.automatic.title, systemImage: SettingsTab.automatic.symbol) }
                     .tag(SettingsTab.automatic)
+                CategoriesTab(relay: shuttle.store.api)
+                    .tabItem { Label(SettingsTab.categories.title, systemImage: SettingsTab.categories.symbol) }
+                    .tag(SettingsTab.categories)
                 DownloadsTab(settings: settings)
                     .tabItem { Label(SettingsTab.downloads.title, systemImage: SettingsTab.downloads.symbol) }
                     .tag(SettingsTab.downloads)
