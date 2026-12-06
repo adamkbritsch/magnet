@@ -27,6 +27,10 @@ struct ShuttleView: View {
     /// Shuttle's settings are a tab of Magnet's Settings now.
     let onSettings: () -> Void
     @ObservedObject private var presence = ShuttlePresence.shared
+    /// qBittorrent, as Files hears it (fed by QBWatcher).
+    @ObservedObject private var link = SeedboxLink.shared
+    /// When each pane last reloaded for a torrent's progress alone: at most every 10s.
+    @State private var progressReloads: [ObjectIdentifier: Date] = [:]
     @State private var tab: TransfersPane.Tab = .queued
     @State private var booted = false
     @State private var renaming: Entry?
@@ -174,6 +178,13 @@ struct ShuttleView: View {
                                     any = true
                                     gone.append(p)
                                 }
+                                // A torrent whose files are gone stops seeding nothing and
+                                // shows "missing files": it leaves qBittorrent with them.
+                                if actingPane.kind == .seedbox, let remove = link.actions?.remove {
+                                    for p in gone {
+                                        if let t = link.torrent(at: p) { _ = await remove(t.hash) }
+                                    }
+                                }
                                 if any {
                                     // The tree can delete the directory the pane is
                                     // VIEWING, or an ancestor of it; the file list can
@@ -197,7 +208,8 @@ struct ShuttleView: View {
                                     }
                                 }
                             }
-                        })
+                        },
+                        note: deleteNote(pending.items))
         }
         .sheet(item: $bulkRenaming) { pending in
             BulkRenameSheet(items: pending.items,
@@ -335,6 +347,8 @@ struct ShuttleView: View {
         // Coming back to Files is what coming back to the Shuttle app used to be:
         // the NAS side may have changed meanwhile. Same throttle.
         .onChange(of: presence.visible) { _, visible in if visible { refreshOnReturn() } }
+        .modifier(SeedboxFollow(batch: link.batch, landing: store.landedIn,
+                                onBatch: applySeedbox, onLanding: tagCopied))
         .onChange(of: sheetIsOpen) { _, open in
             if open && !presence.visible {
                 NotificationCenter.default.post(name: .shuttleReveal, object: nil)
@@ -875,6 +889,76 @@ struct ShuttleView: View {
         tab = .queued
     }
 
+    /// qBittorrent changed something on the seedbox: the panes showing it follow. A
+    /// torrent added, finished (its ".!qB" names now real), its files arriving, removed,
+    /// renamed or moved -- each reloads the seedbox pane that lists it, steps a pane out
+    /// of a torrent that is gone, or follows one that moved. Progress alone reloads a
+    /// pane looking at that torrent at most every ten seconds.
+    private func applySeedbox(_ batch: SeedboxLink.Batch) {
+        for m in batch.messages { store.show(m.text, isError: m.isError) }
+        for (pane, tree) in [(seedbox, sourceTree), (dest, destTree)] where pane.kind == .seedbox {
+            var reload = false, structural = false
+            var goTo: String?
+            for change in batch.changes {
+                var touched = [change.path]
+                switch change {
+                case .removed(let p):
+                    pane.selection.remove(p)
+                    if pane.path == p || pane.path.hasPrefix(p + "/") {
+                        goTo = (p as NSString).deletingLastPathComponent
+                    } else if SeedboxLink.touches(pane.path, p) {
+                        reload = true; structural = true
+                    }
+                case .moved(let from, let to):
+                    touched.append(from)
+                    pane.selection.remove(from)
+                    if pane.path == from || pane.path.hasPrefix(from + "/") {
+                        goTo = to + pane.path.dropFirst(from.count)
+                    } else if SeedboxLink.touches(pane.path, from) || SeedboxLink.touches(pane.path, to) {
+                        reload = true; structural = true
+                    }
+                default:
+                    if SeedboxLink.touches(pane.path, change.path) {
+                        reload = true
+                        structural = structural || change.structural
+                    }
+                }
+                if change.structural {
+                    for p in touched {
+                        let parent = (p as NSString).deletingLastPathComponent
+                        if tree.isLoaded(parent) { tree.refresh(parent) }
+                    }
+                }
+            }
+            if let goTo {
+                Task { await pane.go(to: goTo) }
+                continue
+            }
+            guard reload else { continue }
+            let key = ObjectIdentifier(pane)
+            if !structural, let last = progressReloads[key], Date().timeIntervalSince(last) < 10 { continue }
+            progressReloads[key] = Date()
+            Task { await pane.reload() }
+        }
+    }
+
+    /// A copy of a torrent finished on the NAS: qBittorrent shows it with an "On NAS" tag.
+    private func tagCopied(_ landing: Landing) {
+        guard let tag = link.actions?.tag else { return }
+        let hashes = Set(landing.copiedToNAS.compactMap { link.torrent(owning: $0)?.hash })
+        for h in hashes { Task { await tag(h, "On NAS") } }
+    }
+
+    /// The delete sheet says which torrents leave qBittorrent with their files.
+    private func deleteNote(_ items: [Entry]) -> String? {
+        guard actingPane.kind == .seedbox, link.actions != nil else { return nil }
+        let torrents = items.compactMap { link.torrent(at: $0.path) }
+        guard !torrents.isEmpty else { return nil }
+        return torrents.count == 1
+            ? "The torrent \u{201C}\(torrents[0].name)\u{201D} is removed from qBittorrent too."
+            : "\(torrents.count) torrents are removed from qBittorrent too."
+    }
+
     /// Queue one item, on whichever engine owns the destination.
     ///
     /// The relay moves bytes between two machines it can both reach; it cannot write
@@ -884,6 +968,15 @@ struct ShuttleView: View {
     private func queueOne(path: String, name: String, destDir: String,
                           onConflict: ConflictAction?,
                           destName: String? = nil) async -> ConflictReport? {
+        // Asked for before qBittorrent has finished it: qBittorrent finishes it first.
+        let owner = seedbox.kind == .seedbox ? link.torrent(owning: path) : nil
+        if let owner, !owner.finished, let prioritize = link.actions?.prioritize {
+            Task {
+                if await prioritize(owner.hash) {
+                    store.show("qBittorrent is finishing \(owner.name) first", isError: false)
+                }
+            }
+        }
         // Downloading ONTO the Mac: this app pulls, because the relay cannot write
         // here.
         if dest.kind == .mac {
@@ -908,7 +1001,8 @@ struct ShuttleView: View {
         // Something qBittorrent has not finished (".!qB"), or had not when the list was
         // drawn: copying it now would take a partial file or a name that has since
         // gone. The NAS copies it under its finished name once the torrent is done.
-        if seedbox.kind == .seedbox, dest.kind == .nas, name.lowercased().hasSuffix(".!qb") {
+        if seedbox.kind == .seedbox, dest.kind == .nas,
+           name.lowercased().hasSuffix(".!qb") || owner?.finished == false {
             guard let copyWhenDone = FilesHooks.copyWhenDone else {
                 store.show("\(name) is still downloading on the seedbox. Waiting for it needs Automatic on the NAS "
                            + "(Settings \u{2192} Automatic).", isError: true)
@@ -1710,4 +1804,19 @@ enum FilesHooks {
     /// dest name, on-conflict) -> (still waiting, what to say). Set at launch; nil when
     /// Automatic is not part of this build.
     @MainActor static var copyWhenDone: ((String, String, String?, String?) async throws -> (waiting: Bool, message: String))?
+}
+
+/// Files following qBittorrent: its own modifier, so the window's body stays one the
+/// compiler can check.
+private struct SeedboxFollow: ViewModifier {
+    let batch: SeedboxLink.Batch
+    let landing: Landing
+    let onBatch: (SeedboxLink.Batch) -> Void
+    let onLanding: (Landing) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: batch) { _, b in onBatch(b) }
+            .onChange(of: landing) { _, l in onLanding(l) }
+    }
 }

@@ -142,6 +142,18 @@ final class QBPaneController: NSObject, ObservableObject {
         webView.load(request)
     }
 
+    /// Shows only the torrents matching `text` in qBittorrent's list, through its own
+    /// "Filter torrent list" box. Tried again for a few seconds while the page loads.
+    func filter(_ text: String, attempts: Int = 10) {
+        let arg = (try? String(data: JSONSerialization.data(withJSONObject: [text]), encoding: .utf8)) ?? "[\"\"]"
+        let js = "(function(t){var i=document.getElementById('torrentsFilterInput');if(!i)return false;"
+            + "i.value=t;i.dispatchEvent(new Event('input',{bubbles:true}));return true;})(\(arg)[0])"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard (result as? Bool) != true, attempts > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.filter(text, attempts: attempts - 1) }
+        }
+    }
+
     func reload() {
         if let base { load(base, force: true) }
     }

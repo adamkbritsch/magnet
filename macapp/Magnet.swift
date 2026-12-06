@@ -258,6 +258,41 @@ actor MagnetSender {
         }
     }
 
+    /// Any qBittorrent Web API call with this sender's session: GET, or POST with `form`.
+    /// Signs in first, and once more on a refusal (a session the client has forgotten).
+    func api(_ path: String, query: [URLQueryItem] = [], form: [String: String]? = nil,
+             base: URL, credentials: QBCredentials) async throws -> Data {
+        if sid == nil { sid = try await login(base: base, credentials: credentials) }
+        do {
+            return try await call(path, query: query, form: form, base: base)
+        } catch {
+            sid = try await login(base: base, credentials: credentials)
+            return try await call(path, query: query, form: form, base: base)
+        }
+    }
+
+    private func call(_ path: String, query: [URLQueryItem], form: [String: String]?, base: URL) async throws -> Data {
+        guard var comps = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: true) else {
+            throw MagnetError(message: "Bad qBittorrent URL")
+        }
+        if !query.isEmpty { comps.queryItems = query }
+        guard let url = comps.url else { throw MagnetError(message: "Bad qBittorrent URL") }
+        var req = URLRequest(url: url)
+        if let form {
+            req.httpMethod = "POST"
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data(form.map { "\(esc($0.key))=\(esc($0.value))" }.joined(separator: "&").utf8)
+        }
+        if let sid { req.setValue(sid, forHTTPHeaderField: "Cookie") }
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw MagnetError(message: "No response") }
+        if http.statusCode == 403 { throw MagnetError(message: "Session expired") }
+        guard QBSession.accepted(http.statusCode) else {
+            throw MagnetError(message: "qBittorrent returned HTTP \(http.statusCode) for \(path)")
+        }
+        return data
+    }
+
     /// A real torrent, not a file wearing the name: a bencoded dictionary with an
     /// info dictionary in it. Checked before anything is sent or kept.
     nonisolated static func isTorrentData(_ data: Data) -> Bool {

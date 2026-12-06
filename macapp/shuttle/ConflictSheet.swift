@@ -187,6 +187,8 @@ struct DeleteSheet: View {
     let stat: StatResult?
     let onCancel: () -> Void
     let onConfirm: () -> Void
+    /// What else happens: torrents leaving qBittorrent with their files.
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -206,6 +208,11 @@ struct DeleteSheet: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.tertiary)
                         .lineLimit(1).truncationMode(.head)
+                    if let note {
+                        Text(note)
+                            .font(.system(size: 11.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
             }

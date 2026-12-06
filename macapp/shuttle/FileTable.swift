@@ -385,6 +385,11 @@ struct FileTable: View {
                 }
             }
             if items.count == 1 { Divider() }
+            // A torrent's folder or file: the same torrent in qBittorrent's own list.
+            if browse.backend.kind == .seedbox, items.count == 1,
+               let t = SeedboxLink.shared.torrent(owning: items[0].path), let show = SeedboxLink.shared.actions?.show {
+                Button("Show in qBittorrent") { show(t.name) }
+            }
             if items.count == 1, let e = items.first {
                 Button(isFavorite(e.path) ? "Remove from Favorites" : "Add to Favorites") {
                     onToggleFavorite(e)

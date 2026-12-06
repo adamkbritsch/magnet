@@ -12,6 +12,8 @@ struct Toast: Equatable {
 struct Landing: Equatable {
     var seq = 0
     var dirs: [String] = []
+    /// Sources of the copies that finished on the NAS.
+    var copiedToNAS: [String] = []
 }
 
 @MainActor
@@ -334,7 +336,9 @@ final class RelayStore: ObservableObject {
             }
             if !finished.isEmpty {
                 landedIn = Landing(seq: landedIn.seq &+ 1,
-                                   dirs: finished.map(\.destDir))
+                                   dirs: finished.map(\.destDir),
+                                   copiedToNAS: finished.filter { $0.state == "done" && $0.destDir.hasPrefix("/queue") }
+                                       .map(\.src))
             }
             // `active` is deliberately NOT filtered: a transfer that was already
             // running when the app started is still running now and must be visible.

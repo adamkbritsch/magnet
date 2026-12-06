@@ -199,6 +199,27 @@ folder open on the other.
 - You can also move, replace, delete, make folders (on the NAS and this Mac), bulk-rename
   (on the NAS and this Mac), search either side, keep favorites, check a finished copy's
   file count, and read a transfer's log.
+- **Files follows qBittorrent.** While Files is open, Magnet reads qBittorrent's own change
+  feed every two seconds, and the seedbox side keeps up without a Refresh:
+
+  | In qBittorrent | In Files |
+  |---|---|
+  | A torrent is added | Its folder or file appears in the listing (and the folder tree) |
+  | Its metadata arrives (a magnet becomes files) | Its files appear |
+  | It downloads | A listing of it or its folder updates every 5%, at most every ten seconds |
+  | It finishes and starts seeding | The listing refreshes: unfinished `.!qB` names become the real ones |
+  | It is renamed, moved (Set Location) or moved by its category | Files follows it; a pane inside it goes to its new place |
+  | It is removed | It leaves the listing; a pane inside it steps out to its parent |
+  | It errors or loses its files | Files says so |
+
+  And the other way:
+
+  | In Files | In qBittorrent |
+  |---|---|
+  | Deleting a torrent's folder or file (the sheet says so) | The torrent is removed too, so it does not sit there missing its files |
+  | Queuing something from a torrent that has not finished | The torrent goes to the top of the queue and starts; the copy waits for it on the NAS |
+  | A copy of a torrent finishing on the NAS | The torrent is tagged **On NAS** |
+  | Right-click → **Show in qBittorrent** | The qBittorrent pane opens, filtered to that torrent |
 - **Renaming a seedbox item makes a renamed copy.** It copies the item to the folder open in
   the other pane under the new name; the original keeps its name, so it keeps seeding.
 - **Deletes on the seedbox or NAS are permanent** (the confirmation says so). On this Mac

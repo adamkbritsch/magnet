@@ -82,5 +82,51 @@ check("a folder's manifest lists its files", m?.isDir == true && m?.files.map(\.
 let oneFile = #"{"path": "/queue/Movies/A.mkv", "is_dir": false, "files": [{"rel": "A.mkv", "size": 88246893816}], "bytes": 88246893816}"#
 check("a single big file's manifest decodes", Manifest.from(Data(oneFile.utf8))?.files.first?.size == 88246893816)
 
+// Files following qBittorrent: what each change in qBittorrent's feed means for Files.
+MainActor.assumeIsolated {
+    let files: (String) -> String? = { QBWatcher.shared.filesPath($0) }
+    check("qBittorrent's downloads are Files' seedbox downloads",
+          files("/downloads/tv-sonarr/Show.S01E01") == "/seedbox/downloads/tv-sonarr/Show.S01E01")
+    check("a path Files cannot see is left out", files("/somewhere/else/x") == nil)
+    func t(_ state: String, _ p: Double, _ path: String = "/downloads/Show", size: Int64 = 100) -> QBTorrent {
+        QBTorrent(name: "Show", state: state, progress: p, contentPath: path, size: size)
+    }
+    func diff(_ old: [String: QBTorrent], _ new: [String: QBTorrent]) -> [SeedboxLink.Change] {
+        QBDiff.changes(old: old, new: new, files: files).changes
+    }
+    check("a torrent added appears", diff([:], ["a": t("downloading", 0)]) == [.appeared("/seedbox/downloads/Show")])
+    check("a torrent removed is removed", diff(["a": t("uploading", 1)], [:]) == [.removed("/seedbox/downloads/Show")])
+    check("downloading to seeding is finished",
+          diff(["a": t("downloading", 0.99)], ["a": t("stalledUP", 1)]) == [.finished("/seedbox/downloads/Show")])
+    check("renamed or moved is a move", diff(["a": t("uploading", 1)], ["a": t("uploading", 1, "/downloads/tv/Show")])
+          == [.moved(from: "/seedbox/downloads/Show", to: "/seedbox/downloads/tv/Show")])
+    check("its files arriving is a change", diff(["a": t("metaDL", 0, size: 0)], ["a": t("downloading", 0)])
+          == [.changed("/seedbox/downloads/Show")])
+    check("every 5% is a change", diff(["a": t("downloading", 0.12)], ["a": t("downloading", 0.16)])
+          == [.changed("/seedbox/downloads/Show")])
+    check("less than that is not", diff(["a": t("downloading", 0.11)], ["a": t("downloading", 0.13)]).isEmpty)
+    check("a seeding torrent's state changes are not Files' news",
+          diff(["a": t("uploading", 1)], ["a": t("stoppedUP", 1)]).isEmpty)
+    let problem = QBDiff.changes(old: ["a": t("downloading", 0.5)], new: ["a": t("missingFiles", 0.5)], files: files)
+    check("missing files is said", problem.messages.first?.text == "qBittorrent: Show is missing its files"
+          && problem.messages.first?.isError == true)
+    check("a progress change is not structural", !SeedboxLink.Change.changed("/x").structural)
+
+    let link = SeedboxLink.shared
+    link.publish([], torrents: [.init(hash: "h", name: "Show", path: "/seedbox/downloads/Show", finished: false)])
+    check("a file inside a torrent belongs to it", link.torrent(owning: "/seedbox/downloads/Show/ep.mkv.!qB")?.hash == "h")
+    check("only its own path is the torrent itself", link.torrent(at: "/seedbox/downloads/Show/ep.mkv") == nil
+          && link.torrent(at: "/seedbox/downloads/Show")?.hash == "h")
+    check("a neighbour with a longer name is not part of it", link.torrent(owning: "/seedbox/downloads/Show2") == nil)
+    check("a pane showing the folder, its parent or inside it is touched",
+          SeedboxLink.touches("/seedbox/downloads", "/seedbox/downloads/Show")
+          && SeedboxLink.touches("/seedbox/downloads/Show", "/seedbox/downloads/Show")
+          && SeedboxLink.touches("/seedbox/downloads/Show/Sub", "/seedbox/downloads/Show")
+          && !SeedboxLink.touches("/seedbox/downloads/Other", "/seedbox/downloads/Show"))
+    let before = link.batch.seq
+    link.publish([], torrents: [])
+    check("a quiet pass publishes nothing", link.batch.seq == before)
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

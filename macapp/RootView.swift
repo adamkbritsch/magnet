@@ -26,6 +26,34 @@ struct RootView: View {
     /// Where the divider is while it is being dragged; nil otherwise.
     @State private var dragFraction: CGFloat?
 
+    /// Hooks between the app's parts, set once at launch: Files and qBittorrent (each
+    /// hears and asks the other), Files and the NAS, and Automatic's notifications.
+    private func connectServices() {
+        // Files follows qBittorrent, and can ask things of it (SeedboxLink).
+        QBWatcher.shared.showInPane = { name in
+            settings.qbPaneShown = true
+            qbPane.filter(name)
+        }
+        QBWatcher.shared.start()
+        FilesHooks.copyWhenDone = { src, destDir, destName, onConflict in
+            guard let client = AutoClient.current() else {
+                throw AutoClientError(message: "Set up Automatic first (Settings \u{2192} Automatic)")
+            }
+            let r = try await client.copyWhenDone(src: src, destDir: destDir, destName: destName,
+                                                  onConflict: onConflict)
+            return (r.waiting, r.message)
+        }
+        // Automatic's notifications: looked for whichever mode is showing, and a click
+        // opens Automatic at the show it is about.
+        AutoNotifier.shared.onAttention = { automatic.attention = $0 }
+        AutoNotifier.shared.onOpen = { show in
+            NSApp.activate(ignoringOtherApps: true)
+            NotificationCenter.default.post(name: .qbModeAutomatic, object: nil)
+            if let show { automatic.openShow(show) } else { automatic.closeShow(); automatic.pane = .activity }
+        }
+        AutoNotifier.shared.start()
+    }
+
     var body: some View {
         // qBittorrent's pane and the rest of Magnet, placed by PaneSplit: the left half
         // of a wide window, the top of a narrow one, slid away when hidden.
@@ -88,23 +116,7 @@ struct RootView: View {
             started = true
             web.onLoadFailure = { _ in }
             bookmarks.start()
-            // Automatic's notifications: looked for whichever mode is showing, and a
-            // click opens Automatic at the show it is about.
-            FilesHooks.copyWhenDone = { src, destDir, destName, onConflict in
-                guard let client = AutoClient.current() else {
-                    throw AutoClientError(message: "Set up Automatic first (Settings \u{2192} Automatic)")
-                }
-                let r = try await client.copyWhenDone(src: src, destDir: destDir, destName: destName,
-                                                      onConflict: onConflict)
-                return (r.waiting, r.message)
-            }
-            AutoNotifier.shared.onAttention = { automatic.attention = $0 }
-            AutoNotifier.shared.onOpen = { show in
-                NSApp.activate(ignoringOtherApps: true)
-                NotificationCenter.default.post(name: .qbModeAutomatic, object: nil)
-                if let show { automatic.openShow(show) } else { automatic.closeShow(); automatic.pane = .activity }
-            }
-            AutoNotifier.shared.start()
+            connectServices()
             // After the bar is read, never before: sent earlier, the list would hold only
             // the hand-added sites, and the NAS would stop searching all the others.
             syncSources()
