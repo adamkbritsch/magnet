@@ -242,7 +242,7 @@ def main():
     if not gate:
         gate = next(c for c in call("GET", "downloadclient/schema") if c["implementation"] == "QBittorrent")
     values = {"host": GATE_HOST, "port": GATE_PORT, "useSsl": False, "urlBase": "", "username": "sonarr",
-              "password": gate_password() if not plan else "(from .env)", "tvCategory": "tv-sonarr",
+              "password": gate_password() if not plan else "(from .env)", "tvCategory": os.environ.get("QB_CATEGORY", "TV"),
               "tvImportedCategory": "", "recentTvPriority": 0, "olderTvPriority": 0, "initialState": 0,
               "sequentialOrder": False, "firstAndLast": False, "contentLayout": 0}
     for f in gate["fields"]:

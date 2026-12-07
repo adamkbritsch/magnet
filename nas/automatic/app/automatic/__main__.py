@@ -55,7 +55,7 @@ def main():
     sonarr_slow = Sonarr(env("SONARR_URL"), read_api_key(env("SONARR_CONFIG")), timeout=120)
     # New folders as Sonarr makes them: group-writable, like the rest of the library.
     os.umask(0o002)
-    gate = Gate(qbit, sonarr, store, env("QB_CATEGORY", "tv-sonarr"), env("GATE_USER"), env("GATE_PASS"),
+    gate = Gate(qbit, sonarr, store, env("QB_CATEGORY", "TV"), env("GATE_USER"), env("GATE_PASS"),
                 int(float(env("MIN_FREE_GB", "100")) * 1024 ** 3), log)
     src, _, dst = env("PATH_MAP", "/downloads/=/seedbox/downloads/").partition("=")
     sources = None

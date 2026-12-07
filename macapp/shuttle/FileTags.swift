@@ -6,8 +6,8 @@ import SwiftUI
 ///
 /// A category is a place, and a row's tag is decided by where it is, nothing else:
 /// - Seedbox: the category's folder under qBittorrent's downloads folder. qBittorrent's
-///   automatic management keeps each category's torrents there (Automatic's own in
-///   "tv-sonarr"), so the folder and the torrent's category are one and the same.
+///   automatic management keeps each category's torrents there (Automatic's own in TV
+///   with yours), so the folder and the torrent's category are one and the same.
 /// - NAS: the category's folders (Settings > Categories).
 /// A category folder's own children are tagged outright; anything deeper inherits the tag,
 /// dimmed. Nothing outside a category folder is tagged, and this Mac has none.
@@ -55,7 +55,8 @@ final class FileTags: ObservableObject {
     struct Library: Equatable {
         var categories: [Category]
         var shows: [Show]
-        /// Automatic's own qBittorrent category ("tv-sonarr").
+        /// Automatic's qBittorrent category: TV, shared with yours (its own torrents are
+        /// the ones on its list).
         var automatic: String
         /// Free bytes per NAS volume ("/queue/<volume>").
         var free: [String: Int64]
@@ -193,8 +194,11 @@ final class FileTags: ObservableObject {
         let inherited = rest.count > 2
         let t = SeedboxLink.shared.torrent(owning: e.path)
         let name = t?.name ?? rest[1]
-        if rest[0] == lib.automatic {
-            let row = t.flatMap { automaticRows[$0.hash] }
+        // Automatic's own: a torrent on its list. Its downloads share the TV folder with
+        // yours, so the folder alone says so only when Automatic has one of its own.
+        let row = t.flatMap { automaticRows[$0.hash] }
+        let ownFolder = rest[0] == lib.automatic && !lib.categories.contains { $0.name == lib.automatic }
+        if row != nil || ownFolder {
             let show = row?.showID.flatMap { id in lib.shows.first { $0.id == id } } ?? Self.show(named: name, in: lib)
             return Tag(label: lib.categories.first { $0.kind == "tv" }?.name ?? "TV", kind: "tv", category: nil,
                        place: place, inherited: inherited, automatic: true, show: show,

@@ -201,7 +201,7 @@ class Sorting(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.change({"action": "delete", "name": "TV"})
         with self.assertRaises(ValueError):
-            self.s.change({"action": "add", "name": "tv-sonarr"})
+            self.s.change({"action": "add", "name": "TV"})
         with self.assertRaises(ValueError):
             self.s.change({"action": "add", "name": "X", "folders": ["/somewhere/else"]})
 
@@ -223,7 +223,19 @@ class Sorting(unittest.TestCase):
         cats = {c["name"]: c for c in self.s.categories()}
         self.assertEqual(cats["Audiobooks"]["folders"], [])
         self.assertEqual(cats["Audiobooks"]["kind"], so.CUSTOM)
-        self.assertNotIn("tv-sonarr", cats, "Automatic's own category stays Automatic's")
+        self.assertNotIn("tv-sonarr", cats, "Automatic's old category does not join as one of yours")
+        self.assertNotIn("tv-sonarr", self.qb.cats, "it is removed: Automatic's downloads share TV now")
+
+    def test_automatics_old_category_is_emptied_into_tv(self):
+        self.qb.cats["tv-sonarr"] = {}
+        self.qb.torrents.append({"hash": "f" * 40, "name": "Show.S01E01", "category": "tv-sonarr",
+                                 "state": "downloading", "progress": 0.5, "amount_left": 1,
+                                 "content_path": "/downloads/tv-sonarr/Show.S01E01"})
+        self.qb.file_lists["f" * 40] = [{"name": "Show.S01E01/Show.S01E01.mkv", "size": GB}]
+        self.s.tick()
+        self.assertEqual(self.qb.torrents[0]["category"], "TV")
+        self.assertEqual(self.qb.torrents[0]["content_path"], "/downloads/TV/Show.S01E01", "its files move with it")
+        self.assertNotIn("tv-sonarr", self.qb.cats)
 
     def test_a_category_deleted_in_qbittorrent_leaves_but_tv_and_movies_come_back(self):
         self.s.change({"action": "add", "name": "Audiobooks", "folders": ["/queue/Disk3/Audiobooks"]})
@@ -604,9 +616,11 @@ class Sorting(unittest.TestCase):
             def free(self): return self.value
         room = Room()
         self.s.space, self.s.reserve = room, 20 * GB
-        self.qb.torrents.append({"hash": "e" * 40, "name": "Show.S01E01.1080p", "category": "tv-sonarr",
+        # Automatic's: in TV with yours, and known to the gate.
+        self.store.decide("e" * 40, "approved", "Show.S01E01.1080p")
+        self.qb.torrents.append({"hash": "e" * 40, "name": "Show.S01E01.1080p", "category": "TV",
                                  "state": "stoppedUP", "progress": 1.0, "amount_left": 0, "completed": 2 * GB,
-                                 "added_on": T0, "content_path": "/downloads/tv-sonarr/Show.S01E01.1080p"})
+                                 "added_on": T0, "content_path": "/downloads/TV/Show.S01E01.1080p"})
         self.qb.file_lists["e" * 40] = [{"name": "Show.S01E01.1080p.mkv", "size": 2 * GB}]
         self.s.tick()
         self.assertEqual(self.superseeds("true"), ["e" * 40])

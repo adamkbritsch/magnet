@@ -197,6 +197,27 @@ MainActor.assumeIsolated {
     check("the category folder itself is untagged", tags.tag(for: e("/seedbox/downloads/Movies"), on: .seedbox) == nil)
     check("a folder no category owns is untagged",
           tags.tag(for: e("/seedbox/downloads/Other/Show.S01E01"), on: .seedbox) == nil)
+    // One TV folder for both: Automatic's are told apart by being on its list.
+    let merged = FileTags.Library(categories: [tv, movies], shows: [], automatic: "TV", free: [:], copies: [:])
+    tags.setLibrary(merged)
+    SeedboxLink.shared.publish([], torrents: [
+        .init(hash: "h4", name: "Severance.S02E02.1080p", path: "/seedbox/downloads/TV/Severance.S02E02.1080p", finished: true),
+        .init(hash: "h5", name: "Some.Show.S01E01.720p", path: "/seedbox/downloads/TV/Some.Show.S01E01.720p", finished: true),
+    ])
+    tags.setAutomaticRows(["h4": .init(showID: nil, status: "Copying to the NAS", canBring: false)])
+    let autoRow = tags.tag(for: e("/seedbox/downloads/TV/Severance.S02E02.1080p"), on: .seedbox)
+    let mineRow = tags.tag(for: e("/seedbox/downloads/TV/Some.Show.S01E01.720p"), on: .seedbox)
+    check("in one TV folder, Automatic's torrent is Automatic's and yours is the TV category's",
+          autoRow?.automatic == true && mineRow?.automatic == false && mineRow?.category?.name == "TV",
+          "\(String(describing: autoRow?.automatic)) \(String(describing: mineRow?.automatic))")
+    tags.setLibrary(.init(categories: [tv, movies],
+                          shows: [.init(id: 7, title: "Severance", year: 2022, folder: "/queue/Disk2/TV-Shows/Severance (2022)", following: true)],
+                          automatic: "tv-sonarr", free: ["/queue/Disk2": 10, "/queue/Disk3": 900], copies: ["h2": .init(status: "copying", why: nil)]))
+    SeedboxLink.shared.publish([], torrents: [
+        .init(hash: "h1", name: "Severance.S02E01.1080p", path: "/seedbox/downloads/tv-sonarr/Severance.S02E01.1080p", finished: true),
+        .init(hash: "h2", name: "Arthur.Christmas.2011.1080p.BluRay", path: "/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay", finished: true),
+        .init(hash: "h3", name: "Some.Film.2020.2160p.WEB", path: "/seedbox/downloads/Some.Film.2020.2160p.WEB", finished: false),
+    ])
     tags.setSuperseeding(["h2"])
     check("a torrent superseeding after its download is hidden on the seedbox side, and only there",
           tags.hides(e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay"), on: .seedbox)

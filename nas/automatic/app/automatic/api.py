@@ -310,7 +310,7 @@ class API:
         """What Files tags its rows with: each category's NAS folders, every show Sonarr
         has at the folder Files sees it in, and where each seedbox torrent's copy stands.
         The shows are the last ones read while Sonarr is frozen for a stream."""
-        out = {"automatic": os.environ.get("QB_CATEGORY", "tv-sonarr"), "categories": [], "free": {},
+        out = {"automatic": os.environ.get("QB_CATEGORY", "TV"), "categories": [], "free": {},
                "torrents": {}, "shows": [], "sonarr_error": None}
         if self.sorter:
             view = self.sorter.view()

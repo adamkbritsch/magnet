@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -154,16 +155,44 @@ class GateTests(Harness):
     def test_base32_magnet(self):
         self.assertEqual(gatemod.magnet_hash("magnet:?xt=urn:btih:MFQWCYLBMFQWCYLBMFQWCYLBMFQWCYLB"), "61" * 20)
 
-    def test_torrent_that_slipped_in_running_is_stopped_then_judged(self):
-        # Added to the category behind the gate's back, already downloading.
+    def test_a_torrent_the_gate_did_not_add_is_yours_and_left_to_the_sorter(self):
+        # TV is shared: one you added yourself is not Automatic's to judge or delete.
         h = "b" * 40
         self.qb.torrents[h] = {"hash": h, "name": "x", "category": "tv-sonarr", "state": "downloading",
                                "progress": 0.1, "added_on": 3, "files": [{"name": "x/Setup.exe", "size": 2 * MB},
                                                                          {"name": "x/x.mkv", "size": GB}]}
         self.gate.poll()
-        self.assertEqual([c[1] for c in self.qb.calls if "torrents/" in c[1] and c[1] != "/api/v2/torrents/info"
-                          and c[1] != "/api/v2/torrents/files"], ["/api/v2/torrents/stop", "/api/v2/torrents/delete"])
-        self.assertNotIn(h, self.qb.torrents)
+        self.assertEqual([c[1] for c in self.qb.calls if "torrents/" in c[1] and c[1] != "/api/v2/torrents/info"], [])
+        self.assertIn(h, self.qb.torrents)
+        self.assertNotIn(h, self.gate.known)
+
+    def test_one_from_an_unreadable_torrent_file_is_still_the_gates(self):
+        h = "c" * 40
+        self.gate._unreadable_adds = [time.time()]
+        self.qb.torrents[h] = {"hash": h, "name": "x", "category": "tv-sonarr", "state": "downloading",
+                               "progress": 0.1, "added_on": time.time(), "files": [{"name": "x/Setup.exe", "size": 2 * MB},
+                                                                                     {"name": "x/x.mkv", "size": GB}]}
+        self.gate.poll()
+        self.assertNotIn(h, self.qb.torrents, "judged as the gate's, and a fake is deleted")
+
+    def test_sonarrs_download_category_is_kept_to_the_gates(self):
+        class Sonarr:
+            def __init__(self):
+                self.client = {"id": 3, "name": gatemod.SONARR_CLIENT,
+                               "fields": [{"name": "tvCategory", "value": "tv-sonarr"}]}
+                self.puts = []
+            def get(self, path, **params):
+                assert path == "downloadclient"
+                return [self.client]
+            def call(self, method, path, body=None):
+                self.puts.append((method, path, body))
+        sn = Sonarr()
+        self.gate.sonarr, self.gate.category = sn, "TV"
+        self.gate.sync_sonarr_category()
+        self.assertEqual(sn.puts[0][:2], ("PUT", "downloadclient/3"))
+        self.assertEqual(sn.client["fields"][0]["value"], "TV")
+        self.gate.sync_sonarr_category()
+        self.assertEqual(len(sn.puts), 1, "checked once")
 
     def test_sonarr_cannot_start_an_unapproved_torrent(self):
         self.login()

@@ -217,6 +217,8 @@ def episodes(name, files):
 
 
 REPLACE_TRIES = 5
+# Automatic's downloads had a category of their own before they shared TV.
+LEGACY_AUTOMATIC = "tv-sonarr"
 SUPERSEED_DEFAULT = 7 * 86400     # a week
 SUPERSEED_MAX = 365 * 86400
 
@@ -288,6 +290,7 @@ class Sorter:
         self.now = clock
         self.floor = floor
         self._sections = (0.0, [])
+        self._automatic = set()   # Automatic's own torrents this pass (the gate's decisions)
         self._review_lock = threading.RLock()
         self.space = None         # space.SeedboxSpace: the plan's real room, for superseeding to give way
         self.reserve = 0          # bytes kept free on the seedbox (the gate's floor)
@@ -332,7 +335,7 @@ class Sorter:
         found = next((c for c in cats if c["name"] == name), None)
         if not name or "\\" in name or "/" in name:
             raise ValueError("a category needs a name, without slashes")
-        if name == self.automatic_category():
+        if name == self.automatic_category() and not found:
             raise ValueError(f"{name} belongs to Automatic")
         if action == "add":
             if found:
@@ -433,6 +436,29 @@ class Sorter:
             keep.append(p)
         self.store.put("sorter.pending", keep)
 
+    def _retire_legacy(self, torrents, have):
+        """Automatic's downloads used to have a category of their own; they share TV now.
+        Any still in the old one move into TV (qBittorrent moves their files with them),
+        and the emptied category goes -- rather than joining as a category of yours."""
+        auto = self.automatic_category()
+        if LEGACY_AUTOMATIC not in have or auto == LEGACY_AUTOMATIC:
+            return have
+        left = [t for t in torrents if (t.get("category") or "") == LEGACY_AUTOMATIC]
+        try:
+            if left:
+                hashes = "|".join(t["hash"] for t in left)
+                self.qbit.post("/api/v2/torrents/setCategory", {"hashes": hashes, "category": auto})
+                self.qbit.post("/api/v2/torrents/setAutoManagement", {"hashes": hashes, "enable": "true"})
+                for t in left:
+                    t["category"] = auto
+            self.qbit.post("/api/v2/torrents/removeCategories", {"categories": LEGACY_AUTOMATIC})
+        except (UpstreamError, AuthRejected) as e:
+            self.log(f"sorter: could not retire {LEGACY_AUTOMATIC}: {e}")
+            return have
+        self.store.event("category", "", f"Automatic's downloads now share {auto}"
+                                         + (f" ({len(left)} moved)" if left else "") + f"; {LEGACY_AUTOMATIC} removed")
+        return set(have) - {LEGACY_AUTOMATIC}
+
     def _reconcile(self, have):
         """Keep Magnet's categories and qBittorrent's the same list, both ways: one made
         in qBittorrent joins (with no NAS folder yet), one deleted there leaves (TV and
@@ -467,7 +493,7 @@ class Sorter:
         return cats
 
     def automatic_category(self):
-        return os.environ.get("QB_CATEGORY", "tv-sonarr")
+        return os.environ.get("QB_CATEGORY", "TV")
 
     def _qb_create(self, name):
         try:
@@ -499,16 +525,20 @@ class Sorter:
         except (UpstreamError, AuthRejected) as e:
             self.log(f"sorter: seedbox not answering: {e}")
             return
+        have = self._retire_legacy(torrents, have)
         cats = {c["name"]: c for c in self._reconcile(have)}
         self._pending(torrents)
         state = self.store.get("sorter.torrents", {})
-        self._screen(torrents, cats, state)
+        # Automatic's own (the gate has a decision for each) share the TV category but
+        # are Automatic's to judge, copy and retire; they only superseed here.
+        self._automatic = set(self.store.decisions())
+        self._screen([t for t in torrents if t["hash"].lower() not in self._automatic], cats, state)
         self._superseed(torrents, cats, state)
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:
             h = t["hash"].lower()
             cat = t.get("category") or ""
-            if cat == self.automatic_category():
+            if h in self._automatic or (cat == self.automatic_category() and cat not in cats):
                 continue
             if not cat and (t.get("added_on") or 0) >= started and h not in state:
                 kind = classify(t.get("name") or "")
@@ -810,11 +840,14 @@ class Sorter:
         seeds = self.store.get("sorter.superseed", {})
         known = {}
         auto = self.automatic_category()
+        automatic = getattr(self, "_automatic", set())
         for t in torrents:
             h = t["hash"].lower()
             known[h] = t
             name = t.get("category") or ""
             cat = cats.get(name) or ({"name": auto} if auto and name == auto else None)
+            if cat and h in automatic:
+                cat = dict(cat, automatic=True)
             if h not in seeds:
                 if cat and qbstate.is_finished(t) and state.get(h, {}).get("status") != "held":
                     try:
@@ -824,7 +857,7 @@ class Sorter:
                         continue
                     secs = int(cat.get("superseed_seconds") or SUPERSEED_DEFAULT)
                     seeds[h] = {"since": self.now(), "until": self.now() + secs, "name": t.get("name"),
-                                "automatic": name == auto}
+                                "automatic": bool(cat.get("automatic")) or (name == auto and name not in cats)}
                     self.store.event("superseeding", h, f"{t.get('name')}: superseeding for {_span(secs)}")
                 continue
             s = seeds[h]

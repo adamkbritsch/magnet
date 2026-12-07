@@ -245,7 +245,7 @@ is dimmed, and anything outside every category folder is not tagged at all.
 
 | Side | A category's folder | Changing a tag |
 |---|---|---|
-| **Seedbox** | Its own folder in qBittorrent's downloads folder (Automatic's episodes in `tv-sonarr`). qBittorrent keeps each category's torrents there, so the folder and the torrent's category are one and the same. How its copy to the NAS is going shows beside the tag. | Gives the torrent that category, and qBittorrent moves it into the category's folder. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". Not while its copy to the NAS is running. |
+| **Seedbox** | Its own folder in qBittorrent's downloads folder (Automatic's episodes share `TV` with yours). qBittorrent keeps each category's torrents there, so the folder and the torrent's category are one and the same. How its copy to the NAS is going shows beside the tag. | Gives the torrent that category, and qBittorrent moves it into the category's folder. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". Not while its copy to the NAS is running. |
 | **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied, except a TV episode whose show lives on another volume (below). |
 | **This Mac** | None, so nothing here is tagged. | Right-click → Category sends it to that category's NAS folder with the most free space (TV: to the show's season folder). |
 
@@ -419,8 +419,8 @@ superseeding gives way, and is what Automatic's status line shows ("690 GB free 
 GB"). qBittorrent's own pane still shows its server-wide figure.
 
 Only torrents added after categories first ran are given a category by
-themselves, so nothing already on the seedbox is swept up, and Automatic's own category
-(`tv-sonarr`) is never touched. Plex is told about each folder something lands in.
+themselves, so nothing already on the seedbox is swept up, and Automatic's own downloads (in TV,
+but known to the gate) are left to Automatic. Plex is told about each folder something lands in.
 
 ### How automatic TV works
 

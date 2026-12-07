@@ -114,9 +114,17 @@ def encode_form(fields):
     return bytes(out), f"multipart/form-data; boundary={boundary}"
 
 
+# The download client setup_sonarr.py makes in Sonarr, pointing at this gate.
+SONARR_CLIENT = "Seedbox qBittorrent (via Magnet)"
+
+
 class Gate:
     def __init__(self, qbit, sonarr, store, category, gate_user, gate_pass, min_free_bytes, log=print):
         self.free_fn = None      # () -> free bytes on the seedbox plan; None: qBittorrent's figure
+        # When a .torrent from Sonarr could not be read (so its hash is unknown): the
+        # torrent that turns up in the category about then is taken as that one.
+        self._unreadable_adds = []
+        self._sonarr_category_ok = False
         self.qbit = qbit
         self.sonarr = sonarr
         self.store = store
@@ -173,6 +181,7 @@ class Gate:
                 self.store.event("unreadable", "", f"a .torrent the gate could not read ({e}); added stopped "
                                                    "so its file list can be checked")
                 unreadable.append(f)
+                self._unreadable_adds = [x for x in self._unreadable_adds if time.time() - x < 600] + [time.time()]
                 continue
             ok, reason, bad = rules.judge(info["files"])
             if not ok:
@@ -260,11 +269,16 @@ class Gate:
 
     # -- the watcher -------------------------------------------------------------
     def poll(self):
-        """One pass over the category. Safe to call as often as you like."""
+        """One pass over the category. Safe to call as often as you like.
+
+        The category is TV, shared with torrents you add yourself: only the ones that
+        came through the gate (it has a decision for each) are Automatic's -- judged,
+        started, copied and retired here. The rest are the sorter's."""
         torrents = self.qbit.torrents(self.category)
-        self.known = {t["hash"].lower(): t for t in torrents}
-        self.last_poll = time.time()
         decisions = self.store.decisions()
+        self.known = {t["hash"].lower(): t for t in torrents
+                      if t["hash"].lower() in decisions or self._from_unreadable_add(t)}
+        self.last_poll = time.time()
         space = self.space_ok()
         paused = self.paused()
         for h, t in self.known.items():
@@ -316,6 +330,29 @@ class Gate:
                 self.qbit.start([h])
                 self.store.decide(h, "approved", t["name"])
         self._report_rejections()
+
+    def _from_unreadable_add(self, t):
+        added = t.get("added_on") or 0
+        return any(abs(added - at) < 180 for at in self._unreadable_adds)
+
+    def sync_sonarr_category(self):
+        """Sonarr reads its torrents by category, through the gate: its download client
+        must name the gate's. Put right when it does not (once it answers)."""
+        if self._sonarr_category_ok:
+            return
+        clients = self.sonarr.get("downloadclient") or []
+        mine = next((c for c in clients if c.get("name") == SONARR_CLIENT), None)
+        if mine is None:
+            self._sonarr_category_ok = True     # not set up through setup_sonarr.py: not ours to change
+            return
+        field = next((f for f in mine.get("fields", []) if f.get("name") == "tvCategory"), None)
+        if field is not None and field.get("value") != self.category:
+            old = field.get("value")
+            field["value"] = self.category
+            self.sonarr.call("PUT", f"downloadclient/{mine['id']}", body=mine)
+            self.store.event("category", "", f"Sonarr's downloads now go to {self.category} (was {old})")
+            self.log(f"gate: Sonarr's download category {old} -> {self.category}")
+        self._sonarr_category_ok = True
 
     def paused(self):
         """Whether Automatic is paused: nothing new starts downloading, nothing is
@@ -396,6 +433,11 @@ class Gate:
     def run(self, interval=5):
         while True:
             try:
+                if not self._sonarr_category_ok:
+                    try:
+                        self.sync_sonarr_category()
+                    except Exception as e:      # Sonarr frozen for a stream, say: next pass
+                        self.log(f"gate: Sonarr's category not checked yet: {e}")
                 if self.qbit.configured and not self.qbit.blocked:
                     self.poll()
                     self.last_error = ""
