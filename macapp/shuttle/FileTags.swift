@@ -118,6 +118,18 @@ final class FileTags: ObservableObject {
         var refresh: () async -> Void
         /// Copy one of Automatic's episodes to the NAS now (its hash).
         var bringToNAS: (String) async throws -> Void = { _ in }
+        /// Where a TV item's episodes go: (category, item name, its files, volume for a
+        /// new show, only asking). The NAS picks the episodes and makes the folders.
+        var place: (String, String, [Entry], String?, Bool) async throws -> Placement = { _, _, _, _, _ in
+            throw Refusal(message: "the NAS service is not connected")
+        }
+    }
+
+    /// The NAS's answer to `place`: the show's folder and each file's season folder.
+    struct Placement: Decodable, Equatable {
+        struct Place: Decodable, Equatable { let path: String; let dest: String }
+        let show: String
+        let places: [Place]
     }
 
     @Published private(set) var library: Library?
@@ -363,6 +375,97 @@ final class FileTags: ObservableObject {
     /// "/queue/Disk2/Movies" -> "Disk2".
     static func volumeName(_ path: String) -> String {
         path.split(separator: "/").dropFirst().first.map(String.init) ?? path
+    }
+
+    // MARK: What a Movies category takes
+
+    static let videoExtensions: Set<String> = ["mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mov",
+                                               "wmv", "webm", "mpg", "mpeg"]
+    static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "sub", "idx", "vtt", "sup"]
+    private static let sample = rx(#"(?:^|[^a-z])sample(?:[^a-z]|$)"#)
+
+    /// What Movies takes from a download, by the same rule as the NAS sorter: the movie
+    /// itself (every video at least 40% the size of the biggest, so a film in two parts
+    /// keeps both, and samples and extras stay behind) plus subtitles named after it.
+    /// Never the folder, and never readmes, .nfo files, pictures or samples. Empty when
+    /// there is no movie in it.
+    static func movieFiles(_ files: [Entry]) -> [Entry] {
+        func ext(_ e: Entry) -> String { (e.name as NSString).pathExtension.lowercased() }
+        let videos = files.filter {
+            !$0.isDir && videoExtensions.contains(ext($0))
+                && first(sample, $0.name.lowercased()) == nil
+        }
+        guard let biggest = videos.map({ $0.size ?? 0 }).max() else { return [] }
+        let keep = videos.filter { Double($0.size ?? 0) >= Double(biggest) * 0.4 }
+        let stems = keep.map { ($0.name as NSString).deletingPathExtension }
+        let subs = files.filter { f in
+            !f.isDir && subtitleExtensions.contains(ext(f)) && stems.contains { f.name.hasPrefix($0) }
+        }
+        return keep + subs
+    }
+
+    /// Every file in `path` and the folders under it, a few levels down; nil when a
+    /// folder cannot be listed.
+    static func files(under path: String, on backend: FileBackend, depth: Int = 4) async -> [Entry]? {
+        guard case .listing(let l) = await backend.browse(path, limit: nil) else { return nil }
+        var out: [Entry] = []
+        for e in l.entries where e.name != "." && e.name != ".." {
+            if !e.isDir {
+                out.append(e)
+            } else if depth > 0 {
+                guard let more = await files(under: e.path, on: backend, depth: depth - 1) else { return nil }
+                out += more
+            }
+        }
+        return out
+    }
+
+    /// What giving an item a category puts on the NAS, and where each piece goes.
+    struct Plan: Equatable {
+        struct Move: Equatable { let entry: Entry; let dest: String }
+        var moves: [Move]
+        /// TV: the show's folder they go into.
+        var show: String?
+    }
+
+    /// What giving `e` category `c` puts on the NAS. Movies: only the movie file(s) in it,
+    /// into `folder`. TV: only the episode files and their subtitles, each into its
+    /// show's season folder, as the NAS works it out (on `volume` for a new show, when
+    /// given); `dry` only asks where. Any other category: `e` itself, into `folder`.
+    func payload(_ e: Entry, for c: Category, into folder: String, volume: String? = nil,
+                 on backend: FileBackend, dry: Bool = false) async -> Result<Plan, Refusal> {
+        guard c.kind == "movies" || c.kind == "tv" else { return .success(Plan(moves: [.init(entry: e, dest: folder)])) }
+        let all: [Entry]
+        if e.isDir {
+            guard let listed = await Self.files(under: e.path, on: backend) else {
+                return .failure(Refusal(message: "Could not look inside \(e.name)"))
+            }
+            all = listed
+        } else {
+            all = [e]
+        }
+        if c.kind == "movies" {
+            let picked = Self.movieFiles(all)
+            return picked.isEmpty ? .failure(Refusal(message: "There is no movie file in \(e.name)"))
+                : .success(Plan(moves: picked.map { .init(entry: $0, dest: folder) }))
+        }
+        guard let place = actions?.place else {
+            return .failure(Refusal(message: "Placing episodes needs the NAS service (Settings \u{2192} Automatic)"))
+        }
+        do {
+            let got = try await place(c.name, e.name, all, volume, dry)
+            let byPath = Dictionary(all.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+            let moves = got.places.compactMap { p in byPath[p.path].map { Plan.Move(entry: $0, dest: p.dest) } }
+            return moves.isEmpty ? .failure(Refusal(message: "There is no episode in \(e.name)"))
+                : .success(Plan(moves: moves, show: got.show))
+        } catch {
+            return .failure(Refusal(message: "\(e.name): \(error.localizedDescription)"))
+        }
+    }
+
+    struct Refusal: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 }
 

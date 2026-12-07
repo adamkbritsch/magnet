@@ -1190,6 +1190,10 @@ def make_handler(api):
                     if method == "POST":
                         return self._json(200, api.sorter.change(body))
                     return self._json(200, api.sorter.view())
+                if method == "POST" and path == "/v1/place":
+                    if not api.sorter:
+                        return self._json(404, {"error": "placing episodes needs the Files relay on the NAS"})
+                    return self._json(200, api.sorter.place(body))
                 if method == "POST" and path == "/v1/season-match":
                     return self._json(200, api.season_match(int(body["seriesId"]), int(body["season"]),
                                                             body.get("target") or None))

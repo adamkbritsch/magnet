@@ -200,6 +200,87 @@ MainActor.assumeIsolated {
     check("'..' is never tagged",
           tags.tag(for: Entry(name: "..", path: "/queue/Disk2/TV-Shows/Severance (2022)", isDir: true, size: nil, mtime: nil),
                    on: .nas) == nil)
+    func f(_ name: String, _ size: Int64) -> Entry {
+        Entry(name: (name as NSString).lastPathComponent, path: "/d/" + name, isDir: false, size: size, mtime: nil)
+    }
+    let picked = FileTags.movieFiles([
+        f("Film.2020.1080p.mkv", 8_000), f("Film.2020.1080p.srt", 1), f("Film.2020.1080p.en.forced.srt", 1),
+        f("Sample/film-sample.mkv", 50), f("Film.2020.1080p.sample.mkv", 3_000), f("Featurette.mkv", 900),
+        f("README.txt", 1), f("Film.2020.1080p.nfo", 1), f("poster.jpg", 30), f("other.srt", 1),
+    ]).map(\.name)
+    check("Movies takes the movie and the subtitles named after it, nothing else",
+          picked == ["Film.2020.1080p.mkv", "Film.2020.1080p.srt", "Film.2020.1080p.en.forced.srt"], "\(picked)")
+    let parts = FileTags.movieFiles([f("Film.CD1.avi", 700), f("Film.CD2.avi", 690), f("Extras.avi", 100)]).map(\.name)
+    check("a movie in two parts keeps both", parts == ["Film.CD1.avi", "Film.CD2.avi"], "\(parts)")
+    check("no movie in it, nothing taken", FileTags.movieFiles([f("README.txt", 5), f("cover.jpg", 9)]).isEmpty)
+
+    // The same rule on a real folder, through the Mac backend: the folder never goes.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("movies-\(getpid())")
+    try? FileManager.default.removeItem(at: dir)
+    let filmDir = dir.appendingPathComponent("Film (2020) [1080p]")
+    try! FileManager.default.createDirectory(at: filmDir.appendingPathComponent("Sample"), withIntermediateDirectories: true)
+    for (name, size) in [("Film (2020).mkv", 4096), ("Film (2020).srt", 10), ("README.txt", 10),
+                         ("Film (2020).nfo", 10), ("Sample/sample.mkv", 100)] {
+        FileManager.default.createFile(atPath: filmDir.appendingPathComponent(name).path, contents: Data(count: size))
+    }
+    let folderEntry = Entry(name: filmDir.lastPathComponent, path: filmDir.path, isDir: true, size: nil, mtime: nil)
+    final class Seen {
+        var got: [String]?, dests: Set<String>?, refused: String?, notMovie: String?, custom: FileTags.Plan?
+        var tv: FileTags.Plan?, tvAsked: [String]?, tvDry: Bool?, done = false
+    }
+    let seen = Seen()
+    let books = FileTags.Category(name: "Audiobooks", kind: "custom", folders: ["/queue/Disk3/In"], removeAfter: true)
+    // TV asks the NAS; this stands in for it, putting every video it is offered in Season 01.
+    tags.actions = FileTags.Actions(lookup: { _ in [] }, follow: { _, _ in "" }, unfollow: { _ in },
+                                    openShow: { _ in }, refresh: {},
+                                    place: { _, _, files, _, dry in
+        seen.tvAsked = files.map(\.name).sorted()
+        seen.tvDry = dry
+        return .init(show: "/queue/Disk2/TV-Shows/Film (2020)", places: files.filter { $0.name.hasSuffix(".mkv") && $0.size ?? 0 > 1000 }
+                        .map { .init(path: $0.path, dest: "/queue/Disk2/TV-Shows/Film (2020)/Season 01") })
+    })
+    Task { @MainActor in
+        let backend = LocalBackend()
+        switch await tags.payload(folderEntry, for: movies, into: "/queue/Disk3/Movies", on: backend) {
+        case .success(let plan):
+            seen.got = plan.moves.map(\.entry.path).sorted()
+            seen.dests = Set(plan.moves.map(\.dest))
+        case .failure(let r): seen.refused = r.message
+        }
+        let readme = Entry(name: "README.txt", path: filmDir.appendingPathComponent("README.txt").path, isDir: false, size: 10, mtime: nil)
+        if case .failure(let r) = await tags.payload(readme, for: movies, into: "/queue/Disk3/Movies", on: backend) {
+            seen.notMovie = r.message
+        }
+        if case .success(let plan) = await tags.payload(folderEntry, for: books, into: "/queue/Disk3/In", on: backend) {
+            seen.custom = plan
+        }
+        if case .success(let plan) = await tags.payload(folderEntry, for: tv, into: "/queue/Disk2/TV-Shows",
+                                                        volume: "/queue/Disk2", on: backend, dry: true) {
+            seen.tv = plan
+        }
+        seen.done = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !seen.done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("a folder given Movies hands over only the movie and its subtitles, into the Movies folder",
+          // Names, not paths: the Mac reports the temporary folder as /private/var/..., not /var/....
+          seen.got?.map { ($0 as NSString).lastPathComponent } == ["Film (2020).mkv", "Film (2020).srt"]
+              && seen.got?.allSatisfy { $0.contains("/Film (2020) [1080p]/") } == true
+              && seen.dests == ["/queue/Disk3/Movies"],
+          "\(String(describing: seen.got)) \(seen.refused ?? "")")
+    check("a readme on its own is refused for Movies", seen.notMovie == "There is no movie file in README.txt",
+          seen.notMovie ?? "nil")
+    check("a category of your own takes the item as it is",
+          seen.custom == FileTags.Plan(moves: [.init(entry: folderEntry, dest: "/queue/Disk3/In")]))
+    check("TV offers the NAS every file in the folder, only asking, and takes back just the episodes it places",
+          seen.tvAsked == ["Film (2020).mkv", "Film (2020).nfo", "Film (2020).srt", "README.txt", "sample.mkv"]
+              && seen.tvDry == true && seen.tv?.show == "/queue/Disk2/TV-Shows/Film (2020)"
+              && seen.tv?.moves.map(\.entry.name) == ["Film (2020).mkv"]
+              && seen.tv?.moves.first?.dest == "/queue/Disk2/TV-Shows/Film (2020)/Season 01",
+          "\(String(describing: seen.tvAsked)) \(String(describing: seen.tv))")
+    tags.actions = nil
+    try? FileManager.default.removeItem(at: dir)
+
     tags.setLibrary(nil)
     check("without the NAS service nothing is tagged or followable",
           tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)"), on: .nas) == nil && !tags.canFollow)

@@ -319,6 +319,57 @@ class Sorting(unittest.TestCase):
         self.assertEqual(got, ["The.Bear.S03E01.mkv", "The.Bear.S03E01.srt", "The.Bear.S03E02.mkv"])
         self.assertEqual({d for _, _, d in self.relay.jobs}, {"/queue/Media/TV-Shows/The Bear (2022)/Season 3"})
 
+    def test_only_the_episode_files_go_never_the_folder_readmes_or_extras(self):
+        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
+        one = "The.Bear.S03E05.1080p.WEB"
+        self.torrent("a" * 40, one, [(f"{one}/{one}.mkv", GB), (f"{one}/{one}.nfo", 900),
+                                     (f"{one}/README.txt", 900), (f"{one}/Featurette.mkv", 300 * 1024 ** 2),
+                                     (f"{one}/{one}.en.srt", 5000), (f"{one}/cover.jpg", 9000)])
+        self.s.tick()
+        got = sorted(src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs)
+        self.assertEqual(got, [f"{one}.en.srt", f"{one}.mkv"], "an unnamed extra beside the episode stays behind")
+
+    def test_episode_rules(self):
+        ep = so.episodes
+        self.assertEqual(ep("Show.S01E05.WEB", [("Show.S01E05.WEB/abc123.mkv", 900), ("Show.S01E05.WEB/bonus.mkv", 100)]),
+                         [("Show.S01E05.WEB/abc123.mkv", 900, 1)], "a hidden name: the biggest video is the episode")
+        pack = ep("Show.S02.WEB", [("01 - Pilot.mkv", 900), ("02 - Two.mkv", 800), ("Extras/Making Of.mkv", 700),
+                                   ("Show - Interview-interview.mkv", 50), ("readme.txt", 1)])
+        self.assertEqual([n for n, _, _ in pack], ["01 - Pilot.mkv", "02 - Two.mkv"],
+                         "a season's name takes every video but extras")
+        mixed = ep("Show.S02.WEB", [("Show.S02E01.mkv", 900), ("Show - Behind it all.mkv", 600)])
+        self.assertEqual([n for n, _, _ in mixed], ["Show.S02E01.mkv"],
+                         "beside named episodes, an unnamed video is an extra")
+        self.assertEqual(ep("Show.S01E01", [("notes.txt", 1), ("poster.jpg", 2)]), [])
+
+    def test_files_places_a_nas_items_episodes_into_its_shows_season_folder(self):
+        os.makedirs(os.path.join(self.here["Disk2"], "Severance (2022)", "Season 01"))
+        item = "/queue/Disk2/Downloads/Severance.S02.1080p"
+        body = {"category": "TV", "name": "Severance.S02.1080p", "volume": "/queue/Disk2",
+                "files": [{"path": f"{item}/Severance.S02E0{i}.mkv", "size": GB} for i in (1, 2)]
+                + [{"path": f"{item}/RARBG.txt", "size": 10}, {"path": f"{item}/Severance.S02E01.srt", "size": 10}]}
+        dry = self.s.place(dict(body, dry=True))
+        self.assertEqual(dry["show"], "/queue/Disk2/TV-Shows/Severance (2022)")
+        self.assertEqual([p["path"].rsplit("/", 1)[1] for p in dry["places"]],
+                         ["Severance.S02E01.mkv", "Severance.S02E02.mkv", "Severance.S02E01.srt"])
+        self.assertEqual({p["dest"] for p in dry["places"]}, {"/queue/Disk2/TV-Shows/Severance (2022)/Season 02"})
+        self.assertEqual(self.relay.made, [], "a dry run makes nothing")
+        self.s.place(body)
+        self.assertIn("/queue/Disk2/TV-Shows/Severance (2022)/Season 02", self.relay.made)
+
+    def test_a_new_show_from_a_nas_item_is_made_on_its_own_volume(self):
+        self.sonarr.lookups["Andor"] = [{"title": "Andor", "year": 2022}]
+        got = self.s.place({"category": "TV", "name": "Andor.S01E01.2160p", "volume": "/queue/Media", "dry": True,
+                            "files": [{"path": "/queue/Media/Downloads/Andor.S01E01.2160p.mkv", "size": GB}]})
+        self.assertEqual(got["places"][0]["dest"], "/queue/Media/TV-Shows/Andor (2022)/Season 1",
+                         "same volume, so it moves instead of copying")
+
+    def test_placing_refuses_what_has_no_episode_or_is_not_tv(self):
+        with self.assertRaisesRegex(ValueError, "no episode"):
+            self.s.place({"category": "TV", "name": "Notes", "files": [{"path": "/queue/Media/x/readme.txt", "size": 1}]})
+        with self.assertRaisesRegex(ValueError, "not placed"):
+            self.s.place({"category": "Movies", "name": "Film.2020", "files": []})
+
     # -- custom ----------------------------------------------------------------------
     def test_a_custom_category_copies_the_torrent_as_it_is(self):
         self.s.change({"action": "add", "name": "Audiobooks",

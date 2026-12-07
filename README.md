@@ -246,8 +246,23 @@ is dimmed, and anything outside every category folder is not tagged at all.
 | Side | A category's folder | Changing a tag |
 |---|---|---|
 | **Seedbox** | Its own folder in qBittorrent's downloads folder (Automatic's episodes in `tv-sonarr`). qBittorrent keeps each category's torrents there, so the folder and the torrent's category are one and the same. How its copy to the NAS is going shows beside the tag. | Gives the torrent that category, and qBittorrent moves it into the category's folder. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". Not while its copy to the NAS is running. |
-| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied. |
-| **This Mac** | None, so nothing here is tagged. | Right-click → Category sends it to that category's NAS folder with the most free space. |
+| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied, except a TV episode whose show lives on another volume (below). |
+| **This Mac** | None, so nothing here is tagged. | Right-click → Category sends it to that category's NAS folder with the most free space (TV: to the show's season folder). |
+
+**Movies and TV take only the video files.** Whichever side it comes from, the folder it
+came in, readmes, `.nfo` files, pictures, samples and extras stay behind; subtitles named
+after a video go with it.
+
+- **Movies** takes the movie file, into the Movies folder. A film in two parts keeps both.
+- **TV** takes the episode files, each into its show's season folder: the folder the
+  library already has for the show (on whichever volume), or a new one named from Sonarr.
+  An episode goes by the episode number in its own name. When no file has one, the
+  download's name decides: one episode's name takes only the biggest video, a season's
+  takes them all.
+
+Giving a NAS folder Movies or TV asks first and says which files go where; on the NAS
+they move, or are copied across when the show lives on another volume (the originals
+stay). A folder with no movie or episode in it is refused.
 
 A followed show's tag has a bell. Right-click a show's tag (or the row) to **Follow** it,
 **Unfollow** it or open its **Show Page** beside the files. Following from a NAS folder

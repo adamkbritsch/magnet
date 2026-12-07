@@ -42,7 +42,14 @@ final class FileTagsFeed {
                 await self?.load()
                 await automatic?.refresh()
             },
-            bringToNAS: { h in try await Self.client().bringToNAS(hash: h) })
+            bringToNAS: { h in try await Self.client().bringToNAS(hash: h) },
+            place: { category, name, files, volume, dry in
+                let got = try await Self.client().place(category: category, name: name,
+                                                        files: files.map { ($0.path, $0.size ?? 0) },
+                                                        volume: volume, dry: dry)
+                return FileTags.Placement(show: got.show,
+                                          places: got.places.map { .init(path: $0.path, dest: $0.dest) })
+            })
         watch = automatic.$overview.sink { o in FileTags.shared.setAutomaticRows(Self.rows(o)) }
     }
 

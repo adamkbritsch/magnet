@@ -357,7 +357,7 @@ struct ShuttleView: View {
         .modifier(SeedboxFollow(batch: link.batch, landing: store.landedIn,
                                 onBatch: applySeedbox, onLanding: tagCopied))
         .modifier(FileTagsPrompts(recategorizing: $recategorizing, onMove: { p in
-            Task { await moveEach([p.entry], into: p.folder, pane: p.pane, tree: p.tree) }
+            Task { await deliver(p) }
         }))
         .onChange(of: sheetIsOpen) { _, open in
             if open && !presence.visible {
@@ -933,13 +933,88 @@ struct ShuttleView: View {
             }
         case .nas:
             guard let folder = FileTags.sameVolume(c, as: e.path) else { return }
-            recategorizing = PendingRecategory(entry: e, category: c, folder: folder, pane: pane, tree: tree)
+            Task {
+                // TV asks the NAS where the episodes would go, without making anything,
+                // so the question can say; the folders are made once you say Move.
+                switch await FileTags.shared.payload(e, for: c, into: folder, volume: FileTags.volume(e.path),
+                                                     on: pane.backend, dry: true) {
+                case .failure(let r):
+                    store.show(r.message, isError: true)
+                case .success(let plan):
+                    recategorizing = PendingRecategory(entry: e, plan: plan, category: c,
+                                                       folder: folder, pane: pane, tree: tree)
+                }
+            }
         case .mac:
             guard let folder = FileTags.shared.roomiest(c) else { return }
-            local.send(src: e.path, srcName: e.name, destDir: folder, direction: .upload)
-            tab = .queued
-            store.show("Sending \(e.name) to \(c.name) on \(FileTags.volumeName(folder))", isError: false)
+            Task {
+                switch await FileTags.shared.payload(e, for: c, into: folder, on: pane.backend) {
+                case .failure(let r):
+                    store.show(r.message, isError: true)
+                case .success(let plan):
+                    for m in plan.moves {
+                        local.send(src: m.entry.path, srcName: m.entry.name, destDir: m.dest, direction: .upload)
+                    }
+                    tab = .queued
+                    let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? c.name
+                    store.show("Sending \(Self.what(plan, from: e)) to \(into) on "
+                               + FileTags.volumeName(plan.moves.first?.dest ?? folder), isError: false)
+                }
+            }
         }
+    }
+
+    /// "Show.S01E01.mkv", or "8 files from Show.S01".
+    static func what(_ plan: FileTags.Plan, from e: Entry) -> String {
+        plan.moves.count == 1 ? plan.moves[0].entry.name : "\(plan.moves.count) files from \(e.name)"
+    }
+
+    /// A NAS item's category, once confirmed: each piece moves into its folder on the same
+    /// volume, or is copied across when the show lives on another (the original stays).
+    /// TV's folders are made now, by asking the NAS again for real.
+    private func deliver(_ p: PendingRecategory) async {
+        var plan = p.plan
+        if p.category.kind == "tv" {
+            switch await FileTags.shared.payload(p.entry, for: p.category, into: p.folder,
+                                                 volume: FileTags.volume(p.entry.path), on: p.pane.backend) {
+            case .failure(let r):
+                store.show(r.message, isError: true)
+                return
+            case .success(let real):
+                plan = real
+            }
+        }
+        var moved = 0, copied = 0, there = 0
+        for m in plan.moves {
+            if FileTags.volume(m.dest) == FileTags.volume(m.entry.path) {
+                switch await p.pane.backend.move(m.entry.path, into: m.dest, newName: nil, overwrite: false) {
+                case .moved:
+                    moved += 1
+                    favoritesFor(p.pane).rename(from: m.entry.path,
+                                                to: (m.dest as NSString).appendingPathComponent(m.entry.name))
+                case .clash:
+                    there += 1
+                case .refused(let why), .unreachable(let why):
+                    store.show(why, isError: true)
+                    await finishMove(moved: moved, pane: p.pane, tree: p.tree, folder: m.dest)
+                    return
+                }
+            } else {
+                _ = await store.send(src: m.entry.path, destDir: m.dest, onConflict: .skip, destName: nil)
+                copied += 1
+            }
+        }
+        var said: [String] = []
+        if moved > 0 { said.append("moved \(moved) \(moved == 1 ? "file" : "files") in") }
+        if copied > 0 {
+            let away = plan.moves.first { FileTags.volume($0.dest) != FileTags.volume($0.entry.path) }?.dest ?? ""
+            said.append("copying \(copied) across to \(FileTags.volumeName(away))")
+            tab = .queued
+        }
+        if there > 0 { said.append("\(there) already there, left as \(there == 1 ? "it was" : "they were")") }
+        let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
+        store.show("\(into): " + said.joined(separator: ", "), isError: false)
+        await finishMove(moved: moved, pane: p.pane, tree: p.tree, folder: plan.moves.first?.dest ?? p.folder)
     }
 
     /// qBittorrent changed something on the seedbox: the panes showing it follow. A
@@ -1902,6 +1977,9 @@ struct ModeSwitch: View {
 struct PendingRecategory: Identifiable {
     let id = UUID()
     let entry: Entry
+    /// What actually goes, and where: `entry` itself, or for Movies and TV only the
+    /// movie or episode files in it (TV's folders not made yet).
+    let plan: FileTags.Plan
     let category: FileTags.Category
     let folder: String
     let pane: BrowseStore
@@ -1916,6 +1994,37 @@ private struct FileTagsPrompts: ViewModifier {
     let onMove: (PendingRecategory) -> Void
     @ObservedObject private var tags = FileTags.shared
 
+    /// For a folder given Movies or TV: which files go, where, and that the rest stays put.
+    static func whatMoves(_ p: PendingRecategory) -> String {
+        let moves = p.plan.moves
+        let whole = moves.map(\.entry) == [p.entry]
+        if whole, p.category.kind == "tv", let m = moves.first {
+            let show = p.plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
+            let away = FileTags.volume(m.dest) != FileTags.volume(p.entry.path)
+            return "It goes into \(show) \u{203A} \((m.dest as NSString).lastPathComponent)"
+                + (away ? " on \(FileTags.volumeName(m.dest)), copied there; the original stays here. " : ". ")
+        }
+        guard !whole else { return "" }
+        let videos = moves.filter { FileTags.videoExtensions.contains(($0.entry.name as NSString).pathExtension.lowercased()) }
+        let subs = moves.count - videos.count
+        var text: String
+        if p.category.kind == "tv" {
+            let seasons = Set(moves.map { ($0.dest as NSString).lastPathComponent }).sorted()
+            let show = p.plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
+            text = "Only the \(videos.count) episode \(videos.count == 1 ? "file" : "files")"
+                + (subs > 0 ? " and \(subs) \(subs == 1 ? "subtitle" : "subtitles")" : "")
+                + " go, into \(show) \u{203A} \(seasons.joined(separator: ", ")). "
+            if let away = moves.first(where: { FileTags.volume($0.dest) != FileTags.volume(p.entry.path) }) {
+                text += "\(show) is on \(FileTags.volumeName(away.dest)), so they are copied there and the originals "
+                    + "stay here. "
+            }
+        } else {
+            let names = moves.map { "\u{201C}\($0.entry.name)\u{201D}" }.joined(separator: ", ")
+            text = "Only \(names) \(moves.count == 1 ? "moves" : "move"). "
+        }
+        return text + "The folder and everything else in it stay where they are. "
+    }
+
     func body(content: Content) -> some View {
         content
             .sheet(item: $tags.picking) { p in
@@ -1924,7 +2033,11 @@ private struct FileTagsPrompts: ViewModifier {
                     Task { await tags.follow(c, folder: p.folder) }
                 }, onCancel: { tags.picking = nil })
             }
-            .confirmationDialog(recategorizing.map { "Move \u{201C}\($0.entry.name)\u{201D} into \($0.category.name)?" } ?? "",
+            .confirmationDialog(recategorizing.map {
+                                    ($0.plan.moves.map(\.entry) == [$0.entry] ? "Move \u{201C}\($0.entry.name)\u{201D}"
+                                        : $0.category.kind == "tv" ? "Move the episodes in \u{201C}\($0.entry.name)\u{201D}"
+                                        : "Move the movie in \u{201C}\($0.entry.name)\u{201D}")
+                                        + " into \($0.category.name)?" } ?? "",
                                 isPresented: Binding(get: { recategorizing != nil },
                                                      set: { if !$0 { recategorizing = nil } }),
                                 titleVisibility: .visible, presenting: recategorizing) { p in
@@ -1934,8 +2047,11 @@ private struct FileTagsPrompts: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { recategorizing = nil }
             } message: { p in
-                Text("It moves to \(FileTags.volumeName(p.folder))\u{2019}s \((p.folder as NSString).lastPathComponent) "
-                     + "folder, on the same volume, so nothing is copied. Plex finds it there on its next scan.")
+                Text(Self.whatMoves(p) + (p.category.kind == "tv"
+                    ? "Plex finds them there on its next scan."
+                    : "It moves to \(FileTags.volumeName(p.folder))\u{2019}s "
+                        + "\((p.folder as NSString).lastPathComponent) folder, on the same volume, so nothing is "
+                        + "copied. Plex finds it there on its next scan."))
             }
     }
 }

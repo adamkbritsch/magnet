@@ -4,11 +4,14 @@ A category here is a qBittorrent category on the seedbox, kept in step both ways
 Magnet's Settings (made or deleted on either side, it is on both), with NAS folders and a choice of whether the torrent leaves the
 seedbox once its copy is on the NAS. Two are built in and sort themselves:
 
-  TV      an episode goes into its show's season folder, on whichever volume already
-          has the show; a show the library does not have yet gets a new folder on the
-          TV folder with the most free space. Season folders are found the way Plex
-          reads them, and a new one is named like the show's others.
-  Movies  a movie goes to whichever of its folders has the most free space.
+  TV      only the episode files (and subtitles named after them) go, each into its
+          show's season folder, on whichever volume already has the show; a show the
+          library does not have yet gets a new folder on the TV folder with the most
+          free space. Season folders are found the way Plex reads them, and a new one
+          is named like the show's others. Files asks the same thing for a NAS or Mac
+          item given TV (`place`).
+  Movies  only the movie file (and subtitles named after it) goes, to whichever of
+          its folders has the most free space.
 
 Any other category copies the torrent as it is into whichever of its folders has the
 most free space. No folder is filled past FLOOR_BYTES of free space; a torrent with
@@ -52,6 +55,11 @@ YEAR = re.compile(r"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)")
 QUALITY = re.compile(r"(?i)\b(?:480p|576p|720p|1080p|2160p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdrip|"
                      r"dvdrip|remux|hdr|x264|x265|h\.?264|h\.?265|hevc)\b")
 SAMPLE = re.compile(r"(?i)(?:^|[^a-z])sample(?:[^a-z]|$)")
+# Extras that come with a show: folders named like Plex's extras folders, and Plex's
+# "-featurette" style name endings. Never episodes.
+EXTRAS_DIRS = {"behind the scenes", "deleted scenes", "featurettes", "featurette", "interviews",
+               "trailers", "extras", "bonus", "samples", "sample"}
+EXTRA_NAME = re.compile(r"(?i)-(?:behindthescenes|deleted|featurette|interview|scene|short|trailer|other)$")
 # qBittorrent's name for a file it has not finished ("Append .!qB extension").
 UNFINISHED = re.compile(r"(?i)\.!qb$")
 
@@ -166,6 +174,41 @@ def norm(title):
     t = re.sub(r"[^a-z0-9]+", " ", t.replace("&", " and ").replace("'", ""))
     t = re.sub(r"^the ", "", t.strip())
     return re.sub(r"\s+", " ", t).strip()
+
+
+def episodes(name, files):
+    """[(file, size, season)] for the episodes in a download called `name`, then the
+    subtitles named after them; `files` are (path, size). Only videos count, never a
+    sample or an extra. A video whose own name says which episode or season it is goes
+    by that. When none does, the download's name decides: one episode's name takes only
+    the biggest video (what sits beside it is an extra), a season's takes them all. So
+    the folder, readmes, .nfo files, pictures and extras are never part of it."""
+    def base(n):
+        return os.path.basename(n)
+
+    def extra(n):
+        dirs = {d.lower() for d in n.replace("\\", "/").split("/")[:-1]}
+        return bool(dirs & EXTRAS_DIRS) or bool(EXTRA_NAME.search(os.path.splitext(base(n))[0]))
+
+    videos = [(n, s) for n, s in files if n.lower().endswith(VIDEO)
+              and not SAMPLE.search(base(n)) and not extra(n)]
+    marked = [(n, s, episode_of(base(n))) for n, s in videos]
+    marked = [(n, s, se[0]) for n, s, se in marked if se]
+    if not marked:
+        whole = episode_of(name)
+        if whole and whole[1] is not None and videos:
+            n, s = max(videos, key=lambda v: v[1])
+            marked = [(n, s, whole[0])]
+        elif whole:
+            marked = [(n, s, whole[0]) for n, s in videos]
+    out, seen = list(marked), {n for n, _, _ in marked}
+    for n, _, season in marked:
+        stem = os.path.splitext(base(n))[0]
+        for sn, ss in files:
+            if sn not in seen and sn.lower().endswith(SUBTITLES) and base(sn).startswith(stem):
+                out.append((sn, ss, season))
+                seen.add(sn)
+    return out
 
 
 def safe_folder(name):
@@ -518,41 +561,66 @@ class Sorter:
 
     def _plan_tv(self, t, cat, files, videos, src):
         name = t.get("name") or ""
-        size = sum(s for _, s in videos)
+        placed = self.place_tv(name, cat, episodes(name, files))
+        if isinstance(placed, str):
+            return placed
+        return [(src(n), dest) for n, dest in placed]
+
+    def place_tv(self, name, cat, picked, volume=None, dry=False):
+        """[(file, season folder)] for `picked` (from `episodes`), or a string saying why
+        not. The show's folder is the one the library already has, on whichever volume;
+        a show it does not have gets a new folder, in the TV folder on `volume` when there
+        is one there, else the one with the most free space. Folders are made as needed,
+        except when `dry`, which only says where things would go."""
+        if not picked:
+            return "refused: no episode in it says which season it belongs to"
+        size = sum(s for n, s, _ in picked if n.lower().endswith(VIDEO))
+        same = (lambda p: volume is not None and p.split("/")[:3] == volume.rstrip("/").split("/")[:3])
         show = self._find_show(name, cat)
         if show is None:
             title = show_title(name)
             if not title:
-                return "refused: no show name in the torrent's name"
-            root = self._roomiest(cat["folders"], size)
+                return "refused: no show name in its name"
+            root = next((f for f in cat["folders"] if same(f)), None) or self._roomiest(cat["folders"], size)
             if root is None:
                 return self._no_room(cat, size)
-            show = self.relay.mkdir(root, safe_folder(self._canonical(title)))
+            folder = safe_folder(self._canonical(title))
+            show = f"{root}/{folder}" if dry else self.relay.mkdir(root, folder)
             existing = []
         else:
-            volume = "/".join(show.split("/")[:3])
-            if self._free(volume) - size < self.floor:
+            # A move within one volume adds nothing to it; a copy needs the room.
+            if not same(show) and self._free(show) - size < self.floor:
                 return f"the volume {show} is on has less than {self.floor // 1000 ** 3} GB free"
             # Sonarr can know a show whose folder is not made yet.
-            self.relay.mkdir(os.path.dirname(show), os.path.basename(show))
+            if not dry:
+                self.relay.mkdir(os.path.dirname(show), os.path.basename(show))
             existing = self._list_dirs(show)
         padded = any(PADDED.match(d) for d in existing)
         out, made = [], {}
-        whole = episode_of(name)
-        for n, _ in videos:
-            se = episode_of(os.path.basename(n)) or whole
-            if not se:
-                continue
-            season = se[0]
+        for n, _, season in picked:
             if season not in made:
                 folder = next((d for d in sorted(existing) if season_of_dir(d) == season), None)
-                made[season] = self.relay.mkdir(show, folder or standard_name(season, padded))
-            out.append((src(n), made[season]))
-            stem = os.path.splitext(os.path.basename(n))[0]
-            for sn, _ in files:
-                if sn.lower().endswith(SUBTITLES) and os.path.basename(sn).startswith(stem):
-                    out.append((src(sn), made[season]))
-        return out or "refused: no episode in it says which season it belongs to"
+                folder = folder or standard_name(season, padded)
+                made[season] = f"{show}/{folder}" if dry else self.relay.mkdir(show, folder)
+            out.append((n, made[season]))
+        return out
+
+    def place(self, body):
+        """Where a NAS or Mac item's episodes go when Files gives it TV: {show, places:
+        [{path, dest}]}, only the episode files and their subtitles. `dry` only says."""
+        cat = next((c for c in self.categories() if c["name"] == body.get("category")), None)
+        if cat is None:
+            raise ValueError(f"no category called {body.get('category')}")
+        if cat["kind"] != TV:
+            raise ValueError(f"{cat['name']} is not placed episode by episode")
+        name = str(body.get("name") or "")
+        files = [(str(f["path"]), int(f.get("size") or 0)) for f in body.get("files") or []]
+        placed = self.place_tv(name, cat, episodes(name, files), body.get("volume") or None,
+                               dry=bool(body.get("dry")))
+        if isinstance(placed, str):
+            raise ValueError(placed.removeprefix("refused: "))
+        show = os.path.dirname(placed[0][1])
+        return {"show": show, "places": [{"path": n, "dest": d} for n, d in placed]}
 
     def _find_show(self, name, cat):
         """The relay path of the show's folder, if the library has the show."""

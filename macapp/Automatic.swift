@@ -500,6 +500,13 @@ enum AutoFormat {
 
 // MARK: - Talking to the NAS
 
+/// The NAS's answer to `place`: the show's folder and each file's season folder.
+struct AutoPlacement: Decodable {
+    struct Place: Decodable { let path: String; let dest: String }
+    let show: String
+    let places: [Place]
+}
+
 struct AutoClientError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -615,6 +622,15 @@ struct AutoClient: Sendable {
     func unfollow(id: Int) async throws { _ = try await request("POST", "v1/unfollow", body: ["id": id]) }
 
     func bringToNAS(hash: String) async throws { _ = try await request("POST", "v1/transfer", body: ["hash": hash]) }
+
+    /// Where an item's episodes go when Files gives it TV; `dry` only asks.
+    func place(category: String, name: String, files: [(String, Int64)], volume: String?,
+               dry: Bool) async throws -> AutoPlacement {
+        var body: [String: Any] = ["category": category, "name": name, "dry": dry,
+                                   "files": files.map { ["path": $0.0, "size": $0.1] }]
+        if let volume { body["volume"] = volume }
+        return try decode(AutoPlacement.self, await request("POST", "v1/place", body: body, timeout: 90))
+    }
 
     func seedboxLogin(username: String, password: String) async throws {
         _ = try await request("POST", "v1/seedbox-login", body: ["username": username, "password": password])
