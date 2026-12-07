@@ -37,12 +37,19 @@ struct NewTorrentQueue {
         let fresh = rows.map(\.hash).filter { !before.contains($0) }
         selected.formIntersection(rows.map(\.hash))
         if everything { selected.formUnion(fresh) }
+        loneIsTicked()
         return fresh
     }
 
     mutating func remove(_ hashes: Set<String>) {
         rows.removeAll { hashes.contains($0.hash) }
         selected.subtract(hashes)
+        loneIsTicked()
+    }
+
+    /// One torrent left is the one the buttons act on, ticked or not before.
+    private mutating func loneIsTicked() {
+        if rows.count == 1 { selected = [rows[0].hash] }
     }
 
     var allSelected: Bool { !rows.isEmpty && rows.allSatisfy { selected.contains($0.hash) } }
@@ -186,10 +193,10 @@ final class NewTorrents: ObservableObject {
         queue.selected = on ? Set(queue.rows.map(\.hash)) : []
     }
 
-    /// Puts the selected torrents in `category`; qBittorrent's automatic management then
-    /// moves each into the category's folder, and the NAS takes it from there.
-    func apply(_ category: String) {
-        let hashes = queue.selected
+    /// Puts these torrents in `category` (one torrent's own choice, or every ticked one);
+    /// qBittorrent's automatic management then moves each into the category's folder,
+    /// and the NAS takes it from there.
+    func apply(_ category: String, to hashes: Set<String>) {
         guard !hashes.isEmpty, !working else { return }
         working = true
         error = nil
@@ -253,7 +260,13 @@ final class NewTorrents: ObservableObject {
 }
 
 /// The question, over qBittorrent's pane only: which category each new torrent goes in.
-/// Torrents added while it is open join the list; any number can be given one category.
+/// Torrents added while it is open join the list.
+///
+/// Laid out like Magnet's other dialogs (Files' conflict and delete sheets): an icon and
+/// title, a hairline-divided section on the chrome grey, and the buttons in a footer.
+/// One control chooses a category everywhere: the pill menu Magnet's bar uses. Each
+/// torrent has its own; the same menu on the "Select all" line, at the head of that
+/// column, does every ticked torrent at once.
 struct NewTorrentsCover: View {
     @ObservedObject var model: NewTorrents
 
@@ -263,7 +276,7 @@ struct NewTorrentsCover: View {
                 Color.black.opacity(0.35)
                     .contentShape(Rectangle())
                     .onTapGesture {}            // the pane underneath waits for the answer
-                card
+                dialog
                     .padding(20)
             }
             .transition(.opacity)
@@ -271,92 +284,165 @@ struct NewTorrentsCover: View {
     }
 
     private var rows: [NewTorrentQueue.Row] { model.queue.rows }
+    private var none: Bool { model.queue.selected.isEmpty || model.working }
 
-    private var card: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+    private var dialog: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider().overlay(Theme.hairline)
+            list
+            Divider().overlay(Theme.hairline)
+            footer
+        }
+        .frame(maxWidth: 480)
+        .background(Theme.popup)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.hairline))
+        .shadow(color: .black.opacity(0.3), radius: 18, y: 6)
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 26))
+                .foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(rows.count == 1 ? "New torrent" : "\(rows.count) new torrents")
                     .font(.system(size: 15, weight: .semibold))
-                Spacer()
-                if rows.count > 1 {
+                Text(rows.count == 1
+                     ? "Added with no category. Choose one; it keeps downloading meanwhile."
+                     : "Added with no category. Choose one for each, or tick several and choose one "
+                       + "beside Select all for them all. They keep downloading meanwhile.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 15)
+    }
+
+    // MARK: - The torrents
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if rows.count > 1 {
+                HStack(spacing: 8) {
                     Toggle("Select all", isOn: Binding(get: { model.queue.allSelected },
                                                        set: { model.selectAll($0) }))
                         .toggleStyle(.checkbox)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer(minLength: 0)
+                    categoryMenu(for: model.queue.selected,
+                                 help: "Gives every ticked torrent this category.")
                 }
+                .padding(.bottom, 9)
+                Divider().overlay(Theme.hairline).padding(.bottom, 9)
             }
-            Text("Which category should \(rows.count == 1 ? "it" : "the selected ones") go in?")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-
             ScrollView {
-                VStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 9) {
                     ForEach(rows) { row($0) }
                 }
             }
-            .frame(maxHeight: 300)
+            .frame(maxHeight: 240)
             .fixedSize(horizontal: false, vertical: true)
-
             if let error = model.error {
-                Text(error).font(.system(size: 11)).foregroundStyle(Theme.red)
-            }
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(model.categories, id: \.self) { name in
-                    Button { model.apply(name) } label: {
-                        Text(name).lineLimit(1).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                }
-            }
-            .disabled(model.queue.selected.isEmpty || model.working)
-
-            HStack {
-                Button("Cancel", role: .destructive) { model.cancel() }
-                    .disabled(model.queue.selected.isEmpty || model.working)
-                    .help("Deletes the selected torrents from qBittorrent, with anything they have downloaded.")
-                if model.working { ProgressView().controlSize(.small) }
-                Spacer()
-                if model.categories.isEmpty {
-                    Text("qBittorrent has no categories yet.").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Button("No Category") { model.leaveUncategorized() }
-                    .disabled(model.queue.selected.isEmpty || model.working)
-                    .help("The selected torrents stay in the seedbox's main folder and are not asked about again.")
+                Text(error).font(.system(size: 11)).foregroundStyle(Theme.red).padding(.top, 8)
             }
         }
-        .padding(18)
-        .frame(maxWidth: 520)
-        .background(Theme.popup, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
-        .shadow(color: .black.opacity(0.25), radius: 16, y: 4)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .background(Theme.chrome)
     }
 
     private func row(_ r: NewTorrentQueue.Row) -> some View {
         let on = model.queue.selected.contains(r.hash)
-        return Button { model.toggle(r.hash) } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: on ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 15))
-                    .foregroundStyle(on ? Theme.accent : Color.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(r.name).font(.system(size: 13, weight: .medium))
-                        .lineLimit(2).truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(detail(r)).font(.system(size: 11)).foregroundStyle(.secondary)
+        return HStack(alignment: .center, spacing: 8) {
+            Button { model.toggle(r.hash) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if rows.count > 1 {
+                        Image(systemName: on ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 12))
+                            .foregroundStyle(on ? Theme.accent : Color.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(r.name)
+                            .font(.system(size: 12))
+                            .lineLimit(2).truncationMode(.middle)
+                        Text(detail(r))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(on ? Theme.accent.opacity(0.10) : Color.secondary.opacity(0.06),
-                        in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            // Nothing to tick with one torrent; disabling it instead would grey its name.
+            .allowsHitTesting(rows.count > 1)
+            categoryMenu(for: [r.hash], help: "Gives this torrent alone a category.")
         }
-        .buttonStyle(.plain)
     }
 
     private func detail(_ r: NewTorrentQueue.Row) -> String {
         if r.fetchingMetadata { return "Getting its details\u{2026}" }
         let size = ByteCountFormatter.string(fromByteCount: r.size, countStyle: .file)
-        return r.progress >= 1 ? "\(size) \u{00B7} downloaded" : "\(size) \u{00B7} \(Int(r.progress * 100))% downloaded"
+        return r.progress >= 1 ? "\(size)  \u{00B7}  downloaded" : "\(size)  \u{00B7}  \(Int(r.progress * 100))% downloaded"
+    }
+
+    /// The one category control, in the pill Magnet's bar menus wear: a torrent's own,
+    /// or every ticked one's.
+    private func categoryMenu(for hashes: Set<String>, help: String) -> some View {
+        Menu {
+            if model.categories.isEmpty {
+                Text("qBittorrent has no categories yet")
+            }
+            ForEach(model.categories, id: \.self) { name in
+                Button(name) { model.apply(name, to: hashes) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("Category")
+                    .font(.system(size: 11.5, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(hashes.isEmpty || model.working ? Theme.textDisabled : Color.primary.opacity(0.78))
+            .padding(.horizontal, 9)
+            .frame(height: 22)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.pillFill))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.border))
+        }
+        // A plain button menu draws the label as given; the borderless style swaps in
+        // the system's own blue text and arrow.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(hashes.isEmpty || model.working)
+        .help(help)
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if model.working { ProgressView().controlSize(.small) }
+            if rows.count > 1 {
+                Text(model.queue.selected.isEmpty ? "Nothing ticked." : "\(model.queue.selected.count) of \(rows.count) ticked.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(role: .destructive) { model.cancel() } label: {
+                Text("Cancel").foregroundStyle(none ? Theme.textDisabled : Theme.red)
+            }
+            .disabled(none)
+            .help("Deletes the ticked torrents from qBittorrent, with anything they have downloaded.")
+            Button("No Category") { model.leaveUncategorized() }
+                .disabled(none)
+                .help("The ticked torrents stay in the seedbox's main folder and are not asked about again.")
+        }
+        .padding(.horizontal, 18).padding(.vertical, 14)
     }
 }

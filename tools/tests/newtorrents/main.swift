@@ -56,6 +56,14 @@ check("answered ones leave the list and the selection", q.rows.isEmpty && q.sele
 let again = q.update([b])
 check("with the list empty, the next one is selected again", again == ["b"] && q.selected == ["b"])
 check("an unchanged list reports nothing new", q.update([b]).isEmpty)
+q.update([b, c])
+q.selected = ["c"]
+q.remove(["c"])                         // c given its own category; b was unticked
+check("a lone torrent left over is the one acted on, ticked or not", q.selected == ["b"])
+q.update([b, a])
+q.selected = []
+q.update([b])
+check("so is one left when the others leave qBittorrent", q.selected == ["b"])
 
 // MARK: - qBittorrent's categories
 
