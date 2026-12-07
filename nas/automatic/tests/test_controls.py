@@ -215,6 +215,12 @@ class Library(Controls):
         self.assertEqual((show["title"], show["folder"], show["following"]), ("Show", "/queue/Disk2/TV-Shows/Show", True))
         self.assertEqual(out["torrents"]["a" * 40]["status"], "copying")
 
+    def test_an_ended_show_is_not_followed_just_as_the_following_tab_says(self):
+        next(iter(self.sn.series.values()))["status"] = "ended"
+        show = self.api.library()["shows"][0]
+        self.assertEqual((show["following"], show["ended"]), (False, True))
+        self.assertNotIn(show["title"], [s["title"] for s in self.api.overview()["following"]])
+
     def test_a_frozen_sonarr_keeps_the_last_shows(self):
         self.api.library()
         self.sn.alive = False

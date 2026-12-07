@@ -324,7 +324,9 @@ class API:
                 self.need_sonarr()
                 shows = [{"id": s["id"], "tvdbId": s.get("tvdbId"), "title": s.get("title"), "year": s.get("year"),
                           "folder": self.sorter.relay_folder(s.get("path")) if self.sorter else None,
-                          "following": bool(s.get("monitored")), "ended": s.get("status") == "ended"}
+                          # Following = what the Following tab lists: monitored and still airing.
+                          "following": bool(s.get("monitored")) and s.get("status") != "ended",
+                          "ended": s.get("status") == "ended"}
                          for s in self.sonarr.get("series") or []]
                 self._library_shows = (time.time(), shows)
         except SonarrError as e:

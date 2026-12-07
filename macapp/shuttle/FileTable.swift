@@ -484,10 +484,13 @@ struct FileTable: View {
     @ViewBuilder
     private func showItems(_ tag: FileTags.Tag?) -> some View {
         if let tag, tag.kind == "tv", tags.canFollow {
-            if let show = tag.show, show.following {
-                Button("Unfollow \(show.title)") { tags.unfollow(show) }
-            } else if !tag.automatic, let name = tag.show?.title ?? tag.showName, !name.isEmpty {
-                Button("Follow \(name)") { tags.follow(tag) }
+            // An ended show has nothing left to follow: only its page is offered.
+            if tag.show?.ended != true {
+                if let show = tag.show, show.following {
+                    Button("Unfollow \(show.title)") { tags.unfollow(show) }
+                } else if !tag.automatic, let name = tag.show?.title ?? tag.showName, !name.isEmpty {
+                    Button("Follow \(name)") { tags.follow(tag) }
+                }
             }
             if let show = tag.show {
                 Button("Show Page") { tags.actions?.openShow(show.id) }

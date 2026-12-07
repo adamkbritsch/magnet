@@ -237,6 +237,7 @@ struct AutoLibrary: Codable {
         let year: Int?
         let folder: String?
         let following: Bool
+        let ended: Bool?
     }
     struct Copy: Codable {
         let status: String?

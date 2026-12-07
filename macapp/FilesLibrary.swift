@@ -91,7 +91,8 @@ final class FileTagsFeed {
                 FileTags.Category(name: $0.name, kind: $0.kind, folders: $0.folders, removeAfter: $0.removeAfter)
             },
             shows: l.shows.map {
-                FileTags.Show(id: $0.id, title: $0.title, year: $0.year, folder: $0.folder, following: $0.following)
+                FileTags.Show(id: $0.id, title: $0.title, year: $0.year, folder: $0.folder, following: $0.following,
+                              ended: $0.ended ?? false)
             },
             automatic: l.automatic,
             free: l.free,

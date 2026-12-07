@@ -35,7 +35,10 @@ final class FileTags: ObservableObject {
         let year: Int?
         /// Its folder, as Files sees it, when the NAS can see it.
         let folder: String?
+        /// Monitored and still airing: what the Following tab lists.
         let following: Bool
+        /// Nothing new will air, so there is nothing to follow.
+        var ended = false
     }
 
     /// Where a seedbox torrent's copy to the NAS stands.
