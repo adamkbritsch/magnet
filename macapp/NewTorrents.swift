@@ -91,8 +91,9 @@ final class NewTorrents: ObservableObject {
     private var task: Task<Void, Never>?
     private var polling = false
     private var again = false
-    /// Given a category a moment ago: kept off the list until qBittorrent's feed says so.
-    private var applied = Set<String>()
+    /// Answered a moment ago (given a category, or deleted): kept off the list until
+    /// qBittorrent's feed catches up.
+    private var answered = Set<String>()
 
     /// Added on or after this (qBittorrent's clock, seconds) is new; set the first time
     /// Magnet looks, so what was already on the seedbox is never asked about.
@@ -160,9 +161,9 @@ final class NewTorrents: ObservableObject {
         let present = left.intersection(raw.keys)
         if present.count != left.count { settled = present }     // forget removed torrents
 
-        applied = applied.filter { (raw[$0]?["category"] as? String)?.isEmpty == true }
+        answered = answered.filter { (raw[$0]?["category"] as? String)?.isEmpty == true }
         var next = queue
-        let fresh = next.update(NewTorrentQueue.waiting(raw, since: since, settled: present.union(applied)))
+        let fresh = next.update(NewTorrentQueue.waiting(raw, since: since, settled: present.union(answered)))
         if next.rows != queue.rows || next.selected != queue.selected { queue = next }
         if !fresh.isEmpty {
             await loadCategories(base: base, creds: creds)
@@ -208,7 +209,34 @@ final class NewTorrents: ObservableObject {
                 self.error = "Couldn't set the category: \(error.localizedDescription)"
                 return
             }
-            applied.formUnion(hashes)
+            answered.formUnion(hashes)
+            queue.remove(hashes)
+            await poll()
+        }
+    }
+
+    /// Takes the add back: the selected torrents are deleted from qBittorrent, with
+    /// whatever they had downloaded so far.
+    func cancel() {
+        let hashes = queue.selected
+        guard !hashes.isEmpty, !working else { return }
+        working = true
+        error = nil
+        Task {
+            defer { working = false }
+            guard let base = AppSettings.shared.qbBase, let creds = await credentials() else {
+                error = "No qBittorrent sign-in saved"
+                return
+            }
+            do {
+                _ = try await sender.api("api/v2/torrents/delete",
+                                         form: ["hashes": hashes.sorted().joined(separator: "|"), "deleteFiles": "true"],
+                                         base: base, credentials: creds)
+            } catch {
+                self.error = "Couldn't delete: \(error.localizedDescription)"
+                return
+            }
+            answered.formUnion(hashes)
             queue.remove(hashes)
             await poll()
         }
@@ -284,11 +312,14 @@ struct NewTorrentsCover: View {
             .disabled(model.queue.selected.isEmpty || model.working)
 
             HStack {
+                Button("Cancel", role: .destructive) { model.cancel() }
+                    .disabled(model.queue.selected.isEmpty || model.working)
+                    .help("Deletes the selected torrents from qBittorrent, with anything they have downloaded.")
+                if model.working { ProgressView().controlSize(.small) }
+                Spacer()
                 if model.categories.isEmpty {
                     Text("qBittorrent has no categories yet.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                if model.working { ProgressView().controlSize(.small) }
-                Spacer()
                 Button("No Category") { model.leaveUncategorized() }
                     .disabled(model.queue.selected.isEmpty || model.working)
                     .help("The selected torrents stay in the seedbox's main folder and are not asked about again.")

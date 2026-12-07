@@ -126,7 +126,8 @@ the qBittorrent pane and nothing else, opening the pane if it is hidden. Torrent
 while it is open join the list. Tick any number of them and click a category: each gets
 it, and qBittorrent moves it into the category's folder. Every torrent is ticked until you
 untick one; after that, newcomers arrive unticked. **No Category** leaves the ticked ones
-where they are without asking again. Torrents that come with a category (Automatic's, or a
+where they are without asking again; **Cancel** deletes them from qBittorrent, with
+anything they had downloaded. Torrents that come with a category (Automatic's, or a
 category picked in qBittorrent's dialog) are never asked about, and neither is anything
 that was already on the seedbox before this question first ran. One added while Magnet was
 closed is asked about when it opens.
