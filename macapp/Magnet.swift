@@ -207,6 +207,12 @@ enum QBSession {
     static func accepted(_ status: Int) -> Bool { (200...299).contains(status) }
 }
 
+extension Notification.Name {
+    /// Posted when qBittorrent took a magnet or .torrent from Magnet: the new-torrent
+    /// question looks at once instead of at its next turn.
+    static let torrentAdded = Notification.Name("magnet.torrentAdded")
+}
+
 actor MagnetSender {
     private var sid: String?
     private let session: URLSession
@@ -231,6 +237,7 @@ actor MagnetSender {
                 sid = try await login(base: base, credentials: credentials)
                 try await add(magnet, base: base)
             }
+            NotificationCenter.default.post(name: .torrentAdded, object: nil)
             return .added(Self.displayName(for: magnet))
         } catch let e as MagnetError {
             return .failed(e.message)
@@ -250,6 +257,7 @@ actor MagnetSender {
                 sid = try await login(base: base, credentials: credentials)
                 try await addFile(data, filename: filename, base: base)
             }
+            NotificationCenter.default.post(name: .torrentAdded, object: nil)
             return .added((filename as NSString).deletingPathExtension)
         } catch let e as MagnetError {
             return .failed(e.message)

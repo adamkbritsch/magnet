@@ -35,6 +35,12 @@ struct RootView: View {
             qbPane.filter(name)
         }
         QBWatcher.shared.start()
+        // A torrent added with no category is asked about over qBittorrent's pane.
+        NewTorrents.shared.reveal = {
+            guard settings.qbPaneAvailable, !settings.qbPaneShown else { return }
+            withAnimation(.easeInOut(duration: 0.22)) { settings.qbPaneShown = true }
+        }
+        NewTorrents.shared.start()
         FilesHooks.copyWhenDone = { src, destDir, destName, onConflict in
             guard let client = AutoClient.current() else {
                 throw AutoClientError(message: "Set up Automatic first (Settings \u{2192} Automatic)")
@@ -69,7 +75,8 @@ struct RootView: View {
             let paneVisible = settings.qbPaneVisible
             let stored = axis == .horizontal ? settings.qbPaneFractionWide : settings.qbPaneFractionStacked
             QBSplitLayout(shown: paneVisible, fraction: dragFraction ?? CGFloat(stored)) {
-                QBPaneView(controller: qbPane, inTitlebar: true) {
+                QBPaneView(controller: qbPane, inTitlebar: true,
+                           cover: AnyView(NewTorrentsCover(model: NewTorrents.shared))) {
                     settingsTab = .client
                     showSettings = true
                 }

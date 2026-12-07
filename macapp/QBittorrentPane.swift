@@ -713,6 +713,8 @@ struct QBPaneView: View {
     /// The pane's bar is in the window's titlebar row, so it leaves room for the window
     /// buttons and lines its content up with them.
     let inTitlebar: Bool
+    /// Something laid over qBittorrent's page and nothing else (the new-torrent question).
+    var cover: AnyView? = nil
     let onSettings: () -> Void
 
     var body: some View {
@@ -734,6 +736,7 @@ struct QBPaneView: View {
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                 }
+                if let cover { cover }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()

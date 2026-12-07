@@ -120,6 +120,17 @@ is never saved on this Mac, and a file that only pretends to be a torrent is thr
 Adding a site to the bar also installs its search plugin into qBittorrent, so you can
 search that site from the client too.
 
+**Which category?** A torrent added with no category, from anywhere (a magnet or
+`.torrent` here, qBittorrent's own Add dialog, the MCP server), brings up a question over
+the qBittorrent pane and nothing else, opening the pane if it is hidden. Torrents added
+while it is open join the list. Tick any number of them and click a category: each gets
+it, and qBittorrent moves it into the category's folder. Every torrent is ticked until you
+untick one; after that, newcomers arrive unticked. **No Category** leaves the ticked ones
+where they are without asking again. Torrents that come with a category (Automatic's, or a
+category picked in qBittorrent's dialog) are never asked about, and neither is anything
+that was already on the seedbox before this question first ran. One added while Magnet was
+closed is asked about when it opens.
+
 **Saved sign-ins.** Sign in to a site once and Magnet keeps the user name and password, in
 its own Keychain item, for that exact site (`https://` and `http://` count as different
 sites). Next time the site shows a sign-in form, both are filled in. The script that does
