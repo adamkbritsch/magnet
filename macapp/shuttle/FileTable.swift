@@ -522,7 +522,9 @@ struct FileTable: View {
             guard !c.folders.isEmpty else {
                 return ("Move into \(c.name) (no NAS folder yet, so nothing is copied)", true)
             }
-            let then = c.removeAfter ? ", then removes it from the seedbox" : ""
+            let then = !c.removeAfter ? ""
+                : c.superseedSeconds.map { ", then removes it from the seedbox after \(FileTags.span($0)) of superseeding" }
+                    ?? ", then removes it from the seedbox"
             return ("Move into \(c.name): " + (t.finished ? "copies to the NAS now" : "copies to the NAS when it finishes")
                     + then, true)
         case .nas:

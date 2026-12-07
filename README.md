@@ -398,6 +398,25 @@ TV and movies are also checked for a real video before they are copied. Each cat
 download something with a program in it: that category then copies the whole download as it
 is, folder and all, with nothing refused, picked out or left behind (TV and Movies too).
 
+**Superseeding.** A category can superseed its torrents once they have downloaded
+(Settings → Categories → **Superseed after download for**, with how long: hours, days or
+weeks, a week by default, up to a year). qBittorrent's super-seeding mode is turned on when
+a torrent finishes and off when the time is up. If the category also removes torrents once
+they are copied, the removal waits until the superseeding ends. Turning it off for a
+category ends it for that category's torrents at once. Superseeding is passive: when the
+seedbox runs short of room for what is still downloading (plus the reserve the gate keeps),
+superseeding torrents that would leave anyway -- copied to the NAS, in a category that
+removes them -- stop early and are removed, the longest-seeded first. A torrent kept on
+purpose, or not yet copied, is never removed for room.
+
+**The seedbox's real room.** A shared seedbox reports its whole server's disk as free
+(terabytes), not your plan. Set the plan's size in Settings → Automatic → **Seedbox plan**
+and the room is worked out instead: the plan less what the seedbox holds -- every
+torrent's downloaded bytes from qBittorrent, plus everything else there, counted through
+the Files relay every half hour. That figure decides when new downloads may start, when
+superseeding gives way, and is what Automatic's status line shows ("690 GB free of 750
+GB"). qBittorrent's own pane still shows its server-wide figure.
+
 Only torrents added after categories first ran are given a category by
 themselves, so nothing already on the seedbox is swept up, and Automatic's own category
 (`tv-sonarr`) is never touched. Plex is told about each folder something lands in.
@@ -523,14 +542,14 @@ Files' keys act only while Files is showing; ⌘↩, ⌘↑ and ⌘⌫ also leav
 ## MCP server
 
 `mcp/magnet_mcp.py` gives an AI client (Claude Code, Claude Desktop) Magnet's tools,
-42 of them, named `magnet_*`:
+44 of them, named `magnet_*`:
 
 | Area | Tools |
 |---|---|
 | **Torrents** | List, files (and which of them download), add (magnet or URL, with a category), start, stop, recheck, set category, delete; search with qBittorrent's search plugins or the NAS's Prowlarr, then grab a result by id |
 | **Files** | Volumes and free space; browse, search, stat, new folder, rename, move, delete on the seedbox and NAS; copy as a transfer job; download a file to this Mac or upload one from it |
 | **Transfers** | The queue; start, retry, cancel, dismiss; a job's log; verify a copy |
-| **Automatic** | Overview, activity, look up and follow or unfollow shows, a show's page, search for an episode now, match a season, quality, suggestions, pause; categories (list, add, change, delete), held torrents (approve or replace), where TV would put a download's episodes, the library |
+| **Automatic** | Overview, activity, look up and follow or unfollow shows, a show's page, search for an episode now, match a season, quality, suggestions, pause; categories (list, add, change, delete), held torrents (approve or replace), the seedbox plan's real room, where TV would put a download's episodes, the library |
 
 It uses Magnet's own settings on this Mac (the Files relay's address and token, and the
 NAS service's), so there is nothing to configure. qBittorrent and Prowlarr are reached

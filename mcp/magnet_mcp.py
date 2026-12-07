@@ -522,6 +522,9 @@ async def magnet_category_change(
     remove_after: Annotated[bool | None, Field(description="Remove the torrent from the seedbox once copied")] = None,
     check_files: Annotated[bool | None, Field(description="Refuse downloads with a program in them (on by default). "
                                                           "Off: the whole download is copied as it is, folder and all")] = None,
+    superseed: Annotated[bool | None, Field(description="Super-seed each torrent once it has downloaded")] = None,
+    superseed_hours: Annotated[float | None, Field(ge=1, le=8760, description="How long to super-seed (default "
+                                                                               "168, a week); removal waits for it")] = None,
 ) -> dict:
     """Add, change or delete a category (kept in step with qBittorrent's)."""
     body: dict[str, Any] = {"action": action, "name": name}
@@ -531,6 +534,10 @@ async def magnet_category_change(
         body["remove_after"] = remove_after
     if check_files is not None:
         body["check_files"] = check_files
+    if superseed is not None:
+        body["superseed"] = superseed
+    if superseed_hours is not None:
+        body["superseed_seconds"] = int(superseed_hours * 3600)
     return await call("automatic", "POST", "v1/categories", body=body)
 
 
@@ -547,6 +554,21 @@ async def magnet_tv_place(
                           if c["kind"] == "tv"), "TV"),
         "name": name, "files": [{"path": f, "size": 0} for f in files], "volume": volume, "dry": True},
         timeout=300)
+
+
+@mcp.tool(annotations=READ)
+async def magnet_seedbox_space() -> dict:
+    """The seedbox plan's real room: its size, what the seedbox holds (torrents plus
+    everything else), and what is free. Without a plan size, qBittorrent's figure, which
+    on a shared seedbox is the whole server's disk."""
+    return await call("automatic", "GET", "v1/seedbox-space")
+
+
+@mcp.tool(annotations=WRITE)
+async def magnet_seedbox_plan(gb: Annotated[float, Field(ge=0, le=1_000_000, description="The plan's size in GB "
+                                                                                         "(1 GB = 10^9 bytes); 0 forgets it")]) -> dict:
+    """Set the seedbox plan's size, so free space is the plan less what it holds."""
+    return await call("automatic", "POST", "v1/seedbox-space", body={"quota_bytes": int(gb * 1e9)})
 
 
 @mcp.tool(annotations=READ)

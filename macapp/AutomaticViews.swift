@@ -148,7 +148,10 @@ private struct AutoHealthLine: View {
                 dot(h.seedboxBlocked ? "Seedbox refused the sign-in" : (h.seedboxLogin ? "Seedbox" : "Seedbox sign-in needed"),
                     h.seedboxLogin && !h.seedboxBlocked ? Tint.ok : Tint.warn, help: h.seedboxError ?? "")
                 if let free = h.freeBytes {
-                    Text("\(AutoFormat.bytes(free)) free").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Text("\(AutoFormat.bytes(free)) free" + (h.quotaBytes.map { " of \(AutoFormat.bytes($0))" } ?? ""))
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        .help(h.quotaBytes == nil ? "qBittorrent's figure; set the seedbox plan's size in Settings "
+                              + "\u{2192} Automatic for the real room" : "On the seedbox plan")
                 }
             } else if model.error != nil {
                 dot("NAS unreachable", Tint.bad, help: model.error ?? "")

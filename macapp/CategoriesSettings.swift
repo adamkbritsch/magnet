@@ -85,7 +85,8 @@ struct CategoriesTab: View {
                     Button("Delete\u{2026}") { deleting = cat }.font(.system(size: 11))
                 }
             }
-            Text(summary(cat)).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(summary(cat) + (cat.superseeds ? " Superseeds for \(Self.span(cat.superseedFor)) once downloaded." : ""))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if cat.folders.isEmpty {
                 Text("No folder yet: nothing in this category is copied.")
@@ -124,9 +125,32 @@ struct CategoriesTab: View {
                     set: { change(["action": "update", "name": cat.name, "remove_after": $0]) }))
                     .toggleStyle(.checkbox).font(.system(size: 11))
             }
+            HStack(spacing: 6) {
+                Spacer()
+                Toggle(cat.superseeds ? "Superseed after download for" : "Superseed after download", isOn: Binding(
+                    get: { cat.superseeds },
+                    set: { change(["action": "update", "name": cat.name, "superseed": $0]) }))
+                    .toggleStyle(.checkbox).font(.system(size: 11))
+                    .help("Once a torrent has finished downloading, qBittorrent super-seeds it for this long. "
+                          + "If the category removes torrents after copying, that waits until the superseeding ends.")
+                if cat.superseeds {
+                    SuperseedLength(seconds: cat.superseedFor) { secs in
+                        change(["action": "update", "name": cat.name, "superseed_seconds": secs])
+                    }
+                }
+            }
         }
         .padding(12)
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// "3 days" from 259200.
+    static func span(_ secs: Int) -> String {
+        for (unit, size) in [("week", 604_800), ("day", 86_400), ("hour", 3_600)] where secs >= size && secs % size == 0 {
+            let n = secs / size
+            return "\(n) \(unit)\(n == 1 ? "" : "s")"
+        }
+        return "\(secs / 3_600) hours"
     }
 
     private func summary(_ cat: AutoCategory) -> String {
@@ -258,5 +282,48 @@ struct NASFolderPicker: View {
             folders = []
             error = "The Files relay refused Magnet's token (Settings \u{2192} Files)."
         }
+    }
+}
+
+/// How long a category superseeds: a number and hours, days or weeks, from an hour to a year.
+private struct SuperseedLength: View {
+    let seconds: Int
+    let onChange: (Int) -> Void
+    @State private var count = 1
+    @State private var unit = 604_800
+    @State private var loaded = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("", value: $count, format: .number)
+                .frame(width: 38).multilineTextAlignment(.trailing).font(.system(size: 11))
+            Stepper("", value: $count, in: 1...365).labelsHidden().controlSize(.small)
+            Picker("", selection: $unit) {
+                Text(count == 1 ? "hour" : "hours").tag(3_600)
+                Text(count == 1 ? "day" : "days").tag(86_400)
+                Text(count == 1 ? "week" : "weeks").tag(604_800)
+            }
+            .labelsHidden().fixedSize().controlSize(.small)
+        }
+        .onAppear {
+            (count, unit) = Self.split(seconds)
+            loaded = true
+        }
+        .onChange(of: count) { _, _ in commit() }
+        .onChange(of: unit) { _, _ in commit() }
+    }
+
+    private func commit() {
+        guard loaded else { return }
+        let secs = min(max(1, count) * unit, 365 * 86_400)
+        if secs != seconds { onChange(secs) }
+    }
+
+    /// 604800 -> (1, week); 259200 -> (3, day); 7200 -> (2, hour).
+    static func split(_ secs: Int) -> (Int, Int) {
+        for size in [604_800, 86_400, 3_600] where secs >= size && secs % size == 0 {
+            return (secs / size, size)
+        }
+        return (max(1, secs / 3_600), 3_600)
     }
 }

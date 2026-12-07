@@ -217,6 +217,17 @@ def episodes(name, files):
 
 
 REPLACE_TRIES = 5
+SUPERSEED_DEFAULT = 7 * 86400     # a week
+SUPERSEED_MAX = 365 * 86400
+
+
+def _span(secs):
+    """3600 -> "1 hour", 604800 -> "1 week", 259200 -> "3 days"."""
+    for unit, size in (("week", 604800), ("day", 86400), ("hour", 3600)):
+        if secs >= size and secs % size == 0:
+            n = secs // size
+            return f"{n} {unit}" + ("" if n == 1 else "s")
+    return f"{round(secs / 3600)} hours"
 
 
 def _words(text):
@@ -278,6 +289,8 @@ class Sorter:
         self.floor = floor
         self._sections = (0.0, [])
         self._review_lock = threading.RLock()
+        self.space = None         # space.SeedboxSpace: the plan's real room, for superseeding to give way
+        self.reserve = 0          # bytes kept free on the seedbox (the gate's floor)
         # query -> [{title, seeders, url}]: the seedbox's search, for replacements.
         self.finder = None
 
@@ -339,6 +352,13 @@ class Sorter:
                 found["remove_after"] = bool(body["remove_after"])
             if "check_files" in body:
                 found["check_files"] = bool(body["check_files"])
+            if "superseed" in body:
+                found["superseed"] = bool(body["superseed"])
+            if "superseed_seconds" in body:
+                secs = int(body["superseed_seconds"])
+                if not 3600 <= secs <= SUPERSEED_MAX:
+                    raise ValueError("superseeding lasts from an hour to a year")
+                found["superseed_seconds"] = secs
         elif action == "delete":
             if found["kind"] != CUSTOM:
                 raise ValueError(f"{name} is built in; it can be left with no folders instead")
@@ -485,6 +505,7 @@ class Sorter:
         self._pending(torrents)
         state = self.store.get("sorter.torrents", {})
         self._screen(torrents, cats, state)
+        self._superseed(torrents, cats, state)
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:
             h = t["hash"].lower()
@@ -757,11 +778,104 @@ class Sorter:
             self.store.event("sorted", h, f"{t.get('name')}: on the NAS in {', '.join(entry['dests'])}")
             self._tell_plex(entry["dests"])
             if cat.get("remove_after", True):
+                if self._still_superseeding(h, cat):
+                    entry["remove_after_seeding"] = True    # removed when its superseeding ends
+                    return
                 self.qbit.delete([h])
                 entry.update(status="removed", at=self.now())
                 self.store.event("removed", h, f"{t.get('name')}: removed from the seedbox")
         elif entry["status"] == "failed" and self.now() - entry.get("at", 0) > 30 * 60 and entry.get("tries", 0) < 3:
             entry.update(status="waiting", tries=entry.get("tries", 0) + 1)
+
+    # -- superseeding -------------------------------------------------------------------------
+    def _still_superseeding(self, h, cat):
+        """Whether a torrent of `cat` is (or is about to be) superseeding, so it must stay."""
+        if not cat.get("superseed"):
+            return False
+        return not (self.store.get("sorter.superseed", {}).get(h) or {}).get("ended")
+
+    def _superseed(self, torrents, cats, state):
+        """A category set to superseed puts each torrent into qBittorrent's super-seeding
+        mode once it has finished downloading, for the category's time (a week unless
+        set otherwise); then it is taken out of it -- and removed from the seedbox, if the
+        category removes torrents once copied and the copy is done. A category whose
+        superseeding is turned off ends it for its torrents at once."""
+        seeds = self.store.get("sorter.superseed", {})
+        known = {}
+        for t in torrents:
+            h = t["hash"].lower()
+            known[h] = t
+            cat = cats.get(t.get("category") or "")
+            if h not in seeds:
+                if cat and cat.get("superseed") and qbstate.is_finished(t) and state.get(h, {}).get("status") != "held":
+                    try:
+                        self.qbit.post("/api/v2/torrents/setSuperSeeding", {"hashes": h, "value": "true"})
+                    except (UpstreamError, AuthRejected) as e:
+                        self.log(f"sorter: could not superseed {t.get('name')}: {e}")
+                        continue
+                    secs = int(cat.get("superseed_seconds") or SUPERSEED_DEFAULT)
+                    seeds[h] = {"since": self.now(), "until": self.now() + secs, "name": t.get("name")}
+                    self.store.event("superseeding", h, f"{t.get('name')}: superseeding for {_span(secs)}")
+                continue
+            s = seeds[h]
+            if s.get("ended"):
+                continue
+            over = self.now() >= s["until"] or not (cat and cat.get("superseed"))
+            if not over:
+                continue
+            try:
+                self.qbit.post("/api/v2/torrents/setSuperSeeding", {"hashes": h, "value": "false"})
+            except (UpstreamError, AuthRejected) as e:
+                self.log(f"sorter: could not end superseeding for {t.get('name')}: {e}")
+                continue
+            s["ended"] = self.now()
+            self.store.event("superseeded", h, f"{t.get('name')}: superseeding ended")
+            entry = state.get(h)
+            if entry and entry.get("remove_after_seeding") and entry["status"] == "done" and cat \
+                    and cat.get("remove_after", True):
+                try:
+                    self.qbit.delete([h])
+                except (UpstreamError, AuthRejected) as e:
+                    self.log(f"sorter: could not remove {t.get('name')}: {e}")
+                    continue
+                entry.update(status="removed", at=self.now())
+                self.store.event("removed", h, f"{t.get('name')}: removed from the seedbox")
+        self._give_way(known, cats, state, seeds)
+        self.store.put("sorter.superseed", {h: v for h, v in seeds.items() if h in known})
+
+    def _give_way(self, known, cats, state, seeds):
+        """Superseeding is passive: when the seedbox's room runs short of what its
+        unfinished downloads still need, plus the reserve, superseeding torrents that would
+        leave once done anyway -- already copied to the NAS, in a category that removes
+        torrents -- stop now and are removed, the longest-seeded first, until there is
+        room. A torrent kept on purpose, or not yet copied, is never touched."""
+        if not self.space:
+            return
+        yieldable = []
+        for h, s in seeds.items():
+            t, entry = known.get(h), state.get(h) or {}
+            cat = cats.get((t or {}).get("category") or "")
+            if t and not s.get("ended") and entry.get("status") == "done" and cat and cat.get("remove_after", True):
+                yieldable.append((s.get("since", 0), h, t))
+        if not yieldable:
+            return
+        free = self.space.free()
+        if free is None:
+            return
+        need = self.reserve + sum(int(t.get("amount_left") or 0) for t in known.values() if not qbstate.is_finished(t))
+        for _, h, t in sorted(yieldable):
+            if free >= need:
+                break
+            try:
+                self.qbit.delete([h])
+            except (UpstreamError, AuthRejected) as e:
+                self.log(f"sorter: could not remove {t.get('name')}: {e}")
+                continue
+            seeds[h]["ended"] = self.now()
+            state[h].update(status="removed", at=self.now())
+            free += int(t.get("completed") or t.get("size") or 0)
+            self.store.event("removed", h, f"{t.get('name')}: superseeding stopped early and removed from the "
+                                           "seedbox -- the room was needed")
 
     def _wait(self, entry, h, why):
         if entry.get("why") != why:

@@ -1244,6 +1244,9 @@ private struct AutomaticTab: View {
     @State private var hasToken = AutoToken.value != nil
     @State private var sending = false
     @State private var sendResult: (ok: Bool, text: String)?
+    @State private var space: AutoSeedboxSpace?
+    @State private var planDraft = ""
+    @State private var planError: String?
 
     private var localSites: [AutoSite] {
         AutoSources.sites(from: bookmarks.visible, home: settings.home)
@@ -1287,6 +1290,28 @@ private struct AutomaticTab: View {
                     }
                 }
 
+                if AutoClient.current() != nil {
+                    SettingRow(label: "Seedbox plan",
+                               hint: "The size you pay for. A shared seedbox reports its whole server's disk as free, so the room is worked out from this instead: the plan less what the seedbox holds, counted every half hour. It decides when downloads may start, and when superseeding gives way.") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                TextField("750", text: $planDraft)
+                                    .frame(width: 70).multilineTextAlignment(.trailing)
+                                    .onSubmit { savePlan() }
+                                Text("GB").font(.system(size: 12)).foregroundStyle(.secondary)
+                                Button("Save") { savePlan() }
+                                    .disabled(planDraft == space?.quotaBytes.map { Self.gb($0) })
+                            }
+                            if let error = planError {
+                                Text(error).font(.system(size: 10.5)).foregroundStyle(Theme.red)
+                            } else if let s = space, s.quotaBytes != nil, let used = s.usedBytes, let free = s.freeBytes {
+                                Text("\(AutoFormat.bytes(used)) used, \(AutoFormat.bytes(free)) free")
+                                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
                 SettingRow(label: "Notifications",
                            hint: "Shown by macOS while Magnet is open, whichever mode is showing; Magnet looks at the NAS every two minutes. Clicking one opens the show it is about.") {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1321,6 +1346,7 @@ private struct AutomaticTab: View {
         .sheet(isPresented: $editingToken) { tokenSheet }
         .task {
             await automatic.refresh()
+            await loadPlan()
             await sources.refresh()
             // The NAS applies a new list when Prowlarr is awake, which can be minutes
             // away; keep the list honest while the tab is open.
@@ -1407,6 +1433,31 @@ private struct AutomaticTab: View {
         }
         .padding(20)
         .frame(width: 360)
+    }
+
+    /// 750000000000 -> "750".
+    static func gb(_ bytes: Int64) -> String { String(Int((Double(bytes) / 1e9).rounded())) }
+
+    private func loadPlan() async {
+        guard let client = AutoClient.current(), let got = try? await client.seedboxSpace() else { return }
+        space = got
+        if planDraft.isEmpty, let q = got.quotaBytes { planDraft = Self.gb(q) }
+    }
+
+    private func savePlan() {
+        let text = planDraft.trimmingCharacters(in: .whitespaces)
+        let gb = text.isEmpty ? 0 : Double(text.replacingOccurrences(of: ",", with: "."))
+        guard let gb, gb >= 0 else { planError = "A number of GB, such as 750"; return }
+        guard let client = AutoClient.current() else { return }
+        planError = nil
+        Task {
+            do {
+                space = try await client.setSeedboxPlan(gb > 0 ? Int64(gb * 1e9) : nil)
+                await automatic.refresh()
+            } catch {
+                planError = error.localizedDescription
+            }
+        }
     }
 
     private func send() {

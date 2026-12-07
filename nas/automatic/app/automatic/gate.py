@@ -116,6 +116,7 @@ def encode_form(fields):
 
 class Gate:
     def __init__(self, qbit, sonarr, store, category, gate_user, gate_pass, min_free_bytes, log=print):
+        self.free_fn = None      # () -> free bytes on the seedbox plan; None: qBittorrent's figure
         self.qbit = qbit
         self.sonarr = sonarr
         self.store = store
@@ -139,7 +140,9 @@ class Gate:
     def space_ok(self):
         if time.time() - self.free_checked > 60:
             try:
-                self.free_bytes = self.qbit.free_space()
+                # The plan's room when its size is known (space.SeedboxSpace), else
+                # qBittorrent's disk figure -- which on a shared seedbox is the server's.
+                self.free_bytes = self.free_fn() if self.free_fn else self.qbit.free_space()
                 self.free_checked = time.time()
             except (UpstreamError, AuthRejected, ValueError):
                 pass

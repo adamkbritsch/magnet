@@ -29,6 +29,8 @@ final class FileTags: ObservableObject {
         /// Programs refused, and only the movie or episode files taken. Off: the whole
         /// download goes as it is, folder and all.
         var checkFiles = true
+        /// Superseeds this long once downloaded (nil: it does not).
+        var superseedSeconds: Int?
         var id: String { name }
     }
 
@@ -376,6 +378,15 @@ final class FileTags: ObservableObject {
     /// "/queue/Disk2/Movies" -> "/queue/Disk2".
     static func volume(_ path: String) -> String {
         "/" + path.split(separator: "/").prefix(2).joined(separator: "/")
+    }
+
+    /// "3 days" from 259200.
+    static func span(_ secs: Int) -> String {
+        for (unit, size) in [("week", 604_800), ("day", 86_400), ("hour", 3_600)] where secs >= size && secs % size == 0 {
+            let n = secs / size
+            return "\(n) \(unit)\(n == 1 ? "" : "s")"
+        }
+        return "\(secs / 3_600) hours"
     }
 
     /// "/queue/Disk2/Movies" -> "Disk2".

@@ -72,6 +72,7 @@ class API:
                  torrents=None):
         self.auto_copy = auto_copy
         self.torrents = torrents  # Torrents: the seedbox's torrents and search, for Magnet's MCP server
+        self.space = None         # SeedboxSpace: the room the seedbox plan really has
         self.sorter = sorter      # Sorter, or None: categories are not sorted
         self.match = match        # SeasonMatch, or None: seasons are not matched
         self.remove_after_copy = remove_after_copy
@@ -281,7 +282,8 @@ class API:
         return {"seedboxLogin": self.qbit.configured, "seedboxBlocked": self.qbit.blocked,
                 "seedboxError": self.qbit.last_error or self.gate.last_error, "streaming": streaming,
                 "lastPoll": _iso(self.gate.last_poll), "sonarr": not sonarr_error, "sonarrError": sonarr_error,
-                "freeBytes": self.gate.free_bytes}
+                "freeBytes": self.gate.free_bytes,
+                "quotaBytes": self.space.quota() if self.space else None}
 
     def need_sonarr(self):
         """Fail fast, and say why, when Sonarr cannot answer -- usually because
@@ -316,7 +318,10 @@ class API:
             out["free"] = view["free"]
             out["categories"] = [{"name": c["name"], "kind": c["kind"], "folders": c["folders"],
                                   "remove_after": c.get("remove_after", True),
-                                  "check_files": c.get("check_files", True)} for c in view["categories"]]
+                                  "check_files": c.get("check_files", True),
+                                  "superseed": c.get("superseed", False),
+                                  "superseed_seconds": c.get("superseed_seconds", 7 * 86400)}
+                                 for c in view["categories"]]
             out["torrents"] = {h: {"status": e.get("status"), "why": e.get("why"), "category": e.get("category")}
                                for h, e in view["torrents"].items()}
         when, shows = self._library_shows
@@ -1195,6 +1200,12 @@ def make_handler(api):
                     if method == "POST":
                         return self._json(200, api.sorter.change(body))
                     return self._json(200, api.sorter.view())
+                if path == "/v1/seedbox-space":
+                    if not api.space:
+                        return self._json(404, {"error": "the seedbox's room is not measured here"})
+                    if method == "POST":
+                        return self._json(200, api.space.set_quota(body.get("quota_bytes")))
+                    return self._json(200, api.space.view())
                 if path == "/v1/review":
                     if not api.sorter:
                         return self._json(404, {"error": "review needs the Files relay on the NAS"})

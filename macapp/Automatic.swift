@@ -222,13 +222,20 @@ struct AutoCategory: Codable, Hashable, Identifiable {
     let removeAfter: Bool
     /// Programs (.exe and the like) refused. Off: the whole download is copied as it is.
     let checkFiles: Bool?
+    /// Superseeding once downloaded, for `superseedSeconds` (a week unless set).
+    let superseed: Bool?
+    let superseedSeconds: Int?
     var id: String { name }
     var checks: Bool { checkFiles ?? true }
+    var superseeds: Bool { superseed ?? false }
+    var superseedFor: Int { superseedSeconds ?? 7 * 86400 }
 
     enum CodingKeys: String, CodingKey {
         case name, kind, folders
         case removeAfter = "remove_after"
         case checkFiles = "check_files"
+        case superseed
+        case superseedSeconds = "superseed_seconds"
     }
 }
 
@@ -372,7 +379,18 @@ struct AutoHealth: Codable, Hashable {
     let lastPoll: String?
     let sonarr: Bool
     let sonarrError: String?
+    /// Free on the seedbox: the plan less what it holds when the plan's size is set,
+    /// else qBittorrent's figure (on a shared seedbox, the whole server's disk).
     let freeBytes: Int64?
+    let quotaBytes: Int64?
+}
+
+/// The seedbox plan's room (GET /v1/seedbox-space).
+struct AutoSeedboxSpace: Codable {
+    let quotaBytes: Int64?
+    let usedBytes: Int64?
+    let freeBytes: Int64?
+    let countedAt: Double?
 }
 
 /// One site from the bar, as the NAS sees it: a name and every domain it goes by.
@@ -647,6 +665,16 @@ struct AutoClient: Sendable {
     func unfollow(id: Int) async throws { _ = try await request("POST", "v1/unfollow", body: ["id": id]) }
 
     func bringToNAS(hash: String) async throws { _ = try await request("POST", "v1/transfer", body: ["hash": hash]) }
+
+    func seedboxSpace() async throws -> AutoSeedboxSpace {
+        try decode(AutoSeedboxSpace.self, await request("GET", "v1/seedbox-space"))
+    }
+
+    /// The plan's size in bytes; nil forgets it.
+    func setSeedboxPlan(_ bytes: Int64?) async throws -> AutoSeedboxSpace {
+        try decode(AutoSeedboxSpace.self, await request("POST", "v1/seedbox-space",
+                                                         body: ["quota_bytes": bytes.map { Int($0) } ?? 0]))
+    }
 
     /// Category torrents held on the seedbox because they carry a program.
     func review() async throws -> AutoReview { try decode(AutoReview.self, await request("GET", "v1/review")) }

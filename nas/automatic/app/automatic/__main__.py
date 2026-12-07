@@ -12,6 +12,7 @@ from .match import SeasonMatch
 from .sorter import Relay, Sorter
 from .qbit import QBit
 from .torrents import Torrents
+from .space import SeedboxSpace
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
 from .sonarr import Sonarr, read_api_key
@@ -105,6 +106,15 @@ def main():
               sorter=sorter, torrents=Torrents(qbit, prowlarr, log))
     if sorter:
         sorter.finder = api.torrents.find
+    # The seedbox plan's real room: for the gate's "enough space to start" and for
+    # superseeding, which gives way when the room runs short.
+    space = SeedboxSpace(qbit, store, Relay(os.environ["RELAY_URL"], os.environ["RELAY_TOKEN"], timeout=900)
+                         if os.environ.get("RELAY_URL") and os.environ.get("RELAY_TOKEN") else None, log)
+    api.space = space
+    gate.free_fn = space.free
+    if sorter:
+        sorter.space = space
+        sorter.reserve = gate.min_free
 
     if seasons:
         scout.placing = seasons.busy
@@ -115,6 +125,7 @@ def main():
     threading.Thread(target=scout.run, name="scout", daemon=True).start()
     if sorter:
         threading.Thread(target=sorter.run, name="sorter", daemon=True).start()
+    threading.Thread(target=space.run, name="space", daemon=True).start()
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))

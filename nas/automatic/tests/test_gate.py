@@ -401,6 +401,13 @@ class QBittorrentStates(Harness):
         self.gate.poll()
         self.assertEqual(len(self.qb.actions("/api/v2/torrents/start")), before)
 
+    def test_the_plans_room_decides_not_the_servers_disk(self):
+        self.qb.free = 2000 * GB            # a shared seedbox reports the whole server's disk
+        self.gate.free_fn = lambda: 5 * GB  # the plan's real room
+        self.gate.free_checked = 0
+        self.assertFalse(self.gate.space_ok())
+        self.assertEqual(self.gate.free_bytes, 5 * GB)
+
     def test_it_stops_fighting_after_six_restarts_in_an_hour(self):
         self.login()
         self.add([CLEAN])
