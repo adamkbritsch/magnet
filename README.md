@@ -510,11 +510,11 @@ Files' keys act only while Files is showing; ⌘↩, ⌘↑ and ⌘⌫ also leav
 ## MCP server
 
 `mcp/magnet_mcp.py` gives an AI client (Claude Code, Claude Desktop) Magnet's tools,
-39 of them, named `magnet_*`:
+40 of them, named `magnet_*`:
 
 | Area | Tools |
 |---|---|
-| **Torrents** | List, files, add (magnet or URL, with a category), start, stop, recheck, set category, delete; search with qBittorrent's search plugins or the NAS's Prowlarr, then grab a result by id |
+| **Torrents** | List, files (and which of them download), add (magnet or URL, with a category), start, stop, recheck, set category, delete; search with qBittorrent's search plugins or the NAS's Prowlarr, then grab a result by id |
 | **Files** | Volumes and free space; browse, search, stat, new folder, rename, move, delete on the seedbox and NAS; copy as a transfer job; download a file to this Mac or upload one from it |
 | **Transfers** | The queue; start, retry, cancel, dismiss; a job's log; verify a copy |
 | **Automatic** | Overview, activity, look up and follow or unfollow shows, a show's page, search for an episode now, match a season, quality, suggestions, pause; categories (list, add, change, delete), where TV would put a download's episodes, the library |

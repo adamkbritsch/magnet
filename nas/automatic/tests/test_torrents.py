@@ -35,7 +35,9 @@ class FakeQB:
                 {"fileName": "Show.S01E02.720p", "nbSeeders": 40, "fileSize": 400, "siteUrl": "y",
                  "descrLink": "page2", "fileUrl": "https://site/t.torrent"},
                 {"fileName": "[Show S01E02][Error]: Request to https://site failed", "nbSeeders": 100,
-                 "fileSize": -1, "siteUrl": "z", "descrLink": "z", "fileUrl": "https://site/error"},
+                 "fileSize": 1099511627776, "siteUrl": "z", "descrLink": "z", "fileUrl": "https://site/error"},
+                {"fileName": "Jackett: malformed configuration file!", "nbSeeders": -1,
+                 "fileSize": -1, "siteUrl": "j", "descrLink": "j", "fileUrl": "https://site/jackett"},
             ]}
         raise AssertionError(path)
 
@@ -109,6 +111,17 @@ class TorrentsTest(unittest.TestCase):
         self.assertIn(("/api/v2/search/delete", {"id": 7}), self.qb.posts, "the search is cleaned up")
         with self.assertRaisesRegex(ValueError, "no search result"):
             self.t.grab("nope")
+
+    def test_files_have_indexes_and_can_be_skipped(self):
+        self.assertEqual(self.t.files("a" * 40)[0]["index"], 0)
+        self.t.file_priority("a" * 40, [0, 2], 0)
+        self.assertEqual(self.qb.posts[-1], ("/api/v2/torrents/filePrio", {"hash": "a" * 40, "id": "0|2", "priority": "0"}))
+        with self.assertRaisesRegex(ValueError, "priority must be"):
+            self.t.file_priority("a" * 40, [0], 3)
+
+    def test_metadata_only_stops_once_the_file_list_is_known(self):
+        self.t.add(["magnet:?xt=urn:btih:" + "e" * 40], metadata_only=True)
+        self.assertEqual(self.qb.posts[-1][1]["stopCondition"], "MetadataReceived")
 
     def test_prowlarr_needs_prowlarr(self):
         with self.assertRaisesRegex(ValueError, "Prowlarr is not configured"):

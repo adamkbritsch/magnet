@@ -518,7 +518,10 @@ class Sorter:
     def plan(self, t, cat):
         """[(relay source, relay destination folder)], or a string saying why not now
         ("refused: ..." when never)."""
-        files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])]
+        # Only the files set to download: one episode taken from a season pack is copied
+        # alone, never the episodes that were left on the seedbox's list unwanted.
+        files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])
+                 if f.get("priority", 1) != 0]
         root = self._seedbox_path(t)
         if root is None:
             return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"

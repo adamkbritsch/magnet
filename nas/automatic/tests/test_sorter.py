@@ -329,6 +329,16 @@ class Sorting(unittest.TestCase):
         got = sorted(src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs)
         self.assertEqual(got, [f"{one}.en.srt", f"{one}.mkv"], "an unnamed extra beside the episode stays behind")
 
+    def test_one_episode_taken_from_a_season_pack_is_copied_alone(self):
+        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
+        pack = "The.Bear.S03.1080p.WEB"
+        self.torrent("a" * 40, pack, [(f"{pack}/The.Bear.S03E0{i}.mkv", GB) for i in (1, 2, 3)])
+        for f in self.qb.file_lists["a" * 40]:
+            f["priority"] = 1 if "E02" in f["name"] else 0
+        self.s.tick()
+        self.assertEqual([src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs], ["The.Bear.S03E02.mkv"],
+                         "the episodes set not to download are not copied")
+
     def test_episode_rules(self):
         ep = so.episodes
         self.assertEqual(ep("Show.S01E05.WEB", [("Show.S01E05.WEB/abc123.mkv", 900), ("Show.S01E05.WEB/bonus.mkv", 100)]),

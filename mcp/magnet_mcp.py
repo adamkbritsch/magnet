@@ -167,8 +167,20 @@ async def magnet_torrents_list(
 
 @mcp.tool(annotations=READ)
 async def magnet_torrent_files(hash: Annotated[str, Field(description="Torrent info hash")]) -> dict:
-    """The files inside one torrent, with each file's size and progress."""
+    """The files inside one torrent: index, name, size, progress and priority (0 = skipped)."""
     return await call("automatic", "GET", "v1/torrents/files", {"hash": hash})
+
+
+@mcp.tool(annotations=WRITE)
+async def magnet_torrent_file_priority(
+    hash: Annotated[str, Field(description="Torrent info hash")],
+    files: Annotated[list[int], Field(description="File indexes from magnet_torrent_files", min_length=1)],
+    priority: Annotated[Literal[0, 1, 6, 7], Field(description="0 skip, 1 normal, 6 high, 7 maximum")],
+) -> dict:
+    """Choose which of a torrent's files download, e.g. one episode from a season pack
+    (skip the rest with 0). Skipped files are never copied to the NAS."""
+    return await call("automatic", "POST", "v1/torrents/file-priority",
+                      body={"hash": hash, "files": files, "priority": priority})
 
 
 @mcp.tool(annotations=WRITE)
@@ -177,10 +189,13 @@ async def magnet_torrents_add(
     category: Annotated[str | None, Field(description="Category, e.g. TV, Movies, Audiobooks. TV and Movies "
                                                       "are copied to the NAS when finished")] = None,
     paused: bool = False,
+    metadata_only: Annotated[bool, Field(description="Stop once the file list is known, to choose files "
+                                                     "with magnet_torrent_file_priority before downloading")] = False,
 ) -> dict:
     """Add torrents to the seedbox. A category puts the torrent in that category's folder."""
     return await call("automatic", "POST", "v1/torrents/add", body={"urls": urls, "category": category,
-                                                                   "paused": paused})
+                                                                   "paused": paused,
+                                                                   "metadata_only": metadata_only})
 
 
 @mcp.tool(annotations=DESTROY)

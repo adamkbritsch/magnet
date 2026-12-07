@@ -61,12 +61,25 @@ class Torrents:
         return {"total": len(rows), "torrents": [{k: r.get(k) for k in FIELDS} for r in rows[:max(1, int(limit))]]}
 
     def files(self, h):
-        return [{"name": f.get("name"), "size": f.get("size"), "progress": f.get("progress"),
-                 "priority": f.get("priority")} for f in self.qbit.files(h)]
+        return [{"index": f.get("index", i), "name": f.get("name"), "size": f.get("size"),
+                 "progress": f.get("progress"), "priority": f.get("priority")}
+                for i, f in enumerate(self.qbit.files(h))]
+
+    def file_priority(self, h, indexes, priority):
+        """Which of a torrent's files download: 0 skips a file, 1 normal, 6 high, 7 maximum."""
+        if priority not in (0, 1, 6, 7):
+            raise ValueError("priority must be 0 (skip), 1 (normal), 6 (high) or 7 (maximum)")
+        indexes = [int(i) for i in (indexes if isinstance(indexes, list) else [indexes])]
+        if not indexes:
+            raise ValueError("give at least one file index (from the torrent's files)")
+        self.qbit.post("/api/v2/torrents/filePrio", {"hash": h, "id": "|".join(map(str, indexes)),
+                                                    "priority": str(priority)})
+        return {"hash": h, "files": indexes, "priority": priority}
 
     # -- changing them ---------------------------------------------------------------
-    def add(self, urls, category=None, paused=False):
-        """Add magnet links or .torrent URLs (the seedbox fetches them)."""
+    def add(self, urls, category=None, paused=False, metadata_only=False):
+        """Add magnet links or .torrent URLs (the seedbox fetches them). `metadata_only`
+        stops once the file list is known, so files can be chosen before any download."""
         urls = [u.strip() for u in (urls if isinstance(urls, list) else [urls]) if u and u.strip()]
         if not urls:
             raise ValueError("give at least one magnet link or .torrent URL")
@@ -75,6 +88,8 @@ class Torrents:
                 raise ValueError(f"not a magnet link or http(s) URL: {u[:60]}")
         fields = {"urls": "\n".join(urls)}
         self._common(fields, category, paused)
+        if metadata_only and not paused:
+            fields["stopCondition"] = "MetadataReceived"
         self.qbit.post("/api/v2/torrents/add", fields)
         return {"added": len(urls), "category": category or ""}
 
@@ -159,7 +174,14 @@ class Torrents:
         return [{"title": r.get("fileName"), "seeders": r.get("nbSeeders"), "leechers": r.get("nbLeechers"),
                  "size": r.get("fileSize"), "site": r.get("siteUrl"), "page": r.get("descrLink"),
                  "_url": r.get("fileUrl")} for r in res.get("results", [])
-                if r.get("fileUrl") and "][Error]" not in (r.get("fileName") or "")]
+                if r.get("fileUrl") and not self._plugin_error(r)]
+
+    @staticmethod
+    def _plugin_error(r):
+        """A plugin reporting its own failure as a result row (rutracker's "[...][Error]: ...",
+        Jackett's "malformed configuration file") rather than a torrent."""
+        name = r.get("fileName") or ""
+        return "][Error]" in name or name.startswith("Jackett:") or (r.get("fileSize") or 0) < 0
 
     def _prowlarr(self, query, wait):
         if not self.prowlarr:

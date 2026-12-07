@@ -1202,7 +1202,11 @@ def make_handler(api):
                     if method == "GET" and path == "/v1/torrents/files":
                         return self._json(200, {"files": t.files(str(q["hash"]))})
                     if method == "POST" and path == "/v1/torrents/add":
-                        return self._json(200, t.add(body.get("urls"), body.get("category"), bool(body.get("paused"))))
+                        return self._json(200, t.add(body.get("urls"), body.get("category"), bool(body.get("paused")),
+                                                     bool(body.get("metadata_only"))))
+                    if method == "POST" and path == "/v1/torrents/file-priority":
+                        return self._json(200, t.file_priority(str(body["hash"]), body.get("files") or [],
+                                                               int(body.get("priority", 1))))
                     if method == "POST" and path == "/v1/torrents/action":
                         return self._json(200, t.act(body.get("hashes"), str(body.get("action")), body.get("category")))
                     if method == "POST" and path == "/v1/torrents/search":
