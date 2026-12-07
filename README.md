@@ -122,8 +122,9 @@ search that site from the client too.
 
 **Which category?** A torrent added with no category, from anywhere (a magnet or
 `.torrent` here, qBittorrent's own Add dialog, the MCP server), brings up a question over
-the qBittorrent pane and nothing else, opening the pane if it is hidden. Torrents added
-while it is open join the list. Tick any number of them and click a category: each gets
+the qBittorrent pane and nothing else, opening the pane if it is hidden. Nothing waits for
+the answer: a torrent downloads meanwhile, into the main folder. Torrents added while it
+is open join the list. Tick any number of them and click a category: each gets
 it, and qBittorrent moves it into the category's folder. Every torrent is ticked until you
 untick one; after that, newcomers arrive unticked. **No Category** leaves the ticked ones
 where they are without asking again; **Cancel** deletes them from qBittorrent, with
