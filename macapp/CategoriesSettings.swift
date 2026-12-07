@@ -85,7 +85,7 @@ struct CategoriesTab: View {
                     Button("Delete\u{2026}") { deleting = cat }.font(.system(size: 11))
                 }
             }
-            Text(summary(cat) + (cat.superseeds ? " Superseeds for \(Self.span(cat.superseedFor)) once downloaded." : ""))
+            Text(summary(cat) + " Superseeds for \(Self.span(cat.superseedFor)) once downloaded.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if cat.folders.isEmpty {
@@ -127,16 +127,12 @@ struct CategoriesTab: View {
             }
             HStack(spacing: 6) {
                 Spacer()
-                Toggle(cat.superseeds ? "Superseed after download for" : "Superseed after download", isOn: Binding(
-                    get: { cat.superseeds },
-                    set: { change(["action": "update", "name": cat.name, "superseed": $0]) }))
-                    .toggleStyle(.checkbox).font(.system(size: 11))
-                    .help("Once a torrent has finished downloading, qBittorrent super-seeds it for this long. "
-                          + "If the category removes torrents after copying, that waits until the superseeding ends.")
-                if cat.superseeds {
-                    SuperseedLength(seconds: cat.superseedFor) { secs in
-                        change(["action": "update", "name": cat.name, "superseed_seconds": secs])
-                    }
+                Text("Superseeds after download for").font(.system(size: 11))
+                    .help("Every finished torrent super-seeds for this long, out of sight in Files and the "
+                          + "qBittorrent pane. It gives way when the seedbox needs the room; removal after "
+                          + "copying waits until it ends.")
+                SuperseedLength(seconds: cat.superseedFor) { secs in
+                    change(["action": "update", "name": cat.name, "superseed_seconds": secs])
                 }
             }
         }

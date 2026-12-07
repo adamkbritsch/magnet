@@ -110,6 +110,8 @@ struct RootView: View {
         .tint(Theme.accent)
         .modifier(QBPaneTriggers(settings: settings, pane: qbPane))
         .modifier(HeldReviewPrompt())
+        // Torrents superseeding after their download stay out of sight in the pane too.
+        .onReceive(FileTags.shared.$superseeding) { qbPane.setHidden($0) }
         .onReceive(NotificationCenter.default.publisher(for: .qbTogglePane)) { _ in togglePane() }
         .sheet(isPresented: $showSettings, onDismiss: {
             settingsTab = .sites

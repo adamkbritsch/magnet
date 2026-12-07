@@ -398,12 +398,13 @@ TV and movies are also checked for a real video before they are copied. Each cat
 download something with a program in it: that category then copies the whole download as it
 is, folder and all, with nothing refused, picked out or left behind (TV and Movies too).
 
-**Superseeding.** A category can superseed its torrents once they have downloaded
-(Settings → Categories → **Superseed after download for**, with how long: hours, days or
-weeks, a week by default, up to a year). qBittorrent's super-seeding mode is turned on when
-a torrent finishes and off when the time is up. If the category also removes torrents once
-they are copied, the removal waits until the superseeding ends. Turning it off for a
-category ends it for that category's torrents at once. Superseeding is passive: when the
+**Superseeding.** Every torrent superseeds once it has downloaded -- each category's and
+Automatic's own -- for its category's time (Settings → Categories → **Superseeds after
+download for**: hours, days or weeks, a week by default, up to a year; Automatic's, a
+week). qBittorrent's super-seeding mode is turned on when a torrent finishes and off when
+the time is up, and removal after copying waits until then. While a torrent superseeds it
+is out of sight: Files leaves it out of the seedbox side, and the qBittorrent pane hides
+its row. Superseeding is passive: when the
 seedbox runs short of room for what is still downloading (plus the reserve the gate keeps),
 superseeding torrents that would leave anyway -- copied to the NAS, in a category that
 removes them -- stop early and are removed, the longest-seeded first. A torrent kept on

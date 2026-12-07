@@ -222,19 +222,16 @@ struct AutoCategory: Codable, Hashable, Identifiable {
     let removeAfter: Bool
     /// Programs (.exe and the like) refused. Off: the whole download is copied as it is.
     let checkFiles: Bool?
-    /// Superseeding once downloaded, for `superseedSeconds` (a week unless set).
-    let superseed: Bool?
+    /// Superseeds once downloaded, always, for this long (a week unless set).
     let superseedSeconds: Int?
     var id: String { name }
     var checks: Bool { checkFiles ?? true }
-    var superseeds: Bool { superseed ?? false }
     var superseedFor: Int { superseedSeconds ?? 7 * 86400 }
 
     enum CodingKeys: String, CodingKey {
         case name, kind, folders
         case removeAfter = "remove_after"
         case checkFiles = "check_files"
-        case superseed
         case superseedSeconds = "superseed_seconds"
     }
 }
@@ -665,6 +662,12 @@ struct AutoClient: Sendable {
     func unfollow(id: Int) async throws { _ = try await request("POST", "v1/unfollow", body: ["id": id]) }
 
     func bringToNAS(hash: String) async throws { _ = try await request("POST", "v1/transfer", body: ["hash": hash]) }
+
+    /// Torrents superseeding after their download: Magnet keeps them out of sight.
+    func superseeding() async throws -> [String] {
+        struct Answer: Codable { let hashes: [String] }
+        return try decode(Answer.self, await request("GET", "v1/superseeding")).hashes
+    }
 
     func seedboxSpace() async throws -> AutoSeedboxSpace {
         try decode(AutoSeedboxSpace.self, await request("GET", "v1/seedbox-space"))

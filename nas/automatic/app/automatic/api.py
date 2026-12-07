@@ -319,7 +319,6 @@ class API:
             out["categories"] = [{"name": c["name"], "kind": c["kind"], "folders": c["folders"],
                                   "remove_after": c.get("remove_after", True),
                                   "check_files": c.get("check_files", True),
-                                  "superseed": c.get("superseed", False),
                                   "superseed_seconds": c.get("superseed_seconds", 7 * 86400)}
                                  for c in view["categories"]]
             out["torrents"] = {h: {"status": e.get("status"), "why": e.get("why"), "category": e.get("category")}
@@ -1041,6 +1040,10 @@ class API:
                 continue
             if time.time() - self._not_home.get(h, 0) < 600 or not self._all_home(h):
                 continue
+            # Every finished torrent superseeds for a while first (the sorter's); it gives
+            # way by itself when the seedbox needs the room.
+            if self.sorter and self.sorter.superseeding(h):
+                continue
             name = t.get("name") or h
             try:
                 self.qbit.delete([h])
@@ -1206,6 +1209,8 @@ def make_handler(api):
                     if method == "POST":
                         return self._json(200, api.space.set_quota(body.get("quota_bytes")))
                     return self._json(200, api.space.view())
+                if method == "GET" and path == "/v1/superseeding":
+                    return self._json(200, {"hashes": api.sorter.superseeding_now() if api.sorter else []})
                 if path == "/v1/review":
                     if not api.sorter:
                         return self._json(404, {"error": "review needs the Files relay on the NAS"})

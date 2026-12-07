@@ -197,6 +197,14 @@ MainActor.assumeIsolated {
     check("the category folder itself is untagged", tags.tag(for: e("/seedbox/downloads/Movies"), on: .seedbox) == nil)
     check("a folder no category owns is untagged",
           tags.tag(for: e("/seedbox/downloads/Other/Show.S01E01"), on: .seedbox) == nil)
+    tags.setSuperseeding(["h2"])
+    check("a torrent superseeding after its download is hidden on the seedbox side, and only there",
+          tags.hides(e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay"), on: .seedbox)
+              && !tags.hides(e("/seedbox/downloads/Some.Film.2020.2160p.WEB"), on: .seedbox)
+              && !tags.hides(e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay"), on: .nas)
+              && !tags.hides(e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay/movie.mkv", dir: false),
+                             on: .seedbox))
+    tags.setSuperseeding([])
     check("'..' is never tagged",
           tags.tag(for: Entry(name: "..", path: "/queue/Disk2/TV-Shows/Severance (2022)", isDir: true, size: nil, mtime: nil),
                    on: .nas) == nil)

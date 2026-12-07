@@ -543,8 +543,10 @@ final class BrowseStore: ObservableObject {
     /// can never be selected, sent, renamed or deleted by accident.
     var visibleEntries: [Entry] {
         let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return entries }
-        return entries.filter { $0.name.lowercased().contains(q) }
+        // A torrent superseeding after its download is out of sight until it is done.
+        let shown = entries.filter { !FileTags.shared.hides($0, on: kind) }
+        guard !q.isEmpty else { return shown }
+        return shown.filter { $0.name.lowercased().contains(q) }
     }
 
     /// Reads `visibleEntries`, not `entries`: the Table's selection is our own Set

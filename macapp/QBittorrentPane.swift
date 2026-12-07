@@ -90,6 +90,35 @@ final class QBPaneController: NSObject, ObservableObject {
         Self.installContextClickFix(on: config)
     }
 
+    // MARK: - Torrents kept out of sight
+
+    /// Torrents whose rows are hidden (info hashes): the ones superseeding after their
+    /// download, until they are done. Kept, so a reload hides them again.
+    private var hidden: Set<String> = []
+
+    func setHidden(_ hashes: Set<String>) {
+        guard hashes != hidden else { return }
+        hidden = hashes
+        applyHidden()
+    }
+
+    /// qBittorrent's WebUI marks each row with its torrent's hash (`data-row-id`); a
+    /// style rule hides those rows.
+    private func applyHidden() {
+        let list = hidden.sorted().filter { $0.allSatisfy { $0.isHexDigit } }
+        let ids = "[" + list.map { "\"\($0)\"" }.joined(separator: ",") + "]"
+        let js = """
+        (function (h) {
+          var s = document.getElementById('magnet-superseeding');
+          if (!s) { s = document.createElement('style'); s.id = 'magnet-superseeding';
+                    (document.head || document.documentElement).appendChild(s); }
+          s.textContent = h.length ? h.map(function (x) { return 'tr[data-row-id="' + x + '"]'; }).join(',')
+                                     + '{display:none !important}' : '';
+        })(\(ids));
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     // MARK: - Showing and hiding
 
     /// Loads the first time the pane is shown, not at launch: nothing is fetched, and
@@ -461,6 +490,7 @@ extension QBPaneController: WKNavigationDelegate {
         crashRetries = 0
         failure = nil
         attemptSignIn()
+        applyHidden()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

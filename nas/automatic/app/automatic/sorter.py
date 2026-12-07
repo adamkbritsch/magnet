@@ -352,8 +352,6 @@ class Sorter:
                 found["remove_after"] = bool(body["remove_after"])
             if "check_files" in body:
                 found["check_files"] = bool(body["check_files"])
-            if "superseed" in body:
-                found["superseed"] = bool(body["superseed"])
             if "superseed_seconds" in body:
                 secs = int(body["superseed_seconds"])
                 if not 3600 <= secs <= SUPERSEED_MAX:
@@ -788,39 +786,51 @@ class Sorter:
             entry.update(status="waiting", tries=entry.get("tries", 0) + 1)
 
     # -- superseeding -------------------------------------------------------------------------
-    def _still_superseeding(self, h, cat):
-        """Whether a torrent of `cat` is (or is about to be) superseeding, so it must stay."""
-        if not cat.get("superseed"):
-            return False
+    def _still_superseeding(self, h, cat=None):
+        """Whether a torrent is (or is about to be) superseeding, so it must stay."""
         return not (self.store.get("sorter.superseed", {}).get(h) or {}).get("ended")
 
+    def superseeding(self, h):
+        """For Automatic's own torrents: whether it is superseeding, or has finished and
+        is about to start -- either way not to be removed yet."""
+        s = self.store.get("sorter.superseed", {}).get(h.lower())
+        return s is None or not s.get("ended")
+
+    def superseeding_now(self):
+        """The hashes superseeding right now: Magnet hides them, in its qBittorrent pane
+        and in Files, until they are done."""
+        return sorted(h for h, s in self.store.get("sorter.superseed", {}).items() if not s.get("ended"))
+
     def _superseed(self, torrents, cats, state):
-        """A category set to superseed puts each torrent into qBittorrent's super-seeding
-        mode once it has finished downloading, for the category's time (a week unless
-        set otherwise); then it is taken out of it -- and removed from the seedbox, if the
-        category removes torrents once copied and the copy is done. A category whose
-        superseeding is turned off ends it for its torrents at once."""
+        """Every finished torrent superseeds -- each category's, and Automatic's own --
+        for its category's time (a week unless set otherwise; Automatic's, a week); then
+        it is taken out of super-seeding and removed from the seedbox, if it is one that
+        leaves once copied and its copy is done. It is passive: `_give_way` ends it early
+        when the seedbox needs the room. Held torrents are never touched."""
         seeds = self.store.get("sorter.superseed", {})
         known = {}
+        auto = self.automatic_category()
         for t in torrents:
             h = t["hash"].lower()
             known[h] = t
-            cat = cats.get(t.get("category") or "")
+            name = t.get("category") or ""
+            cat = cats.get(name) or ({"name": auto} if auto and name == auto else None)
             if h not in seeds:
-                if cat and cat.get("superseed") and qbstate.is_finished(t) and state.get(h, {}).get("status") != "held":
+                if cat and qbstate.is_finished(t) and state.get(h, {}).get("status") != "held":
                     try:
                         self.qbit.post("/api/v2/torrents/setSuperSeeding", {"hashes": h, "value": "true"})
                     except (UpstreamError, AuthRejected) as e:
                         self.log(f"sorter: could not superseed {t.get('name')}: {e}")
                         continue
                     secs = int(cat.get("superseed_seconds") or SUPERSEED_DEFAULT)
-                    seeds[h] = {"since": self.now(), "until": self.now() + secs, "name": t.get("name")}
+                    seeds[h] = {"since": self.now(), "until": self.now() + secs, "name": t.get("name"),
+                                "automatic": name == auto}
                     self.store.event("superseeding", h, f"{t.get('name')}: superseeding for {_span(secs)}")
                 continue
             s = seeds[h]
             if s.get("ended"):
                 continue
-            over = self.now() >= s["until"] or not (cat and cat.get("superseed"))
+            over = self.now() >= s["until"]
             if not over:
                 continue
             try:
@@ -855,7 +865,9 @@ class Sorter:
         for h, s in seeds.items():
             t, entry = known.get(h), state.get(h) or {}
             cat = cats.get((t or {}).get("category") or "")
-            if t and not s.get("ended") and entry.get("status") == "done" and cat and cat.get("remove_after", True):
+            if not t or s.get("ended"):
+                continue
+            if s.get("automatic") or (entry.get("status") == "done" and cat and cat.get("remove_after", True)):
                 yieldable.append((s.get("since", 0), h, t))
         if not yieldable:
             return
@@ -866,6 +878,17 @@ class Sorter:
         for _, h, t in sorted(yieldable):
             if free >= need:
                 break
+            if seeds[h].get("automatic"):
+                # Automatic removes its own once their copy is in the library: ending the
+                # superseeding is what lets it.
+                try:
+                    self.qbit.post("/api/v2/torrents/setSuperSeeding", {"hashes": h, "value": "false"})
+                except (UpstreamError, AuthRejected):
+                    pass
+                seeds[h]["ended"] = self.now()
+                free += int(t.get("completed") or t.get("size") or 0)
+                self.store.event("superseeded", h, f"{t.get('name')}: superseeding stopped early -- the room was needed")
+                continue
             try:
                 self.qbit.delete([h])
             except (UpstreamError, AuthRejected) as e:

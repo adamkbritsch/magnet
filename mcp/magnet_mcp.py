@@ -522,7 +522,6 @@ async def magnet_category_change(
     remove_after: Annotated[bool | None, Field(description="Remove the torrent from the seedbox once copied")] = None,
     check_files: Annotated[bool | None, Field(description="Refuse downloads with a program in them (on by default). "
                                                           "Off: the whole download is copied as it is, folder and all")] = None,
-    superseed: Annotated[bool | None, Field(description="Super-seed each torrent once it has downloaded")] = None,
     superseed_hours: Annotated[float | None, Field(ge=1, le=8760, description="How long to super-seed (default "
                                                                                "168, a week); removal waits for it")] = None,
 ) -> dict:
@@ -534,8 +533,6 @@ async def magnet_category_change(
         body["remove_after"] = remove_after
     if check_files is not None:
         body["check_files"] = check_files
-    if superseed is not None:
-        body["superseed"] = superseed
     if superseed_hours is not None:
         body["superseed_seconds"] = int(superseed_hours * 3600)
     return await call("automatic", "POST", "v1/categories", body=body)

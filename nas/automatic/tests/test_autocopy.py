@@ -287,6 +287,20 @@ class LeavesTheSeedbox(AutoCopy):
         self.api.retire_copied()
         self.assertNotIn(h, self.qb.torrents)
 
+    def test_not_while_it_superseeds(self):
+        class Seeding:
+            on = True
+            def superseeding(self, h): return self.on
+        self.api.sorter = Seeding()
+        h = self.finished(CLEAN)
+        self.api.auto_transfer()
+        self.on_nas(h)
+        self.api.retire_copied()
+        self.assertIn(h, self.qb.torrents, "on the NAS, but it superseeds for a while first")
+        self.api.sorter.on = False
+        self.api.retire_copied()
+        self.assertNotIn(h, self.qb.torrents)
+
     def test_not_while_copying_nor_after_a_failure(self):
         h = self.finished(CLEAN)
         self.api.auto_transfer()                 # running

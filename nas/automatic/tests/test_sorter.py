@@ -530,14 +530,17 @@ class Sorting(unittest.TestCase):
         self.relay.states[1]["state"] = "done"
         self.s.tick()
         self.assertEqual(self.plex.refreshed, [("2", "/media/Movies")])
+        self.assertEqual(self.qb.deleted, [], "it superseeds first, a week by default")
+        self.now[0] += 7 * 86400 + 1
+        self.s.tick()
         self.assertEqual(self.qb.deleted, ["a" * 40])
-        self.assertEqual(self.kinds(3), ["removed", "sorted", "sorting"])
+        self.assertEqual(self.kinds(3), ["removed", "superseeded", "sorted"])
 
     def superseeds(self, value):
         return [f["hashes"] for p, f in self.qb.posts if p.endswith("setSuperSeeding") and f["value"] == value]
 
     def test_a_superseeding_category_seeds_for_its_time_then_leaves_the_seedbox(self):
-        self.s.change({"action": "update", "name": "Movies", "superseed": True, "superseed_seconds": 3 * 86400})
+        self.s.change({"action": "update", "name": "Movies", "superseed_seconds": 3 * 86400})
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
         self.relay._free["/queue/Media"] = 950 * GB
         self.s.tick()
@@ -559,7 +562,6 @@ class Sorting(unittest.TestCase):
             def __init__(self, free): self.value = free
             def free(self): return self.value
         self.s.space, self.s.reserve = Room(10 * GB), 20 * GB
-        self.s.change({"action": "update", "name": "Movies", "superseed": True})
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
         self.qb.torrents[0]["completed"] = 8 * GB
         self.relay._free["/queue/Media"] = 950 * GB
@@ -575,7 +577,6 @@ class Sorting(unittest.TestCase):
         class Room:
             def free(self): return 500 * GB
         self.s.space, self.s.reserve = Room(), 20 * GB
-        self.s.change({"action": "update", "name": "Movies", "superseed": True})
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
         self.relay._free["/queue/Media"] = 950 * GB
         self.s.tick()
@@ -588,7 +589,7 @@ class Sorting(unittest.TestCase):
         class Room:
             def free(self): return 0
         self.s.space = Room()
-        self.s.change({"action": "update", "name": "Movies", "superseed": True, "remove_after": False})
+        self.s.change({"action": "update", "name": "Movies", "remove_after": False})
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
         self.relay._free["/queue/Media"] = 950 * GB
         self.s.tick()
@@ -597,17 +598,25 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         self.assertEqual(self.qb.deleted, [])
 
-    def test_superseeding_turned_off_ends_it_at_once(self):
-        self.s.change({"action": "update", "name": "Movies", "superseed": True})
-        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
-        self.relay._free["/queue/Media"] = 950 * GB
+    def test_automatics_own_torrents_superseed_too_and_give_way_by_ending_it(self):
+        class Room:
+            value = 500 * GB
+            def free(self): return self.value
+        room = Room()
+        self.s.space, self.s.reserve = room, 20 * GB
+        self.qb.torrents.append({"hash": "e" * 40, "name": "Show.S01E01.1080p", "category": "tv-sonarr",
+                                 "state": "stoppedUP", "progress": 1.0, "amount_left": 0, "completed": 2 * GB,
+                                 "added_on": T0, "content_path": "/downloads/tv-sonarr/Show.S01E01.1080p"})
+        self.qb.file_lists["e" * 40] = [{"name": "Show.S01E01.1080p.mkv", "size": 2 * GB}]
         self.s.tick()
-        self.relay.states[1]["state"] = "done"
+        self.assertEqual(self.superseeds("true"), ["e" * 40])
+        self.assertTrue(self.s.superseeding("e" * 40), "Automatic does not remove it yet")
+        self.assertEqual(self.s.superseeding_now(), ["e" * 40], "and Magnet hides it")
+        room.value = 1 * GB
         self.s.tick()
-        self.s.change({"action": "update", "name": "Movies", "superseed": False})
-        self.s.tick()
-        self.assertEqual(self.superseeds("false"), ["a" * 40])
-        self.assertEqual(self.qb.deleted, ["a" * 40])
+        self.assertFalse(self.s.superseeding("e" * 40), "the room was needed: Automatic may remove it now")
+        self.assertEqual(self.qb.deleted, [], "Automatic removes its own, once it is in the library")
+        self.assertEqual(self.s.superseeding_now(), [])
 
     def test_superseeding_lasts_from_an_hour_to_a_year(self):
         with self.assertRaisesRegex(ValueError, "an hour to a year"):

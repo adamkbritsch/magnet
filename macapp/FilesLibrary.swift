@@ -12,6 +12,7 @@ final class FileTagsFeed {
 
     private weak var automatic: AutomaticModel?
     private var poller: Task<Void, Never>?
+    private var superseedPoll: Task<Void, Never>?
     private var watch: AnyCancellable?
 
     private static func client() throws -> AutoClient {
@@ -23,6 +24,16 @@ final class FileTagsFeed {
 
     func connect(automatic: AutomaticModel) {
         self.automatic = automatic
+        // What is superseeding, for Files and the qBittorrent pane to hide: from launch,
+        // whichever mode is showing.
+        superseedPoll = superseedPoll ?? Task {
+            while !Task.isCancelled {
+                if let client = AutoClient.current(), let hashes = try? await client.superseeding() {
+                    FileTags.shared.setSuperseeding(Set(hashes.map { $0.lowercased() }))
+                }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         FileTags.shared.actions = FileTags.Actions(
             lookup: { term in
                 try await Self.client().search(term).compactMap { s in
@@ -89,7 +100,7 @@ final class FileTagsFeed {
         FileTags.Library(
             categories: l.categories.map {
                 FileTags.Category(name: $0.name, kind: $0.kind, folders: $0.folders, removeAfter: $0.removeAfter,
-                                  checkFiles: $0.checks, superseedSeconds: $0.superseeds ? $0.superseedFor : nil)
+                                  checkFiles: $0.checks, superseedSeconds: $0.superseedFor)
             },
             shows: l.shows.map {
                 FileTags.Show(id: $0.id, title: $0.title, year: $0.year, folder: $0.folder, following: $0.following,
