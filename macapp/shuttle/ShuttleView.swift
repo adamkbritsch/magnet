@@ -974,7 +974,7 @@ struct ShuttleView: View {
     /// TV's folders are made now, by asking the NAS again for real.
     private func deliver(_ p: PendingRecategory) async {
         var plan = p.plan
-        if p.category.kind == "tv" {
+        if (p.category.kind == "tv" && p.category.checkFiles) {
             switch await FileTags.shared.payload(p.entry, for: p.category, into: p.folder,
                                                  volume: FileTags.volume(p.entry.path), on: p.pane.backend) {
             case .failure(let r):
@@ -1998,7 +1998,7 @@ private struct FileTagsPrompts: ViewModifier {
     static func whatMoves(_ p: PendingRecategory) -> String {
         let moves = p.plan.moves
         let whole = moves.map(\.entry) == [p.entry]
-        if whole, p.category.kind == "tv", let m = moves.first {
+        if whole, (p.category.kind == "tv" && p.category.checkFiles), let m = moves.first {
             let show = p.plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
             let away = FileTags.volume(m.dest) != FileTags.volume(p.entry.path)
             return "It goes into \(show) \u{203A} \((m.dest as NSString).lastPathComponent)"
@@ -2008,7 +2008,7 @@ private struct FileTagsPrompts: ViewModifier {
         let videos = moves.filter { FileTags.videoExtensions.contains(($0.entry.name as NSString).pathExtension.lowercased()) }
         let subs = moves.count - videos.count
         var text: String
-        if p.category.kind == "tv" {
+        if (p.category.kind == "tv" && p.category.checkFiles) {
             let seasons = Set(moves.map { ($0.dest as NSString).lastPathComponent }).sorted()
             let show = p.plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
             text = "Only the \(videos.count) episode \(videos.count == 1 ? "file" : "files")"
@@ -2035,7 +2035,7 @@ private struct FileTagsPrompts: ViewModifier {
             }
             .confirmationDialog(recategorizing.map {
                                     ($0.plan.moves.map(\.entry) == [$0.entry] ? "Move \u{201C}\($0.entry.name)\u{201D}"
-                                        : $0.category.kind == "tv" ? "Move the episodes in \u{201C}\($0.entry.name)\u{201D}"
+                                        : ($0.category.kind == "tv" && $0.category.checkFiles) ? "Move the episodes in \u{201C}\($0.entry.name)\u{201D}"
                                         : "Move the movie in \u{201C}\($0.entry.name)\u{201D}")
                                         + " into \($0.category.name)?" } ?? "",
                                 isPresented: Binding(get: { recategorizing != nil },
@@ -2047,7 +2047,7 @@ private struct FileTagsPrompts: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { recategorizing = nil }
             } message: { p in
-                Text(Self.whatMoves(p) + (p.category.kind == "tv"
+                Text(Self.whatMoves(p) + ((p.category.kind == "tv" && p.category.checkFiles)
                     ? "Plex finds them there on its next scan."
                     : "It moves to \(FileTags.volumeName(p.folder))\u{2019}s "
                         + "\((p.folder as NSString).lastPathComponent) folder, on the same volume, so nothing is "

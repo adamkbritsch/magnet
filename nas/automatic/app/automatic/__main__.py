@@ -103,6 +103,8 @@ def main():
               auto_copy=env("AUTO_COPY", "true").lower() == "true", seasons=seasons,
               remove_after_copy=env("REMOVE_AFTER_COPY", "true").lower() == "true", match=match,
               sorter=sorter, torrents=Torrents(qbit, prowlarr, log))
+    if sorter:
+        sorter.finder = api.torrents.find
 
     if seasons:
         scout.placing = seasons.busy

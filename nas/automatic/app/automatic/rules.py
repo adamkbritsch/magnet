@@ -55,15 +55,27 @@ def _executable(path):
     return any(p.endswith((".app", ".pkg", ".mpkg")) for p in parts)
 
 
-def judge(files):
-    """files: iterable of (path, size). Returns (ok, reason, offending_paths)."""
-    files = [(str(p), int(s)) for p, s in files]
-    if not files:
-        return False, "the torrent lists no files", []
-    bad = [p for p, _ in files if _executable(p)]
+def executables(files):
+    """The check every download gets, whatever it is: no program in it.
+    files: iterable of (path, size). Returns (ok, reason, offending_paths)."""
+    bad = [str(p) for p, _ in files if _executable(str(p))]
     if bad:
         exts = sorted({"." + extension(p) if extension(p) in EXECUTABLE else "app bundle" for p in bad})
         return False, "contains an executable (" + ", ".join(exts) + ")", bad
+    return True, "", []
+
+
+def judge(files, check_executables=True):
+    """A TV or movie release: no program in it (unless `check_executables` is off),
+    and a video of episode size as its largest file.
+    files: iterable of (path, size). Returns (ok, reason, offending_paths)."""
+    files = [(str(p), int(s)) for p, s in files]
+    if not files:
+        return False, "the torrent lists no files", []
+    if check_executables:
+        ok, reason, bad = executables(files)
+        if not ok:
+            return ok, reason, bad
     videos = [(p, s) for p, s in files if extension(p) in VIDEO and s >= MIN_VIDEO_BYTES]
     if not videos:
         return False, "no video file of episode size", [p for p, _ in files]

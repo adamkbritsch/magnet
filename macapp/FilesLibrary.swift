@@ -88,7 +88,8 @@ final class FileTagsFeed {
     static func library(_ l: AutoLibrary) -> FileTags.Library {
         FileTags.Library(
             categories: l.categories.map {
-                FileTags.Category(name: $0.name, kind: $0.kind, folders: $0.folders, removeAfter: $0.removeAfter)
+                FileTags.Category(name: $0.name, kind: $0.kind, folders: $0.folders, removeAfter: $0.removeAfter,
+                                  checkFiles: $0.checks)
             },
             shows: l.shows.map {
                 FileTags.Show(id: $0.id, title: $0.title, year: $0.year, folder: $0.folder, following: $0.following,

@@ -112,6 +112,13 @@ struct CategoriesTab: View {
             HStack {
                 Button("Add Folder\u{2026}") { picking = PickTarget(category: cat.name) }.font(.system(size: 11))
                 Spacer()
+                Toggle("Refuse downloads with a program in them", isOn: Binding(
+                    get: { cat.checks },
+                    set: { change(["action": "update", "name": cat.name, "check_files": $0]) }))
+                    .toggleStyle(.checkbox).font(.system(size: 11))
+                    .help("On: a download carrying a program (.exe and the like) is stopped and held on the "
+                          + "seedbox until you approve it or have a replacement found. Off: nothing is held, and "
+                          + "the whole download is copied as it is, folder and all.")
                 Toggle("Remove from the seedbox after copying", isOn: Binding(
                     get: { cat.removeAfter },
                     set: { change(["action": "update", "name": cat.name, "remove_after": $0]) }))
@@ -123,6 +130,10 @@ struct CategoriesTab: View {
     }
 
     private func summary(_ cat: AutoCategory) -> String {
+        guard cat.checks else {
+            return "Programs are not refused: the whole download is copied as it is, folder and all, to the "
+                + "folder with the most free space."
+        }
         switch cat.kind {
         case "tv":
             return "Given to new torrents by themselves. Each episode goes into its show's season folder, on the "

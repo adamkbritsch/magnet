@@ -14,7 +14,10 @@ seedbox once its copy is on the NAS. Two are built in and sort themselves:
           its folders has the most free space.
 
 Any other category copies the torrent as it is into whichever of its folders has the
-most free space. No folder is filled past FLOOR_BYTES of free space; a torrent with
+most free space. Every category gets the gate's program check as soon as qBittorrent knows a
+torrent's files: one carrying an executable is stopped and held on the seedbox for review
+(Magnet asks: approve it, or find a replacement automatically). A category can turn the
+check off; it then copies the whole download as it is, folder and all, TV and Movies included. No folder is filled past FLOOR_BYTES of free space; a torrent with
 nowhere to go waits, and says so.
 
 A category is also a place on the seedbox: qBittorrent's automatic management keeps each
@@ -32,9 +35,11 @@ Every copy is a job on the Files relay -- Magnet's own transfer engine, visible 
 check the gate makes before anything is copied.
 """
 
+import base64
 import json
 import os
 import re
+import threading
 import time
 import uuid
 import urllib.error
@@ -211,6 +216,47 @@ def episodes(name, files):
     return out
 
 
+REPLACE_TRIES = 5
+
+
+def _words(text):
+    return [w for w in re.split(r"[^a-z0-9]+", text.lower()) if w]
+
+
+def replacement_query(name):
+    """What to search for to find another release of the same thing: its title and
+    episode or year, and its resolution -- not the group, source or codec."""
+    name = re.sub(r"\[[^\]]*\]", " ", name)
+    words = [w for w in re.split(r"[\s._]+", name) if w]
+    out, marked = [], False
+    for w in words:
+        if re.fullmatch(r"(?i)(480|576|720|1080|2160)p|4k", w):
+            out.append(w.lower())
+            break
+        if marked:
+            continue            # an episode's own title, or tags before the resolution
+        if QUALITY.fullmatch(w) or re.fullmatch(r"(?i)(web-?dl|webrip|bluray|remux|hdtv|amzn|nf|dsnp|atvp|hmax)", w):
+            break
+        out.append(w)
+        if EPISODE.search(" " + w + " ") or SEASON.search(" " + w + " ") or YEAR.fullmatch(w):
+            marked = True
+    return " ".join(out[:10]).strip(" -")
+
+
+def magnet_hash(url):
+    """A magnet link's info hash, lower-case hex (base32 converted), or None."""
+    m = re.search(r"(?i)xt=urn:btih:([a-z0-9]+)", url or "")
+    if not m:
+        return None
+    h = m.group(1)
+    if len(h) == 32:
+        try:
+            return base64.b32decode(h.upper()).hex()
+        except (ValueError, TypeError):
+            return None
+    return h.lower() if len(h) == 40 else None
+
+
 def safe_folder(name):
     return re.sub(r'[\\/:*?"<>|]+', " ", name).strip().rstrip(".") or "Unknown Show"
 
@@ -231,6 +277,9 @@ class Sorter:
         self.now = clock
         self.floor = floor
         self._sections = (0.0, [])
+        self._review_lock = threading.RLock()
+        # query -> [{title, seeders, url}]: the seedbox's search, for replacements.
+        self.finder = None
 
     # -- the categories ------------------------------------------------------------
     def categories(self):
@@ -251,8 +300,8 @@ class Sorter:
                         into.append(f"{target}/{sub}")
         except RelayError as e:
             self.log(f"sorter: no default folders yet ({e})")
-        return [{"name": "TV", "kind": TV, "folders": tv, "remove_after": True},
-                {"name": "Movies", "kind": MOVIES, "folders": movies, "remove_after": True}]
+        return [{"name": "TV", "kind": TV, "folders": tv, "remove_after": True, "check_files": True},
+                {"name": "Movies", "kind": MOVIES, "folders": movies, "remove_after": True, "check_files": True}]
 
     def view(self):
         try:
@@ -275,7 +324,7 @@ class Sorter:
         if action == "add":
             if found:
                 raise ValueError(f"there is already a category called {name}")
-            found = {"name": name, "kind": CUSTOM, "folders": [], "remove_after": True}
+            found = {"name": name, "kind": CUSTOM, "folders": [], "remove_after": True, "check_files": True}
             cats.append(found)
             self._qb_create(name)
         elif not found:
@@ -288,6 +337,8 @@ class Sorter:
                 found["folders"] = folders
             if "remove_after" in body:
                 found["remove_after"] = bool(body["remove_after"])
+            if "check_files" in body:
+                found["check_files"] = bool(body["check_files"])
         elif action == "delete":
             if found["kind"] != CUSTOM:
                 raise ValueError(f"{name} is built in; it can be left with no folders instead")
@@ -384,7 +435,7 @@ class Sorter:
         for name in sorted(have - names):
             if name == self.automatic_category() or not name or "/" in name or "\\" in name:
                 continue
-            cats.append({"name": name, "kind": CUSTOM, "folders": [], "remove_after": True})
+            cats.append({"name": name, "kind": CUSTOM, "folders": [], "remove_after": True, "check_files": True})
             names.add(name)
             changed = True
             self.store.event("category", "", f"category {name} came from the seedbox; give it a NAS folder "
@@ -410,6 +461,14 @@ class Sorter:
     # -- the pass ------------------------------------------------------------------
     def tick(self):
         if self.store.get("paused", False):
+            # Nothing is copied while paused, but a program is still kept off the seedbox.
+            try:
+                torrents = self.qbit.get_json("/api/v2/torrents/info") or []
+            except (UpstreamError, AuthRejected):
+                return
+            state = self.store.get("sorter.torrents", {})
+            self._screen(torrents, {c["name"]: c for c in self.categories()}, state)
+            self.store.put("sorter.torrents", state)
             return
         started = self.store.get("sorter.since")
         if started is None:
@@ -425,6 +484,7 @@ class Sorter:
         cats = {c["name"]: c for c in self._reconcile(have)}
         self._pending(torrents)
         state = self.store.get("sorter.torrents", {})
+        self._screen(torrents, cats, state)
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:
             h = t["hash"].lower()
@@ -450,6 +510,8 @@ class Sorter:
             entry = state.get(h)
             # Given another category since: it goes where the new one says (once any
             # copy under way has finished).
+            if entry is not None and entry["status"] == "held":
+                continue
             if entry is not None and entry.get("category") != cat and entry["status"] != "copying":
                 del state[h]
                 entry = None
@@ -465,10 +527,202 @@ class Sorter:
                 self.log(f"sorter: seedbox: {e}")
         known = {t["hash"].lower() for t in torrents}
         # Forget torrents that are gone from the seedbox once their story is over.
-        for h in [h for h, e in state.items() if h not in known and e["status"] in ("done", "removed", "refused")]:
+        for h in [h for h, e in state.items() if h not in known and e["status"] in ("done", "removed", "refused", "held")]:
             if self.now() - state[h].get("at", 0) > 7 * 86400:
                 del state[h]
         self.store.put("sorter.torrents", state)
+
+    def _screen(self, torrents, cats, state):
+        """The gate's check for every category's torrents, as soon as qBittorrent knows
+        what is in them. One carrying a program is stopped and HELD on the seedbox for
+        review -- never copied -- until it is approved or replaced (`review`). A
+        replacement being tried is checked the same way: clean, it starts; carrying a
+        program, it is deleted and the next one is tried. A category with the check
+        turned off is left alone."""
+        checked = set(self.store.get("sorter.checked", []))
+        with self._review_lock:
+            review = self.store.get("sorter.review", {})
+            trying = {i["hash"]: k for k, i in review.items() if i.get("status") == "replacing" and i.get("hash")}
+            known = set()
+            for t in torrents:
+                h = t["hash"].lower()
+                known.add(h)
+                cat = cats.get(t.get("category") or "")
+                if h in trying:
+                    self._try_candidate(t, review, trying[h])
+                    continue
+                if not cat or not cat.get("check_files", True) or h in checked:
+                    continue
+                if not qbstate.has_metadata(t) or qbstate.is_checking(t):
+                    continue
+                files = self._wanted_files(h)
+                if not files:
+                    continue
+                checked.add(h)
+                ok, reason, bad = rules.executables(files)
+                if ok:
+                    continue
+                name = t.get("name")
+                try:
+                    if not qbstate.is_finished(t) and t.get("state") not in qbstate.STOPPED:
+                        self.qbit.stop([h])
+                except (UpstreamError, AuthRejected) as e:
+                    self.log(f"sorter: could not stop {name}: {e}")
+                state[h] = {"name": name, "category": cat["name"], "status": "held", "why": reason, "at": self.now()}
+                review[h] = {"hash": h, "name": name, "category": cat["name"], "why": reason, "files": bad[:20],
+                             "size": int(t.get("size") or t.get("total_size") or 0), "status": "held",
+                             "at": self.now()}
+                self.store.event("held", h, f"{name}: held on the seedbox for review -- {reason}")
+                self.log(f"sorter: held for review: {name} -- {reason}")
+            self.store.put("sorter.review", review)
+        self.store.put("sorter.checked", sorted(checked & known))
+
+    def _wanted_files(self, h):
+        try:
+            return [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(h) if f.get("priority", 1) != 0]
+        except (UpstreamError, AuthRejected):
+            return []
+
+    # -- review: held torrents, approved or replaced ------------------------------------------
+    def review_items(self):
+        """What is waiting for you: held torrents, replacements under way, and ones for
+        which no clean replacement was found. Oldest first."""
+        items = [dict({k: v for k, v in i.items() if k != "candidates"}, key=key)
+                 for key, i in self.store.get("sorter.review", {}).items()]
+        items.sort(key=lambda i: i.get("at", 0))
+        return {"items": items}
+
+    def review(self, key, action):
+        """approve: it downloads and is copied, the program check skipped for it alone.
+        replace: it is deleted and another release of the same thing is looked for and
+        tried, one carrying a program skipped. dismiss: forget a finished search."""
+        key = (key or "").lower()
+        with self._review_lock:
+            review = self.store.get("sorter.review", {})
+            item = review.get(key)
+            if not item:
+                raise ValueError("nothing is waiting under that hash")
+            if action == "approve":
+                if item["status"] != "held":
+                    raise ValueError("only a held torrent can be approved")
+                approved = set(self.store.get("sorter.approved", []))
+                approved.add(key)
+                self.store.put("sorter.approved", sorted(approved))
+                state = self.store.get("sorter.torrents", {})
+                state.pop(key, None)        # copied as any other once it finishes
+                self.store.put("sorter.torrents", state)
+                try:
+                    self.qbit.start([key])
+                except (UpstreamError, AuthRejected) as e:
+                    self.log(f"sorter: could not start {item['name']}: {e}")
+                del review[key]
+                self.store.put("sorter.review", review)
+                self.store.event("approved", key, f"{item['name']}: approved; it downloads and is copied")
+                return self.review_items()
+            if action == "dismiss":
+                if item["status"] == "replacing":
+                    raise ValueError("a replacement is still being looked for")
+                if item["status"] == "held":
+                    raise ValueError("approve it or find a replacement")
+                del review[key]
+                self.store.put("sorter.review", review)
+                return self.review_items()
+            if action != "replace":
+                raise ValueError("action must be approve, replace or dismiss")
+            if item["status"] == "replacing":
+                raise ValueError("a replacement is already being looked for")
+            if not self.finder:
+                raise ValueError("finding a replacement needs the seedbox's search")
+            if item["status"] == "held":
+                try:
+                    self.qbit.delete([item["hash"]])
+                except (UpstreamError, AuthRejected) as e:
+                    raise ValueError(f"could not remove it from the seedbox: {e}") from None
+                state = self.store.get("sorter.torrents", {})
+                state.pop(item["hash"], None)
+                self.store.put("sorter.torrents", state)
+            item.update(status="replacing", hash=None, tried=0, rejected=[key] + item.get("rejected", []),
+                        note="looking for another release", at=self.now())
+            self.store.put("sorter.review", review)
+        self.store.event("replacing", key, f"{item['name']}: looking for another release")
+        threading.Thread(target=self._find_replacement, args=(key,), name="replace", daemon=True).start()
+        return self.review_items()
+
+    def _find_replacement(self, key):
+        item = self.store.get("sorter.review", {}).get(key) or {}
+        query = replacement_query(item.get("name") or "")
+        try:
+            found = self.finder(query) if query else []
+        except Exception as e:      # the search plugins fail in many ways; say so, never crash the thread
+            found = []
+            self.log(f"sorter: replacement search for {item.get('name')}: {e}")
+        words = set(_words(query))
+        rejected = set(item.get("rejected") or [])
+        candidates = []
+        for r in found:
+            url, h = r.get("url") or "", magnet_hash(r.get("url") or "")
+            if not h or h in rejected or (r.get("seeders") or 0) <= 0:
+                continue
+            if not words <= set(_words(r.get("title") or "")):
+                continue
+            candidates.append({"url": url, "hash": h, "title": r.get("title"), "seeders": r.get("seeders") or 0})
+        candidates.sort(key=lambda c: c["seeders"], reverse=True)
+        with self._review_lock:
+            review = self.store.get("sorter.review", {})
+            item = review.get(key)
+            if not item:
+                return
+            item["candidates"] = candidates[:REPLACE_TRIES]
+            item["query"] = query
+            self._next_candidate(review, key)
+            self.store.put("sorter.review", review)
+
+    def _next_candidate(self, review, key):
+        item = review[key]
+        while item.get("candidates"):
+            c = item["candidates"].pop(0)
+            item["tried"] = item.get("tried", 0) + 1
+            try:
+                self.qbit.post("/api/v2/torrents/add", {"urls": c["url"], "category": item["category"],
+                                                        "autoTMM": "true", "stopCondition": "MetadataReceived"})
+            except (UpstreamError, AuthRejected) as e:
+                self.log(f"sorter: could not add {c['title']}: {e}")
+                continue
+            item.update(hash=c["hash"], trying=c["title"], note=f"trying {c['title']}", at=self.now())
+            return
+        item.update(status="unreplaced", hash=None, at=self.now(),
+                    note=f"no release without a program was found (tried {item.get('tried', 0)})")
+        self.store.event("unreplaced", key, f"{item['name']}: no clean replacement found")
+
+    def _try_candidate(self, t, review, key):
+        """A replacement under trial: judged once qBittorrent knows its files."""
+        h = t["hash"].lower()
+        if not qbstate.has_metadata(t) or qbstate.is_checking(t):
+            return
+        files = self._wanted_files(h)
+        if not files:
+            return
+        item = review[key]
+        ok, reason, _ = rules.executables(files)
+        if ok:
+            checked = set(self.store.get("sorter.checked", []))
+            checked.add(h)
+            self.store.put("sorter.checked", sorted(checked))
+            try:
+                self.qbit.start([h])
+            except (UpstreamError, AuthRejected) as e:
+                self.log(f"sorter: could not start {t.get('name')}: {e}")
+                return
+            del review[key]
+            self.store.event("replaced", h, f"{item['name']}: replaced by {t.get('name')}")
+            return
+        try:
+            self.qbit.delete([h])
+        except (UpstreamError, AuthRejected):
+            return
+        item["rejected"] = [h] + item.get("rejected", [])
+        self.store.event("rejected", h, f"{t.get('name')}: not used as a replacement -- {reason}")
+        self._next_candidate(review, key)
 
     def _advance(self, t, cat, entry):
         h = t["hash"].lower()
@@ -525,8 +779,14 @@ class Sorter:
         root = self._seedbox_path(t)
         if root is None:
             return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"
-        if cat["kind"] in (TV, MOVIES):
-            ok, reason, _ = rules.judge(files)
+        check = cat.get("check_files", True)
+        approved = t["hash"].lower() in set(self.store.get("sorter.approved", []))
+        if check and cat["kind"] in (TV, MOVIES):
+            ok, reason, _ = rules.judge(files, check_executables=not approved)
+            if not ok:
+                return f"refused: {reason}"
+        elif check and not approved:
+            ok, reason, _ = rules.executables(files)
             if not ok:
                 return f"refused: {reason}"
         single = len(files) == 1 and "/" not in files[0][0]
@@ -542,7 +802,9 @@ class Sorter:
             parts = name.split("/", 1)
             return f"{base}/{parts[1]}" if len(parts) == 2 else f"{base}/{name}"
 
-        if cat["kind"] == CUSTOM:
+        if cat["kind"] == CUSTOM or not check:
+            # As it is: the torrent's folder and everything in it (with the check off,
+            # TV and Movies too -- nothing is picked out or left behind).
             size = sum(s for _, s in files)
             dest = self._roomiest(cat["folders"], size)
             if not dest:

@@ -226,7 +226,7 @@ MainActor.assumeIsolated {
     let folderEntry = Entry(name: filmDir.lastPathComponent, path: filmDir.path, isDir: true, size: nil, mtime: nil)
     final class Seen {
         var got: [String]?, dests: Set<String>?, refused: String?, notMovie: String?, custom: FileTags.Plan?
-        var tv: FileTags.Plan?, tvAsked: [String]?, tvDry: Bool?, done = false
+        var tv: FileTags.Plan?, tvAsked: [String]?, tvDry: Bool?, unchecked: FileTags.Plan?, done = false
     }
     let seen = Seen()
     let books = FileTags.Category(name: "Audiobooks", kind: "custom", folders: ["/queue/Disk3/In"], removeAfter: true)
@@ -254,6 +254,11 @@ MainActor.assumeIsolated {
         if case .success(let plan) = await tags.payload(folderEntry, for: books, into: "/queue/Disk3/In", on: backend) {
             seen.custom = plan
         }
+        var open = movies
+        open.checkFiles = false
+        if case .success(let plan) = await tags.payload(folderEntry, for: open, into: "/queue/Disk3/Movies", on: backend) {
+            seen.unchecked = plan
+        }
         if case .success(let plan) = await tags.payload(folderEntry, for: tv, into: "/queue/Disk2/TV-Shows",
                                                         volume: "/queue/Disk2", on: backend, dry: true) {
             seen.tv = plan
@@ -272,6 +277,8 @@ MainActor.assumeIsolated {
           seen.notMovie ?? "nil")
     check("a category of your own takes the item as it is",
           seen.custom == FileTags.Plan(moves: [.init(entry: folderEntry, dest: "/queue/Disk3/In")]))
+    check("with its check off, Movies takes the whole folder as it is",
+          seen.unchecked == FileTags.Plan(moves: [.init(entry: folderEntry, dest: "/queue/Disk3/Movies")]))
     check("TV offers the NAS every file in the folder, only asking, and takes back just the episodes it places",
           seen.tvAsked == ["Film (2020).mkv", "Film (2020).nfo", "Film (2020).srt", "README.txt", "sample.mkv"]
               && seen.tvDry == true && seen.tv?.show == "/queue/Disk2/TV-Shows/Film (2020)"

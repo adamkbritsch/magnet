@@ -520,6 +520,8 @@ async def magnet_category_change(
     name: str,
     folders: Annotated[list[str] | None, Field(description="NAS folders (relay paths under /queue)")] = None,
     remove_after: Annotated[bool | None, Field(description="Remove the torrent from the seedbox once copied")] = None,
+    check_files: Annotated[bool | None, Field(description="Refuse downloads with a program in them (on by default). "
+                                                          "Off: the whole download is copied as it is, folder and all")] = None,
 ) -> dict:
     """Add, change or delete a category (kept in step with qBittorrent's)."""
     body: dict[str, Any] = {"action": action, "name": name}
@@ -527,6 +529,8 @@ async def magnet_category_change(
         body["folders"] = folders
     if remove_after is not None:
         body["remove_after"] = remove_after
+    if check_files is not None:
+        body["check_files"] = check_files
     return await call("automatic", "POST", "v1/categories", body=body)
 
 
@@ -543,6 +547,26 @@ async def magnet_tv_place(
                           if c["kind"] == "tv"), "TV"),
         "name": name, "files": [{"path": f, "size": 0} for f in files], "volume": volume, "dry": True},
         timeout=300)
+
+
+@mcp.tool(annotations=READ)
+async def magnet_review() -> dict:
+    """Category torrents held on the seedbox because they carry a program (.exe and the
+    like): each item's key, name, category, the programs found, and status (held,
+    replacing, unreplaced)."""
+    return await call("automatic", "GET", "v1/review")
+
+
+@mcp.tool(annotations=DESTROY)
+async def magnet_review_action(
+    key: Annotated[str, Field(description="The item's key from magnet_review")],
+    action: Annotated[Literal["approve", "replace", "dismiss"], Field(
+        description="approve: it downloads and is copied, program and all; replace: it is deleted from the "
+                    "seedbox and another release without a program is found automatically; dismiss: forget "
+                    "an item whose replacement search found nothing")],
+) -> dict:
+    """Decide on a held torrent. Approving lets a program reach the NAS: only on the user's word."""
+    return await call("automatic", "POST", "v1/review", body={"hash": key, "action": action})
 
 
 @mcp.tool(annotations=READ)

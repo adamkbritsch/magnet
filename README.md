@@ -382,10 +382,23 @@ a torrent with nowhere to go waits and says why in Activity.
 |---|---|---|
 | **TV** | By itself, when the name has an episode or season marker | Into its show's season folder, on whichever volume already has the show (found by name, or by Sonarr when it knows the show by another one); a new show gets a folder on the TV folder with the most free space. Season packs are split by episode, samples left out. |
 | **Movies** | By itself, when the name has a year and a quality or source tag | The movie (and its subtitles, without samples or extras) into whichever Movies folder has the most free space. |
-| **Your own** | By you: right-click its tag in Files, or in the qBittorrent pane (right-click → Category) | Copied as it is into whichever of its folders has the most free space. |
+| **Your own** | By you: right-click its tag in Files, or in the qBittorrent pane (right-click → Category) | Copied as it is (programs refused) into whichever of its folders has the most free space. |
 
-TV and movies pass the gate's file check (no executables, a real video) before anything is
-copied. Only torrents added after categories first ran are given a category by
+**Every category gets the gate's program check.** As soon as qBittorrent knows what is in
+a torrent, one carrying a program (`.exe`, `.scr`, `.msi`, a disk image, an `.app` and the
+like) is stopped and **held** on the seedbox, never copied. The next time Magnet opens (or
+comes forward, when something new is held) a window lists what is held, with the programs
+found, and two choices for each: **Approve** (it downloads and is copied, the check skipped
+for it alone) or **Find a Replacement** (it is removed, and the NAS searches for another
+release of the same thing, by title, episode or year, and resolution; each candidate is
+checked as soon as its file list is known, one with a program in it is skipped, and the
+first clean one downloads under the same category). **Later** keeps them for next time.
+TV and movies are also checked for a real video before they are copied. Each category can turn the check off
+(Settings → Categories → **Refuse downloads with a program in them**), for when you mean to
+download something with a program in it: that category then copies the whole download as it
+is, folder and all, with nothing refused, picked out or left behind (TV and Movies too).
+
+Only torrents added after categories first ran are given a category by
 themselves, so nothing already on the seedbox is swept up, and Automatic's own category
 (`tv-sonarr`) is never touched. Plex is told about each folder something lands in.
 
@@ -510,14 +523,14 @@ Files' keys act only while Files is showing; ⌘↩, ⌘↑ and ⌘⌫ also leav
 ## MCP server
 
 `mcp/magnet_mcp.py` gives an AI client (Claude Code, Claude Desktop) Magnet's tools,
-40 of them, named `magnet_*`:
+42 of them, named `magnet_*`:
 
 | Area | Tools |
 |---|---|
 | **Torrents** | List, files (and which of them download), add (magnet or URL, with a category), start, stop, recheck, set category, delete; search with qBittorrent's search plugins or the NAS's Prowlarr, then grab a result by id |
 | **Files** | Volumes and free space; browse, search, stat, new folder, rename, move, delete on the seedbox and NAS; copy as a transfer job; download a file to this Mac or upload one from it |
 | **Transfers** | The queue; start, retry, cancel, dismiss; a job's log; verify a copy |
-| **Automatic** | Overview, activity, look up and follow or unfollow shows, a show's page, search for an episode now, match a season, quality, suggestions, pause; categories (list, add, change, delete), where TV would put a download's episodes, the library |
+| **Automatic** | Overview, activity, look up and follow or unfollow shows, a show's page, search for an episode now, match a season, quality, suggestions, pause; categories (list, add, change, delete), held torrents (approve or replace), where TV would put a download's episodes, the library |
 
 It uses Magnet's own settings on this Mac (the Files relay's address and token, and the
 NAS service's), so there is nothing to configure. qBittorrent and Prowlarr are reached

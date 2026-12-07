@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 
 from automatic import sorter as so
@@ -48,6 +49,19 @@ class FakeQB:
 
     def delete(self, hashes):
         self.deleted.extend(hashes)
+        self.torrents = [t for t in self.torrents if t["hash"] not in hashes]
+
+    def start(self, hashes):
+        self.started = getattr(self, "started", []) + list(hashes)
+        for t in self.torrents:
+            if t["hash"] in hashes and t["state"] == "stoppedDL":
+                t["state"] = "downloading"
+
+    def stop(self, hashes):
+        self.stopped = getattr(self, "stopped", []) + list(hashes)
+        for t in self.torrents:
+            if t["hash"] in hashes and t["state"] == "downloading":
+                t["state"] = "stoppedDL"
 
 
 class FakeRelay:
@@ -275,7 +289,7 @@ class Sorting(unittest.TestCase):
                                                         ("Film 2011 1080p WEB/Codec.exe", 2 * 1024 ** 2)])
         self.s.tick()
         self.assertEqual(self.relay.jobs, [])
-        self.assertIn("refused", self.kinds(3))
+        self.assertIn("held", self.kinds(3), "held for review, not copied")
 
     # -- TV --------------------------------------------------------------------------
     def test_an_episode_goes_into_its_shows_season_folder_on_the_shows_own_volume(self):
@@ -379,6 +393,114 @@ class Sorting(unittest.TestCase):
             self.s.place({"category": "TV", "name": "Notes", "files": [{"path": "/queue/Media/x/readme.txt", "size": 1}]})
         with self.assertRaisesRegex(ValueError, "not placed"):
             self.s.place({"category": "Movies", "name": "Film.2020", "files": []})
+
+    # -- the check every category gets -------------------------------------------------
+    def held(self):
+        self.s.change({"action": "add", "name": "Audiobooks", "folders": ["/queue/Disk2/Books"]})
+        self.torrent("a" * 40, "Book.Audio", [("Book.Audio/Book.m4b", GB), ("Book.Audio/Player.exe", 900)],
+                     category="Audiobooks", done=False)
+        self.s.tick()
+
+    def test_a_program_in_any_categorys_download_holds_it_on_the_seedbox_for_review(self):
+        self.held()
+        self.assertNotIn("a" * 40, self.qb.deleted, "kept, not deleted")
+        self.assertIn("a" * 40, self.qb.stopped, "stopped before it downloads")
+        (item,) = self.s.review_items()["items"]
+        self.assertEqual((item["name"], item["category"], item["status"]), ("Book.Audio", "Audiobooks", "held"))
+        self.assertEqual(item["files"], ["Book.Audio/Player.exe"])
+        self.assertIn("held", self.kinds())
+        self.qb.torrents[0].update(state="stoppedUP", progress=1.0, amount_left=0)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [], "a held torrent is never copied")
+
+    def test_an_approved_torrent_downloads_and_is_copied_program_and_all(self):
+        self.held()
+        self.s.review("a" * 40, "approve")
+        self.assertEqual(self.s.review_items()["items"], [])
+        self.assertIn("a" * 40, self.qb.started)
+        self.qb.torrents[0].update(state="stoppedUP", progress=1.0, amount_left=0)
+        self.s.tick()
+        ((_, src, dest),) = self.relay.jobs
+        self.assertEqual((src.rsplit("/", 1)[1], dest), ("Book.Audio", "/queue/Disk2/Books"))
+
+    def test_a_replacement_is_found_tried_and_one_with_a_program_skipped(self):
+        bad, good = "b" * 40, "c" * 40
+        searched = []
+        self.s.finder = lambda q: searched.append(q) or [
+            {"title": "Book Audio m4b", "seeders": 50, "url": f"magnet:?xt=urn:btih:{bad}"},
+            {"title": "Book Audio unabridged", "seeders": 9, "url": f"magnet:?xt=urn:btih:{good}"},
+            {"title": "Another Book", "seeders": 99, "url": "magnet:?xt=urn:btih:" + "d" * 40},
+            {"title": "Book Audio", "seeders": 80, "url": "https://site/book.torrent"},
+        ]
+        self.held()
+        self.s.review("a" * 40, "replace")
+        for th in threading.enumerate():
+            if th.name == "replace":
+                th.join(5)
+        self.assertIn("a" * 40, self.qb.deleted, "the held one is removed")
+        self.assertEqual(searched, ["Book Audio"])
+        add = [f for p, f in self.qb.posts if p.endswith("torrents/add")]
+        self.assertEqual((add[0]["urls"][-40:], add[0]["category"], add[0]["stopCondition"]),
+                         (bad, "Audiobooks", "MetadataReceived"), "best-seeded matching magnet first, checked before it downloads")
+        # The first one turns out to carry a program too: deleted, and the next one tried.
+        self.qb.torrents.append({"hash": bad, "name": "Book Audio m4b", "category": "Audiobooks", "state": "stoppedDL",
+                                 "progress": 0, "amount_left": 1, "content_path": "/downloads/Audiobooks/x"})
+        self.qb.file_lists[bad] = [{"name": "x/Book.m4b", "size": GB}, {"name": "x/Crack.exe", "size": 5}]
+        self.s.tick()
+        self.assertIn(bad, self.qb.deleted)
+        add = [f for p, f in self.qb.posts if p.endswith("torrents/add")]
+        self.assertEqual(add[-1]["urls"][-40:], good)
+        self.qb.torrents.append({"hash": good, "name": "Book Audio unabridged", "category": "Audiobooks",
+                                 "state": "stoppedDL", "progress": 0, "amount_left": 1,
+                                 "content_path": "/downloads/Audiobooks/y"})
+        self.qb.file_lists[good] = [{"name": "y/Book.m4b", "size": GB}]
+        self.s.tick()
+        self.assertIn(good, self.qb.started, "a clean one starts downloading")
+        self.assertEqual(self.s.review_items()["items"], [], "and nothing is waiting any more")
+        self.assertIn("replaced", self.kinds())
+
+    def test_with_no_clean_replacement_it_says_so(self):
+        self.s.finder = lambda q: []
+        self.held()
+        self.s.review("a" * 40, "replace")
+        for th in threading.enumerate():
+            if th.name == "replace":
+                th.join(5)
+        (item,) = self.s.review_items()["items"]
+        self.assertEqual(item["status"], "unreplaced")
+        self.s.review("a" * 40, "dismiss")
+        self.assertEqual(self.s.review_items()["items"], [])
+
+    def test_a_held_torrent_cannot_just_be_dismissed(self):
+        self.held()
+        with self.assertRaisesRegex(ValueError, "approve it or find a replacement"):
+            self.s.review("a" * 40, "dismiss")
+
+    def test_a_finished_download_with_a_program_is_held_too(self):
+        self.torrent("a" * 40, "Film.2020.1080p", [("Film.2020.1080p/Film.mkv", 2 * GB),
+                                                   ("Film.2020.1080p/Codec.scr", 900)], category="Movies")
+        self.s.tick()
+        self.assertNotIn("a" * 40, self.qb.deleted)
+        self.assertEqual(self.relay.jobs, [])
+        self.assertEqual(self.store.get("sorter.torrents")["a" * 40]["status"], "held")
+
+    def test_with_the_check_off_the_whole_download_is_copied_as_it_is(self):
+        self.s.change({"action": "update", "name": "TV", "check_files": False})
+        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
+        pack = "The.Bear.S03.1080p.WEB"
+        self.torrent("a" * 40, pack, [(f"{pack}/The.Bear.S03E01.mkv", GB), (f"{pack}/Bonus/Setup.exe", 900),
+                                      (f"{pack}/readme.txt", 10)], category="TV")
+        self.s.tick()
+        self.assertNotIn("a" * 40, self.qb.deleted)
+        ((_, src, dest),) = self.relay.jobs
+        self.assertEqual(src.rsplit("/", 1)[1], pack, "the torrent's folder, everything in it")
+        self.assertEqual(dest, "/queue/Disk2/TV-Shows", "into the category's folder, not a show's season")
+
+    def test_the_check_is_on_for_every_category_until_turned_off(self):
+        cats = {c["name"]: c for c in self.s.change({"action": "add", "name": "Apps"})["categories"]}
+        self.assertTrue(all(c.get("check_files", True) for c in cats.values()))
+        cats = {c["name"]: c for c in self.s.change({"action": "update", "name": "Apps", "check_files": False})["categories"]}
+        self.assertFalse(cats["Apps"]["check_files"])
 
     # -- custom ----------------------------------------------------------------------
     def test_a_custom_category_copies_the_torrent_as_it_is(self):

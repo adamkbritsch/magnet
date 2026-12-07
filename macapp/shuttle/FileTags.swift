@@ -26,6 +26,9 @@ final class FileTags: ObservableObject {
         /// NAS folders, as Files sees them ("/queue/<volume>/...").
         let folders: [String]
         let removeAfter: Bool
+        /// Programs refused, and only the movie or episode files taken. Off: the whole
+        /// download goes as it is, folder and all.
+        var checkFiles = true
         var id: String { name }
     }
 
@@ -437,7 +440,10 @@ final class FileTags: ObservableObject {
     /// given); `dry` only asks where. Any other category: `e` itself, into `folder`.
     func payload(_ e: Entry, for c: Category, into folder: String, volume: String? = nil,
                  on backend: FileBackend, dry: Bool = false) async -> Result<Plan, Refusal> {
-        guard c.kind == "movies" || c.kind == "tv" else { return .success(Plan(moves: [.init(entry: e, dest: folder)])) }
+        // A category of its own, or one with its check off, takes the item as it is.
+        guard c.checkFiles, c.kind == "movies" || c.kind == "tv" else {
+            return .success(Plan(moves: [.init(entry: e, dest: folder)]))
+        }
         let all: [Entry]
         if e.isDir {
             guard let listed = await Self.files(under: e.path, on: backend) else {

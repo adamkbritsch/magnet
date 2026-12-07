@@ -155,6 +155,12 @@ class Torrents:
                 out.append({"id": rid, **{k: v for k, v in r.items() if not k.startswith("_")}})
         return {"query": query, "source": source, "results": out}
 
+    def find(self, query, wait=45):
+        """Raw results with their links, for the NAS's own use (a replacement for a held
+        torrent): [{title, seeders, url}]. Never handed to a caller."""
+        return [{"title": r["title"], "seeders": r.get("seeders") or 0, "url": r.get("_url")}
+                for r in self._plugins(query, wait)]
+
     def _plugins(self, query, wait):
         sid = json.loads(self.qbit.post("/api/v2/search/start",
                                         {"pattern": query, "plugins": "enabled", "category": "all"}))["id"]

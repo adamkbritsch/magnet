@@ -315,7 +315,8 @@ class API:
             out["automatic"] = self.sorter.automatic_category()
             out["free"] = view["free"]
             out["categories"] = [{"name": c["name"], "kind": c["kind"], "folders": c["folders"],
-                                  "remove_after": c.get("remove_after", True)} for c in view["categories"]]
+                                  "remove_after": c.get("remove_after", True),
+                                  "check_files": c.get("check_files", True)} for c in view["categories"]]
             out["torrents"] = {h: {"status": e.get("status"), "why": e.get("why"), "category": e.get("category")}
                                for h, e in view["torrents"].items()}
         when, shows = self._library_shows
@@ -1194,6 +1195,12 @@ def make_handler(api):
                     if method == "POST":
                         return self._json(200, api.sorter.change(body))
                     return self._json(200, api.sorter.view())
+                if path == "/v1/review":
+                    if not api.sorter:
+                        return self._json(404, {"error": "review needs the Files relay on the NAS"})
+                    if method == "POST":
+                        return self._json(200, api.sorter.review(str(body.get("hash") or ""), str(body.get("action") or "")))
+                    return self._json(200, api.sorter.review_items())
                 if path.startswith("/v1/torrents"):
                     if not api.torrents:
                         return self._json(404, {"error": "torrents need the seedbox login on the NAS"})

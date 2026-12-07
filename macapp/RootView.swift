@@ -109,6 +109,7 @@ struct RootView: View {
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
         .modifier(QBPaneTriggers(settings: settings, pane: qbPane))
+        .modifier(HeldReviewPrompt())
         .onReceive(NotificationCenter.default.publisher(for: .qbTogglePane)) { _ in togglePane() }
         .sheet(isPresented: $showSettings, onDismiss: {
             settingsTab = .sites

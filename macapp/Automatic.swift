@@ -220,11 +220,15 @@ struct AutoCategory: Codable, Hashable, Identifiable {
     let kind: String
     let folders: [String]
     let removeAfter: Bool
+    /// Programs (.exe and the like) refused. Off: the whole download is copied as it is.
+    let checkFiles: Bool?
     var id: String { name }
+    var checks: Bool { checkFiles ?? true }
 
     enum CodingKeys: String, CodingKey {
         case name, kind, folders
         case removeAfter = "remove_after"
+        case checkFiles = "check_files"
     }
 }
 
@@ -501,6 +505,26 @@ enum AutoFormat {
 
 // MARK: - Talking to the NAS
 
+/// What is waiting for review (GET /v1/review).
+struct AutoReview: Codable {
+    let items: [AutoReviewItem]
+}
+
+struct AutoReviewItem: Codable, Identifiable, Hashable {
+    /// The held torrent's hash: the item's name for approve / replace / dismiss.
+    let key: String
+    let name: String
+    let category: String
+    let why: String?
+    /// The programs found in it.
+    let files: [String]?
+    /// held, replacing or unreplaced.
+    let status: String
+    let note: String?
+    let tried: Int?
+    var id: String { key }
+}
+
 /// The NAS's answer to `place`: the show's folder and each file's season folder.
 struct AutoPlacement: Decodable {
     struct Place: Decodable { let path: String; let dest: String }
@@ -623,6 +647,14 @@ struct AutoClient: Sendable {
     func unfollow(id: Int) async throws { _ = try await request("POST", "v1/unfollow", body: ["id": id]) }
 
     func bringToNAS(hash: String) async throws { _ = try await request("POST", "v1/transfer", body: ["hash": hash]) }
+
+    /// Category torrents held on the seedbox because they carry a program.
+    func review() async throws -> AutoReview { try decode(AutoReview.self, await request("GET", "v1/review")) }
+
+    /// approve, replace (find another release automatically) or dismiss.
+    func review(_ key: String, _ action: String) async throws -> AutoReview {
+        try decode(AutoReview.self, await request("POST", "v1/review", body: ["hash": key, "action": action], timeout: 60))
+    }
 
     /// Where an item's episodes go when Files gives it TV; `dry` only asks.
     func place(category: String, name: String, files: [(String, Int64)], volume: String?,
