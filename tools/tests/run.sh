@@ -73,6 +73,15 @@ else
 fi
 echo
 
+# The MCP server (mcp/magnet_mcp.py): starts, lists its tools, explains a missing setup.
+echo "=============== mcp (python) ==============="
+if python3 -c "import mcp.server.mcpserver" 2>/dev/null; then
+  PYTHONDONTWRITEBYTECODE=1 python3 "$(dirname "$0")/mcp/check.py" || fail=1
+else
+  echo "  SKIP  the mcp package (2.x) is not installed for python3"
+fi
+echo
+
 # Nothing that identifies one person's setup may reach the repository. Checked here
 # rather than left to review, because these creep back in one commit at a time.
 #

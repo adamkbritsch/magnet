@@ -68,8 +68,10 @@ class API:
     TBA = "Sonarr will not import an episode still titled TBA"
 
     def __init__(self, gate, sonarr, store, token, path_map, plex=None, watched_days=30, log=print, sources=None,
-                 scout=None, auto_copy=True, seasons=None, remove_after_copy=True, match=None, sorter=None):
+                 scout=None, auto_copy=True, seasons=None, remove_after_copy=True, match=None, sorter=None,
+                 torrents=None):
         self.auto_copy = auto_copy
+        self.torrents = torrents  # Torrents: the seedbox's torrents and search, for Magnet's MCP server
         self.sorter = sorter      # Sorter, or None: categories are not sorted
         self.match = match        # SeasonMatch, or None: seasons are not matched
         self.remove_after_copy = remove_after_copy
@@ -1190,6 +1192,26 @@ def make_handler(api):
                     if method == "POST":
                         return self._json(200, api.sorter.change(body))
                     return self._json(200, api.sorter.view())
+                if path.startswith("/v1/torrents"):
+                    if not api.torrents:
+                        return self._json(404, {"error": "torrents need the seedbox login on the NAS"})
+                    t = api.torrents
+                    if method == "GET" and path == "/v1/torrents":
+                        return self._json(200, t.list(q.get("category"), q.get("state"), q.get("search"),
+                                                      int(q.get("limit") or 100)))
+                    if method == "GET" and path == "/v1/torrents/files":
+                        return self._json(200, {"files": t.files(str(q["hash"]))})
+                    if method == "POST" and path == "/v1/torrents/add":
+                        return self._json(200, t.add(body.get("urls"), body.get("category"), bool(body.get("paused"))))
+                    if method == "POST" and path == "/v1/torrents/action":
+                        return self._json(200, t.act(body.get("hashes"), str(body.get("action")), body.get("category")))
+                    if method == "POST" and path == "/v1/torrents/search":
+                        return self._json(200, t.search(str(body.get("query") or ""), body.get("source") or "plugins",
+                                                        int(body.get("wait") or 60), int(body.get("limit") or 50)))
+                    if method == "POST" and path == "/v1/torrents/grab":
+                        return self._json(200, t.grab(str(body.get("id")), body.get("category"),
+                                                      bool(body.get("paused"))))
+                    return self._json(404, {"error": "no such endpoint"})
                 if method == "POST" and path == "/v1/place":
                     if not api.sorter:
                         return self._json(404, {"error": "placing episodes needs the Files relay on the NAS"})

@@ -11,6 +11,7 @@ from .gate import Gate, make_handler as gate_handler
 from .match import SeasonMatch
 from .sorter import Relay, Sorter
 from .qbit import QBit
+from .torrents import Torrents
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
 from .sonarr import Sonarr, read_api_key
@@ -57,10 +58,12 @@ def main():
                 int(float(env("MIN_FREE_GB", "100")) * 1024 ** 3), log)
     src, _, dst = env("PATH_MAP", "/downloads/=/seedbox/downloads/").partition("=")
     sources = None
+    prowlarr = None
     if os.environ.get("PROWLARR_URL") and os.environ.get("PROWLARR_CONFIG"):
         try:
             key = prowlarr_key(os.environ["PROWLARR_CONFIG"])
-            sources = SourceSync(Prowlarr(os.environ["PROWLARR_URL"], key), store, log,
+            prowlarr = Prowlarr(os.environ["PROWLARR_URL"], key)
+            sources = SourceSync(prowlarr, store, log,
                                  sonarr_app=os.environ.get("PROWLARR_SONARR_APP", ""))
         except (OSError, ProwlarrError) as e:
             log(f"magnet-automatic: no Prowlarr ({e}); the site list will not decide sources")
@@ -99,7 +102,7 @@ def main():
               int(env("SUGGEST_WATCHED_DAYS", "30")), log, sources, scout,
               auto_copy=env("AUTO_COPY", "true").lower() == "true", seasons=seasons,
               remove_after_copy=env("REMOVE_AFTER_COPY", "true").lower() == "true", match=match,
-              sorter=sorter)
+              sorter=sorter, torrents=Torrents(qbit, prowlarr, log))
 
     if seasons:
         scout.placing = seasons.busy

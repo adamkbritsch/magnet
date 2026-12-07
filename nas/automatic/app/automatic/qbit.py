@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -183,6 +184,21 @@ class QBit:
         status, _, text = self.request("POST", path, data=body, content_type="application/x-www-form-urlencoded")
         if not 200 <= status < 300:
             raise UpstreamError(f"{path} answered {status}: {text[:120]!r}")
+        return text
+
+    def add_file(self, data, filename, fields):
+        """Add a .torrent file's bytes, with torrents/add's other fields."""
+        boundary = "----magnet" + uuid.uuid4().hex
+        parts = []
+        for k, v in fields.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="torrents"; filename="{filename}"\r\n'
+                     f"Content-Type: application/x-bittorrent\r\n\r\n".encode() + data + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        status, _, text = self.request("POST", "/api/v2/torrents/add", data=b"".join(parts),
+                                       content_type=f"multipart/form-data; boundary={boundary}")
+        if not 200 <= status < 300:
+            raise UpstreamError(f"/api/v2/torrents/add answered {status}: {text[:120]!r}")
         return text
 
     def version(self):
