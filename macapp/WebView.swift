@@ -91,6 +91,10 @@ final class WebController: NSObject, ObservableObject {
     /// What the current navigation chain came from, carried across its redirects.
     /// An on-site redirector defeats any per-hop rule, so the chain is what is judged.
     private var chain = RedirectGuard.Chain(appInitiated: true, anchorDomain: nil)
+    /// Plain-HTTP addresses just opened over HTTPS instead. A site whose HTTPS page sends
+    /// you straight back to the same HTTP address would otherwise loop for ever; it is
+    /// left to fail once instead.
+    private var recentUpgrades: [String: Date] = [:]
     /// True between starting a navigation and finishing it.
     private var navigationInFlight = false
     /// Whether the navigation now in flight began with a click. A file offered by a
@@ -441,6 +445,25 @@ extension WebController: WKNavigationDelegate {
                     return
                 }
             }
+        }
+
+        // A plain-HTTP page cannot load in this browser (HTTPSUpgrade says why): open the
+        // same address over HTTPS, as Chrome would. Only a navigation already allowed
+        // above gets here, so trusting the upgraded load like one of the app's own
+        // trusts nothing new. A `.torrent` keeps its address: only a real click on that
+        // exact link may send one to the client.
+        let now = Date()
+        recentUpgrades = recentUpgrades.filter { now.timeIntervalSince($0.value) < 10 }
+        if isMainFrame, url.pathExtension.lowercased() != "torrent",
+           recentUpgrades[url.absoluteString] == nil,
+           let secure = HTTPSUpgrade.target(for: url, method: navigationAction.request.httpMethod,
+                                            allowedHTTP: HTTPSUpgrade.allowedHTTPHosts) {
+            NavigationLog.write("navigate", "upgrade \(NavigationLog.describe(url)) -> "
+                + "\(NavigationLog.describe(secure)): plain HTTP cannot load here")
+            recentUpgrades[url.absoluteString] = now
+            decisionHandler(.cancel)
+            load(secure)
+            return
         }
 
         // The whole point of the old Torrent Control extension, done natively.

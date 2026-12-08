@@ -43,3 +43,43 @@ func registrableDomain(_ host: String) -> String {
     }
     return parts.suffix(2).joined(separator: ".")
 }
+
+/// Plain-HTTP pages, opened over HTTPS instead -- what Chrome and Firefox do by
+/// themselves.
+///
+/// The browser cannot load plain HTTP from the open web at all: App Transport Security
+/// allows it only for the hosts the build lists (the tailnet's), and the Via NAS proxy
+/// carries nothing but HTTPS. A site that sends you to an `http://` address -- as
+/// AudiobookBay does straight after its sign-in, to http://.../member/users -- would
+/// otherwise hang there until it gave up, and the sign-in looked as if it had failed.
+///
+/// Left alone: hosts allowed plain HTTP, local addresses (an IP, a one-word name,
+/// `.local`) that may only speak HTTP, and anything but a GET -- a form posted to an
+/// `http://` address cannot be sent again without the data that was typed into it.
+enum HTTPSUpgrade {
+    static func target(for url: URL, method: String?, allowedHTTP: Set<String>) -> URL? {
+        guard url.scheme?.lowercased() == "http",
+              (method ?? "GET").uppercased() == "GET",
+              let host = url.host?.lowercased(), !host.isEmpty,
+              !allowedHTTP.contains(host),
+              host.contains("."), !host.hasSuffix(".local"),
+              !isIPAddress(host),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "https"
+        if parts.port == 80 { parts.port = nil }
+        return parts.url
+    }
+
+    /// The hosts this build lets load over plain HTTP (its ATS exceptions).
+    static var allowedHTTPHosts: Set<String> {
+        let ats = Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any]
+        let domains = ats?["NSExceptionDomains"] as? [String: Any] ?? [:]
+        return Set(domains.keys.map { $0.lowercased() })
+    }
+
+    private static func isIPAddress(_ host: String) -> Bool {
+        if host.contains(":") { return true }                   // IPv6
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+    }
+}
