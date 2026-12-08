@@ -165,9 +165,14 @@ MainActor.assumeIsolated {
     check("a show Sonarr does not have is still TV, to follow by its folder's name",
           tags.tag(for: e("/queue/Disk3/TV-Shows/Taskmaster"), on: .nas)?.show == nil
           && tags.tag(for: e("/queue/Disk3/TV-Shows/Taskmaster"), on: .nas)?.showName == "Taskmaster")
-    check("a category folder itself, and anything outside one, is untagged",
-          tags.tag(for: e("/queue/Disk2/TV-Shows"), on: .nas) == nil
+    let tvFolder = tags.tag(for: e("/queue/Disk2/TV-Shows"), on: .nas)
+    check("a category's own folder is tagged with it where its volume lists it, as its own folder",
+          tvFolder?.label == "TV" && tvFolder?.folder == true && tvFolder?.inherited == false && tvFolder?.showName == nil)
+    check("a folder holding category folders, and anything outside one, is untagged",
+          tags.tag(for: e("/queue/Disk2"), on: .nas) == nil
           && tags.tag(for: e("/queue/Disk2/Music/Some.Show.S01E01"), on: .nas) == nil)
+    check("inside a category folder, an item is not taken for the folder itself",
+          tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)"), on: .nas)?.folder == false)
     check("a NAS item moves only within its own volume",
           FileTags.sameVolume(movies, as: "/queue/Disk3/TV-Shows/X") == "/queue/Disk3/Movies"
           && FileTags.sameVolume(movies, as: "/queue/Disk2/TV-Shows/X") == nil)
@@ -194,7 +199,18 @@ MainActor.assumeIsolated {
     check("a file inside it inherits, without the progress", inside?.inherited == true && inside?.status == nil)
     check("loose in the downloads folder is untagged, however much its name says Movies",
           tags.tag(for: e("/seedbox/downloads/Some.Film.2020.2160p.WEB"), on: .seedbox) == nil)
-    check("the category folder itself is untagged", tags.tag(for: e("/seedbox/downloads/Movies"), on: .seedbox) == nil)
+    let moviesFolder = tags.tag(for: e("/seedbox/downloads/Movies"), on: .seedbox)
+    check("a category's own folder on the seedbox is tagged with it",
+          moviesFolder?.label == "Movies" && moviesFolder?.folder == true && moviesFolder?.torrent == nil)
+    check("Automatic's folder is tagged TV, as Automatic's",
+          tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.automatic == true
+          && tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.folder == true)
+    check("Seeding's and Hidden's folders are tagged with their names",
+          tags.tag(for: e("/seedbox/downloads/Seeding"), on: .seedbox)?.label == "Seeding"
+          && tags.tag(for: e("/seedbox/downloads/Hidden"), on: .seedbox)?.kind == "apart")
+    check("a loose file at the top of the downloads folder is untagged, even named like a category",
+          tags.tag(for: e("/seedbox/downloads/Movies", dir: false), on: .seedbox) == nil
+          && tags.tag(for: e("/seedbox/downloads/Other"), on: .seedbox) == nil)
     check("a folder no category owns is untagged",
           tags.tag(for: e("/seedbox/downloads/Other/Show.S01E01"), on: .seedbox) == nil)
     // One TV folder for both: Automatic's are told apart by being on its list.

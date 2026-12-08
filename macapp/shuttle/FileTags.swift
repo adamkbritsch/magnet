@@ -113,6 +113,8 @@ final class FileTags: ObservableObject {
         let status: String?
         /// Seedbox only: its torrent's hash.
         var torrent: String? = nil
+        /// The category's own folder, tagged where it is listed: one level up.
+        var folder = false
     }
 
     struct Actions {
@@ -173,7 +175,10 @@ final class FileTags: ObservableObject {
         let root = Self.seedboxRoot
         guard e.path.hasPrefix(root + "/") else { return nil }
         let rest = e.path.dropFirst(root.count + 1).split(separator: "/").map(String.init)
-        // The category folder itself, and anything loose in the downloads folder, is untagged.
+        if rest.count == 1 {
+            // A category's own folder is tagged with it; anything loose there is not.
+            return e.isDir ? Self.folderTag(rest[0], at: e.path, lib) : nil
+        }
         guard rest.count >= 2 else { return nil }
         let place = root + "/" + rest[0]
         let inherited = rest.count > 2
@@ -198,7 +203,31 @@ final class FileTags: ObservableObject {
                    torrent: t?.hash)
     }
 
+    /// A seedbox category folder's own tag: its category, Automatic's TV folder, or
+    /// Seeding and Hidden (qBittorrent's, not the NAS's, so they have no category).
+    private static func folderTag(_ name: String, at path: String, _ lib: Library) -> Tag? {
+        if let c = lib.categories.first(where: { $0.name == name }) {
+            return Tag(label: c.name, kind: c.kind, category: c, place: path, inherited: false, automatic: false,
+                       show: nil, showName: nil, showFolder: nil, status: nil, folder: true)
+        }
+        if name == lib.automatic {
+            return Tag(label: lib.categories.first { $0.kind == "tv" }?.name ?? "TV", kind: "tv", category: nil,
+                       place: path, inherited: false, automatic: true, show: nil, showName: nil, showFolder: nil,
+                       status: nil, folder: true)
+        }
+        if QBApart.categories.contains(name) {
+            return Tag(label: name, kind: "apart", category: nil, place: path, inherited: false, automatic: false,
+                       show: nil, showName: nil, showFolder: nil, status: nil, folder: true)
+        }
+        return nil
+    }
+
     private func placeTag(_ e: Entry, _ lib: Library) -> Tag? {
+        // A category's own folder, tagged where its volume (or parent) lists it.
+        if let c = lib.categories.first(where: { $0.folders.contains(e.path) }) {
+            return Tag(label: c.name, kind: c.kind, category: c, place: e.path, inherited: false, automatic: false,
+                       show: nil, showName: nil, showFolder: nil, status: nil, folder: true)
+        }
         for c in lib.categories {
             for f in c.folders where e.path.hasPrefix(f + "/") {
                 let rest = e.path.dropFirst(f.count + 1).split(separator: "/").map(String.init)
@@ -504,6 +533,7 @@ struct CategoryPill: View {
         switch tag.kind {
         case "tv": return Color(hue: 0.58, saturation: 0.62, brightness: 0.78)
         case "movies": return Color(hue: 0.07, saturation: 0.70, brightness: 0.86)
+        case "apart": return Color.secondary          // Seeding and Hidden: qBittorrent's, set aside
         default: return Color(hue: 0.78, saturation: 0.35, brightness: 0.70)
         }
     }

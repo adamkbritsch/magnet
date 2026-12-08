@@ -287,7 +287,10 @@ With the NAS service set up (Settings → Automatic), Files has a **Category** c
 each name and size: TV, Movies, or a category of your own (Settings → Categories). A
 category is a place, and a row's tag is decided by where it is and nothing else: what is
 directly in a category's folder is tagged, anything deeper (a show's seasons and episodes)
-is dimmed, and anything outside every category folder is not tagged at all.
+is dimmed, and anything outside every category folder is not tagged at all. The category's
+folder itself carries the tag one level up, where its parent lists it (Movies and TV-Shows
+on a NAS volume; Movies, TV, Seeding and Hidden in the seedbox's downloads folder), with no
+other category offered for it.
 
 | Side | A category's folder | Changing a tag |
 |---|---|---|

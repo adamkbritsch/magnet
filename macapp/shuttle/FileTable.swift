@@ -481,7 +481,7 @@ struct FileTable: View {
     private func tagMenu(_ e: Entry, _ tag: FileTags.Tag) -> some View {
         Text(origin(tag))
         showItems(tag)
-        if !tag.automatic, onSetCategory != nil, canRecategorize(e) {
+        if !tag.automatic, !tag.folder, onSetCategory != nil, canRecategorize(e) {
             Divider()
             changeItems(e, tag)
         }
@@ -492,7 +492,7 @@ struct FileTable: View {
     private func categoryRowItems(_ e: Entry) -> some View {
         let tag = tags.tag(for: e, on: browse.kind)
         showItems(tag)
-        if tag?.automatic != true, onSetCategory != nil, canRecategorize(e) {
+        if tag?.automatic != true, tag?.folder != true, onSetCategory != nil, canRecategorize(e) {
             Menu("Category") {
                 if let tag {
                     Text(origin(tag))
@@ -573,6 +573,20 @@ struct FileTable: View {
 
     /// Where the tag comes from: the folder it is in.
     private func origin(_ tag: FileTags.Tag) -> String {
+        if tag.folder {
+            switch (browse.kind, tag.kind) {
+            case (.seedbox, "apart") where tag.label == QBSeeding.category:
+                return "Seeding\u{2019}s folder: torrents wait out their superseeding here once copied"
+            case (.seedbox, "apart"):
+                return "\(tag.label)\u{2019}s folder: torrents put out of sight; each keeps its own category"
+            case (.seedbox, _) where tag.automatic:
+                return "Automatic\u{2019}s folder: its downloads, which it takes to their shows\u{2019} folders"
+            case (.seedbox, _):
+                return "The \(tag.label) category\u{2019}s folder: qBittorrent keeps its torrents here"
+            default:
+                return "The \(tag.label) category\u{2019}s folder on \(FileTags.volumeName(tag.place))"
+            }
+        }
         let folder = (tag.place as NSString).lastPathComponent
         let where_ = browse.kind == .seedbox
             ? "the seedbox\u{2019}s \(folder) folder"
