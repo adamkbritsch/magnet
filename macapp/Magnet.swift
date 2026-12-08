@@ -207,10 +207,19 @@ enum QBSession {
     static func accepted(_ status: Int) -> Bool { (200...299).contains(status) }
 }
 
+/// The category the NAS moves a torrent into to wait out its superseeding, once its
+/// copy is done. Not one to offer: nothing is ever put there by choice.
+enum QBSeeding {
+    static let category = "Seeding"
+}
+
 extension Notification.Name {
     /// Posted when qBittorrent took a magnet or .torrent from Magnet: the new-torrent
     /// question looks at once instead of at its next turn.
     static let torrentAdded = Notification.Name("magnet.torrentAdded")
+    /// Posted when a magnet or .torrent never reached qBittorrent; userInfo has "name"
+    /// and "why". The torrent history lists it.
+    static let torrentSendFailed = Notification.Name("magnet.torrentSendFailed")
 }
 
 actor MagnetSender {
@@ -240,9 +249,9 @@ actor MagnetSender {
             NotificationCenter.default.post(name: .torrentAdded, object: nil)
             return .added(Self.displayName(for: magnet))
         } catch let e as MagnetError {
-            return .failed(e.message)
+            return Self.failed(Self.displayName(for: magnet), e.message)
         } catch {
-            return .failed((error as NSError).localizedDescription)
+            return Self.failed(Self.displayName(for: magnet), (error as NSError).localizedDescription)
         }
     }
 
@@ -260,10 +269,16 @@ actor MagnetSender {
             NotificationCenter.default.post(name: .torrentAdded, object: nil)
             return .added((filename as NSString).deletingPathExtension)
         } catch let e as MagnetError {
-            return .failed(e.message)
+            return Self.failed((filename as NSString).deletingPathExtension, e.message)
         } catch {
-            return .failed((error as NSError).localizedDescription)
+            return Self.failed((filename as NSString).deletingPathExtension, (error as NSError).localizedDescription)
         }
+    }
+
+    /// A send that never reached qBittorrent, told to the torrent history as well.
+    private static func failed(_ name: String, _ why: String) -> MagnetResult {
+        NotificationCenter.default.post(name: .torrentSendFailed, object: nil, userInfo: ["name": name, "why": why])
+        return .failed(why)
     }
 
     /// Any qBittorrent Web API call with this sender's session: GET, or POST with `form`.

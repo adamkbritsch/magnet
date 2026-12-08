@@ -72,7 +72,9 @@ struct NewTorrentQueue {
     /// qBittorrent's categories (torrents/categories), by name.
     static func categories(_ data: Data) -> [String] {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
-        return obj.keys.filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        // Seeding is where the NAS puts torrents to wait out their superseeding, never a choice.
+        return obj.keys.filter { !$0.isEmpty && $0 != QBSeeding.category }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
 
@@ -84,9 +86,13 @@ final class NewTorrents: ObservableObject {
     @Published private(set) var categories: [String] = []
     @Published private(set) var working = false
     @Published private(set) var error: String?
+    /// Torrents in Seeding, where the NAS moves them to wait out their superseeding.
+    @Published private(set) var seeding: Set<String> = []
 
     /// Brings the qBittorrent pane into view when something new is waiting. Set by the window.
     var reveal: (() -> Void)?
+    /// Every torrent qBittorrent has, after each look: the torrent history reads it. Set by the window.
+    var onTorrents: (([String: [String: Any]]) -> Void)?
 
     private static let sinceKey = "newTorrents.since"
     private static let settledKey = "newTorrents.settled"
@@ -164,6 +170,9 @@ final class NewTorrents: ObservableObject {
             raw[h, default: [:]].merge(fields) { $1 }
         }
         for h in (j["torrents_removed"] as? [String]) ?? [] { raw[h] = nil }
+        onTorrents?(raw)
+        let parked = Set(raw.filter { ($0.value["category"] as? String) == QBSeeding.category }.keys.map { $0.lowercased() })
+        if parked != seeding { seeding = parked }
         let left = settled
         let present = left.intersection(raw.keys)
         if present.count != left.count { settled = present }     // forget removed torrents

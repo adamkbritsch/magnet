@@ -140,7 +140,7 @@ struct ShuttleView: View {
             TopBar(store: store, inTitlebar: inTitlebar, gutter: gutter, paneAxis: paneAxis,
                    onTogglePane: onTogglePane, onToggleShuttle: onToggleShuttle,
                    onSettings: onSettings,
-                   onRefresh: { Task { await refreshAll() } })
+                   onRefresh: { Task { await refreshAll() } }, corner: chrome.corner)
             Divider().overlay(ShuttleTheme.hairline)
             chrome.strip
             if let missing = setupGap {
@@ -1547,6 +1547,7 @@ private struct TopBar: View {
     let onToggleShuttle: () -> Void
     let onSettings: () -> Void
     let onRefresh: () -> Void
+    let corner: AnyView
 
     /// Laid out like Magnet's own bar, which this one replaces while Shuttle is on:
     /// the qBittorrent switch where Magnet has it, and the Shuttle switch and Settings
@@ -1571,6 +1572,7 @@ private struct TopBar: View {
                 Spacer(minLength: 8)
                 ChromeButton(symbol: "arrow.clockwise", help: "Refresh (\u{2318}R)", action: onRefresh)
                 ChromeButton(symbol: "gearshape", help: "Files settings (\u{2318},)", action: onSettings)
+                corner
             }
             .padding(.horizontal, 12)
             .frame(height: inTitlebar ? Theme.titlebarBandHeight : Theme.barHeight)
@@ -1956,6 +1958,8 @@ struct FilesChrome {
     var strip = AnyView(EmptyView())
     var cover = AnyView(EmptyView())
     var side = AnyView(EmptyView())
+    /// At the far right of the bar, after Settings: the window's top-right corner.
+    var corner = AnyView(EmptyView())
 }
 
 /// The window's one switch between the browser and Files, in the same place on both

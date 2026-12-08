@@ -142,21 +142,6 @@ final class FileTags: ObservableObject {
     }
 
     @Published private(set) var library: Library?
-    /// Torrents superseeding after their download (info hashes, lower-case): hidden in
-    /// Files' seedbox side and in the qBittorrent pane until they are done.
-    @Published private(set) var superseeding: Set<String> = []
-
-    func setSuperseeding(_ hashes: Set<String>) {
-        if hashes != superseeding { superseeding = hashes }
-    }
-
-    /// A seedbox row that is a superseeding torrent's own file or folder.
-    func hides(_ entry: Entry, on kind: BackendKind) -> Bool {
-        guard kind == .seedbox, !superseeding.isEmpty, let t = SeedboxLink.shared.torrent(at: entry.path) else {
-            return false
-        }
-        return superseeding.contains(t.hash.lowercased())
-    }
     @Published private(set) var automaticRows: [String: AutoRow] = [:]
     @Published var picking: Picking?
     @Published private(set) var busy: Set<String> = []

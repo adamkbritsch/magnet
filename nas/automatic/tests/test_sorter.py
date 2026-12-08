@@ -632,6 +632,113 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.qb.deleted, [], "Automatic removes its own, once it is in the library")
         self.assertEqual(self.s.superseeding_now(), [])
 
+    # -- waiting out superseeding in Seeding -------------------------------------------
+    def category_of(self, h):
+        return next(t["category"] for t in self.qb.torrents if t["hash"] == h)
+
+    def copied_film(self):
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)])
+        self.relay._free["/queue/Media"] = 950 * GB
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), "Movies", "not moved while its copy runs")
+        self.relay.states[1]["state"] = "done"
+        self.s.tick()
+
+    def test_a_copied_torrent_waits_out_its_superseeding_in_seeding(self):
+        self.copied_film()
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), so.SEEDING)
+        self.assertIn(so.SEEDING, self.qb.cats, "the category is made on the seedbox")
+        self.assertEqual(self.qb.torrents[0]["content_path"], "/downloads/Seeding/Film 2011 1080p BluRay",
+                         "its files move with it")
+        self.assertEqual(self.kinds(1), ["parked"])
+        self.assertEqual(self.s.superseeding_now(), ["a" * 40], "still superseeding")
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 1, "not copied again from Seeding")
+        self.assertEqual(self.qb.deleted, [])
+        self.now[0] += 7 * 86400 + 1
+        self.s.tick()
+        self.assertEqual(self.qb.deleted, ["a" * 40], "removed when its superseeding ends, straight from Seeding")
+        self.assertNotIn(("/api/v2/torrents/setCategory", {"hashes": "a" * 40, "category": "Movies"}),
+                         self.qb.posts[-3:], "not moved back just to be removed")
+
+    def test_one_kept_on_purpose_goes_back_to_its_category_when_superseeding_ends(self):
+        self.s.change({"action": "update", "name": "Movies", "remove_after": False})
+        self.copied_film()
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), so.SEEDING)
+        self.now[0] += 7 * 86400 + 1
+        self.s.tick()
+        self.assertEqual((self.category_of("a" * 40), self.qb.deleted), ("Movies", []))
+        self.assertEqual(self.kinds(1), ["unparked"])
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), "Movies", "and stays there")
+
+    def test_seeding_gives_way_like_any_superseeding_torrent(self):
+        class Room:
+            value = 500 * GB
+            def free(self): return self.value
+        room = Room()
+        self.s.space, self.s.reserve = room, 20 * GB
+        self.copied_film()
+        self.qb.torrents[0]["completed"] = 8 * GB
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), so.SEEDING)
+        room.value = 1 * GB
+        self.s.tick()
+        self.assertEqual(self.qb.deleted, ["a" * 40])
+
+    def test_one_taken_out_of_seeding_by_hand_stays_where_it_was_put(self):
+        self.copied_film()
+        self.s.tick()
+        self.qb.torrents[0]["category"] = "Movies"
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), "Movies")
+
+    def test_one_put_in_seeding_by_hand_is_left_alone(self):
+        self.qb.cats[so.SEEDING] = {}
+        self.torrent("b" * 40, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)], category=so.SEEDING)
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.category_of("b" * 40), so.SEEDING)
+        self.assertEqual((self.relay.jobs, self.superseeds("true")), ([], []), "not copied, not superseeded")
+
+    def test_seeding_is_never_one_of_your_categories(self):
+        self.qb.cats[so.SEEDING] = {}
+        self.s.tick()
+        self.assertNotIn(so.SEEDING, [c["name"] for c in self.s.categories()])
+        with self.assertRaisesRegex(ValueError, "superseeding"):
+            self.s.change({"action": "add", "name": so.SEEDING})
+
+    def test_a_torrent_given_another_category_is_copied_there_before_it_moves(self):
+        self.s.change({"action": "add", "name": "Keep", "folders": ["/queue/Media/Keep"]})
+        self.copied_film()
+        self.qb.torrents[0]["category"] = "Keep"
+        self.s.tick()
+        self.assertEqual(self.category_of("a" * 40), "Keep", "its copy to Keep reads it where it is")
+        self.assertEqual(self.relay.jobs[-1][2], "/queue/Media/Keep")
+
+    def test_automatics_own_wait_in_seeding_once_automatic_is_done_with_them(self):
+        done = {"e" * 40: False}
+        self.s.automatic_done = lambda h: done[h]
+        self.store.decide("e" * 40, "approved", "Show.S01E01.1080p")
+        self.qb.torrents.append({"hash": "e" * 40, "name": "Show.S01E01.1080p", "category": "TV",
+                                 "state": "stoppedUP", "progress": 1.0, "amount_left": 0, "completed": 2 * GB,
+                                 "added_on": T0, "content_path": "/downloads/TV/Show.S01E01.1080p"})
+        self.qb.file_lists["e" * 40] = [{"name": "Show.S01E01.1080p.mkv", "size": 2 * GB}]
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.category_of("e" * 40), "TV", "Sonarr still needs it in TV")
+        done["e" * 40] = True
+        self.s.tick()
+        self.assertEqual(self.category_of("e" * 40), so.SEEDING, "in the library: it waits in Seeding")
+        self.now[0] += 7 * 86400 + 1
+        self.s.tick()
+        self.assertEqual(self.category_of("e" * 40), "TV", "back in TV, where Automatic removes its own")
+        self.assertFalse(self.s.superseeding("e" * 40))
+        self.assertEqual(self.qb.deleted, [])
+
     def test_superseeding_lasts_from_an_hour_to_a_year(self):
         with self.assertRaisesRegex(ValueError, "an hour to a year"):
             self.s.change({"action": "update", "name": "Movies", "superseed_seconds": 60})

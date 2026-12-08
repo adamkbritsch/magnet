@@ -90,33 +90,64 @@ final class QBPaneController: NSObject, ObservableObject {
         Self.installContextClickFix(on: config)
     }
 
-    // MARK: - Torrents kept out of sight
+    // MARK: - Seeding, listed under its own category alone
 
-    /// Torrents whose rows are hidden (info hashes): the ones superseeding after their
-    /// download, until they are done. Kept, so a reload hides them again.
-    private var hidden: Set<String> = []
+    /// Torrents in the Seeding category (info hashes): the NAS moves each there to wait
+    /// out its superseeding. qBittorrent lists every torrent under All; here they are
+    /// listed only while Seeding itself is the category picked in the sidebar. Kept, so
+    /// a reload applies it again.
+    private var seeding: Set<String> = []
 
-    func setHidden(_ hashes: Set<String>) {
-        guard hashes != hidden else { return }
-        hidden = hashes
-        applyHidden()
+    func setSeeding(_ hashes: Set<String>) {
+        guard hashes != seeding else { return }
+        seeding = hashes
+        applySeeding()
     }
 
-    /// qBittorrent's WebUI marks each row with its torrent's hash (`data-row-id`); a
-    /// style rule hides those rows.
-    private func applyHidden() {
-        let list = hidden.sorted().filter { $0.allSatisfy { $0.isHexDigit } }
+    /// qBittorrent's WebUI marks each row with its torrent's hash (`data-row-id`) and the
+    /// picked category with `selectedFilter` in `#categoryFilterList` (checked against 5.2). A style rule hides
+    /// the Seeding rows unless the page is marked as showing Seeding, which a watcher on
+    /// the category list keeps up to date.
+    private func applySeeding() {
+        let list = seeding.sorted().filter { $0.allSatisfy { $0.isHexDigit } }
         let ids = "[" + list.map { "\"\($0)\"" }.joined(separator: ",") + "]"
+        let name = QBSeeding.category
         let js = """
-        (function (h) {
-          var s = document.getElementById('magnet-superseeding');
-          if (!s) { s = document.createElement('style'); s.id = 'magnet-superseeding';
-                    (document.head || document.documentElement).appendChild(s); }
-          s.textContent = h.length ? h.map(function (x) { return 'tr[data-row-id="' + x + '"]'; }).join(',')
-                                     + '{display:none !important}' : '';
-        })(\(ids));
+        (function (h, seeding) {
+          var root = document.documentElement;
+          var s = document.getElementById('magnet-seeding');
+          if (!s) { s = document.createElement('style'); s.id = 'magnet-seeding';
+                    (document.head || root).appendChild(s); }
+          s.textContent = h.length ? h.map(function (x) {
+              return 'html:not(.magnet-showing-seeding) tr[data-row-id="' + x + '"]'; }).join(',')
+            + '{display:none !important}' : '';
+          function picked() {
+            var li = document.querySelector('#categoryFilterList .selectedFilter');
+            // qBittorrent 5 names each category's entry by its id; its label ends in the count.
+            return li ? (li.id || (li.textContent || '').trim().replace(/\\s*\\(\\d+\\)$/, '')) : '';
+          }
+          function update() {
+            var on = picked() === seeding;
+            if (root.classList.contains('magnet-showing-seeding') !== on) {
+              root.classList.toggle('magnet-showing-seeding', on);
+            }
+          }
+          update();
+          if (!window.__magnetSeedingWatch) {
+            window.__magnetSeedingWatch = new MutationObserver(update);
+            window.__magnetSeedingWatch.observe(root, {subtree: true, childList: true, attributes: true,
+                                                       attributeFilter: ['class']});
+          }
+          return !!document.getElementById('categoryFilterList');
+        })(\(ids), "\(name)");
         """
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView.evaluateJavaScript(js) { result, _ in
+            // A WebUI without qBittorrent's category list (another skin) lists Seeding
+            // under All; worth knowing when that is why.
+            if let found = result as? Bool, !found, !list.isEmpty {
+                NSLog("Magnet: no category list in qBittorrent's page, so Seeding torrents show under All")
+            }
+        }
     }
 
     // MARK: - Showing and hiding
@@ -490,7 +521,7 @@ extension QBPaneController: WKNavigationDelegate {
         crashRetries = 0
         failure = nil
         attemptSignIn()
-        applyHidden()
+        applySeeding()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

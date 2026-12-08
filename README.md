@@ -134,6 +134,15 @@ category picked in qBittorrent's dialog) are never asked about, and neither is a
 that was already on the seedbox before this question first ran. One added while Magnet was
 closed is asked about when it opens.
 
+**Torrent history.** The bell at the far right of the bar, in the window's top-right corner
+and in the same place in Files, lists what became of each torrent, newest first: on the NAS
+(and where), in the library, or downloaded to the seedbox when nothing copies it on; and
+each one that failed, with the reason -- refused for carrying a program, a copy that did not
+finish, Sonarr not importing it, qBittorrent stopping it with an error, or a magnet that
+never reached qBittorrent. Its count is what is new since it was last opened, red when
+something failed. It reads the NAS's activity every two minutes and qBittorrent as the
+category question does, and keeps the last 150 between launches.
+
 **Saved sign-ins.** Sign in to a site once and Magnet keeps the user name and password, in
 its own Keychain item, for that exact site (`https://` and `http://` count as different
 sites). Next time the site shows a sign-in form, both are filled in. The script that does
@@ -416,9 +425,15 @@ is, folder and all, with nothing refused, picked out or left behind (TV and Movi
 Automatic's own -- for its category's time (Settings → Categories → **Superseeds after
 download for**: hours, days or weeks, a week by default, up to a year; Automatic's, a
 week). qBittorrent's super-seeding mode is turned on when a torrent finishes and off when
-the time is up, and removal after copying waits until then. While a torrent superseeds it
-is out of sight: Files leaves it out of the seedbox side, and the qBittorrent pane hides
-its row. Superseeding is passive: when the
+the time is up, and removal after copying waits until then. Once its copy is on the NAS
+(Automatic's: once it is in the library), a superseeding torrent moves to a category of its
+own, **Seeding**, for the rest of its time: qBittorrent moves its files to
+`/seedbox/downloads/Seeding`, where Files shows them, and the qBittorrent pane lists it under
+Seeding and not under All. When superseeding ends it is removed, or goes back to its own
+category if it stays (Automatic's go back to TV, where Automatic removes them). Seeding is
+never offered as a category to pick, and one moved out of it by hand stays where it was
+put. To undo it, `docker exec magnet-automatic python -m automatic.unpark` moves every
+torrent the NAS put in Seeding back to its own category. Superseeding is passive: when the
 seedbox runs short of room for what is still downloading (plus the reserve the gate keeps),
 superseeding torrents that would leave anyway -- copied to the NAS, in a category that
 removes them -- stop early and are removed, the longest-seeded first. A torrent kept on

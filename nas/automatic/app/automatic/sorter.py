@@ -221,6 +221,10 @@ REPLACE_TRIES = 5
 LEGACY_AUTOMATIC = "tv-sonarr"
 SUPERSEED_DEFAULT = 7 * 86400     # a week
 SUPERSEED_MAX = 365 * 86400
+# Where a finished torrent waits out its superseeding once nothing needs it in its own
+# category: qBittorrent moves its files to this category's folder, and Magnet's
+# qBittorrent pane lists it under this category alone, never under All.
+SEEDING = "Seeding"
 
 
 def _span(secs):
@@ -294,6 +298,9 @@ class Sorter:
         self._review_lock = threading.RLock()
         self.space = None         # space.SeedboxSpace: the plan's real room, for superseeding to give way
         self.reserve = 0          # bytes kept free on the seedbox (the gate's floor)
+        # Whether Automatic is finished with one of its own (in the library), so it can
+        # wait in Seeding. Set by the API; until then Automatic's stay in their category.
+        self.automatic_done = lambda h: False
         # query -> [{title, seeders, url}]: the seedbox's search, for replacements.
         self.finder = None
 
@@ -337,6 +344,8 @@ class Sorter:
             raise ValueError("a category needs a name, without slashes")
         if name == self.automatic_category() and not found:
             raise ValueError(f"{name} belongs to Automatic")
+        if name == SEEDING:
+            raise ValueError(f"{SEEDING} is where torrents wait out their superseeding")
         if action == "add":
             if found:
                 raise ValueError(f"there is already a category called {name}")
@@ -477,7 +486,7 @@ class Sorter:
                 changed = True
                 self.store.event("category", "", f"category {c['name']} was deleted on the seedbox")
         for name in sorted(have - names):
-            if name == self.automatic_category() or not name or "/" in name or "\\" in name:
+            if name in (self.automatic_category(), SEEDING) or not name or "/" in name or "\\" in name:
                 continue
             cats.append({"name": name, "kind": CUSTOM, "folders": [], "remove_after": True, "check_files": True})
             names.add(name)
@@ -534,10 +543,17 @@ class Sorter:
         self._automatic = set(self.store.decisions())
         self._screen([t for t in torrents if t["hash"].lower() not in self._automatic], cats, state)
         self._superseed(torrents, cats, state)
+        seeds = self.store.get("sorter.superseed", {})
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:
             h = t["hash"].lower()
             cat = t.get("category") or ""
+            if cat == SEEDING:
+                # Waiting out its superseeding: still its own category's to finish. One
+                # put in Seeding by hand is left alone.
+                cat = (seeds.get(h) or {}).get("home") or ""
+                if not cat:
+                    continue
             if h in self._automatic or (cat == self.automatic_category() and cat not in cats):
                 continue
             if not cat and (t.get("added_on") or 0) >= started and h not in state:
@@ -827,8 +843,7 @@ class Sorter:
         return s is None or not s.get("ended")
 
     def superseeding_now(self):
-        """The hashes superseeding right now: Magnet hides them, in its qBittorrent pane
-        and in Files, until they are done."""
+        """The hashes superseeding right now."""
         return sorted(h for h, s in self.store.get("sorter.superseed", {}).items() if not s.get("ended"))
 
     def _superseed(self, torrents, cats, state):
@@ -836,7 +851,11 @@ class Sorter:
         for its category's time (a week unless set otherwise; Automatic's, a week); then
         it is taken out of super-seeding and removed from the seedbox, if it is one that
         leaves once copied and its copy is done. It is passive: `_give_way` ends it early
-        when the seedbox needs the room. Held torrents are never touched."""
+        when the seedbox needs the room. Held torrents are never touched.
+
+        While it superseeds, once nothing needs it in its own category -- its copy is on
+        the NAS, or Automatic has it in the library -- it waits in Seeding (qBittorrent
+        moves its files there); when superseeding ends it is removed, or goes back."""
         seeds = self.store.get("sorter.superseed", {})
         known = {}
         auto = self.automatic_category()
@@ -844,7 +863,7 @@ class Sorter:
         for t in torrents:
             h = t["hash"].lower()
             known[h] = t
-            name = t.get("category") or ""
+            name = self._home(t, seeds)
             cat = cats.get(name) or ({"name": auto} if auto and name == auto else None)
             if cat and h in automatic:
                 cat = dict(cat, automatic=True)
@@ -862,9 +881,10 @@ class Sorter:
                 continue
             s = seeds[h]
             if s.get("ended"):
+                self._unpark(t, s)          # one that could not go back last time
                 continue
-            over = self.now() >= s["until"]
-            if not over:
+            if self.now() < s["until"]:
+                self._park(t, s, cat, state)
                 continue
             try:
                 self.qbit.post("/api/v2/torrents/setSuperSeeding", {"hashes": h, "value": "false"})
@@ -883,8 +903,61 @@ class Sorter:
                     continue
                 entry.update(status="removed", at=self.now())
                 self.store.event("removed", h, f"{t.get('name')}: removed from the seedbox")
+                continue
+            self._unpark(t, s)
         self._give_way(known, cats, state, seeds)
         self.store.put("sorter.superseed", {h: v for h, v in seeds.items() if h in known})
+
+    @staticmethod
+    def _home(t, seeds):
+        """A torrent's own category: the one it came from, while it waits in Seeding."""
+        name = t.get("category") or ""
+        return (seeds.get(t["hash"].lower()) or {}).get("home") or "" if name == SEEDING else name
+
+    def _park(self, t, s, cat, state):
+        """Into Seeding for the rest of its superseeding, once nothing needs it where it
+        is: copied to the NAS, or (Automatic's) in the library. Never mid-copy -- its files
+        move with it. Once only: one taken out of Seeding by hand stays where it was put."""
+        h = t["hash"].lower()
+        if s.get("parked") or not cat or (t.get("category") or "") in ("", SEEDING):
+            return
+        if cat.get("automatic"):
+            if not self.automatic_done(h):
+                return
+        elif (state.get(h) or {}).get("status") != "done" or state[h].get("category") != t.get("category"):
+            # Not copied yet, or given another category since: its next copy reads its
+            # files where they are.
+            return
+        home = t.get("category")
+        try:
+            self._qb_create(SEEDING)
+            self.qbit.post("/api/v2/torrents/setCategory", {"hashes": h, "category": SEEDING})
+            # A category is a place: its files move to Seeding's folder with it.
+            self.qbit.post("/api/v2/torrents/setAutoManagement", {"hashes": h, "enable": "true"})
+        except (UpstreamError, AuthRejected) as e:
+            self.log(f"sorter: could not move {t.get('name')} to {SEEDING}: {e}")
+            return
+        s.update(home=home, parked=self.now())
+        t["category"] = SEEDING
+        self.store.event("parked", h, f"{t.get('name')}: in {SEEDING} until its superseeding ends")
+
+    def _unpark(self, t, s):
+        """Back to its own category when its superseeding is over and it stays on the
+        seedbox: Automatic finds its own there to remove, and one kept on purpose is
+        where it belongs."""
+        home = s.get("home")
+        if s.get("back") or not home or (t.get("category") or "") != SEEDING:
+            return
+        h = t["hash"].lower()
+        try:
+            self.qbit.post("/api/v2/torrents/setCategory", {"hashes": h, "category": home})
+            self.qbit.post("/api/v2/torrents/setAutoManagement", {"hashes": h, "enable": "true"})
+        except (UpstreamError, AuthRejected) as e:
+            self.log(f"sorter: could not move {t.get('name')} back to {home}: {e}")
+            return
+        t["category"] = home
+        s["back"] = self.now()
+        self.store.event("unparked", h, f"{t.get('name')}: back in {home}, its superseeding over")
 
     def _give_way(self, known, cats, state, seeds):
         """Superseeding is passive: when the seedbox's room runs short of what its
@@ -897,7 +970,7 @@ class Sorter:
         yieldable = []
         for h, s in seeds.items():
             t, entry = known.get(h), state.get(h) or {}
-            cat = cats.get((t or {}).get("category") or "")
+            cat = cats.get(self._home(t, seeds) if t else "")
             if not t or s.get("ended"):
                 continue
             if s.get("automatic") or (entry.get("status") == "done" and cat and cat.get("remove_after", True)):
@@ -921,6 +994,7 @@ class Sorter:
                 seeds[h]["ended"] = self.now()
                 free += int(t.get("completed") or t.get("size") or 0)
                 self.store.event("superseeded", h, f"{t.get('name')}: superseeding stopped early -- the room was needed")
+                self._unpark(t, seeds[h])
                 continue
             try:
                 self.qbit.delete([h])

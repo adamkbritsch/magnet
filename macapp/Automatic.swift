@@ -663,12 +663,6 @@ struct AutoClient: Sendable {
 
     func bringToNAS(hash: String) async throws { _ = try await request("POST", "v1/transfer", body: ["hash": hash]) }
 
-    /// Torrents superseeding after their download: Magnet keeps them out of sight.
-    func superseeding() async throws -> [String] {
-        struct Answer: Codable { let hashes: [String] }
-        return try decode(Answer.self, await request("GET", "v1/superseeding")).hashes
-    }
-
     func seedboxSpace() async throws -> AutoSeedboxSpace {
         try decode(AutoSeedboxSpace.self, await request("GET", "v1/seedbox-space"))
     }

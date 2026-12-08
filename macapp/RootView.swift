@@ -40,6 +40,9 @@ struct RootView: View {
             guard settings.qbPaneAvailable, !settings.qbPaneShown else { return }
             withAnimation(.easeInOut(duration: 0.22)) { settings.qbPaneShown = true }
         }
+        // What became of each torrent, behind the bell in the top-right corner.
+        NewTorrents.shared.onTorrents = { TorrentHistory.shared.observe(qb: $0) }
+        TorrentHistory.shared.start()
         NewTorrents.shared.start()
         FilesHooks.copyWhenDone = { src, destDir, destName, onConflict in
             guard let client = AutoClient.current() else {
@@ -117,8 +120,9 @@ struct RootView: View {
         .tint(Theme.accent)
         .modifier(QBPaneTriggers(settings: settings, pane: qbPane))
         .modifier(HeldReviewPrompt())
-        // Torrents superseeding after their download stay out of sight in the pane too.
-        .onReceive(FileTags.shared.$superseeding) { qbPane.setHidden($0) }
+        // Torrents waiting out their superseeding in Seeding are listed under that
+        // category in the pane, and not under All.
+        .onReceive(NewTorrents.shared.$seeding) { qbPane.setSeeding($0) }
         .onReceive(NotificationCenter.default.publisher(for: .qbTogglePane)) { _ in togglePane() }
         .sheet(isPresented: $showSettings, onDismiss: {
             settingsTab = .sites
@@ -279,7 +283,8 @@ struct RootView: View {
         return FilesChrome(strip: AnyView(FilesAutoStrip(model: automatic, openSettings: openSettings)),
                            cover: AnyView(FilesAutoCover(model: automatic, settings: settings,
                                                          openSettings: openSettings)),
-                           side: AnyView(FilesShowPanel(model: automatic)))
+                           side: AnyView(FilesShowPanel(model: automatic)),
+                           corner: AnyView(TorrentHistoryButton()))
     }
 
     private func browserColumn(inTitlebar: Bool, gutter: Bool, paneAxis: PaneSplit.Axis) -> some View {
@@ -685,6 +690,8 @@ private struct TopBar: View {
                     ChromeButton(symbol: "gearshape", help: "Settings") {
                         showSettings = true
                     }
+                    // The window's top-right corner, in the same place on Files' bar.
+                    TorrentHistoryButton()
                 }
                 .padding(.horizontal, 12)
                 .frame(height: inTitlebar ? Theme.titlebarBandHeight : Theme.barHeight)

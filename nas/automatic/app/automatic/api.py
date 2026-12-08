@@ -78,6 +78,9 @@ class API:
         self.remove_after_copy = remove_after_copy
         self._not_home = {}       # hash -> when it was last found not wholly in the library
         self._home_cache = (0.0, None, set())
+        if sorter is not None:
+            # Automatic's own wait out their superseeding in Seeding once they are in the library.
+            sorter.automatic_done = self._finished_with
         self.seasons = seasons    # Seasons, or None: Sonarr's own folder is kept
         self._transfer_lock = threading.Lock()
         self._episodes = {}       # episode id -> (when, episode record), for naming seedbox rows
@@ -1081,6 +1084,20 @@ class API:
             if tr["status"] == "failed" and not (tr["message"] or "").startswith(self.TBA):
                 failures[tr["hash"]] = failures.get(tr["hash"], 0) + 1
         return latest, failures
+
+    def _finished_with(self, h):
+        """Automatic has no more use for this download where it is: approved, copied (or
+        left out because the library's copy is as good), and every episode it was grabbed
+        for is in the library. Removal waits only for its superseeding after this."""
+        h = h.lower()
+        if self.store.decisions().get(h, {}).get("verdict") != "approved":
+            return False
+        tr = self._transfer_history()[0].get(h)
+        if not tr or tr["status"] not in ("done", "skipped"):
+            return False
+        if time.time() - self._not_home.get(h, 0) < 600:
+            return False
+        return self._all_home(h)
 
     def _all_home(self, h):
         """Every episode the torrent was grabbed for is in the library: imported from it,

@@ -74,6 +74,8 @@ let cats = NewTorrentQueue.categories(Data("""
 """.utf8))
 check("categories are read from qBittorrent, in order",
       cats == ["Audiobooks", "Movies", "TV", "Videos", "VR Videos"], "\(cats)")
+check("Seeding is never offered: the NAS puts torrents there itself",
+      !NewTorrentQueue.categories(Data(#"{"Seeding":{"name":"Seeding"},"TV":{"name":"TV"}}"#.utf8)).contains("Seeding"))
 check("an unreadable answer gives no categories", NewTorrentQueue.categories(Data("nope".utf8)).isEmpty)
 
 print(failures == 0 ? "newtorrents: all passed" : "newtorrents: \(failures) FAILED")
