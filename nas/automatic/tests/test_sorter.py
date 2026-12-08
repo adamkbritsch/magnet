@@ -78,13 +78,21 @@ class FakeRelay:
     def exists(self, path):
         return path in self.dirs
 
-    def enqueue(self, src, dest_dir, dest_name=None, on_conflict="skip"):
+    def enqueue(self, src, dest_dir, dest_name=None, on_conflict="skip", replace=None):
         jid = len(self.jobs) + 1
         self.jobs.append((jid, src, dest_dir))
         self.names = getattr(self, "names", {})
         self.names[jid] = (dest_name, on_conflict)
+        self.replaces = getattr(self, "replaces", {})
+        self.replaces[jid] = replace
         self.states[jid] = {"id": jid, "state": "running"}
         return jid
+
+    def stat(self, path):
+        files = getattr(self, "files", set())
+        if path in self.dirs or path in files:
+            return {"path": path, "is_dir": path in self.dirs}
+        return None
 
     def job(self, jid):
         return self.states.get(jid)
@@ -814,6 +822,113 @@ class Sorting(unittest.TestCase):
     def test_only_seedbox_items_can_wait_for_the_nas(self):
         with self.assertRaises(ValueError):
             self.s.copy_when_done("/queue/Media/x.mkv", "/queue/Media/Inbox")
+
+    # -- replacing something on the NAS, chosen when the torrent was added --------------
+    OLD = "/queue/Media/Movies/Old Film (2011).mkv"
+
+    def test_a_torrent_chosen_to_replace_a_file_takes_its_place_when_done(self):
+        self.relay.files = {self.OLD}
+        h = "a" * 40
+        # Added just now with no category; the decision comes before the sorter's own.
+        self.torrent(h, "New Film 2011 2160p WEB", [("New Film 2011 2160p WEB/New.Film.2011.2160p.mkv", 20 * GB),
+                                                   ("New Film 2011 2160p WEB/sample.mkv", GB // 10)],
+                     added=T0 + 10, done=False)
+        out = self.s.replace_when_done(h.upper(), self.OLD)
+        self.assertEqual(out, {"hash": h, "target": self.OLD, "is_dir": False})
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [], "nothing until it finishes")
+        self.assertFalse([p for p in self.qb.posts if p[0].endswith("setCategory")],
+                         "not given Movies: what it replaces says where it goes")
+        self.qb.torrents[0].update(progress=1.0, state="stoppedUP", amount_left=0)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/New Film 2011 2160p WEB/New.Film.2011.2160p.mkv",
+                                            "/queue/Media/Movies")], "its main file, into the old one's folder")
+        self.assertEqual(self.relay.replaces[1], self.OLD)
+        self.assertEqual(self.relay.names[1], (None, "overwrite"))
+        self.relay.states[1] = {"id": 1, "state": "done"}
+        self.s.tick()
+        e = self.store.events(1)[0]
+        self.assertEqual(e["kind"], "sorted")
+        self.assertIn("in place of Old Film (2011).mkv", e["message"])
+        self.assertEqual(self.qb.deleted, [], "no category to say it leaves the seedbox")
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 1, "copied once")
+
+    def test_a_folder_is_replaced_by_the_whole_torrent_not_its_category_copy(self):
+        season = "/queue/Disk2/TV-Shows/Show (2020)/Season 01"
+        self.relay.dirs.add(season)
+        h = "b" * 40
+        self.torrent(h, "Show S01 2160p WEB", [("Show S01 2160p WEB/Show.S01E01.mkv", 3 * GB),
+                                              ("Show S01 2160p WEB/Show.S01E02.mkv", 3 * GB)],
+                     category="TV", done=False)
+        self.s.replace_when_done(h, season + "/")
+        self.qb.torrents[0].update(progress=1.0, state="stoppedUP", amount_left=0)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Show S01 2160p WEB", "/queue/Disk2/TV-Shows/Show (2020)")])
+        self.assertEqual(self.relay.replaces[1], season)
+        self.relay.states[1] = {"id": 1, "state": "done"}
+        self.s.tick()
+        self.assertEqual(self.s.store.get("sorter.torrents")[h]["status"], "done")
+        self.assertEqual(len(self.relay.jobs), 1, "no TV copy as well")
+
+    def test_a_replace_taken_back_before_its_copy_goes_where_its_category_says(self):
+        self.relay.files = {self.OLD}
+        h = "c" * 40
+        self.torrent(h, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)], category="Movies", done=False)
+        self.s.replace_when_done(h, self.OLD)
+        self.s.replace_when_done(h, None)
+        self.assertEqual(self.store.get("sorter.replace"), {})
+        self.qb.torrents[0].update(progress=1.0, state="stoppedUP", amount_left=0)
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 1)
+        self.assertIsNone(self.relay.replaces[1])
+        self.assertNotEqual(self.relay.jobs[0][2], "/queue/Media/Movies/Old Film (2011).mkv")
+
+    def test_a_copy_that_does_not_check_out_keeps_the_old_one_and_says_so(self):
+        self.relay.files = {self.OLD}
+        h = "d" * 40
+        self.torrent(h, "New Film 2011 2160p WEB", [("New.Film.2011.2160p.mkv", 20 * GB)], added=T0 + 10)
+        self.s.replace_when_done(h, self.OLD)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][1], "/seedbox/downloads/New Film 2011 2160p WEB", "a one-file torrent is its file")
+        self.relay.states[1] = {"id": 1, "state": "done", "replace_path": self.OLD}
+        self.s.tick()
+        self.assertIn("Old Film (2011).mkv was kept", self.store.events(1)[0]["message"])
+
+    def test_what_cannot_be_replaced(self):
+        self.relay.files = {self.OLD}
+        h = "e" * 40
+        self.torrent(h, "Film 2011 1080p BluRay", [("Film.2011.1080p.mkv", 8 * GB)], category="Movies")
+        with self.assertRaises(ValueError):
+            self.s.replace_when_done("nope", self.OLD)
+        with self.assertRaises(ValueError):
+            self.s.replace_when_done(h, "/seedbox/downloads/Film")
+        with self.assertRaises(ValueError):
+            self.s.replace_when_done(h, "/queue/Media")         # a whole volume
+        with self.assertRaises(ValueError):
+            self.s.replace_when_done(h, "/queue/Media/Movies/Not There.mkv")
+        self.s.tick()                                            # copied by its category
+        with self.assertRaises(ValueError):
+            self.s.replace_when_done(h, self.OLD)
+
+    def test_a_replacement_carrying_a_program_is_refused(self):
+        self.relay.files = {self.OLD}
+        h = "f" * 40
+        self.torrent(h, "New Film 2011 2160p WEB", [("New Film/New.Film.mkv", 20 * GB), ("New Film/setup.exe", 10 ** 6)],
+                     added=T0 + 10)
+        self.s.replace_when_done(h, self.OLD)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [])
+        self.assertEqual(self.store.get("sorter.torrents")[h]["status"], "refused")
+
+    def test_a_decision_is_forgotten_with_its_torrent(self):
+        self.relay.files = {self.OLD}
+        h = "9" * 40
+        self.torrent(h, "New Film 2011 2160p WEB", [("New.Film.2011.2160p.mkv", 20 * GB)], added=T0 + 10, done=False)
+        self.s.replace_when_done(h, self.OLD)
+        self.qb.torrents = []
+        self.s.tick()
+        self.assertEqual(self.store.get("sorter.replace"), {})
 
     def test_paused_nothing_moves(self):
         self.store.put("paused", True)

@@ -40,6 +40,16 @@ struct RootView: View {
             guard settings.qbPaneAvailable, !settings.qbPaneShown else { return }
             withAnimation(.easeInOut(duration: 0.22)) { settings.qbPaneShown = true }
         }
+        // A new torrent can be chosen to replace something on the NAS; the NAS does it.
+        NewTorrents.shared.tellNAS = { hash, target in
+            guard let client = AutoClient.current() else { return "Automatic on the NAS isn\u{2019}t set up in Magnet" }
+            do {
+                _ = try await client.replaceWhenDone(hash: hash, target: target)
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
         // What became of each torrent, behind the bell in the top-right corner.
         NewTorrents.shared.onTorrents = { TorrentHistory.shared.observe(qb: $0) }
         TorrentHistory.shared.start()
@@ -79,7 +89,9 @@ struct RootView: View {
             let stored = axis == .horizontal ? settings.qbPaneFractionWide : settings.qbPaneFractionStacked
             QBSplitLayout(shown: paneVisible, fraction: dragFraction ?? CGFloat(stored)) {
                 QBPaneView(controller: qbPane, inTitlebar: true,
-                           cover: AnyView(NewTorrentsCover(model: NewTorrents.shared))) {
+                           cover: AnyView(NewTorrentsCover(model: NewTorrents.shared, picker: { row in
+                               AnyView(NASReplacePicker(model: NewTorrents.shared, row: row))
+                           }))) {
                     settingsTab = .client
                     showSettings = true
                 }

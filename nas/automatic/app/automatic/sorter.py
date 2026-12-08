@@ -67,6 +67,7 @@ EXTRAS_DIRS = {"behind the scenes", "deleted scenes", "featurettes", "featurette
 EXTRA_NAME = re.compile(r"(?i)-(?:behindthescenes|deleted|featurette|interview|scene|short|trailer|other)$")
 # qBittorrent's name for a file it has not finished ("Append .!qB extension").
 UNFINISHED = re.compile(r"(?i)\.!qb$")
+HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class RelayError(Exception):
@@ -107,14 +108,27 @@ class Relay:
                 out[t["path"]] = int(t.get("free_bytes") or 0)
         return out
 
-    def enqueue(self, src, dest_dir, dest_name=None, on_conflict="skip"):
-        """A copy job; by default an item already there under that name is skipped."""
+    def enqueue(self, src, dest_dir, dest_name=None, on_conflict="skip", replace=None):
+        """A copy job; by default an item already there under that name is skipped.
+        `replace`: a NAS item the relay deletes once this copy has landed AND checked
+        out -- never before, and never if the copy comes up short."""
         body = {"src": src, "dest_dir": dest_dir}
         if on_conflict:
             body["on_conflict"] = on_conflict
         if dest_name:
             body["dest_name"] = dest_name
+        if replace:
+            body["replace"] = replace
         return self.call("POST", "v1/jobs", body=body)["id"]
+
+    def stat(self, path):
+        """The relay's stat of one item, or None when it is not there."""
+        try:
+            return self.call("GET", "v1/stat", params={"path": path})
+        except RelayError as e:
+            if " 404 " in f" {e} " or ": 404" in str(e):
+                return None
+            raise
 
     def job(self, jid):
         """One job, or None when the relay no longer has it."""
@@ -445,6 +459,87 @@ class Sorter:
             keep.append(p)
         self.store.put("sorter.pending", keep)
 
+    # -- replacing something on the NAS, decided when the torrent was added ---------------
+    def replace_when_done(self, h, target):
+        """Magnet's new-torrent question: when this torrent finishes, it takes the place of
+        `target` on the NAS instead of going where its category says. It is copied into
+        the target's folder under its own name, and the relay deletes the target only
+        once that copy has landed and checked out. `target` None takes it back, which
+        is possible until the copy starts."""
+        h = (h or "").strip().lower()
+        if not HASH.fullmatch(h):
+            raise ValueError("that is not a torrent's hash")
+        state = self.store.get("sorter.torrents", {})
+        entry = state.get(h) or {}
+        started = entry.get("status") not in (None, "new", "waiting", "held")
+        plans = self.store.get("sorter.replace", {})
+        if target is None:
+            if started and entry.get("replace"):
+                raise ValueError("its copy has already started; too late to take it back")
+            gone = plans.pop(h, None)
+            self.store.put("sorter.replace", plans)
+            if gone:
+                self.store.event("category", h, f"{gone.get('torrent') or h}: no longer replaces "
+                                                f"{os.path.basename(gone['target'])}")
+            return {"hash": h, "target": None}
+        target = target.rstrip("/")
+        if not target.startswith("/queue/") or target.count("/") < 3:
+            raise ValueError("only something inside a NAS folder can be replaced")
+        if started:
+            raise ValueError("it has already been copied to the NAS by its category")
+        try:
+            st = self.relay.stat(target)
+        except RelayError as e:
+            raise ValueError(str(e)) from None
+        if st is None:
+            raise ValueError(f"{os.path.basename(target)} is not on the NAS")
+        name = entry.get("name") or ""
+        if not name:
+            try:
+                t = next((x for x in self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
+                          if x["hash"].lower() == h), None)
+                name = (t or {}).get("name") or ""
+            except (UpstreamError, AuthRejected):
+                pass
+        plans[h] = {"target": target, "is_dir": bool(st.get("is_dir")), "torrent": name or h, "at": self.now()}
+        self.store.put("sorter.replace", plans)
+        self.store.event("category", h, f"{name or h}: replaces {os.path.basename(target)} on the NAS "
+                                        "once it finishes")
+        return {"hash": h, "target": target, "is_dir": bool(st.get("is_dir"))}
+
+    def plan_replace(self, t, target):
+        """[(source, the target's folder)] for a torrent replacing `target`: the whole
+        torrent for a folder, its biggest file for a file. Or a string, as plan()."""
+        files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])
+                 if f.get("priority", 1) != 0]
+        root = self._seedbox_path(t)
+        if root is None:
+            return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"
+        if not files:
+            return "none of its files are set to download"
+        if t["hash"].lower() not in set(self.store.get("sorter.approved", [])):
+            ok, reason, _ = rules.executables(files)
+            if not ok:
+                return f"refused: {reason}"
+        st = self.relay.stat(target)
+        if st is None:
+            return f"refused: {os.path.basename(target)} is no longer on the NAS to replace"
+        single = len(files) == 1 and "/" not in files[0][0]
+        loose = not single and all("/" not in n for n, _ in files)
+        dest = os.path.dirname(target)
+        if st.get("is_dir"):
+            if loose:
+                return "refused: its files have no folder of their own to take a folder's place"
+            src, size = root, sum(s for _, s in files)
+        else:
+            name, size = max(files, key=lambda f: f[1])
+            parts = name.split("/", 1)
+            src = root if single else f"{root}/{parts[1]}" if len(parts) == 2 else f"{root}/{name}"
+        if self._free(dest) - size < self.floor:
+            return (f"{dest} would drop below {self.floor // 1000 ** 3} GB free "
+                    f"({size / 1024 ** 3:.1f} GB to copy)")
+        return [(src, dest)]
+
     def _retire_legacy(self, torrents, have):
         """Automatic's downloads used to have a category of their own; they share TV now.
         Any still in the old one move into TV (qBittorrent moves their files with them),
@@ -544,6 +639,7 @@ class Sorter:
         self._screen([t for t in torrents if t["hash"].lower() not in self._automatic], cats, state)
         self._superseed(torrents, cats, state)
         seeds = self.store.get("sorter.superseed", {})
+        replaces = self.store.get("sorter.replace", {})
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:
             h = t["hash"].lower()
@@ -555,6 +651,11 @@ class Sorter:
                 if not cat:
                     continue
             if h in self._automatic or (cat == self.automatic_category() and cat not in cats):
+                continue
+            if h in replaces or (state.get(h) or {}).get("replace"):
+                # It takes the place of something on the NAS: that, not its category,
+                # says where it goes -- and it needs no category to go there.
+                self._replacing(t, cat, cats, state, replaces.get(h))
                 continue
             if not cat and (t.get("added_on") or 0) >= started and h not in state:
                 kind = classify(t.get("name") or "")
@@ -591,6 +692,11 @@ class Sorter:
             except (UpstreamError, AuthRejected) as e:
                 self.log(f"sorter: seedbox: {e}")
         known = {t["hash"].lower() for t in torrents}
+        # A decision whose torrent is gone (deleted, or its copy done and it removed)
+        # is over. Read afresh: Magnet may have made one since this pass began.
+        fresh = self.store.get("sorter.replace", {})
+        if any(h not in known for h in fresh):
+            self.store.put("sorter.replace", {h: r for h, r in fresh.items() if h in known})
         # Forget torrents that are gone from the seedbox once their story is over.
         for h in [h for h, e in state.items() if h not in known and e["status"] in ("done", "removed", "refused", "held")]:
             if self.now() - state[h].get("at", 0) > 7 * 86400:
@@ -789,13 +895,49 @@ class Sorter:
         self.store.event("rejected", h, f"{t.get('name')}: not used as a replacement -- {reason}")
         self._next_candidate(review, key)
 
+    def _replacing(self, t, cat, cats, state, decision):
+        """One pass for a torrent that replaces something on the NAS (`decision`, or
+        None when it was taken back)."""
+        h = t["hash"].lower()
+        entry = state.get(h)
+        if entry is not None and entry["status"] == "held":
+            return
+        if decision is None:
+            if entry["status"] in ("new", "waiting"):
+                del state[h]            # taken back before its copy began: its category's again
+            elif entry["status"] in ("copying", "done", "failed", "removed", "refused"):
+                entry["category"] = cat
+                self._step(t, cats.get(cat), entry)
+            return
+        if entry is None:
+            if not qbstate.is_finished(t):
+                return
+            state[h] = entry = {"name": t.get("name"), "status": "new", "at": self.now()}
+        if entry["status"] in ("new", "waiting"):
+            entry["replace"] = decision["target"]
+        # Kept in step, so it is parked for its superseeding like any other of the category.
+        entry["category"] = cat
+        self._step(t, cats.get(cat), entry)
+
+    def _step(self, t, cat, entry):
+        try:
+            self._advance(t, cat, entry)
+        except RelayError as e:
+            self.log(f"sorter: {t.get('name')}: {e}")
+        except (UpstreamError, AuthRejected) as e:
+            self.log(f"sorter: seedbox: {e}")
+
     def _advance(self, t, cat, entry):
         h = t["hash"].lower()
+        replace = entry.get("replace")
         if entry["status"] in ("new", "waiting"):
-            if not cat["folders"]:
+            if replace:
+                plan = self.plan_replace(t, replace)
+            elif not cat["folders"]:
                 self._wait(entry, h, f"the category {cat['name']} has no NAS folder yet")
                 return
-            plan = self.plan(t, cat)
+            else:
+                plan = self.plan(t, cat)
             if isinstance(plan, str):
                 if plan.startswith("refused"):
                     entry.update(status="refused", why=plan, at=self.now())
@@ -805,9 +947,13 @@ class Sorter:
                 return
             jobs = []
             for src, dest in plan:
-                jobs.append(self.relay.enqueue(src, dest))
+                # A replace was confirmed when it was chosen, so a same-named item there
+                # is overwritten rather than asked about.
+                jobs.append(self.relay.enqueue(src, dest, on_conflict="overwrite", replace=replace) if replace
+                            else self.relay.enqueue(src, dest))
             entry.update(status="copying", jobs=jobs, dests=sorted({d for _, d in plan}), at=self.now(), why=None)
-            self.store.event("sorting", h, f"{t.get('name')}: copying to {', '.join(entry['dests'])}")
+            self.store.event("sorting", h, f"{t.get('name')}: copying to {', '.join(entry['dests'])}"
+                                           + (f" in place of {os.path.basename(replace)}" if replace else ""))
         elif entry["status"] == "copying":
             mine = [self.relay.job(j) for j in entry["jobs"]]
             if any(j is not None and j.get("state") in ("queued", "running") for j in mine):
@@ -819,9 +965,17 @@ class Sorter:
                 self.store.event("sort_failed", h, f"{t.get('name')}: the copy did not finish -- {entry['why']}")
                 return
             entry.update(status="done", at=self.now())
-            self.store.event("sorted", h, f"{t.get('name')}: on the NAS in {', '.join(entry['dests'])}")
+            where = f"{t.get('name')}: on the NAS in {', '.join(entry['dests'])}"
+            if replace:
+                old = os.path.basename(replace)
+                # The relay leaves replace_path set on a done job when the copy did not
+                # check out: then the old item was kept, and both are there.
+                kept = any(j and j.get("replace_path") for j in mine)
+                where += (f"; {old} was kept because the copy did not check out" if kept
+                          else f" in place of {old}")
+            self.store.event("sorted", h, where)
             self._tell_plex(entry["dests"])
-            if cat.get("remove_after", True):
+            if cat and cat.get("remove_after", True):
                 if self._still_superseeding(h, cat):
                     entry["remove_after_seeding"] = True    # removed when its superseeding ends
                     return

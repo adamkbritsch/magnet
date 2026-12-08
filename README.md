@@ -134,6 +134,19 @@ category picked in qBittorrent's dialog) are never asked about, and neither is a
 that was already on the seedbox before this question first ran. One added while Magnet was
 closed is asked about when it opens.
 
+Right-clicking a torrent in that question gives Files' actions that make sense before it
+has arrived: **Replace on the NAS…**, **Category**, and **Delete Torrent**. Replace opens
+a picker that browses the NAS (starting where Files' NAS pane last was) or searches it by
+name. Pick a file or folder; the button names it, and it stays disabled until its size is
+shown. The NAS then keeps the decision. When the torrent finishes, the NAS copies it into
+the picked item's folder: the whole torrent for a folder, its biggest file for a file.
+The relay deletes the picked item only once that copy has landed and been checked; if the
+copy fails or comes up short, both are kept, and the history says so. A torrent chosen to
+replace something does not need a category, and it is not copied where its category would
+put it. Its category still decides when it leaves the seedbox and whether it waits in
+Seeding. The row says what it will replace; its **×** takes that back, which works until
+the copy has started.
+
 **Torrent history.** The bell at the far right of the bar, in the window's top-right corner
 and in the same place in Files, lists what became of each torrent, newest first: on the NAS
 (and where), in the library, or downloaded to the seedbox when nothing copies it on; and

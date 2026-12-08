@@ -1214,6 +1214,11 @@ def make_handler(api):
                     return self._json(200, api.sorter.copy_when_done(str(body["src"]), str(body["dest_dir"]),
                                                                     body.get("dest_name") or None,
                                                                     body.get("on_conflict") or None))
+                if method == "POST" and path == "/v1/replace-when-done":
+                    if not api.sorter:
+                        return self._json(404, {"error": "replacing needs the Files relay on the NAS"})
+                    return self._json(200, api.sorter.replace_when_done(str(body.get("hash") or ""),
+                                                                       body.get("target") or None))
                 if path == "/v1/categories":
                     if not api.sorter:
                         return self._json(404, {"error": "categories need the Files relay on the NAS"})

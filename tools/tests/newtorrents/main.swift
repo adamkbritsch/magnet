@@ -78,5 +78,27 @@ check("Seeding is never offered: the NAS puts torrents there itself",
       !NewTorrentQueue.categories(Data(#"{"Seeding":{"name":"Seeding"},"TV":{"name":"TV"}}"#.utf8)).contains("Seeding"))
 check("an unreadable answer gives no categories", NewTorrentQueue.categories(Data("nope".utf8)).isEmpty)
 
+// MARK: - Replacing something on the NAS (the row's right-click)
+
+let model = NewTorrents()
+var told: [(String, String?)] = []
+model.tellNAS = { hash, target in
+    told.append((hash, target))
+    return target?.hasSuffix("Gone.mkv") == true ? "Gone.mkv is not on the NAS" : nil
+}
+let old = NASReplacement(path: "/queue/Media/Movies/Old.mkv", isDir: false)
+let refused = await model.replace("a", with: NASReplacement(path: "/queue/Media/Movies/Gone.mkv", isDir: false))
+check("the NAS saying no is passed on, and the row shows nothing", refused != nil && model.replacing["a"] == nil)
+let accepted = await model.replace("a", with: old)
+check("what the NAS accepted shows on the row",
+      accepted == nil && model.replacing["a"] == old && told.last?.1 == old.path)
+_ = await model.replace("a", with: nil)
+check("taking it back tells the NAS and clears the row",
+      model.replacing["a"] == nil && told.count == 3 && told.last?.1 == nil)
+check("the item is named by its own name", old.name == "Old.mkv")
+let unwired = NewTorrents()
+check("with no way to the NAS it says so rather than pretending",
+      await unwired.replace("a", with: old) != nil && unwired.replacing.isEmpty)
+
 print(failures == 0 ? "newtorrents: all passed" : "newtorrents: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

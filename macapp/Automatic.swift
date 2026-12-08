@@ -727,6 +727,18 @@ struct AutoClient: Sendable {
         return try decode(WhenDone.self, await request("POST", "v1/copy-when-done", body: body, timeout: 60))
     }
 
+    struct ReplaceWhenDone: Codable { let hash: String; let target: String?; let isDir: Bool?
+        enum CodingKeys: String, CodingKey { case hash, target, isDir = "is_dir" } }
+
+    /// A torrent that takes the place of `target` on the NAS when it finishes: copied into
+    /// the target's folder, the target deleted once the copy has landed and checked out.
+    /// nil takes it back (until its copy starts).
+    func replaceWhenDone(hash: String, target: String?) async throws -> ReplaceWhenDone {
+        try decode(ReplaceWhenDone.self, await request("POST", "v1/replace-when-done",
+                                                       body: ["hash": hash, "target": target ?? NSNull()],
+                                                       timeout: 60))
+    }
+
     func categories() async throws -> AutoCategories {
         try decode(AutoCategories.self, await request("GET", "v1/categories", timeout: 60))
     }
