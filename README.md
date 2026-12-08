@@ -462,6 +462,16 @@ superseeding torrents that would leave anyway -- copied to the NAS, in a categor
 removes them -- stop early and are removed, the longest-seeded first. A torrent kept on
 purpose, or not yet copied, is never removed for room.
 
+**Hidden.** To get a torrent out of sight -- a download that will take a long time, say --
+give it the category **Hidden** in the qBittorrent pane (right-click, Category, Hidden). The
+pane then lists it under Hidden and not under All, and qBittorrent moves its files to
+`/seedbox/downloads/Hidden`. To the NAS it is still its own category's, the one it had
+before, so it is copied there when it finishes, as if it had never moved; it stays in Hidden
+until it is removed. Give it any other category to bring it back. A torrent that had no
+category before is only out of sight: nothing is copied until it gets one. Automatic's own
+can't be hidden, since Sonarr follows its downloads by their category: the NAS puts them
+back in TV. Hidden is never offered for a new torrent or as a NAS category.
+
 **The seedbox's real room.** A shared seedbox reports its whole server's disk as free
 (terabytes), not your plan. Set the plan's size in Settings → Automatic → **Seedbox plan**
 and the room is worked out instead: the plan less what the seedbox holds -- every

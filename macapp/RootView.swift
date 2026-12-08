@@ -152,9 +152,9 @@ struct RootView: View {
         .tint(Theme.accent)
         .modifier(QBPaneTriggers(settings: settings, pane: qbPane))
         .modifier(HeldReviewPrompt())
-        // Torrents waiting out their superseeding in Seeding are listed under that
-        // category in the pane, and not under All.
-        .onReceive(NewTorrents.shared.$seeding) { qbPane.setSeeding($0) }
+        // Torrents waiting out their superseeding in Seeding, and those put out of sight in
+        // Hidden, are listed under their category in the pane, and not under All.
+        .onReceive(NewTorrents.shared.$apart) { qbPane.setApart($0) }
         .onReceive(NotificationCenter.default.publisher(for: .qbTogglePane)) { _ in togglePane() }
         .sheet(isPresented: $showSettings, onDismiss: {
             settingsTab = .sites

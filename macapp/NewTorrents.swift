@@ -81,8 +81,9 @@ struct NewTorrentQueue {
     /// qBittorrent's categories (torrents/categories), by name.
     static func categories(_ data: Data) -> [String] {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
-        // Seeding is where the NAS puts torrents to wait out their superseeding, never a choice.
-        return obj.keys.filter { !$0.isEmpty && $0 != QBSeeding.category }
+        // Seeding is where the NAS puts torrents to wait out their superseeding, never a
+        // choice; Hidden is for one that already has a category.
+        return obj.keys.filter { !$0.isEmpty && !QBApart.categories.contains($0) }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
@@ -177,8 +178,9 @@ final class NewTorrents: ObservableObject {
     @Published private(set) var categories: [String] = []
     @Published private(set) var working = false
     @Published private(set) var error: String?
-    /// Torrents in Seeding, where the NAS moves them to wait out their superseeding.
-    @Published private(set) var seeding: Set<String> = []
+    /// Torrents in Seeding (where the NAS moves them to wait out their superseeding) and in
+    /// Hidden (out of sight), by category.
+    @Published private(set) var apart: [String: Set<String>] = [:]
     /// What each waiting torrent replaces on the NAS, as the NAS accepted it. The NAS
     /// keeps the decision; this is only so the row can show it.
     @Published private(set) var replacing: [String: NASReplacement] = [:]
@@ -283,8 +285,11 @@ final class NewTorrents: ObservableObject {
         }
         for h in (j["torrents_removed"] as? [String]) ?? [] { raw[h] = nil }
         onTorrents?(raw)
-        let parked = Set(raw.filter { ($0.value["category"] as? String) == QBSeeding.category }.keys.map { $0.lowercased() })
-        if parked != seeding { seeding = parked }
+        var groups: [String: Set<String>] = [:]
+        for name in QBApart.categories {
+            groups[name] = Set(raw.filter { ($0.value["category"] as? String) == name }.keys.map { $0.lowercased() })
+        }
+        if groups != apart { apart = groups }
         let left = settled
         let present = left.intersection(raw.keys)
         if present.count != left.count { settled = present }     // forget removed torrents

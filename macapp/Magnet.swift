@@ -213,6 +213,18 @@ enum QBSeeding {
     static let category = "Seeding"
 }
 
+/// Where you put a torrent to get it out of sight -- a long download, say. To the NAS it
+/// is still its own category's (the one it had before), so it is copied when it finishes.
+/// Not offered for a new torrent: one with no category before has nothing to be copied as.
+enum QBHidden {
+    static let category = "Hidden"
+}
+
+/// The categories qBittorrent's pane lists only under themselves, never under All.
+enum QBApart {
+    static let categories = [QBSeeding.category, QBHidden.category]
+}
+
 extension Notification.Name {
     /// Posted when qBittorrent took a magnet or .torrent from Magnet: the new-torrent
     /// question looks at once instead of at its next turn.

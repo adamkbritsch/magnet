@@ -662,6 +662,54 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.qb.deleted, [], "Automatic removes its own, once it is in the library")
         self.assertEqual(self.s.superseeding_now(), [])
 
+    # -- out of sight in Hidden ----------------------------------------------------------
+    def hide(self, h):
+        self.qb.post("/api/v2/torrents/setCategory", {"hashes": h, "category": "Hidden"})
+        self.qb.post("/api/v2/torrents/setAutoManagement", {"hashes": h, "enable": "true"})
+
+    def test_a_download_put_in_hidden_is_still_copied_as_its_own_category(self):
+        self.assertIn("Hidden", self.qb.cats, "there to pick in qBittorrent's own Category menu")
+        h = "f" * 40
+        self.torrent(h, "Slow.Film.2011.1080p.BluRay", [("Slow.Film.2011.1080p.mkv", 8 * GB)],
+                     category="Movies", done=False)
+        self.s.tick()                       # seen in Movies
+        self.hide(h)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [], "nothing to copy while it downloads")
+        t = next(t for t in self.qb.torrents if t["hash"] == h)
+        t.update(progress=1.0, state="stalledUP", amount_left=0)
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Hidden/Slow.Film.2011.1080p.BluRay",
+                                            "/queue/Disk2/Movies")], "copied from Hidden, as a Movies torrent")
+        self.relay.states[1]["state"] = "done"
+        self.s.tick()
+        self.assertEqual(self.store.get("sorter.torrents")[h]["status"], "done")
+        self.assertEqual(t["category"], "Hidden", "it stays out of sight; it is not moved to Seeding")
+        with self.assertRaises(ValueError):
+            self.s.change({"action": "add", "name": "Hidden"})
+
+    def test_one_hidden_with_no_category_before_is_left_alone(self):
+        h = "f" * 40
+        self.torrent(h, "Some Archive", [("archive.zip", GB)], category="", done=False)
+        self.s.tick()
+        self.hide(h)
+        next(t for t in self.qb.torrents if t["hash"] == h).update(progress=1.0, state="stalledUP", amount_left=0)
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual((self.relay.jobs, self.store.get("sorter.torrents").get(h)), ([], None))
+
+    def test_automatics_own_cannot_be_hidden_because_sonarr_follows_them_by_category(self):
+        self.store.decide("e" * 40, "approved", "Show.S01E01.1080p")
+        self.qb.torrents.append({"hash": "e" * 40, "name": "Show.S01E01.1080p", "category": "TV",
+                                 "state": "downloading", "progress": 0.5, "amount_left": GB,
+                                 "added_on": T0, "content_path": "/downloads/TV/Show.S01E01.1080p"})
+        self.qb.file_lists["e" * 40] = [{"name": "Show.S01E01.1080p.mkv", "size": 2 * GB}]
+        self.s.tick()
+        self.hide("e" * 40)
+        self.s.tick()
+        self.assertEqual(self.qb.torrents[-1]["category"], "TV")
+        self.assertIn("can't be hidden", self.store.events(1)[0]["message"])
+
     # -- waiting out superseeding in Seeding -------------------------------------------
     def category_of(self, h):
         return next(t["category"] for t in self.qb.torrents if t["hash"] == h)

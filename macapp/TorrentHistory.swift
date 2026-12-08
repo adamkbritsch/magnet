@@ -118,8 +118,8 @@ struct TorrentHistoryLog: Codable, Equatable {
                 if entry?.outcome == nil || (entry?.source == .qb && entry?.outcome == .failed) {
                     var e = entry ?? Self.blank(h, name: name)
                     e.outcome = .done
-                    // Seeding is only where it waits out its superseeding, not where it belongs.
-                    let place = category.isEmpty || category == "Seeding" ? "" : " in \(category)"
+                    // Seeding and Hidden are only where it waits or is out of sight, not where it belongs.
+                    let place = category.isEmpty || ["Seeding", "Hidden"].contains(category) ? "" : " in \(category)"
                     e.text = "Downloaded to the seedbox" + place
                     e.at = Date(timeIntervalSince1970: completed)
                     e.strong = false
