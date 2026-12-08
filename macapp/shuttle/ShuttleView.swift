@@ -609,7 +609,8 @@ struct ShuttleView: View {
                                search: search,
                                searchActive: search.active,
                                onPickResult: { pickResult($0, in: browse, tree: tree) },
-                               reveal: revealPath)
+                               reveal: revealPath,
+                               onDropPaths: { drop($0, onto: browse) })
                     footer()
                 }
             },
@@ -840,13 +841,15 @@ struct ShuttleView: View {
     /// rename at the end of a 40GB copy, with the file sitting under the wrong name.
     /// rclone writes straight to the final name either way, so the end state is
     /// identical.
-    private func enqueue(_ sources: [Entry], as destName: String? = nil) {
+    /// `reversed`: from the right pane to the left one -- a drag the other way round.
+    private func enqueue(_ sources: [Entry], as destName: String? = nil, reversed: Bool = false) {
         guard !sources.isEmpty else { return }
-        guard dest.backend.isInsideRoot(dest.path) else {
-            store.show(dest.backend.pickAFolderHint, isError: true)
+        let to = reversed ? seedbox : dest
+        guard to.backend.isInsideRoot(to.path) else {
+            store.show(to.backend.pickAFolderHint, isError: true)
             return
         }
-        let destPath = dest.path
+        let destPath = to.path
         // One action that adds MORE than one item queues them in name order, so
         // Episode 2 transfers before Episode 10 whatever order the pane happened to
         // hand them over in — the pane's own order is the relay's listing order, which
@@ -872,18 +875,36 @@ struct ShuttleView: View {
                 let report = await queueOne(path: src.path, name: src.name,
                                             destDir: destPath,
                                             onConflict: conflictPolicy,
-                                            destName: destName)
+                                            destName: destName,
+                                            reversed: reversed)
                 if let report {
                     // Park the rest of the selection behind the sheet: answering it
                     // resumes them with whatever was chosen.
                     conflict = PendingConflict(
                         src: src.path, destDir: destPath, report: report,
-                        remaining: Array(ordered.drop(while: { $0.path != src.path }).dropFirst()))
+                        remaining: Array(ordered.drop(while: { $0.path != src.path }).dropFirst()),
+                        reversed: reversed)
                     return
                 }
             }
             tab = .queued
         }
+    }
+
+    /// Rows dragged from the other pane and dropped on `pane`: sent into the folder it
+    /// shows, the way Send sends -- left to right, or right to left when dropped on the
+    /// left. Paths that are not the other pane's rows (a drag inside this pane, or from
+    /// another app) are ignored.
+    private func drop(_ paths: [String], onto pane: BrowseStore) {
+        let other = pane === dest ? seedbox : dest
+        let rows = Dictionary(other.entries.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let items = paths.compactMap { rows[$0] }
+        guard !items.isEmpty else { return }
+        guard replacing == nil else {
+            store.show("A replace is armed: finish or cancel it before dragging files across", isError: true)
+            return
+        }
+        enqueue(items, reversed: pane === seedbox)
     }
 
     /// NAS items straight to this Mac: into the folder the Mac pane shows when the
@@ -1095,9 +1116,13 @@ struct ShuttleView: View {
     /// already there" — which is what lets one conflict sheet serve both.
     private func queueOne(path: String, name: String, destDir: String,
                           onConflict: ConflictAction?,
-                          destName: String? = nil) async -> ConflictReport? {
+                          destName: String? = nil,
+                          reversed: Bool = false) async -> ConflictReport? {
+        // Normally left to right; a drag onto the left pane goes the other way.
+        let from = reversed ? dest : seedbox
+        let to = reversed ? seedbox : dest
         // Asked for before qBittorrent has finished it: qBittorrent finishes it first.
-        let owner = seedbox.kind == .seedbox ? link.torrent(owning: path) : nil
+        let owner = from.kind == .seedbox ? link.torrent(owning: path) : nil
         if let owner, !owner.finished, let prioritize = link.actions?.prioritize {
             Task {
                 if await prioritize(owner.hash) {
@@ -1107,7 +1132,7 @@ struct ShuttleView: View {
         }
         // Downloading ONTO the Mac: this app pulls, because the relay cannot write
         // here.
-        if dest.kind == .mac {
+        if to.kind == .mac {
             if onConflict == nil,
                let report = local.clash(for: name, in: destDir, destName: destName) {
                 return report
@@ -1120,7 +1145,7 @@ struct ShuttleView: View {
         // Uploading FROM the Mac: this app pushes, because the relay cannot read
         // this disk. The clash question goes to the relay, which is the side that
         // knows what is already there.
-        if seedbox.kind == .mac {
+        if from.kind == .mac {
             local.send(src: path, srcName: name, destDir: destDir,
                        destName: destName, onConflict: onConflict,
                        direction: .upload)
@@ -1129,7 +1154,7 @@ struct ShuttleView: View {
         // Something qBittorrent has not finished (".!qB"), or had not when the list was
         // drawn: copying it now would take a partial file or a name that has since
         // gone. The NAS copies it under its finished name once the torrent is done.
-        if seedbox.kind == .seedbox, dest.kind == .nas,
+        if from.kind == .seedbox, to.kind == .nas,
            name.lowercased().hasSuffix(".!qb") || owner?.finished == false {
             guard let copyWhenDone = FilesHooks.copyWhenDone else {
                 store.show("\(name) is still downloading on the seedbox. Waiting for it needs Automatic on the NAS "
@@ -1162,16 +1187,19 @@ struct ShuttleView: View {
                            name: (pending.src as NSString).lastPathComponent,
                            destDir: pending.destDir,
                            onConflict: action,
-                           destName: action == .rename ? newName : nil)
+                           destName: action == .rename ? newName : nil,
+                           reversed: pending.reversed)
         for src in pending.remaining {
             let report = await queueOne(path: src.path, name: src.name,
                                         destDir: pending.destDir,
-                                        onConflict: conflictPolicy)
+                                        onConflict: conflictPolicy,
+                                        reversed: pending.reversed)
             if let report {
                 conflict = PendingConflict(
                     src: src.path, destDir: pending.destDir, report: report,
                     remaining: Array(pending.remaining
-                        .drop(while: { $0.path != src.path }).dropFirst()))
+                        .drop(while: { $0.path != src.path }).dropFirst()),
+                    reversed: pending.reversed)
                 return
             }
         }
@@ -1821,6 +1849,8 @@ struct PendingConflict: Identifiable {
     let destDir: String
     let report: ConflictReport
     let remaining: [Entry]
+    /// Sent right to left (dragged onto the left pane).
+    var reversed = false
     var id: String { src }
 }
 

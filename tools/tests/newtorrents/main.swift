@@ -124,6 +124,12 @@ check("keeping both is told to the NAS as such", modes.last == "beside" && told.
 let categorized = NewTorrentQueue.waiting(["film": t("Film", category: "Movies", added: 150)], since: 100, settled: [],
                                           asking: ["film"])
 check("one given a category but asked about a lookalike stays on the list", categorized.map(\.hash) == ["film"])
+var askingQueue = NewTorrentQueue()
+askingQueue.update(categorized, asking: ["film"])
+check("a lone row asking about the NAS is not ticked, so Cancel can't delete it", askingQueue.selected.isEmpty)
+askingQueue.update(categorized + NewTorrentQueue.waiting(["new": t("New", added: 160)], since: 100, settled: []),
+                   asking: ["film"])
+check("a row asking about the NAS stays unticked beside one that is ticked", askingQueue.selected == ["new"])
 check("one given a category and not asked about leaves it",
       NewTorrentQueue.waiting(["film": t("Film", category: "Movies", added: 150)], since: 100, settled: []).isEmpty)
 let two = [NASLookalike(path: "/queue/Media/Movies/Film (2011)", name: "Film (2011)", isDir: true, files: 3, bytes: 9),

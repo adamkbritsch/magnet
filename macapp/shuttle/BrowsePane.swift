@@ -50,6 +50,8 @@ struct BrowsePane: View {
     var onPickResult: (Entry) -> Void = { _ in }
     /// Set after picking a search result, so the table can scroll to it.
     var reveal: String? = nil
+    /// Rows dragged here from the other pane.
+    var onDropPaths: (([String]) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -105,7 +107,8 @@ struct BrowsePane: View {
                           isFavorite: isFavorite,
                           onToggleFavorite: onToggleFavorite,
                           onFavoriteCurrentFolder: onFavoriteCurrentFolder,
-                          reveal: reveal)
+                          reveal: reveal,
+                          onDropPaths: onDropPaths)
                 if let error = browse.error {
                     Text(error)
                         .font(.system(size: 10.5))

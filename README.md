@@ -232,7 +232,9 @@ will not do — a sign-in, a payment page, a download it refuses.
 
 Two file panes over a transfer queue. Each pane shows your seedbox, your NAS or this Mac —
 never the same one as the other. Pick files on one side and **Send** (⌘↩) them to the
-folder open on the other.
+folder open on the other, or drag them across: rows dragged from one pane onto the other
+are sent into the folder it shows, in either direction (seedbox to NAS, NAS to seedbox, and
+to or from this Mac), through the same queue and the same "already there" question as Send.
 
 - **Seedbox → NAS** copies run entirely on the NAS, so this Mac can sleep or travel.
 - **To or from this Mac**, transfers pass through the app.

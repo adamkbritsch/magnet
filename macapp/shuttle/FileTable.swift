@@ -105,8 +105,13 @@ struct FileTable: View {
     /// A row to scroll into view once it exists — how a picked search result is
     /// actually shown rather than merely selected.
     var reveal: String? = nil
+    /// Rows dropped here from the other pane, by path: sent into the folder this pane
+    /// shows. The owner decides what the paths are; a drag from this same pane, or from
+    /// another app, matches nothing there and is ignored.
+    var onDropPaths: (([String]) -> Void)? = nil
 
     @State private var sortOrder = [KeyPathComparator(\Entry.sortName)]
+    @State private var dropTargeted = false
     @State private var customization = TableColumnCustomization<Entry>()
     @State private var loadedCustomization = false
     @ObservedObject private var tags = FileTags.shared
@@ -148,7 +153,7 @@ struct FileTable: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Table(rows, selection: $browse.selection,
+            Table(of: Entry.self, selection: $browse.selection,
                   sortOrder: $sortOrder, columnCustomization: $customization) {
                 TableColumn("Filename", sortUsing: KeyPathComparator(\Entry.sortName)) { e in
                     HStack(spacing: 6) {
@@ -198,6 +203,13 @@ struct FileTable: View {
                 }
                 .width(min: 112, ideal: 132)
                 .customizationID("modified")
+            } rows: {
+                // Every row but ".." can be dragged to the other pane. Dragging one of
+                // several selected rows takes them all, as Finder does.
+                ForEach(rows) { e in
+                    TableRow(e)
+                        .itemProvider { isParent(e) ? nil : NSItemProvider(object: e.path as NSString) }
+                }
             }
             // Alternating backgrounds are OFF entirely. They paint their banding across
             // the whole scroll area, not just occupied rows, so a short listing showed
@@ -255,6 +267,27 @@ struct FileTable: View {
             .onChange(of: customization) { _, new in save(new) }
             // Right-clicking empty space below the rows, like FileZilla.
             .contextMenu { backgroundMenu }
+            .onDrop(of: [.utf8PlainText], isTargeted: $dropTargeted) { providers in
+                guard let onDropPaths else { return false }
+                var paths = [String](repeating: "", count: providers.count)
+                let group = DispatchGroup()
+                for (i, p) in providers.enumerated() {
+                    group.enter()
+                    _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+                        if let s = obj as? String { DispatchQueue.main.async { paths[i] = s } }
+                        DispatchQueue.main.async { group.leave() }
+                    }
+                }
+                group.notify(queue: .main) { onDropPaths(paths.filter { !$0.isEmpty }) }
+                return true
+            }
+            .overlay {
+                if dropTargeted && onDropPaths != nil {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 

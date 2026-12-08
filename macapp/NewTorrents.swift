@@ -25,13 +25,17 @@ struct NewTorrentQueue {
     /// Oldest first, so the rows already on screen stay put as more arrive.
     private(set) var rows: [Row] = []
     var selected: Set<String> = []
+    /// Rows asking whether they replace something on the NAS. Never ticked: they show no
+    /// tick, so Cancel (which deletes the ticked torrents) and No Category must not reach them.
+    private(set) var questions: Set<String> = []
 
     /// Takes the torrents now waiting; returns the ones that were not waiting before.
     /// A new one is selected when everything already was (so an untouched list stays
     /// "all of them"), and left unselected when you have picked some out by hand.
     @discardableResult
-    mutating func update(_ incoming: [Row]) -> [String] {
-        let everything = rows.allSatisfy { selected.contains($0.hash) }
+    mutating func update(_ incoming: [Row], asking: Set<String> = []) -> [String] {
+        questions = asking
+        let everything = rows.filter { !questions.contains($0.hash) }.allSatisfy { selected.contains($0.hash) }
         let before = Set(rows.map(\.hash))
         rows = incoming.sorted { ($0.addedOn, $0.hash) < ($1.addedOn, $1.hash) }
         let fresh = rows.map(\.hash).filter { !before.contains($0) }
@@ -47,9 +51,11 @@ struct NewTorrentQueue {
         loneIsTicked()
     }
 
-    /// One torrent left is the one the buttons act on, ticked or not before.
+    /// One torrent left is the one the buttons act on, ticked or not before -- unless it
+    /// is asking about the NAS, which the buttons never act on.
     private mutating func loneIsTicked() {
         if rows.count == 1 { selected = [rows[0].hash] }
+        selected.subtract(questions)
     }
 
     var allSelected: Bool { !rows.isEmpty && rows.allSatisfy { selected.contains($0.hash) } }
@@ -289,7 +295,8 @@ final class NewTorrents: ObservableObject {
             asking = asking.filter { raw[$0.key] != nil }             // deleted meanwhile
         }
         let fresh = next.update(NewTorrentQueue.waiting(raw, since: since, settled: present.union(answered),
-                                                        asking: Set(asking.keys)))
+                                                        asking: Set(asking.keys)),
+                                asking: Set(asking.keys))
         if next.rows != queue.rows || next.selected != queue.selected { queue = next }
         let waiting = Set(queue.rows.map(\.hash))
         if replacing.keys.contains(where: { !waiting.contains($0) }) {
@@ -358,8 +365,8 @@ final class NewTorrents: ObservableObject {
             changes += 1
             answered.formUnion(done)
             queue.remove(done)
-            queue.selected.subtract(questions.keys)
             asking.merge(questions) { $1 }
+            queue.update(queue.rows, asking: Set(asking.keys))      // asked about: never ticked
             await poll()
         }
     }
@@ -433,7 +440,7 @@ final class NewTorrents: ObservableObject {
         for (h, q) in asking where open[h] != nil { open[h]?.chosen = q.chosen }     // keep your pick
         if open != asking {
             asking = open
-            queue.selected.subtract(open.keys)
+            queue.update(queue.rows, asking: Set(open.keys))     // and never ticked
             if open.keys.contains(where: { !waiting.contains($0) }) { again = true }   // its row, at once
         }
     }
