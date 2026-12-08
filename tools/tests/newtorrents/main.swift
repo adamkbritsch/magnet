@@ -82,8 +82,10 @@ check("an unreadable answer gives no categories", NewTorrentQueue.categories(Dat
 
 let model = NewTorrents()
 var told: [(String, String?)] = []
-model.tellNAS = { hash, target in
+var modes: [String] = []
+model.tellNAS = { hash, target, mode in
     told.append((hash, target))
+    modes.append(mode)
     return target?.hasSuffix("Gone.mkv") == true ? "Gone.mkv is not on the NAS" : nil
 }
 let old = NASReplacement(path: "/queue/Media/Movies/Old.mkv", isDir: false)
@@ -99,6 +101,48 @@ check("the item is named by its own name", old.name == "Old.mkv")
 let unwired = NewTorrents()
 check("with no way to the NAS it says so rather than pretending",
       await unwired.replace("a", with: old) != nil && unwired.replacing.isEmpty)
+
+var fromNAS = NASReplacement(path: "/queue/Media/Movies/Old.mkv", isDir: false, status: "waiting")
+check("a decision waiting for its torrent says so, and can be taken back",
+      fromNAS.summary.contains("when it finishes") && fromNAS.canTakeBack)
+fromNAS.status = "copying"
+check("once its copy starts it says so, and can no longer be taken back",
+      fromNAS.summary.contains("now") && !fromNAS.canTakeBack)
+fromNAS.status = "done"
+check("done reads as done", fromNAS.summary.hasPrefix("Replaced") && !fromNAS.canTakeBack)
+var pooled = NASReplacement(path: "/queue/Media/Movies/Film.2011.mkv", isDir: false, mode: "beside",
+                            together: "/queue/Media/Movies/Film (2011)")
+check("keeping both says where the two go", pooled.summary.contains("\u{201C}Film (2011)\u{201D}")
+      && pooled.summary.contains("Film.2011.mkv") && pooled.canTakeBack && !pooled.summary.contains("Replace"))
+pooled.status = "done"
+check("kept both and done reads as done", pooled.summary.hasPrefix("In \u{201C}Film (2011)\u{201D}"))
+_ = await model.replace("b", with: pooled)
+check("keeping both is told to the NAS as such", modes.last == "beside" && told.last?.1 == pooled.path)
+
+// MARK: - After a category: a lookalike already on the NAS
+
+let categorized = NewTorrentQueue.waiting(["film": t("Film", category: "Movies", added: 150)], since: 100, settled: [],
+                                          asking: ["film"])
+check("one given a category but asked about a lookalike stays on the list", categorized.map(\.hash) == ["film"])
+check("one given a category and not asked about leaves it",
+      NewTorrentQueue.waiting(["film": t("Film", category: "Movies", added: 150)], since: 100, settled: []).isEmpty)
+let two = [NASLookalike(path: "/queue/Media/Movies/Film (2011)", name: "Film (2011)", isDir: true, files: 3, bytes: 9),
+           NASLookalike(path: "/queue/Media/Movies/Film.2011.mkv", name: "Film.2011.mkv", isDir: false, files: 1, bytes: 8)]
+var question = LookalikeQuestion(category: "Movies", found: two)
+check("the best lookalike is the one offered first", question.pick.name == "Film (2011)")
+question.chosen = 1
+check("choosing another changes what Replace names", question.pick.name == "Film.2011.mkv"
+      && question.pick.folder == "/queue/Media/Movies")
+let loose = NASLookalike(path: "/queue/Media/Movies/Film.2011.mkv", name: "Film.2011.mkv", isDir: false, files: 1,
+                         bytes: 8, together: "/queue/Media/Movies/Film (2011)")
+let filmFolder = NASLookalike(path: "/queue/Media/Movies/Film (2011)", name: "Film (2011)", isDir: true, files: 3,
+                              bytes: 9, together: "/queue/Media/Movies/Film (2011)")
+let episode = NASLookalike(path: "/queue/Media/TV/Show/Season 01/Show.S01E02.mkv", name: "Show.S01E02.mkv",
+                           isDir: false, files: 1, bytes: 1, together: "/queue/Media/TV/Show/Season 01")
+check("Keep Both on a loose film names the folder they move into",
+      loose.keepBoth.contains("\u{201C}Film (2011)\u{201D}") && loose.keepBoth.contains("folder of their own"))
+check("Keep Both on a film folder adds to it", filmFolder.keepBoth.contains("adds this to \u{201C}Film (2011)\u{201D}"))
+check("Keep Both on an episode puts it beside it in its season", episode.keepBoth.contains("\u{201C}Season 01\u{201D}"))
 
 print(failures == 0 ? "newtorrents: all passed" : "newtorrents: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

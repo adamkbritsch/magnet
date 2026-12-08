@@ -55,11 +55,14 @@ struct NewTorrentQueue {
     var allSelected: Bool { !rows.isEmpty && rows.allSatisfy { selected.contains($0.hash) } }
 
     /// The waiting ones among qBittorrent's torrents (sync/maindata's fields by hash).
-    static func waiting(_ torrents: [String: [String: Any]], since: Int, settled: Set<String>) -> [Row] {
+    /// `asking`: given a category, and now asked whether they replace something already
+    /// on the NAS -- still waiting, category and all.
+    static func waiting(_ torrents: [String: [String: Any]], since: Int, settled: Set<String>,
+                        asking: Set<String> = []) -> [Row] {
         torrents.compactMap { hash, f in
             let category = f["category"] as? String ?? ""
             let added = (f["added_on"] as? NSNumber)?.intValue ?? 0
-            guard category.isEmpty, added >= since, !settled.contains(hash) else { return nil }
+            guard asking.contains(hash) || (category.isEmpty && added >= since && !settled.contains(hash)) else { return nil }
             return Row(hash: hash,
                        name: f["name"] as? String ?? hash,
                        size: (f["size"] as? NSNumber)?.int64Value ?? 0,
@@ -82,7 +85,82 @@ struct NewTorrentQueue {
 struct NASReplacement: Equatable {
     let path: String
     let isDir: Bool
+    /// How far the NAS has got: the sorter's own word ("waiting" until the torrent is done).
+    var status = "waiting"
+    /// "replace", or "beside": both kept, pooled in `together`.
+    var mode = "replace"
+    var together: String?
     var name: String { (path as NSString).lastPathComponent }
+    var beside: Bool { mode == "beside" }
+    /// The pool's folder name ("Old Film (2011)").
+    var pool: String { ((together ?? (path as NSString).deletingLastPathComponent) as NSString).lastPathComponent }
+
+    /// Until its copy starts, the decision can be taken back.
+    var canTakeBack: Bool { ["waiting", "new", "held"].contains(status) }
+
+    /// The row's line.
+    var summary: String {
+        if beside {
+            switch status {
+            case "copying": return "Copying into \u{201C}\(pool)\u{201D} beside \u{201C}\(name)\u{201D} now"
+            case "done", "removed": return "In \u{201C}\(pool)\u{201D} on the NAS, beside \u{201C}\(name)\u{201D}"
+            case "failed": return "The copy into \u{201C}\(pool)\u{201D} failed; it will be tried again"
+            case "refused": return "Can\u{2019}t keep both in \u{201C}\(pool)\u{201D}: the NAS refused the copy"
+            default:
+                return together == path
+                    ? "Goes into \u{201C}\(pool)\u{201D} with what\u{2019}s there when it finishes"
+                    : "Goes with \u{201C}\(name)\u{201D} in \u{201C}\(pool)\u{201D} when it finishes"
+            }
+        }
+        switch status {
+        case "copying": return "Replacing \u{201C}\(name)\u{201D} on the NAS now"
+        case "done", "removed": return "Replaced \u{201C}\(name)\u{201D} on the NAS"
+        case "failed": return "The copy to replace \u{201C}\(name)\u{201D} failed; it will be tried again"
+        case "refused": return "Can\u{2019}t replace \u{201C}\(name)\u{201D}: the NAS refused the copy"
+        default: return "Replaces \u{201C}\(name)\u{201D} on the NAS when it finishes"
+        }
+    }
+}
+
+/// Something already in a category's NAS folders that looks like an older copy of a new
+/// torrent (the same film, episode or season), as the NAS found it.
+struct NASLookalike: Equatable, Identifiable {
+    let path: String
+    let name: String
+    let isDir: Bool
+    let files: Int
+    let bytes: Int64
+    /// Where Keep Both puts the two: this folder itself, the file's own folder (an episode's
+    /// season), or a new folder named for the title, which a loose file moves into.
+    var together: String? = nil
+    var id: String { path }
+    var folder: String { (path as NSString).deletingLastPathComponent }
+
+    /// What Keep Both does, in a sentence.
+    var keepBoth: String {
+        let pool = together.map { ($0 as NSString).lastPathComponent } ?? ""
+        switch together {
+        case nil: return "Keep Both copies this to its category\u{2019}s folder as usual, beside it."
+        case path: return "Keep Both adds this to \u{201C}\(pool)\u{201D}, beside what\u{2019}s in it."
+        case folder: return "Keep Both puts this beside it in \u{201C}\(pool)\u{201D}."
+        default: return "Keep Both moves \u{201C}\(name)\u{201D} and this into a folder of their own, "
+            + "\u{201C}\(pool)\u{201D}, as two versions of it."
+        }
+    }
+}
+
+/// A torrent given a category whose lookalike is on the NAS: replace it, pick another, or keep both.
+struct LookalikeQuestion: Equatable {
+    let category: String
+    let found: [NASLookalike]
+    var chosen = 0
+    var pick: NASLookalike { found[min(chosen, found.count - 1)] }
+}
+
+/// What the NAS holds about replacing: decisions made, and questions still open.
+struct NASReplaceState {
+    var decisions: [String: NASReplacement] = [:]
+    var questions: [String: LookalikeQuestion] = [:]
 }
 
 @MainActor
@@ -98,8 +176,10 @@ final class NewTorrents: ObservableObject {
     /// What each waiting torrent replaces on the NAS, as the NAS accepted it. The NAS
     /// keeps the decision; this is only so the row can show it.
     @Published private(set) var replacing: [String: NASReplacement] = [:]
-    /// The torrent whose NAS item is being picked, from its row's menu.
+    /// The torrent whose NAS item is being picked, from its row's "Pick Another".
     @Published var picking: NewTorrentQueue.Row?
+    /// Torrents given a category whose lookalike is already on the NAS, by hash.
+    @Published private(set) var asking: [String: LookalikeQuestion] = [:]
 
     /// Brings the qBittorrent pane into view when something new is waiting. Set by the window.
     var reveal: (() -> Void)?
@@ -107,7 +187,18 @@ final class NewTorrents: ObservableObject {
     var onTorrents: (([String: [String: Any]]) -> Void)?
     /// Tells the NAS what a torrent replaces (nil: takes it back); answers why not, or nil.
     /// Set by the window, which has the NAS client.
-    var tellNAS: ((String, String?) async -> String?)?
+    var tellNAS: ((String, String?, String) async -> String?)?
+    /// Every replace decision and open question the NAS holds, whatever made it (Magnet,
+    /// the MCP server, another Mac), or nil when it can't be asked. Set by the window.
+    var askNAS: (() async -> NASReplaceState?)?
+    /// What in a category's NAS folders looks like this torrent (hash, category); the NAS
+    /// holds the torrent's own copy while it is asked about. nil when it can't be asked.
+    /// Set by the window.
+    var findOnNAS: ((String, String) async -> [NASLookalike]?)?
+    var findsOnNAS: Bool { findOnNAS != nil }
+    private var askedAt = Date.distantPast
+    /// Bumped by each change made here, so an answer the NAS gave before it is not taken over it.
+    private var changes = 0
 
     private static let sinceKey = "newTorrents.since"
     private static let settledKey = "newTorrents.settled"
@@ -194,11 +285,20 @@ final class NewTorrents: ObservableObject {
 
         answered = answered.filter { (raw[$0]?["category"] as? String)?.isEmpty == true }
         var next = queue
-        let fresh = next.update(NewTorrentQueue.waiting(raw, since: since, settled: present.union(answered)))
+        if asking.keys.contains(where: { raw[$0] == nil }) {
+            asking = asking.filter { raw[$0.key] != nil }             // deleted meanwhile
+        }
+        let fresh = next.update(NewTorrentQueue.waiting(raw, since: since, settled: present.union(answered),
+                                                        asking: Set(asking.keys)))
         if next.rows != queue.rows || next.selected != queue.selected { queue = next }
         let waiting = Set(queue.rows.map(\.hash))
         if replacing.keys.contains(where: { !waiting.contains($0) }) {
             replacing = replacing.filter { waiting.contains($0.key) }
+        }
+        // Often while the question is up; now and then otherwise, for a question the NAS
+        // opened for a torrent given its category elsewhere.
+        if !fresh.isEmpty || Date().timeIntervalSince(askedAt) > (waiting.isEmpty ? 30 : 8) {
+            await askReplacing()
         }
         if !fresh.isEmpty {
             await loadCategories(base: base, creds: creds)
@@ -244,19 +344,98 @@ final class NewTorrents: ObservableObject {
                 self.error = "Couldn't set the category: \(error.localizedDescription)"
                 return
             }
-            answered.formUnion(hashes)
-            queue.remove(hashes)
+            // With its category set, the NAS looks in that category's folders for an older
+            // copy; one that has some stays to be asked about, the rest are done.
+            var questions: [String: LookalikeQuestion] = [:]
+            if let findOnNAS {
+                for h in hashes.sorted() {
+                    if let found = await findOnNAS(h, category), !found.isEmpty {
+                        questions[h] = LookalikeQuestion(category: category, found: found)
+                    }
+                }
+            }
+            let done = hashes.subtracting(questions.keys)
+            changes += 1
+            answered.formUnion(done)
+            queue.remove(done)
+            queue.selected.subtract(questions.keys)
+            asking.merge(questions) { $1 }
             await poll()
         }
+    }
+
+    func choose(_ hash: String, _ index: Int) {
+        asking[hash]?.chosen = index
+    }
+
+    /// "Replace X": when it finishes, it takes that item's place instead of going to its
+    /// category's folder.
+    func replaceLookalike(_ hash: String) {
+        guard let q = asking[hash], !working else { return }
+        working = true
+        error = nil
+        Task {
+            defer { working = false }
+            if let why = await replace(hash, with: NASReplacement(path: q.pick.path, isDir: q.pick.isDir)) {
+                error = "Couldn't replace it: \(why)"
+            }
+        }
+    }
+
+    /// "Keep Both": it and the lookalike are pooled in a folder of their own when it
+    /// finishes (a NAS that predates pooling just copies it to its category's folder).
+    func keepBoth(_ hash: String) {
+        guard let q = asking[hash], !working else { return }
+        working = true
+        error = nil
+        Task {
+            defer { working = false }
+            let pick = q.pick
+            let both = NASReplacement(path: pick.path, isDir: pick.isDir, mode: "beside", together: pick.together)
+            if let why = await replace(hash, with: pick.together == nil ? nil : both) {
+                error = "Couldn't tell the NAS: \(why)"
+                return
+            }
+            if asking[hash] != nil { finish(hash) }
+        }
+    }
+
+    /// An asked-about torrent answered: off the list.
+    private func finish(_ hash: String) {
+        changes += 1
+        asking[hash] = nil
+        answered.insert(hash)
+        queue.remove([hash])
     }
 
     /// When `hash` finishes, it takes `target`'s place on the NAS (nil: it no longer
     /// does). Answers why the NAS said no, or nil.
     func replace(_ hash: String, with target: NASReplacement?) async -> String? {
         guard let tellNAS else { return "Magnet has no way to reach Automatic on the NAS" }
-        if let why = await tellNAS(hash, target?.path) { return why }
+        if let why = await tellNAS(hash, target?.path, target?.mode ?? "replace") { return why }
+        changes += 1
         replacing[hash] = target
+        if target != nil, asking[hash] != nil { finish(hash) }
         return nil
+    }
+
+    /// What the NAS has decided for the waiting torrents, so a row shows a replace however
+    /// it was chosen.
+    func askReplacing() async {
+        guard let askNAS else { return }
+        askedAt = Date()
+        let before = changes
+        guard let nas = await askNAS(), before == changes else { return }
+        let waiting = Set(queue.rows.map(\.hash))
+        let next = nas.decisions.filter { waiting.contains($0.key) }
+        if next != replacing { replacing = next }
+        var open = nas.questions.filter { raw[$0.key] != nil && !answered.contains($0.key) }
+        for (h, q) in asking where open[h] != nil { open[h]?.chosen = q.chosen }     // keep your pick
+        if open != asking {
+            asking = open
+            queue.selected.subtract(open.keys)
+            if open.keys.contains(where: { !waiting.contains($0) }) { again = true }   // its row, at once
+        }
     }
 
     /// The row's "Don't Replace" item.
@@ -290,6 +469,7 @@ final class NewTorrents: ObservableObject {
             }
             answered.formUnion(hashes)
             queue.remove(hashes)
+            for h in hashes { asking[h] = nil }
             await poll()
         }
     }
@@ -364,7 +544,8 @@ struct NewTorrentsCover: View {
                       ? "Added with no category. Choose one; it keeps downloading meanwhile."
                       : "Added with no category. Choose one for each, or tick several and choose one "
                         + "beside Select all for them all. They keep downloading meanwhile.")
-                     + (picker == nil ? "" : " Right-click one to replace something on the NAS with it."))
+                     + (model.findsOnNAS ? " If its category already has the same thing on the NAS, you\u{2019}re asked "
+                                           + "whether this replaces it." : ""))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -408,10 +589,14 @@ struct NewTorrentsCover: View {
 
     private func row(_ r: NewTorrentQueue.Row) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            torrent(r)
-            if let rep = model.replacing[r.hash] {
-                replaceLine(r, rep)
-                    .padding(.leading, rows.count > 1 ? 20 : 0)
+            if let q = model.asking[r.hash] {
+                question(r, q)
+            } else {
+                torrent(r)
+                if let rep = model.replacing[r.hash] {
+                    replaceLine(r, rep)
+                        .padding(.leading, rows.count > 1 ? 20 : 0)
+                }
             }
         }
         // The whole row answers a right-click, the name included where it cannot be ticked.
@@ -419,43 +604,154 @@ struct NewTorrentsCover: View {
         .contextMenu { rowMenu(r) }
     }
 
-    /// The Files right-click actions that make sense before a torrent has arrived.
+    /// Files' right-click actions that make sense before a torrent has arrived; once it has
+    /// a category and a lookalike on the NAS, the question's answers.
     @ViewBuilder
     private func rowMenu(_ r: NewTorrentQueue.Row) -> some View {
-        if picker != nil {
-            Button("Replace on the NAS\u{2026}") { model.picking = r }
-            if let rep = model.replacing[r.hash] {
+        if let q = model.asking[r.hash] {
+            Button("Replace \u{201C}\(q.pick.name)\u{201D}") { model.replaceLookalike(r.hash) }
+            if picker != nil {
+                Button("Pick Another\u{2026}") { model.picking = r }
+            }
+            Button("Keep Both") { model.keepBoth(r.hash) }
+        } else {
+            if let rep = model.replacing[r.hash], rep.canTakeBack {
                 Button("Don\u{2019}t Replace \u{201C}\(rep.name)\u{201D}") { model.keep(r.hash) }
+                Divider()
             }
-            Divider()
-        }
-        Menu("Category") {
-            if model.categories.isEmpty { Text("qBittorrent has no categories yet") }
-            ForEach(model.categories, id: \.self) { name in
-                Button(name) { model.apply(name, to: [r.hash]) }
+            Menu("Category") {
+                if model.categories.isEmpty { Text("qBittorrent has no categories yet") }
+                ForEach(model.categories, id: \.self) { name in
+                    Button(name) { model.apply(name, to: [r.hash]) }
+                }
             }
         }
-        .disabled(model.working)
         Divider()
         Button("Delete Torrent", role: .destructive) { model.cancel([r.hash]) }
-            .disabled(model.working)
+    }
+
+    /// Given a category whose NAS folders already have something like it: replace that,
+    /// pick another, or keep both. It is not copied anywhere until this is answered.
+    private func question(_ r: NewTorrentQueue.Row, _ q: LookalikeQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(r.name)
+                        .font(.system(size: 12))
+                        .lineLimit(2).truncationMode(.middle)
+                    Text(detail(r))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text(q.category)
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(Color.primary.opacity(0.78))
+                .padding(.horizontal, 9)
+                .frame(height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.pillFill))
+                .help("Its category. It isn\u{2019}t copied anywhere until you answer.")
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(q.found.count == 1
+                         ? "Already on the NAS in \(q.category). Replace it with this?"
+                         : "\(q.found.count) like it already on the NAS in \(q.category). Replace one with this?")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(Theme.accent)
+                ForEach(Array(q.found.enumerated()), id: \.element.id) { i, item in
+                    lookalike(r.hash, i, item, chosen: i == q.chosen, several: q.found.count > 1)
+                }
+                Text("Replace copies this into the same folder when it finishes. \u{201C}\(q.pick.name)\u{201D} is deleted "
+                     + "only once that copy has landed and been checked; if the copy fails, both are kept. "
+                     + q.pick.keepBoth)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if model.working { ProgressView().controlSize(.small) }
+                    Spacer(minLength: 0)
+                    Button("Keep Both") { model.keepBoth(r.hash) }
+                        .help(q.pick.keepBoth)
+                    if picker != nil {
+                        Button("Pick Another\u{2026}") { model.picking = r }
+                            .help("Browse or search the NAS for what it replaces.")
+                    }
+                    Button { model.replaceLookalike(r.hash) } label: {
+                        Text("Replace \u{201C}\(q.pick.name)\u{201D}")
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.red)
+                    .frame(maxWidth: 210)
+                }
+                .disabled(model.working)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.accent.opacity(0.08)))
+        }
+    }
+
+    private func lookalike(_ hash: String, _ i: Int, _ item: NASLookalike, chosen: Bool, several: Bool) -> some View {
+        Button { model.choose(hash, i) } label: {
+            HStack(alignment: .top, spacing: 7) {
+                if several {
+                    Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(chosen ? Theme.accent : Color.secondary)
+                }
+                Image(systemName: item.isDir ? "folder.fill" : "doc.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(lookalikeDetail(item))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.head)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(several)
+    }
+
+    /// "1 file · 8.1 GB  —  Media/Movies"
+    private func lookalikeDetail(_ item: NASLookalike) -> String {
+        let what = item.files == 1 ? "1 file" : "\(item.files) files"
+        let size = ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)
+        let folder = item.folder.hasPrefix("/queue/") ? String(item.folder.dropFirst(7)) : item.folder
+        return "\(what) \u{00B7} \(size)  \u{2014}  \(folder)"
     }
 
     private func replaceLine(_ r: NewTorrentQueue.Row, _ rep: NASReplacement) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(size: 9.5, weight: .semibold))
-            Text("Replaces \u{201C}\(rep.name)\u{201D} on the NAS when it finishes")
+            Text(rep.summary)
                 .font(.system(size: 10.5, weight: .medium))
                 .lineLimit(1).truncationMode(.middle)
-            Button { model.keep(r.hash) } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .frame(width: 14, height: 14)
-                    .contentShape(Rectangle())
+            if rep.canTakeBack {
+                Button { model.keep(r.hash) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .frame(width: 14, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Don\u{2019}t replace it: the torrent goes where its category says.")
             }
-            .buttonStyle(.plain)
-            .help("Don\u{2019}t replace it: the torrent goes where its category says.")
         }
         .foregroundStyle(Theme.accent)
         .help((rep.path as NSString).deletingLastPathComponent)

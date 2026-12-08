@@ -134,18 +134,26 @@ category picked in qBittorrent's dialog) are never asked about, and neither is a
 that was already on the seedbox before this question first ran. One added while Magnet was
 closed is asked about when it opens.
 
-Right-clicking a torrent in that question gives Files' actions that make sense before it
-has arrived: **Replace on the NAS…**, **Category**, and **Delete Torrent**. Replace opens
-a picker that browses the NAS (starting where Files' NAS pane last was) or searches it by
-name. Pick a file or folder; the button names it, and it stays disabled until its size is
-shown. The NAS then keeps the decision. When the torrent finishes, the NAS copies it into
-the picked item's folder: the whole torrent for a folder, its biggest file for a file.
-The relay deletes the picked item only once that copy has landed and been checked; if the
-copy fails or comes up short, both are kept, and the history says so. A torrent chosen to
-replace something does not need a category, and it is not copied where its category would
-put it. Its category still decides when it leaves the seedbox and whether it waits in
-Seeding. The row says what it will replace; its **×** takes that back, which works until
-the copy has started.
+Once a torrent has a category, the NAS looks in that category's folders for an older copy
+of the same thing: the same title (and year, when both have one), or for TV the same
+episode or season of the show. If it finds one, the row stays and asks whether this
+replaces it, naming what it found with its size and folder. **Replace** it, **Pick
+Another…** (a picker that browses or searches the NAS, starting in that folder), or **Keep
+Both**. Until you answer, the NAS holds the torrent's own copy (for an hour at most, after
+which it copies as usual). With no lookalike, the row closes as before. A replace copies
+the torrent into the old item's folder, the whole torrent for a folder and its biggest file
+for a file, instead of to its category's folder. The relay deletes the old item only once
+that copy has landed and been checked; if the copy fails or comes up short, both are kept,
+and the history says so. **Keep Both** pools the two as versions of one title, once the
+torrent finishes: a film that sits loose in Movies moves (with its subtitles and .nfo) into
+a new "Title (Year)" folder and the torrent's copy joins it; a film that already has its
+own folder just gets the copy added; an episode or season goes into the same season folder.
+Nothing is overwritten or deleted, and the question names the folder before you choose.
+The category still decides when the torrent leaves the seedbox and whether it waits in
+Seeding. The question, and any replace already decided, live on
+the NAS, so they show however the category was set and survive Magnet restarting.
+Right-clicking a row gives **Category** and **Delete Torrent**; while a row asks, it gives
+**Replace**, **Pick Another…**, **Keep Both** and **Delete Torrent**.
 
 **Torrent history.** The bell at the far right of the bar, in the window's top-right corner
 and in the same place in Files, lists what became of each torrent, newest first: on the NAS

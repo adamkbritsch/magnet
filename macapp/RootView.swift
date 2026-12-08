@@ -41,14 +41,34 @@ struct RootView: View {
             withAnimation(.easeInOut(duration: 0.22)) { settings.qbPaneShown = true }
         }
         // A new torrent can be chosen to replace something on the NAS; the NAS does it.
-        NewTorrents.shared.tellNAS = { hash, target in
+        NewTorrents.shared.tellNAS = { hash, target, mode in
             guard let client = AutoClient.current() else { return "Automatic on the NAS isn\u{2019}t set up in Magnet" }
             do {
-                _ = try await client.replaceWhenDone(hash: hash, target: target)
+                _ = try await client.replaceWhenDone(hash: hash, target: target, mode: mode)
                 return nil
             } catch {
                 return error.localizedDescription
             }
+        }
+        NewTorrents.shared.findOnNAS = { hash, category in
+            guard let client = AutoClient.current(),
+                  let found = try? await client.replaceCandidates(hash: hash, category: category) else { return nil }
+            return found.candidates.map {
+                NASLookalike(path: $0.path, name: $0.name, isDir: $0.isDir, files: $0.files, bytes: $0.bytes,
+                             together: $0.together)
+            }
+        }
+        NewTorrents.shared.askNAS = {
+            guard let client = AutoClient.current(), let d = try? await client.replacements() else { return nil }
+            return NASReplaceState(
+                decisions: d.replaces.mapValues { NASReplacement(path: $0.target, isDir: $0.isDir, status: $0.status,
+                                                                 mode: $0.mode ?? "replace", together: $0.together) },
+                questions: (d.asking ?? [:]).mapValues { q in
+                    LookalikeQuestion(category: q.category, found: q.candidates.map {
+                        NASLookalike(path: $0.path, name: $0.name, isDir: $0.isDir, files: $0.files, bytes: $0.bytes,
+                             together: $0.together)
+                    })
+                })
         }
         // What became of each torrent, behind the bell in the top-right corner.
         NewTorrents.shared.onTorrents = { TorrentHistory.shared.observe(qb: $0) }

@@ -728,15 +728,52 @@ struct AutoClient: Sendable {
     }
 
     struct ReplaceWhenDone: Codable { let hash: String; let target: String?; let isDir: Bool?
-        enum CodingKeys: String, CodingKey { case hash, target, isDir = "is_dir" } }
+        let mode: String?; let together: String?
+        enum CodingKeys: String, CodingKey { case hash, target, isDir = "is_dir", mode, together } }
 
     /// A torrent that takes the place of `target` on the NAS when it finishes: copied into
     /// the target's folder, the target deleted once the copy has landed and checked out.
-    /// nil takes it back (until its copy starts).
-    func replaceWhenDone(hash: String, target: String?) async throws -> ReplaceWhenDone {
+    /// Mode "beside" keeps both instead, pooled in a folder of their own. nil takes it
+    /// back (until its copy starts).
+    func replaceWhenDone(hash: String, target: String?, mode: String = "replace") async throws -> ReplaceWhenDone {
         try decode(ReplaceWhenDone.self, await request("POST", "v1/replace-when-done",
-                                                       body: ["hash": hash, "target": target ?? NSNull()],
+                                                       body: ["hash": hash, "target": target ?? NSNull(),
+                                                              "mode": mode],
                                                        timeout: 60))
+    }
+
+    struct ReplaceDecisions: Codable {
+        struct Decision: Codable {
+            let target: String; let isDir: Bool; let status: String
+            let mode: String?; let together: String?
+            enum CodingKeys: String, CodingKey { case target, isDir = "is_dir", status, mode, together }
+        }
+        struct Question: Codable { let category: String; let candidates: [Lookalikes.Item] }
+        let replaces: [String: Decision]
+        /// Open "does it replace this?" questions; absent from a NAS that predates them.
+        let asking: [String: Question]?
+    }
+
+    struct Lookalikes: Codable {
+        struct Item: Codable {
+            let path: String; let name: String; let isDir: Bool; let files: Int; let bytes: Int64
+            /// Where Keep Both pools it with the torrent; absent from a NAS that predates that.
+            let together: String?
+            enum CodingKeys: String, CodingKey { case path, name, isDir = "is_dir", files, bytes, together }
+        }
+        let candidates: [Item]
+    }
+
+    /// What in `category`'s NAS folders looks like an older copy of this torrent, best first.
+    /// While there is something, the NAS holds the torrent's own copy for the answer.
+    func replaceCandidates(hash: String, category: String) async throws -> Lookalikes {
+        try decode(Lookalikes.self, await request("POST", "v1/replace-candidates",
+                                                  body: ["hash": hash, "category": category], timeout: 60))
+    }
+
+    /// Every standing replace decision on the NAS, whatever made it (hash -> decision).
+    func replacements() async throws -> ReplaceDecisions {
+        try decode(ReplaceDecisions.self, await request("GET", "v1/replace-when-done", timeout: 20))
     }
 
     func categories() async throws -> AutoCategories {

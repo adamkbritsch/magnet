@@ -264,7 +264,9 @@ struct NASReplacePicker: View {
             problem = "Files isn't set up, so Magnet can't see the NAS."
             return
         }
-        let last = UserDefaults.standard.string(forKey: backend.pathKey) ?? root
+        // Where its lookalike is, when it has one; else where Files' NAS pane last was.
+        let last = model.asking[row.hash]?.pick.folder
+            ?? UserDefaults.standard.string(forKey: backend.pathKey) ?? root
         if !(await open(last.hasPrefix(root) ? last : root)) && last != root {
             await open(root)
         }

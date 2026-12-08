@@ -121,6 +121,11 @@ class Relay:
             body["replace"] = replace
         return self.call("POST", "v1/jobs", body=body)["id"]
 
+    def move(self, path, dest_dir):
+        """Moves an item into another folder on its volume. Refused (409) when that folder
+        already has something by its name -- nothing is overwritten."""
+        return self.call("POST", "v1/move", body={"path": path, "dest_dir": dest_dir})
+
     def stat(self, path):
         """The relay's stat of one item, or None when it is not there."""
         try:
@@ -231,6 +236,38 @@ def episodes(name, files):
 
 
 REPLACE_TRIES = 5
+# While Magnet asks whether a torrent replaces a lookalike on the NAS, its own copy waits:
+# until it is answered, or this long.
+ASK_HOLD = 3600
+MEDIA = VIDEO + SUBTITLES + (".mp3", ".m4a", ".m4b", ".flac", ".aac", ".ogg", ".epub", ".pdf", ".mobi", ".azw3")
+
+
+def _title_parts(name):
+    """(the words before a name's year, quality, episode or season marker; its year or None)."""
+    n = re.sub(r"\[[^\]]*\]", " ", name)
+    stem, ext = os.path.splitext(n)
+    if ext.lower() in MEDIA:
+        n = stem
+    # A year at the very start is part of the title ("2001 A Space Odyssey").
+    year = next((m for m in YEAR.finditer(n) if m.start() > 0), None)
+    marks = [m.start() for rx in (QUALITY, EPISODE, SEASON) for m in [rx.search(n)] if m and m.start() > 0]
+    marks += [year.start()] if year else []
+    words = re.sub(r"\s+", " ", re.sub(r"[._]+", " ", n[:min(marks, default=len(n))])).strip(" -([")
+    return words, int(year.group(1)) if year else None
+
+
+def title_year(name):
+    """(normalised title, year or None) of a release, file or folder name. "Old.Film.2011.2160p.WEB"
+    and "Old Film (2011)" both give ("old film", 2011)."""
+    words, year = _title_parts(name)
+    return norm(words), year
+
+
+def display_title(name):
+    """A folder name for a title, the way Plex reads one: "Old Film (2011)" from
+    "Old.Film.2011.1080p.BluRay.mkv"."""
+    words, year = _title_parts(name)
+    return safe_folder(f"{words} ({year})" if year else words)
 # Automatic's downloads had a category of their own before they shared TV.
 LEGACY_AUTOMATIC = "tv-sonarr"
 SUPERSEED_DEFAULT = 7 * 86400     # a week
@@ -460,12 +497,17 @@ class Sorter:
         self.store.put("sorter.pending", keep)
 
     # -- replacing something on the NAS, decided when the torrent was added ---------------
-    def replace_when_done(self, h, target):
+    def replace_when_done(self, h, target, mode="replace"):
         """Magnet's new-torrent question: when this torrent finishes, it takes the place of
         `target` on the NAS instead of going where its category says. It is copied into
         the target's folder under its own name, and the relay deletes the target only
         once that copy has landed and checked out. `target` None takes it back, which
-        is possible until the copy starts."""
+        is possible until the copy starts.
+
+        mode "beside" keeps both instead: the torrent goes with `target`, the two pooled
+        in a folder of their own (`_together`), and nothing is deleted."""
+        if mode not in ("replace", "beside"):
+            raise ValueError(f"unknown mode {mode!r}")
         h = (h or "").strip().lower()
         if not HASH.fullmatch(h):
             raise ValueError("that is not a torrent's hash")
@@ -473,6 +515,7 @@ class Sorter:
         entry = state.get(h) or {}
         started = entry.get("status") not in (None, "new", "waiting", "held")
         plans = self.store.get("sorter.replace", {})
+        self._answered(h)
         if target is None:
             if started and entry.get("replace"):
                 raise ValueError("its copy has already started; too late to take it back")
@@ -493,19 +536,176 @@ class Sorter:
             raise ValueError(str(e)) from None
         if st is None:
             raise ValueError(f"{os.path.basename(target)} is not on the NAS")
-        name = entry.get("name") or ""
-        if not name:
-            try:
-                t = next((x for x in self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
-                          if x["hash"].lower() == h), None)
-                name = (t or {}).get("name") or ""
-            except (UpstreamError, AuthRejected):
-                pass
-        plans[h] = {"target": target, "is_dir": bool(st.get("is_dir")), "torrent": name or h, "at": self.now()}
+        t = self._torrent(h)
+        category = (t or {}).get("category") or ""
+        if t is not None and category in ("", SEEDING):
+            raise ValueError("give it a category first")
+        name = entry.get("name") or (t or {}).get("name") or ""
+        plans[h] = {"target": target, "is_dir": bool(st.get("is_dir")), "torrent": name or h, "at": self.now(),
+                    "mode": mode}
+        if mode == "beside":
+            cat = {c["name"]: c for c in self.categories()}.get(category)
+            if not cat:
+                raise ValueError(f"there is no category {category!r}")
+            plans[h]["together"] = self._together(cat, {"path": target, "name": os.path.basename(target),
+                                                        "is_dir": bool(st.get("is_dir"))})
         self.store.put("sorter.replace", plans)
-        self.store.event("category", h, f"{name or h}: replaces {os.path.basename(target)} on the NAS "
-                                        "once it finishes")
-        return {"hash": h, "target": target, "is_dir": bool(st.get("is_dir"))}
+        old = os.path.basename(target)
+        self.store.event("category", h, f"{name or h}: " + (
+            f"goes with {old} in {os.path.basename(plans[h]['together'])} once it finishes" if mode == "beside"
+            else f"replaces {old} on the NAS once it finishes"))
+        return {"hash": h, "target": target, "is_dir": bool(st.get("is_dir")), "mode": mode,
+                "together": plans[h].get("together")}
+
+    def replace_candidates(self, h, category):
+        """Magnet's new-torrent question, once a category is chosen: what in that
+        category's NAS folders looks like an older copy of this torrent -- the same title
+        (and year, when both have one); for TV, the same episode or season of the show.
+        Best first. While there is one, the torrent's own copy waits for the answer
+        (`replace_when_done`, either way), or an hour."""
+        h = (h or "").strip().lower()
+        if not HASH.fullmatch(h):
+            raise ValueError("that is not a torrent's hash")
+        cat = {c["name"]: c for c in self.categories()}.get(category)
+        if not cat:
+            raise ValueError(f"there is no category {category!r}")
+        t = self._torrent(h)
+        if t is None:
+            raise ValueError("qBittorrent does not have that torrent")
+        try:
+            found = self._lookalikes(t.get("name") or "", cat)
+        except RelayError as e:
+            raise ValueError(str(e)) from None
+        asking = self.store.get("sorter.asking", {})
+        if found:
+            asking[h] = {"at": self.now(), "category": category, "candidates": found}
+        else:
+            asking.pop(h, None)
+        self.store.put("sorter.asking", asking)
+        return {"hash": h, "candidates": found}
+
+    def _answered(self, h):
+        asking = self.store.get("sorter.asking", {})
+        if asking.pop(h, None) is not None:
+            self.store.put("sorter.asking", asking)
+
+    def _torrent(self, h):
+        try:
+            return next((x for x in self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
+                         if x["hash"].lower() == h), None)
+        except (UpstreamError, AuthRejected):
+            return None
+
+    def _browse(self, path):
+        try:
+            return self.relay.call("GET", "v1/browse", params={"path": path, "limit": 5000}).get("entries", [])
+        except RelayError as e:
+            if ": 404" in str(e) or " 404 " in f" {e} ":
+                return []
+            raise
+
+    def _lookalikes(self, name, cat, most=5):
+        """[{path, name, is_dir, files, bytes}] in `cat`'s folders that look like `name`."""
+        found = []
+        if cat["kind"] == TV:
+            se = episode_of(name)
+            show = self._find_show(name, cat) if se else None
+            if show:
+                entries = self._browse(show)
+                if se[1] is None:
+                    found = [e for e in entries if e.get("is_dir") and season_of_dir(e["name"]) == se[0]]
+                else:
+                    seasons = [e for e in entries if e.get("is_dir") and season_of_dir(e["name"]) == se[0]]
+                    files = [e for e in entries if not e.get("is_dir")]
+                    for d in seasons:
+                        files += [e for e in self._browse(d["path"]) if not e.get("is_dir")]
+                    found = [e for e in files if e["name"].lower().endswith(VIDEO) and episode_of(e["name"]) == se]
+        else:
+            want, year = title_year(name)
+            # A loose file is a lookalike only when it is the thing itself, never the
+            # subtitles or .nfo sitting beside it (those go where it goes).
+            things = VIDEO if cat["kind"] == MOVIES else tuple(x for x in MEDIA if x not in SUBTITLES)
+            if want:
+                for folder in cat["folders"]:
+                    for e in self._browse(folder):
+                        if not e.get("is_dir") and not e["name"].lower().endswith(things):
+                            continue
+                        title, y = title_year(e["name"])
+                        if not title or (year and y and year != y):
+                            continue
+                        short, long = sorted((title.split(), want.split()), key=len)
+                        if title == want or (cat["kind"] == CUSTOM and len(short) >= 2 and long[:len(short)] == short):
+                            found.append(e)
+        out = []
+        for e in found[:most]:
+            st = self.relay.stat(e["path"]) or {}
+            out.append({"path": e["path"], "name": e["name"], "is_dir": bool(e.get("is_dir")),
+                        "files": int(st.get("files") or (0 if e.get("is_dir") else 1)),
+                        "bytes": int(st.get("bytes") or e.get("size") or 0),
+                        "together": self._together(cat, e)})
+        return out
+
+    @staticmethod
+    def _together(cat, item):
+        """The folder a torrent and its lookalike share when both are kept. TV: the
+        lookalike's season folder, where Plex takes two copies of an episode as versions.
+        A folder: that folder. A loose file: a new folder named for its title, which it
+        moves into -- Plex's way of keeping two versions of a film."""
+        if cat["kind"] == TV:
+            return item["path"] if item.get("is_dir") else os.path.dirname(item["path"])
+        if item.get("is_dir"):
+            return item["path"]
+        return f"{os.path.dirname(item['path'])}/{display_title(item['name'])}"
+
+    def plan_beside(self, t, cat, target, together):
+        """Where a kept-both torrent's files go: its category's own choice of files, into
+        the folder it shares with `target` -- made, and `target` moved into it, the first
+        time (so cancelling the torrent before then leaves the library as it was)."""
+        if cat is None:
+            return "refused: it has no category"
+        plan = self.plan(t, cat)
+        if isinstance(plan, str) or cat["kind"] == TV:
+            return plan                 # TV: its own placement is the lookalike's season folder
+        size = sum(int(f.get("size") or 0) for f in self.qbit.files(t["hash"]) if f.get("priority", 1) != 0)
+        if self._free(together) - size < self.floor:
+            return (f"{together} would drop below {self.floor // 1000 ** 3} GB free "
+                    f"({size / 1024 ** 3:.1f} GB to copy)")
+        if together != target and self.relay.stat(target) is not None:
+            parent, name = os.path.split(target)
+            taken = {e["name"] for e in self._browse(together)}
+            if name in taken:
+                return f"refused: {together} already has a {name}"
+            if not self.relay.exists(together):
+                self.relay.mkdir(*os.path.split(together))
+            # Its subtitles and .nfo ("Old.Film.2011.en.srt") go with it, or Plex loses them.
+            stem = os.path.splitext(name)[0]
+            sidecars = [e["path"] for e in self._browse(parent) if not e.get("is_dir")
+                        and e["name"] != name and e["name"] not in taken
+                        and e["name"].startswith(stem + ".")
+                        and e["name"].lower().endswith(SUBTITLES + (".nfo",))]
+            self.relay.move(target, together)
+            for path in sidecars:
+                try:
+                    self.relay.move(path, together)
+                except RelayError as e:
+                    self.log(f"sorter: {path} stays where it was: {e}")
+            self.store.event("category", t["hash"].lower(),
+                             f"{name} moved into {os.path.basename(together)} to sit with {t.get('name')}")
+            self._tell_plex([parent])       # so Plex sees it moved rather than missing
+        return [(src, together) for src, _ in plan]
+
+    def replacements(self):
+        """Every standing replace decision, for Magnet's new-torrent rows -- whatever made
+        it: hash -> what it replaces, and how far it has got; and the open questions."""
+        state = self.store.get("sorter.torrents", {})
+        return {"replaces": {h: {"target": r["target"], "is_dir": bool(r.get("is_dir")),
+                                 "status": (state.get(h) or {}).get("status") or "waiting",
+                                 "mode": r.get("mode", "replace"), "together": r.get("together")}
+                             for h, r in self.store.get("sorter.replace", {}).items()},
+                # Questions still open: Magnet shows them however the category was set.
+                "asking": {h: {"category": a["category"], "candidates": a["candidates"]}
+                           for h, a in self.store.get("sorter.asking", {}).items()
+                           if self.now() - a["at"] < ASK_HOLD}}
 
     def plan_replace(self, t, target):
         """[(source, the target's folder)] for a torrent replacing `target`: the whole
@@ -640,6 +840,7 @@ class Sorter:
         self._superseed(torrents, cats, state)
         seeds = self.store.get("sorter.superseed", {})
         replaces = self.store.get("sorter.replace", {})
+        asking = self.store.get("sorter.asking", {})
         by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
         for t in torrents:
             h = t["hash"].lower()
@@ -654,9 +855,12 @@ class Sorter:
                 continue
             if h in replaces or (state.get(h) or {}).get("replace"):
                 # It takes the place of something on the NAS: that, not its category,
-                # says where it goes -- and it needs no category to go there.
+                # says where it goes.
                 self._replacing(t, cat, cats, state, replaces.get(h))
                 continue
+            if self.now() - (asking.get(h) or {}).get("at", -ASK_HOLD) < ASK_HOLD \
+                    and (state.get(h) or {}).get("status") in (None, "new", "waiting"):
+                continue            # Magnet is asking whether it replaces something there
             if not cat and (t.get("added_on") or 0) >= started and h not in state:
                 kind = classify(t.get("name") or "")
                 if kind and by_kind.get(kind):
@@ -697,6 +901,10 @@ class Sorter:
         fresh = self.store.get("sorter.replace", {})
         if any(h not in known for h in fresh):
             self.store.put("sorter.replace", {h: r for h, r in fresh.items() if h in known})
+        fresh = self.store.get("sorter.asking", {})
+        if any(h not in known or self.now() - a["at"] >= ASK_HOLD for h, a in fresh.items()):
+            self.store.put("sorter.asking", {h: a for h, a in fresh.items()
+                                             if h in known and self.now() - a["at"] < ASK_HOLD})
         # Forget torrents that are gone from the seedbox once their story is over.
         for h in [h for h, e in state.items() if h not in known and e["status"] in ("done", "removed", "refused", "held")]:
             if self.now() - state[h].get("at", 0) > 7 * 86400:
@@ -914,7 +1122,8 @@ class Sorter:
                 return
             state[h] = entry = {"name": t.get("name"), "status": "new", "at": self.now()}
         if entry["status"] in ("new", "waiting"):
-            entry["replace"] = decision["target"]
+            entry.update(replace=decision["target"], mode=decision.get("mode", "replace"),
+                         together=decision.get("together"))
         # Kept in step, so it is parked for its superseeding like any other of the category.
         entry["category"] = cat
         self._step(t, cats.get(cat), entry)
@@ -930,8 +1139,11 @@ class Sorter:
     def _advance(self, t, cat, entry):
         h = t["hash"].lower()
         replace = entry.get("replace")
+        beside = entry.get("mode") == "beside"
         if entry["status"] in ("new", "waiting"):
-            if replace:
+            if replace and beside:
+                plan = self.plan_beside(t, cat, replace, entry.get("together"))
+            elif replace:
                 plan = self.plan_replace(t, replace)
             elif not cat["folders"]:
                 self._wait(entry, h, f"the category {cat['name']} has no NAS folder yet")
@@ -949,11 +1161,20 @@ class Sorter:
             for src, dest in plan:
                 # A replace was confirmed when it was chosen, so a same-named item there
                 # is overwritten rather than asked about.
-                jobs.append(self.relay.enqueue(src, dest, on_conflict="overwrite", replace=replace) if replace
-                            else self.relay.enqueue(src, dest))
+                try:
+                    jobs.append(self.relay.enqueue(src, dest, on_conflict="overwrite", replace=replace)
+                                if replace and not beside else self.relay.enqueue(src, dest))
+                except RelayError as e:
+                    if jobs or "source does not exist" not in str(e):
+                        raise
+                    # Given a category just as it finished: qBittorrent is moving it into
+                    # that category's folder. The next pass plans from where it lands.
+                    self._wait(entry, h, "its files are moving on the seedbox")
+                    return
             entry.update(status="copying", jobs=jobs, dests=sorted({d for _, d in plan}), at=self.now(), why=None)
             self.store.event("sorting", h, f"{t.get('name')}: copying to {', '.join(entry['dests'])}"
-                                           + (f" in place of {os.path.basename(replace)}" if replace else ""))
+                                           + (f", beside {os.path.basename(replace)}" if beside
+                                              else f" in place of {os.path.basename(replace)}" if replace else ""))
         elif entry["status"] == "copying":
             mine = [self.relay.job(j) for j in entry["jobs"]]
             if any(j is not None and j.get("state") in ("queued", "running") for j in mine):
@@ -966,7 +1187,9 @@ class Sorter:
                 return
             entry.update(status="done", at=self.now())
             where = f"{t.get('name')}: on the NAS in {', '.join(entry['dests'])}"
-            if replace:
+            if beside:
+                where += f", beside {os.path.basename(replace)}"
+            elif replace:
                 old = os.path.basename(replace)
                 # The relay leaves replace_path set on a done job when the copy did not
                 # check out: then the old item was kept, and both are there.
