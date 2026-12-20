@@ -15,7 +15,7 @@ window:
    handles files a site offers you directly.
 3. **Automatic TV** — follow a show, and each new episode is downloaded when it airs.
 
-In the app these are **Manual** (⌘1) and **Files** (⌘2); automatic TV lives inside Files.
+In the app these are **Browser** (⌘1) and **Transfer** (⌘2); automatic TV lives inside Transfer.
 
 A *seedbox* is a rented server that runs your torrent client — Magnet works with
 qBittorrent. A *NAS* is the storage box at home where your library lives. The browser
@@ -23,7 +23,7 @@ needs neither; the file downloader and automatic TV use both.
 
 ## What it does
 
-### 1. A browser for torrent sites (Manual)
+### 1. A browser for torrent sites (Browser)
 
 - **Ads and fake downloads are blocked.** uBlock Origin's filter lists are built in, and
   ads a site serves itself are caught too.
@@ -106,7 +106,7 @@ When macOS asks about the Keychain, choose **Always Allow**. Your proxy and qBit
 sign-ins share one Keychain item, so it asks once — and once more after each rebuild,
 because a build without an Apple Team ID is new to the Keychain every time.
 
-## The browser (Manual)
+## The browser (Browser)
 
 **The site bar.** Your sites, grouped into **Everything**, **Movies & TV**, **Games**,
 **Books** and **Other**, filled from a Firefox bookmark folder, from sites you add, or
@@ -611,7 +611,7 @@ moves on one volume.
 
 | Keys | Does |
 |---|---|
-| ⌘1 / ⌘2 | Manual (the browser) / Files |
+| ⌘1 / ⌘2 | Browser / Transfer |
 | ⌃⌘S | Show or hide the qBittorrent pane |
 | ⌘R | Reload what you are using — the page, Files (and the Automatic view showing), or qBittorrent when it has the keyboard; on a page still loading, stop it |
 | ⌘[ | Back |
@@ -663,7 +663,7 @@ delete. Deletes on the seedbox and NAS are permanent.
 ## How it fits together
 
 ```
-Browser (Manual) ─────▶ your proxy ──▶ torrent sites
+Browser ──────────────▶ your proxy ──▶ torrent sites
    └ magnets ─────────▶ qBittorrent on your seedbox
 Files ────────────────▶ Shuttle relay on your NAS ──▶ seedbox / NAS / this Mac
 Automatic TV ─────────▶ Magnet's service on your NAS ──▶ Sonarr ──▶ the gate ──▶ qBittorrent

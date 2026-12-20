@@ -153,6 +153,67 @@ enum RedirectGuard {
     }
 }
 
+/// A click that a tab-under advert cancelled, so it can be replayed.
+///
+/// The advert answers a real click on a link by opening the current page in a new
+/// window and sending this one to itself. The popup is dropped and the redirect is
+/// blocked, but STARTING that redirect has already cancelled the navigation you
+/// asked for: the click did nothing, and the link took a second click (41 times in
+/// ten days of the navigation log, all on one tracker). When the page you clicked
+/// is cancelled and a redirect is blocked within a moment of each other, in either
+/// order, the click is replayed, once.
+struct EatenClick {
+    /// How close together the cancel and the blocked redirect must fall.
+    static let pairing: TimeInterval = 1.0
+    /// A click older than this is not replayed: whatever happened, it is history.
+    static let freshness: TimeInterval = 3.0
+
+    let url: URL
+    let at: Date
+    private var cancelledAt: Date?
+    private var blockedAt: Date?
+    private(set) var replayed = false
+
+    init(url: URL, at: Date) {
+        self.url = url
+        self.at = at
+    }
+
+    /// The navigation for `failing` was cancelled. Returns the page to load again
+    /// if this completes the pair. A cancel for some other page (a click since, a
+    /// redirect) is not this click's.
+    mutating func cancelled(_ failing: URL?, now: Date) -> URL? {
+        guard let failing, Self.samePage(failing, url) else { return nil }
+        cancelledAt = now
+        return due(now)
+    }
+
+    /// A redirect the page started was blocked. Returns the page to load again if
+    /// this completes the pair.
+    mutating func blocked(now: Date) -> URL? {
+        blockedAt = now
+        return due(now)
+    }
+
+    private mutating func due(_ now: Date) -> URL? {
+        guard !replayed, let c = cancelledAt, let b = blockedAt,
+              abs(c.timeIntervalSince(b)) <= Self.pairing,
+              now.timeIntervalSince(at) <= Self.freshness else { return nil }
+        replayed = true
+        return url
+    }
+
+    /// The same page, ignoring the fragment, which never reaches the network.
+    static func samePage(_ a: URL, _ b: URL) -> Bool {
+        func key(_ u: URL) -> String {
+            var c = URLComponents(url: u, resolvingAgainstBaseURL: false)
+            c?.fragment = nil
+            return c?.string ?? u.absoluteString
+        }
+        return key(a) == key(b)
+    }
+}
+
 /// Records what real clicks land on, from inside the page.
 ///
 /// Runs in its own content world: the page cannot see the listeners, and -- the part

@@ -2043,7 +2043,7 @@ struct FilesChrome {
 }
 
 /// The window's one switch between the browser and Files, in the same place on both
-/// bars: Manual (\u{2318}1) and Files (\u{2318}2).
+/// bars: Browser (\u{2318}1) and Transfer (\u{2318}2).
 struct ModeSwitch: View {
     let files: Bool
     let onToggle: () -> Void
@@ -2051,9 +2051,9 @@ struct ModeSwitch: View {
     var body: some View {
         QBTabs(selection: Binding(get: { files ? "files" : "manual" },
                                   set: { if ($0 == "files") != files { onToggle() } }),
-               options: [("manual", "Manual"), ("files", "Files")])
-            .frame(width: 140)
-            .help("Manual: browse and pick (\u{2318}1). Files: the seedbox, the NAS and the shows you follow (\u{2318}2).")
+               options: [("manual", "Browser"), ("files", "Transfer")])
+            .frame(width: 150)
+            .help("Browser: browse and pick (\u{2318}1). Transfer: the seedbox, the NAS and the shows you follow (\u{2318}2).")
     }
 }
 

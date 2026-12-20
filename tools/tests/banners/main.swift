@@ -280,5 +280,43 @@ check("a two-part suffix still keeps three labels",
       registrableDomain("www.bbc.co.uk") == "bbc.co.uk", registrableDomain("www.bbc.co.uk"))
 check("a bare domain survives", registrableDomain("nyaa.si") == "nyaa.si")
 
+print("\nA click a tab-under advert cancelled is replayed, once")
+do {
+    let t0 = Date()
+    let page = URL(string: "https://tracker.example/torrent/1/x")!
+    // As logged: click allowed, the advert's redirect cancels it, then it is blocked.
+    var c = EatenClick(url: page, at: t0)
+    check("the cancel alone does nothing", c.cancelled(page, now: t0 + 0.12) == nil)
+    check("the blocked redirect completes the pair", c.blocked(now: t0 + 0.14) == page)
+    check("and only once", c.blocked(now: t0 + 0.3) == nil && c.cancelled(page, now: t0 + 0.4) == nil)
+
+    var r = EatenClick(url: page, at: t0)
+    check("the other order works too", r.blocked(now: t0 + 0.1) == nil
+          && r.cancelled(page, now: t0 + 0.2) == page)
+
+    var stop = EatenClick(url: page, at: t0)
+    check("Stop (a cancel with no advert) is not replayed", stop.cancelled(page, now: t0 + 0.5) == nil)
+    check("nor is a block long after it", stop.blocked(now: t0 + 2.0) == nil)
+
+    var first = EatenClick(url: page, at: t0)
+    check("an advert blocked while the click is untouched replays nothing",
+          first.blocked(now: t0 + 0.1) == nil)
+
+    var other = EatenClick(url: page, at: t0)
+    _ = other.blocked(now: t0 + 0.1)
+    check("a cancel for another page is not this click's",
+          other.cancelled(URL(string: "https://tracker.example/torrent/2/y")!, now: t0 + 0.15) == nil)
+    check("nor is a cancel with no address", other.cancelled(nil, now: t0 + 0.15) == nil)
+
+    var old = EatenClick(url: page, at: t0)
+    _ = old.cancelled(page, now: t0 + 3.5)
+    check("a click older than a few seconds is history", old.blocked(now: t0 + 3.6) == nil)
+
+    var frag = EatenClick(url: URL(string: "https://tracker.example/list#top")!, at: t0)
+    _ = frag.blocked(now: t0 + 0.1)
+    check("the fragment does not make it a different page",
+          frag.cancelled(URL(string: "https://tracker.example/list")!, now: t0 + 0.2) != nil)
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

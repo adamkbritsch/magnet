@@ -114,6 +114,12 @@ final class WebController: NSObject, ObservableObject {
     /// Where real pointers have recently been, reported by the in-page listener.
     /// What makes a "link activation" believable.
     private var trustedClicks: [(key: String, at: Date)] = []
+    /// The page a real click asked for, until it commits. A tab-under advert can
+    /// cancel it; EatenClick says when to load it again.
+    private var clickInFlight: EatenClick?
+    /// A replayed click on its way through the policy check, so it still counts as
+    /// clicked for the download step.
+    private var replayingClick: URL?
     /// A download the response step just asked about and was told yes. The download
     /// door fires straight afterwards for the same file and must not ask twice.
     private var approvedResponse: (url: URL?, at: Date)?
@@ -177,7 +183,7 @@ final class WebController: NSObject, ObservableObject {
             forName: SitePasswords.handlerName, contentWorld: SitePasswords.world)
         old?.configuration.userContentController.removeScriptMessageHandler(
             forName: PageTranslator.handlerName, contentWorld: PageTranslator.world)
-        let fresh = WKWebView(frame: .zero, configuration: config)
+        let fresh = SiteWebView(frame: .zero, configuration: config)
         fresh.allowsBackForwardNavigationGestures = true
         fresh.allowsMagnification = true
         // Sites are drawn larger than they ship. Page zoom reflows the layout, unlike
@@ -231,15 +237,28 @@ final class WebController: NSObject, ObservableObject {
     }
 
     func load(_ url: URL) {
+        clickInFlight = nil
         // The app asked for this, so trust it and every redirect it triggers -- that is
         // what lets a mirror 302 to its canonical domain.
         chain = RedirectGuard.Chain(appInitiated: true,
                                     anchorDomain: url.host.map(registrableDomain))
         webView.load(URLRequest(url: url))
     }
-    func reload() { webView.reload() }
-    func goBack() { webView.goBack() }
-    func stop() { webView.stopLoading() }
+    func reload() { clickInFlight = nil; webView.reload() }
+    func goBack() { clickInFlight = nil; webView.goBack() }
+    func stop() { clickInFlight = nil; webView.stopLoading() }
+
+    /// Loads again a page you clicked that a blocked advert redirect cancelled.
+    /// After the current policy decision has returned, never inside it.
+    private func replay(_ url: URL) {
+        NavigationLog.write("navigate", "replay \(NavigationLog.describe(url)): a blocked redirect "
+            + "cancelled the click that asked for it")
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.load(url)
+            self.replayingClick = url
+        }
+    }
 
     func showToast(_ text: String, isError: Bool) {
         NavigationLog.write("notice", (isError ? "error: " : "") + text)
@@ -359,7 +378,13 @@ extension WebController: WKNavigationDelegate {
         case .other:
             // A redirect arrives as `.other` with no way to tell it from a script
             // navigation, so a chain that began with a click keeps its click.
-            if !navigationInFlight { navigationWasClicked = false }
+            if let replaying = replayingClick, EatenClick.samePage(replaying, url) {
+                // A click replayed after an advert cancelled it is still that click.
+                navigationWasClicked = true
+                replayingClick = nil
+            } else if !navigationInFlight {
+                navigationWasClicked = false
+            }
         @unknown default:
             navigationWasClicked = false
         }
@@ -418,12 +443,17 @@ extension WebController: WKNavigationDelegate {
                         chain = RedirectGuard.Chain(
                             appInitiated: false,
                             anchorDomain: url.host.map(registrableDomain))
+                        // A POST cannot be replayed from its URL, so only a GET is kept.
+                        if (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET" {
+                            clickInFlight = EatenClick(url: url, at: Date())
+                        }
                     }
                 case .block:
                     // Silently. A redirect you never asked for is not an event worth
                     // reporting -- announcing the block is its own interruption, and
                     // it arrives exactly as often as the adverts do.
                     decisionHandler(.cancel)
+                    if let again = clickInFlight?.blocked(now: Date()) { replay(again) }
                     return
                 case .confirm:
                     // The navigation is dead either way; the dialog decides whether a
@@ -616,6 +646,7 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         NavigationLog.write("commit", NavigationLog.describe(webView.url))
+        clickInFlight = nil
         translator.reset()
         // Spent. It covered this navigation and its redirects; it does not extend to
         // whatever the page does once it is on screen.
@@ -666,7 +697,10 @@ extension WebController: WKNavigationDelegate {
             ?? (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap { URL(string: $0) }
         NavigationLog.write("fail", "\(NavigationLog.describe(failingURL)) \(ns.domain) \(ns.code): "
             + ns.localizedDescription)
-        if ns.code == NSURLErrorCancelled { return }
+        if ns.code == NSURLErrorCancelled {
+            if let again = clickInFlight?.cancelled(failingURL, now: Date()) { replay(again) }
+            return
+        }
         if ns.domain == "WebKitErrorDomain" && (ns.code == 101 || ns.code == 102) { return }
 
         // A chip pointing at a site that has gone away used to do nothing at all:
@@ -758,6 +792,16 @@ extension WebController: WKUIDelegate {
         // Ad scripts love alert(). Swallow rather than interrupt.
         completionHandler()
     }
+}
+
+/// The site's web view, which takes the click that brings the window forward.
+///
+/// AppKit's default is to spend that click on activating the window, so with another
+/// app in front every link and button on the page needed two clicks. The qBittorrent
+/// pane beside it already took the first click (QBClickThroughWebView); this one did
+/// not, which is why only the site pane felt broken.
+final class SiteWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 struct WebPane: NSViewRepresentable {

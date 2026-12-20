@@ -1070,7 +1070,7 @@ final class AutomaticModel: ObservableObject {
         }
     }
 
-    /// Polls only while Files is showing in a window that can be seen: not in Manual,
+    /// Polls only while Files is showing in a window that can be seen: not in Browser,
     /// not minimized, not hidden, not on another Space.
     func setActive(_ active: Bool) {
         wantActive = active

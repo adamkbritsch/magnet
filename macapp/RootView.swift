@@ -489,7 +489,7 @@ private struct AutomaticTriggers: ViewModifier {
                     $0.isVisible && !$0.isSheet && $0.occlusionState.contains(.visible)
                 })
             }
-            // Cmd-1 and Cmd-2: Manual (the browser) or Files.
+            // Cmd-1 and Cmd-2: Browser or Transfer.
             .onReceive(NotificationCenter.default.publisher(for: .qbModeManual)) { _ in
                 guard (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil else { return }
                 settings.shuttleShown = false

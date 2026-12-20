@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let fromTop = frameView.bounds.height - close.frame.midY
             if fromTop > 4, fromTop < 60 { Theme.trafficLightCenterY = fromTop }
         }
-        let host = NSHostingView(rootView: RootView())
+        let host = FirstClickHostingView(rootView: RootView())
         // The top bars ARE the titlebar. Left to its default, the hosting view applies
         // the hidden titlebar's safe area and pushes everything down, which left an
         // empty strip across the top with the bar below-right of the window buttons.
@@ -151,8 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
-        viewMenu.addItem(withTitle: "Manual", action: #selector(showManual), keyEquivalent: "1").target = self
-        viewMenu.addItem(withTitle: "Files", action: #selector(showFiles), keyEquivalent: "2").target = self
+        viewMenu.addItem(withTitle: "Browser", action: #selector(showManual), keyEquivalent: "1").target = self
+        viewMenu.addItem(withTitle: "Transfer", action: #selector(showFiles), keyEquivalent: "2").target = self
         viewMenu.addItem(.separator())
         // Control-Command-S is the standard Show/Hide Sidebar key.
         let pane = viewMenu.addItem(withTitle: "Show qBittorrent", action: #selector(toggleQBittorrent),
@@ -273,4 +273,13 @@ extension AppDelegate: NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         quitConfirmed || confirmQuitWithTransfers()
     }
+}
+
+/// The window's SwiftUI, answering the click that brings the window forward.
+///
+/// NSHostingView keeps AppKit's default, which spends that click on activating the
+/// window: with another app in front, every button on the bars needed two clicks,
+/// while the panes beside them (both web views, Files' lists) already took the first.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
