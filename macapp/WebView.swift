@@ -92,7 +92,7 @@ final class WebController: NSObject, ObservableObject {
     var onLoadFailure: ((String) -> Void)?
     /// Asked to open a page in another tab: a Cmd-click or middle-click (behind this
     /// one), or a link meant for a new window that you really clicked (in front).
-    var onOpenTab: ((URL, TabOpening) -> Void)?
+    var onOpenTab: ((URL, TabOpening, _ byClick: Bool) -> Void)?
     /// Where notices go when the window shows them rather than this page.
     var onToast: ((String, Bool) -> Void)?
     /// The page's address or title changed, so the saved tab list can follow.
@@ -137,6 +137,19 @@ final class WebController: NSObject, ObservableObject {
     /// A replayed click on its way through the policy check, so it still counts as
     /// clicked for the download step.
     private var replayingClick: URL?
+    /// A tab a page opened (Cmd-click, a clicked new-window link) loads its first page
+    /// as the click it was, not as the app's own request (TabTrust): an on-site
+    /// redirector must not carry an advert into the new tab on the app's trust.
+    private var pendingAsClick = false
+    /// That first page, until it commits: it still counts as clicked for the download
+    /// step, and a rebuild before it commits loads it as a click again.
+    private var clickOpen: URL?
+    /// Set when the tab closes. A task still running (the mirror fallback) must not
+    /// load a page into a web view that no longer has its guard attached.
+    private(set) var isClosed = false
+    /// A leave-site question is up or about to be. One at a time: an advert firing
+    /// on every click must not stack them.
+    private var askingToLeave = false
     /// A download the response step just asked about and was told yes. The download
     /// door fires straight afterwards for the same file and must not ask twice.
     private var approvedResponse: (url: URL?, at: Date)?
@@ -156,7 +169,9 @@ final class WebController: NSObject, ObservableObject {
 
     /// Built on the current route and filters: a tab opened later must not browse
     /// outside the proxy, or unfiltered, even for a moment.
-    init(proxies: [ProxyConfiguration] = [], ruleLists: [WKContentRuleList] = []) {
+    /// Before the route is known, `proxies` is nil and the shared store is left alone:
+    /// a placeholder must not switch every page to a direct connection.
+    init(proxies: [ProxyConfiguration]? = [], ruleLists: [WKContentRuleList] = []) {
         super.init()
         passwords.onSaved = { [weak self] host in
             self?.showToast("Saved your sign-in for \(host)", isError: false)
@@ -167,10 +182,10 @@ final class WebController: NSObject, ObservableObject {
     /// WKWebView reads proxy settings when its data store is set up, so switching
     /// routes means building a new web view. Cookies and the content blocker are
     /// unaffected — the data store is the shared default one.
-    func rebuild(proxies: [ProxyConfiguration], ruleLists: [WKContentRuleList]) {
+    func rebuild(proxies: [ProxyConfiguration]?, ruleLists: [WKContentRuleList]) {
         let config = WKWebViewConfiguration()
         let store = WKWebsiteDataStore.default()
-        store.proxyConfigurations = proxies
+        if let proxies { store.proxyConfigurations = proxies }
         config.websiteDataStore = store
         for list in ruleLists { config.userContentController.add(list) }
 
@@ -259,26 +274,32 @@ final class WebController: NSObject, ObservableObject {
         // A page that never loaded (the route was down) leaves the web view with no
         // address; the last one asked for is reloaded instead.
         let page = webView.url ?? pendingURL ?? url
+        // A tab a page opened whose first page never arrived is still that click.
+        let asClick = webView.url == nil && (pendingAsClick || clickOpen != nil)
         rebuild(proxies: proxies, ruleLists: ruleLists)
-        guard let page else { return }
-        if loadNow { load(page) } else { setPending(page) }
+        guard let page, !isClosed else { return }
+        if !loadNow { setPending(page, asClick: asClick) } else if asClick { loadAsClick(page) } else { load(page) }
     }
 
     /// Shown in the tab and the address bar until the page is loaded.
-    func setPending(_ url: URL?) {
+    func setPending(_ url: URL?, asClick: Bool = false) {
         pendingURL = url
+        pendingAsClick = asClick && url != nil
         if let url, self.url == nil { self.url = url }
     }
 
     /// Loads the waiting page, once, when the tab is first shown.
     func loadPendingIfNeeded() {
         guard let page = pendingURL else { return }
-        load(page)
+        if pendingAsClick { loadAsClick(page) } else { load(page) }
     }
 
     /// A closed tab: its page stops, and the message handlers that hold this object
     /// (and so its web view) are cleared, or the closed tab would live on.
     func tearDown() {
+        isClosed = true
+        pendingURL = nil
+        clickOpen = nil
         onOpenTab = nil
         onToast = nil
         onChange = nil
@@ -316,14 +337,40 @@ final class WebController: NSObject, ObservableObject {
     }
 
     func load(_ url: URL) {
+        guard !isClosed else { return }
         clickInFlight = nil
         pendingURL = nil
+        pendingAsClick = false
+        clickOpen = nil
         // The app asked for this, so trust it and every redirect it triggers -- that is
         // what lets a mirror 302 to its canonical domain.
         chain = RedirectGuard.Chain(appInitiated: true,
                                     anchorDomain: url.host.map(registrableDomain))
         webView.load(URLRequest(url: url))
     }
+    /// The first page of a tab a page opened, judged as the click that opened it: its
+    /// own site and redirects within it, nothing further (TabTrust).
+    func loadAsClick(_ url: URL) {
+        guard !isClosed else { return }
+        clickInFlight = nil
+        pendingURL = nil
+        pendingAsClick = false
+        clickOpen = url
+        chain = TabTrust.firstChain(for: url, openedByPage: true)
+        webView.load(URLRequest(url: url))
+    }
+
+    /// Keyboard to the page, as a browser does after you switch tabs or press Return
+    /// in the address bar: Space and the arrows scroll it straight away.
+    func focusPage() {
+        guard !isClosed, let window = webView.window else { return }
+        window.makeFirstResponder(webView)
+    }
+
+    /// A magnet link pasted into the address bar: you typed it, so it goes straight to
+    /// the client, with the same checks a clicked one gets.
+    func sendTypedMagnet(_ url: URL) { handleMagnet(url) }
+
     func reload() { clickInFlight = nil; webView.reload() }
     func goBack() { clickInFlight = nil; webView.goBack() }
     func goForward() { clickInFlight = nil; webView.goForward() }
@@ -353,8 +400,28 @@ final class WebController: NSObject, ObservableObject {
     }
 
     /// The leave-site dialog. Modal, Cancel default, and outside the page's reach.
-    private func askToLeave(for url: URL) {
-        guard let host = url.host else { return }
+    /// The leave-site question, unless a refusal seconds ago already answers it. Asked
+    /// once the current WebKit callback has returned: a new-window request waits for
+    /// its answer, and the page would sit frozen behind the dialog.
+    private func confirmLeave(_ url: URL, opening: TabOpening) {
+        if let last = lastDenial, Date().timeIntervalSince(last) < Self.denialQuietPeriod {
+            // Hijacks rotate hosts; people do not refuse one link and click another
+            // within a breath.
+            NavigationLog.write("navigate", "no dialog for \(NavigationLog.describe(url)): a refusal "
+                + "\(Int(Date().timeIntervalSince(last)))s ago answers it")
+            return
+        }
+        guard !askingToLeave else { return }
+        askingToLeave = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.askToLeave(for: url, opening: opening)
+            self.askingToLeave = false
+        }
+    }
+
+    private func askToLeave(for url: URL, opening: TabOpening) {
+        guard !isClosed, let host = url.host else { return }
         let domain = registrableDomain(host)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -369,8 +436,13 @@ final class WebController: NSObject, ObservableObject {
         if alert.runModal() == .alertSecondButtonReturn {
             approvedDomains.insert(domain)
             // A fresh app-initiated load, not a resurrection of the advert's request:
-            // this is now something a person asked for by name.
-            load(url)
+            // this is now something a person asked for by name. A link you Cmd-clicked
+            // or that wanted a new window still gets its tab.
+            if opening != .here, let onOpenTab {
+                onOpenTab(url, opening, false)
+            } else {
+                load(url)
+            }
         } else {
             deniedDomains.insert(domain)
             lastDenial = Date()
@@ -438,6 +510,17 @@ extension WebController {
     /// order: 1 left, 2 right, 4 middle.
     static let middleButton = 4
 
+    /// Where a link you clicked opens: here, or behind with Cmd or the middle button.
+    /// A file stays here (TabOpening.forLink).
+    fileprivate func opening(for action: WKNavigationAction, to url: URL) -> TabOpening {
+        let command = action.modifierFlags.contains(.command)
+        let middle = action.buttonNumber == Self.middleButton
+        guard command || middle else { return .here }
+        let isFile = url.pathExtension.lowercased() == "torrent"
+            || DownloadManager.shared.mayBeDownload(url, pageURL: webView.url)
+        return TabOpening.forLink(commandKey: command, middleButton: middle, isFile: isFile)
+    }
+
     static func typeName(_ type: WKNavigationType) -> String {
         switch type {
         case .linkActivated: return "link"
@@ -470,6 +553,9 @@ extension WebController: WKNavigationDelegate {
                 // A click replayed after an advert cancelled it is still that click.
                 navigationWasClicked = true
                 replayingClick = nil
+            } else if let opened = clickOpen, !navigationInFlight, EatenClick.samePage(opened, url) {
+                // The first page of a tab a click opened is that click.
+                navigationWasClicked = true
             } else if !navigationInFlight {
                 navigationWasClicked = false
             }
@@ -519,13 +605,13 @@ extension WebController: WKNavigationDelegate {
                 case .allow:
                     // Cmd-click or middle-click: the guard has passed it as a real
                     // click, so it opens behind this page instead of replacing it.
+                    // A file is fetched in place even then: the new tab would have no
+                    // click of its own, and the download would be refused there.
                     if kind == .userLink, let onOpenTab,
-                       TabOpening.forLink(commandKey: navigationAction.modifierFlags.contains(.command),
-                                          middleButton: navigationAction.buttonNumber == Self.middleButton)
-                        == .background {
+                       opening(for: navigationAction, to: url) == .background {
                         decisionHandler(.cancel)
                         NavigationLog.write("navigate", "\(NavigationLog.describe(url)) opened in a tab behind")
-                        onOpenTab(url, .background)
+                        onOpenTab(url, .background, true)
                         return
                     }
                     // Spent here, not at didCommit. The page currently on screen keeps
@@ -561,16 +647,7 @@ extension WebController: WKNavigationDelegate {
                     // ("click the link again") was satisfied by the advert clicking
                     // for you.
                     decisionHandler(.cancel)
-                    if let last = lastDenial,
-                       Date().timeIntervalSince(last) < Self.denialQuietPeriod {
-                        // A refusal seconds ago answers this too. Hijacks rotate
-                        // hosts; people do not refuse one link and click another
-                        // within a breath.
-                        NavigationLog.write("navigate", "no dialog for \(NavigationLog.describe(url)): a refusal "
-                            + "\(Int(Date().timeIntervalSince(last)))s ago answers it")
-                        return
-                    }
-                    askToLeave(for: url)
+                    confirmLeave(url, opening: onOpenTab == nil ? .here : opening(for: navigationAction, to: url))
                     return
                 }
             }
@@ -746,6 +823,7 @@ extension WebController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         NavigationLog.write("commit", NavigationLog.describe(webView.url))
         clickInFlight = nil
+        clickOpen = nil
         onChange?()
         translator.reset()
         // Spent. It covered this navigation and its redirects; it does not extend to
@@ -819,8 +897,10 @@ extension WebController: WKNavigationDelegate {
            let failing, let set = MirrorDirectory.shared.set(owning: failing) {
             showToast("\(set.name) is not answering on \(failing.host ?? "that domain") — trying another…",
                       isError: false)
-            Task {
-                if let alternate = await MirrorDirectory.shared.alternate(for: failing) {
+            Task { [weak self] in
+                let alternate = await MirrorDirectory.shared.alternate(for: failing)
+                guard let self, !self.isClosed else { return }
+                if let alternate {
                     self.load(alternate)
                 } else {
                     self.showToast("No working domain found for \(set.name)", isError: true)
@@ -888,21 +968,29 @@ extension WebController: WKUIDelegate {
         // A link meant to open in a new window, that you clicked: a tab in front. Only
         // for a click on that exact page; the tab-under advert opens the current page
         // (same site) on every click, and a site match would turn each into a tab.
+        // A copy of the opener itself is the advert too, even after a real click on an
+        // in-page anchor (which records the page it is on). Cmd or the middle button
+        // put the tab behind.
         if let url = navigationAction.request.url, let onOpenTab,
-           ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-           TabOpening.forPopup(destination: url, clicks: exactClicks, now: Date()) == .foreground {
-            // Still judged as the click it is: an advertiser's page gets no tab.
-            let verdict = RedirectGuard.explain(from: webView.url, to: url, navigationType: .userLink,
-                                                chain: chain, known: knownDomains(for: url),
-                                                approved: approvedDomains, denied: deniedDomains)
-            NavigationLog.write("popup", "\(NavigationLog.describe(url)) from "
-                + "\(NavigationLog.describe(webView.url)): clicked, \(verdict.decision) -- \(verdict.reason)")
-            switch verdict.decision {
-            case .allow: onOpenTab(url, .foreground)
-            case .confirm: askToLeave(for: url)
-            case .block: break
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            let opening = TabOpening.forPopup(
+                destination: url, opener: webView.url, clicks: exactClicks, now: Date(),
+                commandKey: navigationAction.modifierFlags.contains(.command),
+                middleButton: navigationAction.buttonNumber == Self.middleButton)
+            if opening != .drop {
+                // Still judged as the click it is: an advertiser's page gets no tab.
+                let verdict = RedirectGuard.explain(from: webView.url, to: url, navigationType: .userLink,
+                                                    chain: chain, known: knownDomains(for: url),
+                                                    approved: approvedDomains, denied: deniedDomains)
+                NavigationLog.write("popup", "\(NavigationLog.describe(url)) from "
+                    + "\(NavigationLog.describe(webView.url)): clicked, \(verdict.decision) -- \(verdict.reason)")
+                switch verdict.decision {
+                case .allow: onOpenTab(url, opening, true)
+                case .confirm: confirmLeave(url, opening: opening)
+                case .block: break
+                }
+                return nil
             }
-            return nil
         }
         NavigationLog.write("popup", "\(NavigationLog.describe(navigationAction.request.url)) from "
             + "\(NavigationLog.describe(webView.url)): dropped")

@@ -28,6 +28,23 @@ final class TabStore: ObservableObject {
     private var saveWork: DispatchWorkItem?
     private var toastClear: DispatchWorkItem?
     private var rebuildWork: DispatchWorkItem?
+    private var rebuildGate = RebuildGate()
+    /// An address asked for before the route was known (the address bar, a chip, Home
+    /// during "Finding a route…"): kept, and opened once the route is there, never sent
+    /// without it.
+    private var waitingAddress: URL?
+    private var terminateObserver: NSObjectProtocol?
+
+    init() {
+        // The save waits a second to gather changes; quitting must not lose the last one.
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.saveWork?.cancel()
+                self?.save()
+            }
+        }
+    }
 
     static let defaultsKey = "browser.tabs"
 
@@ -36,10 +53,13 @@ final class TabStore: ObservableObject {
 
     /// The page behind a tab, built the first time it is asked for. A tab whose page
     /// has not been built yet shows its saved address until it is loaded.
-    func controller(for id: UUID) -> WebController {
+    func controller(for id: UUID, asClick: Bool = false) -> WebController {
         if let existing = controllers[id] { return existing }
-        let web = WebController(proxies: proxies, ruleLists: ruleLists)
-        web.onOpenTab = { [weak self] url, opening in self?.open(url, opening: opening, from: id) }
+        // Before the route is known, a placeholder leaves the shared store's proxy alone.
+        let web = WebController(proxies: restored ? proxies : nil, ruleLists: ruleLists)
+        web.onOpenTab = { [weak self] url, opening, byClick in
+            self?.open(url, opening: opening, from: id, byClick: byClick)
+        }
         web.onToast = { [weak self] text, isError in self?.showToast(text, isError: isError) }
         web.onChange = { [weak self, weak web] in
             guard let self, let web, let url = web.url else { return }
@@ -47,7 +67,7 @@ final class TabStore: ObservableObject {
             self.scheduleSave()
         }
         if let record = list.tabs.first(where: { $0.id == id }) {
-            web.setPending(record.url ?? home)
+            web.setPending(record.url ?? home, asClick: asClick && record.url != nil)
         }
         controllers[id] = web
         return web
@@ -59,10 +79,14 @@ final class TabStore: ObservableObject {
     /// rebuilt on them and keeps its page: the one on screen reloads now, the others
     /// when next shown. Requests that arrive together (launch resolves the route and
     /// then hears it go live) are done once, with the latest values.
-    func rebuildAll(proxies: [ProxyConfiguration], ruleLists: [WKContentRuleList], home: URL?) {
+    func rebuildAll(proxies: [ProxyConfiguration], ruleLists: [WKContentRuleList], home: URL?,
+                    check: Int) {
+        self.home = home
+        // One route check sets off more than one request; only the first rebuilds.
+        let key = "\(check)|" + ruleLists.map(\.identifier).joined(separator: ",")
+        guard rebuildGate.shouldApply(key: key) else { return }
         self.proxies = proxies
         self.ruleLists = ruleLists
-        self.home = home
         rebuildWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.applyRebuild() }
         rebuildWork = work
@@ -78,8 +102,13 @@ final class TabStore: ObservableObject {
             controllers = [:]
             list = Self.savedList() ?? TabList(home: home)
             let web = selected
-            web.loadPendingIfNeeded()
-            if web.pendingURL == nil, web.url == nil, let home { web.load(home) }
+            if let waiting = waitingAddress {
+                waitingAddress = nil
+                web.load(waiting)
+            } else {
+                web.loadPendingIfNeeded()
+                if web.pendingURL == nil, web.url == nil, let home { web.load(home) }
+            }
             NavigationLog.write("tabs", "restored \(list.tabs.count) tab(s); showing \(list.selected + 1)")
         } else {
             let showing = list.current.id
@@ -91,6 +120,18 @@ final class TabStore: ObservableObject {
         }
         follow(selected)
         generation += 1
+    }
+
+    /// Opens an address in the tab on screen: the address bar, a chip, Home. Before the
+    /// route is known it waits for it.
+    func load(_ url: URL) {
+        guard restored else {
+            waitingAddress = url
+            return
+        }
+        let web = selected
+        web.load(url)
+        web.focusPage()
     }
 
     /// A new home leaves open tabs as they are; new tabs open on it. A tab with no
@@ -108,14 +149,15 @@ final class TabStore: ObservableObject {
 
     /// A new tab after the current one: on the home page when no address is given.
     func newTab(_ url: URL? = nil, opening: TabOpening = .foreground) {
-        open(url, opening: opening, from: list.current.id)
+        open(url, opening: opening, from: list.current.id, byClick: false)
     }
 
-    private func open(_ url: URL?, opening: TabOpening, from opener: UUID) {
+    /// `byClick`: a page opened it (Cmd-click, a clicked new-window link), so its first
+    /// page gets the trust of that click rather than the app's (TabTrust).
+    private func open(_ url: URL?, opening: TabOpening, from opener: UUID, byClick: Bool) {
         guard restored, opening == .background || opening == .foreground else { return }
-        let after = list.tabs.firstIndex { $0.id == opener } ?? list.selected
-        let record = list.open(url ?? home, after: after, select: opening == .foreground)
-        let web = controller(for: record.id)
+        let record = list.open(url ?? home, from: opener, select: opening == .foreground)
+        let web = controller(for: record.id, asClick: byClick && url != nil)
         web.loadPendingIfNeeded()
         if opening == .foreground { showSelected() }
         scheduleSave()
@@ -130,8 +172,16 @@ final class TabStore: ObservableObject {
         scheduleSave()
     }
 
+    /// The kept tab is shown first, so the ones closing never build or load on the way.
     func closeOthers(than id: UUID) {
-        for other in list.tabs.map(\.id) where other != id { close(other) }
+        guard restored, list.tabs.contains(where: { $0.id == id }) else { return }
+        list.select(id)
+        for other in list.tabs.map(\.id) where other != id {
+            list.close(other, home: home)
+            controllers.removeValue(forKey: other)?.tearDown()
+        }
+        showSelected()
+        scheduleSave()
     }
 
     func reopen() {
@@ -161,6 +211,8 @@ final class TabStore: ObservableObject {
         web.loadPendingIfNeeded()
         follow(web)
         generation += 1
+        // Once the pane has swapped the page in.
+        DispatchQueue.main.async { [weak web] in web?.focusPage() }
     }
 
     /// The window redraws when the tab on screen changes: its progress, title, back

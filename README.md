@@ -114,14 +114,16 @@ because a build without an Apple Team ID is new to the Keychain every time.
 
 **Tabs.** The tabs sit in the window's top row, beside **Browser | Transfer**. **+** or
 ⌘T opens one on your home site; ⌘-click or middle-click a link to open it in a tab
-behind the one you are reading. ⌘W closes a tab (closing the last one leaves a fresh
+behind the one you are reading (several open in the order you clicked them; a
+`.torrent` or other download still goes straight through). A tab opened from a page
+gets no more trust than the click did: an advert redirect is blocked there too. ⌘W closes a tab (closing the last one leaves a fresh
 home tab), ⇧⌘T brings back the last one you closed, and ⇧⌘] / ⇧⌘[ (or ⌃Tab / ⌃⇧Tab)
 move between them. Tabs come back when Magnet opens again; each loads when you first
 look at it. A change of route (Check Again, a new proxy address) keeps every tab's page.
 
 **The address bar.** Shows the site in full and the rest of the address dimmer. Click it
-or press ⌘L to type: an address goes there (`https://` is assumed), anything else
-searches your home site.
+or press ⌘L to type: an address goes there (`https://` is assumed), a pasted magnet link
+goes to qBittorrent, and anything else searches your home site. Esc leaves it as it was.
 
 **The star.** Filled when the page's site is one of your sites, under any of its
 addresses. Click an empty star to add the site: it joins the bar, Automatic searches it,

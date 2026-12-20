@@ -20,6 +20,10 @@ final class SiteIcons: ObservableObject {
     private var missing: Set<String> = []
     /// Sites already read this session (or being read): once is enough.
     private var asked: Set<String> = []
+    /// A read that failed (a Cloudflare check was on screen, say) is tried again on a
+    /// later page, not left until the next launch; a minute apart at most.
+    private var retryAt: [String: Date] = [:]
+    private static let retryDelay: TimeInterval = 60
     private let folder: URL
     private static let maxAge: TimeInterval = 7 * 24 * 3600
     private static let pixels = 32
@@ -57,7 +61,8 @@ final class SiteIcons: ObservableObject {
     /// After a page finishes: reads its icon unless this site's is fresh on disk.
     func capture(from webView: WKWebView) {
         guard let page = webView.url, ["http", "https"].contains(page.scheme?.lowercased() ?? ""),
-              let key = key(for: page), !asked.contains(key) else { return }
+              let key = key(for: page), !asked.contains(key),
+              (retryAt[key] ?? .distantPast) <= Date() else { return }
         asked.insert(key)
         if let date = (try? file(key).resourceValues(forKeys: [.contentModificationDateKey]))?
             .contentModificationDate, Date().timeIntervalSince(date) < Self.maxAge { return }
@@ -66,10 +71,14 @@ final class SiteIcons: ObservableObject {
             guard case .success(let value) = result, let dataURL = value as? String,
                   let comma = dataURL.firstIndex(of: ","),
                   let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+                  // Only a plain picture: NSImage would also open a PDF or an SVG.
+                  IconBytes.isBitmap(data),
                   let image = NSImage(data: data), let png = Self.scaled(image) else {
-                // Tried again next launch, not on every page of the session.
+                self.asked.remove(key)
+                self.retryAt[key] = Date().addingTimeInterval(Self.retryDelay)
                 return
             }
+            self.retryAt[key] = nil
             try? png.write(to: self.file(key), options: .atomic)
             self.cache[key] = NSImage(data: png)
             self.missing.remove(key)

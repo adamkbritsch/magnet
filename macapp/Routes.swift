@@ -174,7 +174,12 @@ final class RouteStore: ObservableObject {
         }
     }
 
+    /// Counts route checks. Everything one check sets off (the status going live, then
+    /// the caller applying the result) shares its number, so the tabs rebuild once.
+    private(set) var checks = 0
+
     func resolve() async {
+        checks += 1
         // Read now rather than at launch: Settings → Connection edits these, and the
         // check has to probe the address the web view is about to use (ProxyRoute
         // reads the same settings).

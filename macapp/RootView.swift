@@ -425,10 +425,11 @@ struct RootView: View {
     /// Rebuilds every tab on the route and filters now in force, each keeping its page:
     /// the one on screen reloads, the others when next shown.
     private func applyRoute() {
-        tabs.rebuildAll(proxies: routes.proxyConfigurations(), ruleLists: blocker.ruleLists, home: homeURL)
+        tabs.rebuildAll(proxies: routes.proxyConfigurations(), ruleLists: blocker.ruleLists, home: homeURL,
+                        check: routes.checks)
     }
 
-    private func goHome() { if let homeURL { tabs.selected.load(homeURL) } }
+    private func goHome() { if let homeURL { tabs.load(homeURL) } }
 
     private func syncPlugins() {
         let sites = Bookmark.withHome(bookmarks.visible, home: settings.home).map(\.url)

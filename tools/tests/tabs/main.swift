@@ -100,6 +100,102 @@ do {
                               clicks: [(page, now - 0.3)], now: now) == .foreground)
 }
 
+print("\nReview fixes: popups and links")
+do {
+    let now = Date()
+    let page = u("https://1337x.to/torrent/1/x/")
+    let search = u("https://1337x.to/search/x/1/")
+    // A real click on an in-page anchor (href="#", "#files") records the page itself;
+    // the tab-under advert then opens that same page in a new window.
+    check("a click on an in-page anchor does not let the page open a copy of itself",
+          TabOpening.forPopup(destination: search, opener: search,
+                              clicks: [(u("https://1337x.to/search/x/1/#"), now - 0.3)], now: now) == .drop)
+    check("nor a copy under another fragment",
+          TabOpening.forPopup(destination: search, opener: u("https://1337x.to/search/x/1/#files"),
+                              clicks: [(search, now - 0.3)], now: now) == .drop)
+    check("Cmd-click on a new-window link opens behind",
+          TabOpening.forPopup(destination: page, opener: search, clicks: [(page, now - 0.3)], now: now,
+                              commandKey: true) == .background)
+    check("middle-click on a new-window link opens behind",
+          TabOpening.forPopup(destination: page, opener: search, clicks: [(page, now - 0.3)], now: now,
+                              middleButton: true) == .background)
+    check("Cmd-click on a file stays here, so the download goes through",
+          TabOpening.forLink(commandKey: true, middleButton: false, isFile: true) == .here)
+    check("middle-click on a file stays here",
+          TabOpening.forLink(commandKey: false, middleButton: true, isFile: true) == .here)
+}
+
+print("\nReview fixes: a tab a page opened")
+do {
+    let out = u("https://1337x.to/out?id=9")
+    let ad = u("https://ads.example/landing")
+    func judge(_ from: URL?, _ to: URL, _ chain: RedirectGuard.Chain) -> String {
+        let verdict = RedirectGuard.explain(from: from, to: to, navigationType: .script, chain: chain,
+                                            known: [], approved: [], denied: [])
+        return "\(verdict.decision)"
+    }
+    let clicked = TabTrust.firstChain(for: out, openedByPage: true)
+    check("its first page loads", judge(nil, out, clicked) == "allow", judge(nil, out, clicked))
+    check("an off-site redirect from it is blocked, as for a plain click",
+          judge(out, ad, clicked) == "block", judge(out, ad, clicked))
+    check("a redirect within its own site is allowed",
+          judge(out, u("https://1337x.to/torrent/9/x/"), clicked) == "allow")
+    let app = TabTrust.firstChain(for: out, openedByPage: false)
+    check("a tab you opened yourself still trusts its redirects (mirrors)", judge(out, ad, app) == "allow")
+}
+
+print("\nReview fixes: tab order and saved tabs")
+do {
+    var order = TabList(home: home)
+    let opener = order.current.id
+    let a = order.open(u("https://a.example/"), from: opener, select: false)
+    let b = order.open(u("https://b.example/"), from: opener, select: false)
+    let c = order.open(u("https://c.example/"), from: opener, select: false)
+    check("tabs opened behind from one page keep the order you opened them in",
+          order.tabs.map(\.id) == [opener, a.id, b.id, c.id],
+          order.tabs.map { $0.url?.host ?? "home" }.joined(separator: ","))
+    order.select(c.id)
+    order.select(opener)
+    let d = order.open(u("https://d.example/"), from: opener, select: false)
+    check("after switching tabs, the next one opens beside its page again", order.tabs[1].id == d.id)
+
+    let id = UUID().uuidString
+    func decode(_ json: String) -> TabList? { try? JSONDecoder().decode(TabList.self, from: Data(json.utf8)) }
+    let wild = decode(#"{"tabs":[{"id":"\#(id)","title":""}],"selected":5,"closed":[],"closedAt":[]}"#)
+    check("a damaged saved selection is pulled back into range",
+          wild.map { $0.selected >= 0 && $0.selected < $0.tabs.count } == true, "\(String(describing: wild?.selected))")
+    var neg = decode(#"{"tabs":[{"id":"\#(id)","title":""}],"selected":0,"closed":[{"id":"\#(UUID().uuidString)","title":""}],"closedAt":[-3]}"#)
+    check("a damaged closed-tab place does not crash reopen", neg?.reopen() != nil && neg?.selected == 0)
+    check("a saved list with no tabs is refused", decode(#"{"tabs":[],"selected":0,"closed":[],"closedAt":[]}"#) == nil)
+}
+
+print("\nReview fixes: address bar")
+check("a pasted magnet link is kept as it is",
+      dest("magnet:?xt=urn:btih:abc&dn=x") == "magnet:?xt=urn:btih:abc&dn=x", dest("magnet:?xt=urn:btih:abc&dn=x"))
+check("about:blank is an address, not a search", dest("about:blank") == "about:blank", dest("about:blank"))
+check("javascript: is not run from the address bar",
+      !dest("javascript:alert(1)").hasPrefix("javascript:"), dest("javascript:alert(1)"))
+check("localhost with a port still gets http", dest("localhost:8080/x") == "http://localhost:8080/x")
+
+print("\nReview fixes: site icons")
+check("a PNG is a picture", IconBytes.isBitmap(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0])))
+check("an ICO is a picture", IconBytes.isBitmap(Data([0, 0, 1, 0, 1, 0, 16, 16])))
+check("a JPEG is a picture", IconBytes.isBitmap(Data([0xFF, 0xD8, 0xFF, 0xE0, 0])))
+check("a GIF is a picture", IconBytes.isBitmap(Data("GIF89a".utf8)))
+check("a WebP is a picture", IconBytes.isBitmap(Data("RIFF\u{0}\u{0}\u{0}\u{0}WEBPVP8 ".utf8)))
+check("a PDF is not", !IconBytes.isBitmap(Data("%PDF-1.7".utf8)))
+check("an SVG is not", !IconBytes.isBitmap(Data("<svg xmlns=".utf8)))
+check("nothing is not", !IconBytes.isBitmap(Data()))
+
+print("\nReview fixes: one rebuild per route check")
+do {
+    var gate = RebuildGate()
+    check("the first rebuild runs", gate.shouldApply(key: "3|lists"))
+    check("the same route check asking again is skipped", !gate.shouldApply(key: "3|lists"))
+    check("a new route check runs", gate.shouldApply(key: "4|lists"))
+    check("new filters run", gate.shouldApply(key: "4|lists+1"))
+}
+
 print("\nStar: is the site on the bar")
 let bar = [u("https://1337x.to/"), u("https://nyaa.si/")]
 func mirrors(_ url: URL) -> [String] { url.host == "1337x.to" ? ["1337x.to", "x1337x.cc"] : [] }

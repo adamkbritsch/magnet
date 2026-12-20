@@ -139,7 +139,14 @@ struct TabStrip: View {
             let overflows = width * count > room + 0.5
             Group {
                 if overflows {
-                    ScrollView(.horizontal, showsIndicators: false) { row(records, width: width) }
+                    // Keeps the tab on screen in view as tabs open, close and switch.
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) { row(records, width: width) }
+                            .onAppear { proxy.scrollTo(tabs.list.current.id) }
+                            .onChange(of: tabs.list.current.id) { _, id in
+                                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                            }
+                    }
                 } else {
                     row(records, width: width)
                 }
@@ -157,6 +164,7 @@ struct TabStrip: View {
                         onCloseOthers: { tabs.closeOthers(than: record.id) },
                         onReopen: { tabs.reopen() },
                         canReopen: !tabs.list.closed.isEmpty)
+                    .id(record.id)
             }
             ChromeButton(symbol: "plus", help: "New Tab (\u{2318}T)") { tabs.newTab() }
         }
@@ -265,18 +273,14 @@ struct AddressField: View {
     let home: URL?
     @State private var editing = false
     @State private var text = ""
-    @FocusState private var focused: Bool
 
     var body: some View {
         let page = tabs.selected.url
         HStack(spacing: 6) {
             if editing {
-                TextField("Search \(home?.host ?? "the home site") or enter an address", text: $text)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .focused($focused)
-                    .onSubmit(go)
-                    .onExitCommand { stopEditing() }
+                AddressTextField(text: $text,
+                                 placeholder: "Search \(home?.host ?? "the home site") or enter an address",
+                                 onSubmit: go, onCancel: stopEditing)
             } else {
                 shown(page)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -294,9 +298,6 @@ struct AddressField: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(editing ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1.5)
         )
-        .onChange(of: focused) { _, isFocused in
-            if !isFocused { editing = false }
-        }
         // Another tab: whatever was being typed belonged to the last one.
         .onChange(of: tabs.list.current.id) { _, _ in editing = false }
         .onReceive(NotificationCenter.default.publisher(for: .browserOpenLocation)) { _ in
@@ -335,19 +336,79 @@ struct AddressField: View {
     private func startEditing() {
         text = tabs.selected.url?.absoluteString ?? ""
         editing = true
-        DispatchQueue.main.async { focused = true }
     }
 
     private func stopEditing() {
         editing = false
-        focused = false
     }
 
-    private func go() {
-        let typed = text
+    private func go(_ typed: String) {
         stopEditing()
         guard let url = AddressInput.destination(typed, home: home) else { return }
-        tabs.selected.load(url)
+        if url.scheme?.lowercased() == "magnet" {
+            tabs.selected.sendTypedMagnet(url)
+        } else {
+            tabs.load(url)
+        }
+    }
+}
+
+/// The address bar's text box. AppKit's own field, so Return and Esc arrive as the
+/// commands they are (insert newline, cancel); in a SwiftUI text field Esc can be
+/// taken by word completion instead of leaving the box. Clicking away also leaves it.
+private struct AddressTextField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let onSubmit: (String) -> Void
+    let onCancel: () -> Void
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 12.5)
+        field.placeholderString = placeholder
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.stringValue = text
+        field.delegate = context.coordinator
+        // Taking focus selects the whole address, ready to be typed over.
+        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: AddressTextField
+        init(_ parent: AddressTextField) { self.parent = parent }
+
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSTextField { parent.text = field.stringValue }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                parent.text = textView.string
+                parent.onSubmit(textView.string)
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                parent.onCancel()
+                return true
+            default:
+                return false
+            }
+        }
+
+        func controlTextDidEndEditing(_ note: Notification) { parent.onCancel() }
     }
 }
 
@@ -398,7 +459,7 @@ private struct StarButton: View {
                 return
             }
             guard let scheme = page.scheme, let root = URL(string: "\(scheme)://\(page.host ?? "")/"),
-                  bookmarks.addExtra(title: tabs.selected.title, url: root) else {
+                  bookmarks.addExtra(title: "", url: root) else {
                 tabs.showToast("Couldn\u{2019}t add \(site)", isError: true)
                 return
             }
@@ -476,7 +537,7 @@ struct BookmarkBar: View {
         if NSEvent.modifierFlags.contains(.command) {
             tabs.newTab(url, opening: .background)
         } else {
-            tabs.selected.load(url)
+            tabs.load(url)
         }
     }
 
@@ -490,7 +551,7 @@ struct BookmarkBar: View {
             BarChip(url: configured, label: name, help: "Your home site", action: { open(configured) })
                 .contextMenu {
                     InstanceMenuItems(url: configured,
-                                      open: { tabs.selected.load($0) },
+                                      open: { tabs.load($0) },
                                       report: { tabs.showToast($0, isError: $1) })
                     Button("Copy Address") {
                         NSPasteboard.general.clearContents()
@@ -612,11 +673,8 @@ struct BookmarkBar: View {
             .onDrag { NSItemProvider(object: bm.url.absoluteString as NSString) }
             .contextMenu {
                 InstanceMenuItems(url: bm.url,
-                                  open: { tabs.selected.load($0) },
+                                  open: { tabs.load($0) },
                                   report: { tabs.showToast($0, isError: $1) })
-                Button("Open in New Tab") {
-                    tabs.newTab(MirrorDirectory.shared.resolve(bm.url), opening: .background)
-                }
                 Divider()
                 if bookmarks.isPinned(bm) {
                     Button("Unpin from Left") { bookmarks.setPinned(bm, false) }
