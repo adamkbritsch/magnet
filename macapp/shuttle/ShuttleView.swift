@@ -578,7 +578,7 @@ struct ShuttleView: View {
             SplitChild(SplitPaneSpec(min: ShuttleTheme.listMin,
                                      holdingPriority: ShuttleTheme.Hold.absorbs)) {
                 VStack(spacing: 0) {
-                    let favs = browse.mode == .seedbox ? sourceFavorites : favorites
+                    let favs = favoritesFor(browse)
                     BrowsePane(browse: browse, title: title,
                                onAddToQueue: { enqueue($0) },
                                destinationName: destinationLabel,
@@ -679,13 +679,16 @@ struct ShuttleView: View {
             // Both panes may not sit on the same filesystem. Whichever side was NOT
             // just changed gives way, moving to the first choice that is still free.
             let others = pane === dest
-                ? (other: seedbox, tree: sourceTree, search: sourceSearch)
-                : (other: dest, tree: destTree, search: search)
+                ? (other: seedbox, tree: sourceTree, search: sourceSearch, favorites: sourceFavorites)
+                : (other: dest, tree: destTree, search: search, favorites: favorites)
             if others.other.kind == next.kind {
                 let fallback: FileBackend = next.kind == .seedbox
                     ? store.nasBackend : store.seedboxBackend
                 others.tree.switchTo(fallback)
                 others.search.switchTo(fallback)
+                // Its favorites too: left behind, they kept the old filesystem's
+                // list, so the pane showed one list and saved stars into another.
+                others.favorites.switchTo(fallback)
                 await others.other.switchTo(fallback)
             }
         }
@@ -726,7 +729,7 @@ struct ShuttleView: View {
     private func pickFavorite(_ fav: Favorite, in pane: BrowseStore, tree: TreeStore) {
         // Not named `store`: that is the RelayStore, and shadowing it here would
         // make the toast below read as if it came from the favorites list.
-        let favs = pane.mode == .seedbox ? sourceFavorites : favorites
+        let favs = favoritesFor(pane)
         favs.dismiss()
         let parent = (fav.path as NSString).deletingLastPathComponent
         revealPath = fav.path
@@ -745,9 +748,8 @@ struct ShuttleView: View {
     /// AND the pane body, so with both set the branch ORDER would silently decide
     /// which you got — the kind of bug that looks like the click did nothing.
     private func enterMode(_ pane: BrowseStore, favorites wantFavorites: Bool) {
-        let isSource = pane.mode == .seedbox
-        let s = isSource ? sourceSearch : search
-        let f = isSource ? sourceFavorites : favorites
+        let s = pane === dest ? search : sourceSearch
+        let f = favoritesFor(pane)
         s.active = !wantFavorites
         f.active = wantFavorites
     }
@@ -755,7 +757,7 @@ struct ShuttleView: View {
     /// ⌘D on whichever pane is active.
     private func addCurrentFolderToFavorites() {
         let pane = activePane == .seedbox ? seedbox : dest
-        let favs = pane.mode == .seedbox ? sourceFavorites : favorites
+        let favs = favoritesFor(pane)
         if favs.contains(pane.path) {
             favs.remove(pane.path)
             store.show("Removed from favorites", isError: false)
@@ -765,9 +767,12 @@ struct ShuttleView: View {
         }
     }
 
-    /// The favorites list for whichever filesystem this pane is showing.
+    /// This pane's favorites. Each pane owns one list, which follows the pane's
+    /// filesystem (`switchPane`). Picking by "is it the seedbox?" instead sent a
+    /// pane on the NAS to the OTHER pane's list, so a star landed in one copy
+    /// while the Favorites view showed another.
     private func favoritesFor(_ pane: BrowseStore) -> FavoritesStore {
-        pane.mode == .seedbox ? sourceFavorites : favorites
+        pane === dest ? favorites : sourceFavorites
     }
 
     private var actingPane: BrowseStore { actionPane ?? dest }
@@ -780,7 +785,7 @@ struct ShuttleView: View {
     /// Search mode closes but the results are kept, so ⌘F brings them straight back
     /// without paying for a second walk.
     private func pickResult(_ entry: Entry, in pane: BrowseStore, tree: TreeStore) {
-        (pane.mode == .seedbox ? sourceSearch : search).dismiss()
+        (pane === dest ? search : sourceSearch).dismiss()
         // Always the CONTAINING folder, for a folder result as much as a file:
         // "show me where this is" is the question search answers, and opening a
         // folder answers a different one. The item is selected on arrival, so what
@@ -1005,7 +1010,7 @@ struct ShuttleView: View {
                 plan = real
             }
         }
-        var moved = 0, copied = 0, there = 0
+        var moved = 0, copied = 0, there = 0, stuck = 0, stuckWhy = ""
         for m in plan.moves {
             if FileTags.volume(m.dest) == FileTags.volume(m.entry.path) {
                 switch await p.pane.backend.move(m.entry.path, into: m.dest, newName: nil, overwrite: false) {
@@ -1021,10 +1026,18 @@ struct ShuttleView: View {
                     return
                 }
             } else {
-                _ = await store.send(src: m.entry.path, destDir: m.dest, onConflict: .skip, destName: nil)
-                copied += 1
+                // The relay copies only from the seedbox, so it may well refuse this one:
+                // count it only once it is queued, and keep what it said.
+                switch await store.api.enqueue(src: m.entry.path, destDir: m.dest, onConflict: .skip,
+                                               destName: nil, replace: nil) {
+                case .ok: copied += 1
+                case .conflict: there += 1
+                case .refused(let why), .unreachable(let why): stuck += 1; stuckWhy = why
+                case .unauthorized: stuck += 1; stuckWhy = "Token rejected"
+                }
             }
         }
+        if copied > 0 || stuck > 0 { await store.poll(force: true) }
         var said: [String] = []
         if moved > 0 { said.append("moved \(moved) \(moved == 1 ? "file" : "files") in") }
         if copied > 0 {
@@ -1033,8 +1046,11 @@ struct ShuttleView: View {
             tab = .queued
         }
         if there > 0 { said.append("\(there) already there, left as \(there == 1 ? "it was" : "they were")") }
+        if stuck > 0 {
+            said.append("\(stuck) on another volume left where \(stuck == 1 ? "it is" : "they are") (\(stuckWhy))")
+        }
         let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
-        store.show("\(into): " + said.joined(separator: ", "), isError: false)
+        store.show("\(into): " + said.joined(separator: ", "), isError: stuck > 0)
         await finishMove(moved: moved, pane: p.pane, tree: p.tree, folder: plan.moves.first?.dest ?? p.folder)
     }
 
@@ -1372,11 +1388,12 @@ struct ShuttleView: View {
     /// ones, and a clash has to be answered before the rest continue.
     private func moveEach(_ items: [Entry], into folder: String,
                           pane: BrowseStore, tree: TreeStore) async {
-        var moved = 0
+        var moved = 0, copying = 0
         for (i, item) in items.enumerated() {
-            switch await pane.backend.move(item.path, into: folder, newName: nil, overwrite: false) {
+            let across = pane.kind.crossesVolumes(item.path, into: folder)
+            switch await relocate(item.path, into: folder, pane: pane, newName: nil, overwrite: false) {
             case .moved:
-                moved += 1
+                if across { copying += 1 } else { moved += 1 }
                 // A move is a rename of the path, so a bookmark follows it for the
                 // same reason.
                 favoritesFor(pane).rename(
@@ -1389,20 +1406,52 @@ struct ShuttleView: View {
                 moveClash = PendingMoveClash(item: item, folder: folder, name: name,
                                              existing: existing,
                                              remaining: Array(items.dropFirst(i + 1)),
-                                             movedSoFar: moved)
-                await finishMove(moved: moved, pane: pane, tree: tree, folder: folder)
+                                             movedSoFar: moved + copying)
+                await finishMove(moved: moved + copying, pane: pane, tree: tree, folder: folder)
                 return
             case .refused(let why):
                 store.show(why, isError: true)
-                await finishMove(moved: moved, pane: pane, tree: tree, folder: folder)
+                await finishMove(moved: moved + copying, pane: pane, tree: tree, folder: folder)
                 return
             case .unreachable(let why):
                 store.show(why, isError: true)
                 return
             }
         }
-        store.show(moved == 1 ? "Moved 1 item" : "Moved \(moved) items", isError: false)
-        await finishMove(moved: moved, pane: pane, tree: tree, folder: folder)
+        if let said = Self.movedMessage(moved: moved, copying: copying, into: folder) {
+            store.show(said, isError: false)
+        }
+        await finishMove(moved: moved + copying, pane: pane, tree: tree, folder: folder)
+    }
+
+    /// One item into `folder`: a rename on the same volume, or, on the NAS across
+    /// volumes, a copy job that deletes the original once the copy verifies.
+    private func relocate(_ path: String, into folder: String, pane: BrowseStore,
+                          newName: String?, overwrite: Bool) async -> MoveOutcome {
+        guard pane.kind.crossesVolumes(path, into: folder) else {
+            return await pane.backend.move(path, into: folder, newName: newName, overwrite: overwrite)
+        }
+        switch await store.moveAcross(src: path, destDir: folder,
+                                      overwrite: overwrite, destName: newName) {
+        case .queued: return .moved(folder)
+        case .clash(let report):
+            return .clash(name: report.destName, existing: report.conflicts.first?.path ?? "")
+        case .failed(let why): return .refused(why)
+        }
+    }
+
+    /// "Moved 2 items", "Moving 1 item to Disk2: copying now, the original
+    /// is deleted once the copy checks out", or both. Nil when nothing went.
+    static func movedMessage(moved: Int, copying: Int, into folder: String) -> String? {
+        var parts: [String] = []
+        if moved > 0 { parts.append(moved == 1 ? "Moved 1 item" : "Moved \(moved) items") }
+        if copying > 0 {
+            let n = copying == 1 ? "1 item" : "\(copying) items"
+            let what = copying == 1 ? "the original is" : "each original is"
+            parts.append("\(parts.isEmpty ? "Moving" : "moving") \(n) to \(FileTags.volumeName(folder)): "
+                         + "copying now, \(what) deleted once the copy checks out")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "; ")
     }
 
     private func finishMove(moved: Int, pane: BrowseStore, tree: TreeStore,
@@ -1429,9 +1478,9 @@ struct ShuttleView: View {
         moveClash = nil
         let pane = actingPane, tree = actingTree
         Task {
-            let outcome = await pane.backend.move(clash.item.path, into: clash.folder,
-                                                  newName: overwrite ? nil : newName,
-                                                  overwrite: overwrite)
+            let outcome = await relocate(clash.item.path, into: clash.folder, pane: pane,
+                                         newName: overwrite ? nil : newName,
+                                         overwrite: overwrite)
             if case .moved = outcome {
                 let landed = overwrite ? clash.item.name : newName
                 favoritesFor(pane).rename(

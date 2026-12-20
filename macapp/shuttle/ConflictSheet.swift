@@ -594,9 +594,9 @@ struct ReplaceSheet: View {
 /// folder it was in is the obvious case, and a flat list of children cannot
 /// express it. Hence "Move Here", which targets whatever directory is on screen.
 ///
-/// Bounded by the drop target: the relay refuses a move across volumes (os.rename
-/// would fail with EXDEV), so Up stops at the volume root rather than offering a
-/// destination that is guaranteed to be rejected.
+/// On the NAS, Up reaches `/queue`, the list of volumes: a volume picked there is
+/// a destination, but nothing can be made or put in `/queue` itself. A move to
+/// another volume goes as a copy that deletes the original once it verifies.
 struct MoveToFolderSheet: View {
     let items: [Entry]
     /// Whose rules apply to how far up this sheet may browse.
@@ -625,13 +625,14 @@ struct MoveToFolderSheet: View {
     }
 
     /// How far up you may browse is the backend's rule, not this sheet's: the NAS
-    /// stops at the volume because its move is `os.rename`, while the Mac can go
-    /// all the way to `/` because FileManager copies across volumes.
+    /// stops at its list of volumes, the Mac just below `/`.
     private var parent: String? { backend.moveParent(of: path) }
 
     private var movingHere: Bool { chosen == nil && trimmed.isEmpty }
     private var canConfirm: Bool {
         if chosen != nil { return true }
+        // The NAS's list of volumes: only a volume picked from it is a destination.
+        guard backend.isInsideRoot(path) else { return false }
         if newNameValid { return true }
         // "Move Here" is only an action somewhere else.
         return path != origin
@@ -639,6 +640,12 @@ struct MoveToFolderSheet: View {
 
     private var joinsExisting: Bool {
         chosen == nil && !trimmed.isEmpty && folders.contains { $0.name == trimmed }
+    }
+
+    /// A NAS destination on another volume than the items: a copy, not a rename.
+    private var crossesVolumes: Bool {
+        guard let first = items.first else { return false }
+        return backend.kind.crossesVolumes(first.path, into: chosen ?? path)
     }
 
     private var confirmLabel: String {
@@ -707,6 +714,14 @@ struct MoveToFolderSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(ShuttleTheme.hairline, lineWidth: 1))
 
+            if crossesVolumes {
+                Text("That is another volume: they are copied there, and each original is deleted once its copy checks out.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if backend.isInsideRoot(path) {
             VStack(alignment: .leading, spacing: 5) {
                 pick("New folder here", picked: chosen == nil && !trimmed.isEmpty) {
                     chosen = nil
@@ -730,6 +745,7 @@ struct MoveToFolderSheet: View {
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 20)
                 }
+            }
             }
 
             HStack {

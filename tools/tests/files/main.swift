@@ -330,5 +330,49 @@ MainActor.assumeIsolated {
           tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)"), on: .nas) == nil && !tags.canFollow)
 }
 
+// Moves across NAS volumes, and favorites that two panes share a filesystem's list of.
+MainActor.assumeIsolated {
+    let nas = RelayBackend(kind: .nas, api: RelayAPI(base: "http://relay.invalid:8789", token: "t"))
+    check("until the NAS can copy across volumes, the move sheet stops at the volume",
+          nas.moveParent(of: "/queue/Disk2/Movies") == "/queue/Disk2" && nas.moveParent(of: "/queue/Disk2") == nil)
+    RelayBackend.copiesAcrossVolumes = true
+    check("once it can, the move sheet climbs to the NAS's list of volumes",
+          nas.moveParent(of: "/queue/Disk2/Movies") == "/queue/Disk2"
+              && nas.moveParent(of: "/queue/Disk2") == "/queue" && nas.moveParent(of: "/queue") == nil)
+    RelayBackend.copiesAcrossVolumes = false
+    check("nothing is put in the list of volumes itself, only in a volume",
+          !nas.isInsideRoot("/queue") && nas.isInsideRoot("/queue/Disk2"))
+    let seedbox = RelayBackend(kind: .seedbox, api: RelayAPI(base: "http://relay.invalid:8789", token: "t"))
+    check("the seedbox's move sheet still does not climb", seedbox.moveParent(of: "/seedbox/downloads/TV") == nil)
+    check("another NAS volume is a crossing; the same volume, the seedbox or the Mac is not",
+          BackendKind.nas.crossesVolumes("/queue/Disk2/Movies/A.mkv", into: "/queue/Disk3/Movies")
+              && BackendKind.nas.crossesVolumes("/queue/Disk2/A.mkv", into: "/queue/Disk3")
+              && !BackendKind.nas.crossesVolumes("/queue/Disk2/Movies/A.mkv", into: "/queue/Disk2/Old")
+              && BackendKind.nas.crossesVolumes("/queue/Disk2/A.mkv", into: "/queue/Disk20/Movies")
+              && !BackendKind.seedbox.crossesVolumes("/seedbox/downloads/A", into: "/seedbox/downloads/B")
+              && !BackendKind.mac.crossesVolumes("/tmp/fav/A", into: "/Volumes/Other"))
+    check("a move to another volume says it is a copy that deletes each original once it checks out",
+          ShuttleView.movedMessage(moved: 0, copying: 2, into: "/queue/Disk3/Movies")
+              == "Moving 2 items to Disk3: copying now, each original is deleted once the copy checks out"
+              && ShuttleView.movedMessage(moved: 1, copying: 1, into: "/queue/Disk3/Movies")
+              == "Moved 1 item; moving 1 item to Disk3: copying now, the original is deleted once the copy checks out"
+              && ShuttleView.movedMessage(moved: 0, copying: 0, into: "/queue/Disk3") == nil)
+
+    let key = "shuttle.favorites.mac"
+    let before = UserDefaults.standard.data(forKey: key)
+    UserDefaults.standard.removeObject(forKey: key)
+    let a = FavoritesStore(backend: LocalBackend())
+    let b = FavoritesStore(backend: LocalBackend())
+    a.addPath("/tmp/fav/One")
+    b.addPath("/tmp/fav/Two")          // b's copy predates a's add
+    let c = FavoritesStore(backend: LocalBackend())
+    check("a star saved by one list is never dropped by another list of the same filesystem",
+          c.contains("/tmp/fav/One") && c.contains("/tmp/fav/Two"), "\(c.items.map(\.path))")
+    a.remove("/tmp/fav/Two")
+    check("and a removal starts from what is saved too", !FavoritesStore(backend: LocalBackend()).contains("/tmp/fav/Two")
+              && FavoritesStore(backend: LocalBackend()).contains("/tmp/fav/One"))
+    if let before { UserDefaults.standard.set(before, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

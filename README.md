@@ -248,6 +248,9 @@ to or from this Mac), through the same queue and the same "already there" questi
 - You can also move, replace, delete, make folders (on the NAS and this Mac), bulk-rename
   (on the NAS and this Mac), search either side, keep favorites, check a finished copy's
   file count, and read a transfer's log.
+- **Favorites belong to a filesystem.** Each pane's favorites follow whichever of the
+  seedbox, the NAS or this Mac it shows, and every change starts from the saved list, so a
+  star added in one pane is never lost to the other.
 - **Files follows qBittorrent.** While Files is open, Magnet reads qBittorrent's own change
   feed every two seconds, and the seedbox side keeps up without a Refresh:
 
@@ -295,7 +298,7 @@ other category offered for it.
 | Side | A category's folder | Changing a tag |
 |---|---|---|
 | **Seedbox** | Its own folder in qBittorrent's downloads folder (Automatic's episodes share `TV` with yours). qBittorrent keeps each category's torrents there, so the folder and the torrent's category are one and the same. How its copy to the NAS is going shows beside the tag. | Gives the torrent that category, and qBittorrent moves it into the category's folder. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". Not while its copy to the NAS is running. |
-| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied, except a TV episode whose show lives on another volume (below). |
+| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied; a TV episode whose show lives on another volume stays put (below). |
 | **This Mac** | None, so nothing here is tagged. | Right-click → Category sends it to that category's NAS folder with the most free space (TV: to the show's season folder). |
 
 **Movies and TV take only the video files.** Whichever side it comes from, the folder it
@@ -310,8 +313,10 @@ after a video go with it.
   takes them all.
 
 Giving a NAS folder Movies or TV asks first and says which files go where; on the NAS
-they move, or are copied across when the show lives on another volume (the originals
-stay). A folder with no movie or episode in it is refused.
+they move within their volume. One whose show lives on another volume is left where it
+is, and the message says so: the relay copies only from the seedbox, so nothing on the
+NAS can be copied between its volumes yet. A folder with no movie or episode in it is
+refused.
 
 A followed show's tag has a bell. Right-click a show's tag (or the row) to **Follow** it,
 **Unfollow** it or open its **Show Page** beside the files. Following from a NAS folder
@@ -442,7 +447,21 @@ for it alone) or **Find a Replacement** (it is removed, and the NAS searches for
 release of the same thing, by title, episode or year, and resolution; each candidate is
 checked as soon as its file list is known, one with a program in it is skipped, and the
 first clean one downloads under the same category). **Later** keeps them for next time.
-TV and movies are also checked for a real video before they are copied. Each category can turn the check off
+TV and movies are also checked for a real video before they are copied.
+
+**Plex has to match it first.** Before a Movies or TV download goes into the library, the NAS
+asks Plex's own search (with the NAS's Plex account) whether the name will match. A movie is
+checked by its video's file name, the name Plex reads from a loose file, and then by the
+torrent's name; matched only by the torrent's name, it is copied under that name, as
+"Title (Year).mkv" (subtitles follow). A show matches when the library has it already or
+Plex knows the title. Only an exact title (and year, give or take one) counts. One Plex
+cannot place waits on the seedbox, and Magnet shows a window, checked as soon as its file
+list is known, so usually while it is still downloading: **Rename and Try Again** (type the
+title as Plex lists it, with its year; Plex is asked again on the spot, and the copy goes
+under that name) or **Change Category**. If Plex's search does not answer, it is copied as
+before.
+
+Each category can turn the program check off
 (Settings → Categories → **Refuse downloads with a program in them**), for when you mean to
 download something with a program in it: that category then copies the whole download as it
 is, folder and all, with nothing refused, picked out or left behind (TV and Movies too).

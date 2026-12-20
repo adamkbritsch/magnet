@@ -540,6 +540,26 @@ struct AutoReviewItem: Codable, Identifiable, Hashable {
     var id: String { key }
 }
 
+/// Movies and TV downloads Plex would not match under their names: held back from the
+/// NAS until they are renamed (to a name Plex matches) or given another category.
+struct AutoUnmatched: Codable {
+    let items: [AutoUnmatchedItem]
+}
+
+struct AutoUnmatchedItem: Codable, Identifiable, Hashable {
+    /// The torrent's hash.
+    let key: String
+    let name: String
+    let category: String
+    /// "movies" or "tv".
+    let kind: String
+    /// What Plex could not find, e.g. "Plex finds no movie called “Qwzx” (2011)".
+    let why: String
+    /// What the rename box starts with: the title (and year) from the torrent's name.
+    let suggest: String?
+    var id: String { key }
+}
+
 /// The NAS's answer to `place`: the show's folder and each file's season folder.
 struct AutoPlacement: Decodable {
     struct Place: Decodable { let path: String; let dest: String }
@@ -679,6 +699,18 @@ struct AutoClient: Sendable {
     /// approve, replace (find another release automatically) or dismiss.
     func review(_ key: String, _ action: String) async throws -> AutoReview {
         try decode(AutoReview.self, await request("POST", "v1/review", body: ["hash": key, "action": action], timeout: 60))
+    }
+
+    func unmatched() async throws -> AutoUnmatched {
+        try decode(AutoUnmatched.self, await request("GET", "v1/unmatched"))
+    }
+
+    /// Rename it to `name` (the NAS asks Plex again first), or give it `category`.
+    func unmatched(_ key: String, rename name: String? = nil, category: String? = nil) async throws -> AutoUnmatched {
+        var body: [String: Any] = ["hash": key, "action": name != nil ? "rename" : "category"]
+        if let name { body["name"] = name }
+        if let category { body["category"] = category }
+        return try decode(AutoUnmatched.self, await request("POST", "v1/unmatched", body: body, timeout: 60))
     }
 
     /// Where an item's episodes go when Files gives it TV; `dry` only asks.

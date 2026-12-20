@@ -8,6 +8,14 @@ import Foundation
 /// with `guards.py`; for the third this process does, with `FileManager`.
 enum BackendKind: String, Equatable {
     case seedbox, nas, mac
+
+    /// A NAS move from one volume to another, which the relay's `os.rename`
+    /// cannot do: Files sends it as a copy that deletes the original once it verifies.
+    func crossesVolumes(_ path: String, into folder: String) -> Bool {
+        func volume(_ p: String) -> Substring? { p.split(separator: "/").dropFirst().first }
+        return self == .nas && path.hasPrefix("/queue/") && folder.hasPrefix("/queue/")
+            && volume(path) != volume(folder)
+    }
 }
 
 /// One filesystem a pane can browse and act on.
@@ -105,13 +113,19 @@ final class RelayBackend: FileBackend {
         "Pick a destination folder first — /queue itself is the list of volumes"
     }
 
-    /// Stops at the volume: `/queue/<volume>` is as far as a move can go,
-    /// because the relay's move is `os.rename` and crossing a drop target would
-    /// fail EXDEV.
+    /// Whether the NAS can copy from one of its volumes to another. The relay's move
+    /// is `os.rename`, which cannot cross volumes (EXDEV), and its copy jobs start
+    /// only from the seedbox, so for now it cannot: off until it can.
+    static var copiesAcrossVolumes = false
+
+    /// Up to `/queue`, the list of volumes, once a move can go to another volume
+    /// (a copy job that deletes the original once the copy verifies,
+    /// `ShuttleView.moveEach`); until then it stops at the volume. The seedbox gets
+    /// no Up at all.
     func moveParent(of path: String) -> String? {
+        guard path.hasPrefix("/queue/") else { return nil }
         let up = (path as NSString).deletingLastPathComponent
-        guard up.hasPrefix("/queue/"), up != "/queue" else { return nil }
-        return up
+        return up == "/queue" && !Self.copiesAcrossVolumes ? nil : up
     }
 
     func browse(_ path: String, limit: Int?) async -> BrowseResult {

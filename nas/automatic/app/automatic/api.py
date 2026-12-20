@@ -1247,6 +1247,14 @@ def make_handler(api):
                     if method == "POST":
                         return self._json(200, api.sorter.review(str(body.get("hash") or ""), str(body.get("action") or "")))
                     return self._json(200, api.sorter.review_items())
+                if path == "/v1/unmatched":
+                    if not api.sorter:
+                        return self._json(404, {"error": "categories need the Files relay on the NAS"})
+                    if method == "POST":
+                        return self._json(200, api.sorter.unmatched_action(
+                            str(body.get("hash") or ""), str(body.get("action") or ""),
+                            name=body.get("name"), category=body.get("category")))
+                    return self._json(200, api.sorter.unmatched_items())
                 if path.startswith("/v1/torrents"):
                     if not api.torrents:
                         return self._json(404, {"error": "torrents need the seedbox login on the NAS"})

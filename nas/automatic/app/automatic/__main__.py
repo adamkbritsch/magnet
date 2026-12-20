@@ -15,6 +15,7 @@ from .torrents import Torrents
 from .space import SeedboxSpace
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
+from .plexmatch import PlexMatch
 from .sonarr import Sonarr, read_api_key
 from .sources import Prowlarr, ProwlarrError, SourceSync, read_api_key as prowlarr_key
 from .store import Store
@@ -106,6 +107,9 @@ def main():
               sorter=sorter, torrents=Torrents(qbit, prowlarr, log))
     if sorter:
         sorter.finder = api.torrents.find
+        # Whether Plex will match a Movies or TV download, asked before it is copied.
+        if px:
+            sorter.matcher = PlexMatch(px[1])
     # The seedbox plan's real room: for the gate's "enough space to start" and for
     # superseeding, which gives way when the room runs short.
     space = SeedboxSpace(qbit, store, Relay(os.environ["RELAY_URL"], os.environ["RELAY_TOKEN"], timeout=900)

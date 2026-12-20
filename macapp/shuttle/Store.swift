@@ -356,6 +356,28 @@ final class RelayStore: ObservableObject {
 
     // ---------- actions ----------
 
+    enum AcrossOutcome { case queued, clash(ConflictReport), failed(String) }
+
+    /// A NAS move to another volume: a copy job whose `replace` is the source, so
+    /// the relay deletes the original only once the copy has landed and its file
+    /// count and size match. A taken name comes back as a clash, never overwritten
+    /// unless `overwrite` says so.
+    func moveAcross(src: String, destDir: String, overwrite: Bool = false,
+                    destName: String? = nil) async -> AcrossOutcome {
+        var out = AcrossOutcome.failed("")
+        switch await api.enqueue(src: src, destDir: destDir,
+                                 onConflict: overwrite ? .overwrite : nil,
+                                 destName: destName, replace: src) {
+        case .ok: out = .queued
+        case .conflict(let report): out = .clash(report)
+        case .refused(let why): out = .failed(why)
+        case .unauthorized: status = .offline(.unauthorized); out = .failed("Token rejected")
+        case .unreachable(let why): out = .failed(why)
+        }
+        await poll(force: true)
+        return out
+    }
+
     /// Returns the relay's conflict report when it refused, so the caller can ask.
     /// Nil means the job was queued (or failed for some other reason, already shown).
     @discardableResult

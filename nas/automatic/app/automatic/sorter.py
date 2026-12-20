@@ -47,6 +47,7 @@ import urllib.parse
 import urllib.request
 
 from . import qbstate, rules
+from .plexmatch import MatchUnavailable
 from .qbit import AuthRejected, UpstreamError
 from .seasons import PADDED, VIDEO, season_of_dir, standard_name
 from .sonarr import SonarrError
@@ -268,6 +269,24 @@ def display_title(name):
     "Old.Film.2011.1080p.BluRay.mkv"."""
     words, year = _title_parts(name)
     return safe_folder(f"{words} ({year})" if year else words)
+
+
+def renamed(videos, subs, as_name):
+    """{file: new name} for a movie copied as `as_name` ("Old Film (2011)"): the video
+    "Old Film (2011).mkv" (parts of one in name order: "... - pt1.mkv"), and each subtitle
+    after its video, keeping what follows the video's name (".en.srt")."""
+    out, stems = {}, {}
+    ordered = sorted(videos, key=lambda n: os.path.basename(n).lower())
+    for i, n in enumerate(ordered, 1):
+        stem, ext = os.path.splitext(os.path.basename(n))
+        new = as_name if len(ordered) == 1 else f"{as_name} - pt{i}"
+        out[n] = new + ext
+        stems[stem] = new
+    for n in subs:
+        base = os.path.basename(n)
+        old = max((st for st in stems if base.startswith(st)), key=len, default=None)
+        out[n] = stems[old] + base[len(old):] if old else base
+    return out
 # Automatic's downloads had a category of their own before they shared TV.
 LEGACY_AUTOMATIC = "tv-sonarr"
 SUPERSEED_DEFAULT = 7 * 86400     # a week
@@ -358,6 +377,9 @@ class Sorter:
         self.automatic_done = lambda h: False
         # query -> [{title, seeders, url}]: the seedbox's search, for replacements.
         self.finder = None
+        # plexmatch.PlexMatch: whether Plex will match a Movies or TV download, asked
+        # before it is copied. None: not asked.
+        self.matcher = None
 
     # -- the categories ------------------------------------------------------------
     def categories(self):
@@ -718,7 +740,7 @@ class Sorter:
         torrent for a folder, its biggest file for a file. Or a string, as plan()."""
         files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])
                  if f.get("priority", 1) != 0]
-        root = self._seedbox_path(t)
+        root = self._seedbox_path(t, files)
         if root is None:
             return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"
         if not files:
@@ -894,6 +916,15 @@ class Sorter:
             if entry is not None and entry.get("category") != cat and entry["status"] != "copying":
                 del state[h]
                 entry = None
+            if cats[cat]["kind"] in (TV, MOVIES) and (entry is None or entry["status"] in ("new", "waiting")) \
+                    and not self._matches(t, cats[cat]):
+                # Magnet asks what to call it, or which category it belongs in. Its
+                # copy waits until then.
+                if entry is None and qbstate.is_finished(t):
+                    state[h] = entry = {"name": t.get("name"), "category": cat, "status": "new", "at": self.now()}
+                if entry is not None:
+                    self._wait(entry, h, "Plex would not match it under its name")
+                continue
             if entry is None and qbstate.is_finished(t):
                 state[h] = entry = {"name": t.get("name"), "category": cat, "status": "new", "at": self.now()}
             if entry is None:
@@ -914,8 +945,13 @@ class Sorter:
         if any(h not in known or self.now() - a["at"] >= ASK_HOLD for h, a in fresh.items()):
             self.store.put("sorter.asking", {h: a for h, a in fresh.items()
                                              if h in known and self.now() - a["at"] < ASK_HOLD})
+        for key in ("sorter.unmatched", "sorter.matched", "sorter.copy_as"):
+            got = self.store.get(key, {})
+            if any(h not in known for h in got):
+                self.store.put(key, {h: v for h, v in got.items() if h in known})
         # Forget torrents that are gone from the seedbox once their story is over.
-        for h in [h for h, e in state.items() if h not in known and e["status"] in ("done", "removed", "refused", "held")]:
+        for h in [h for h, e in state.items() if h not in known
+                  and e["status"] in ("done", "removed", "refused", "held", "new", "waiting", "failed")]:
             if self.now() - state[h].get("at", 0) > 7 * 86400:
                 del state[h]
         self.store.put("sorter.torrents", state)
@@ -1168,12 +1204,14 @@ class Sorter:
                     self._wait(entry, h, plan)
                 return
             jobs = []
-            for src, dest in plan:
+            for src, dest, *named in plan:
                 # A replace was confirmed when it was chosen, so a same-named item there
-                # is overwritten rather than asked about.
+                # is overwritten rather than asked about. A third item is the name it
+                # lands under: one renamed so Plex matches it.
                 try:
                     jobs.append(self.relay.enqueue(src, dest, on_conflict="overwrite", replace=replace)
-                                if replace and not beside else self.relay.enqueue(src, dest))
+                                if replace and not beside
+                                else self.relay.enqueue(src, dest, dest_name=named[0] if named else None))
                 except RelayError as e:
                     if jobs or "source does not exist" not in str(e):
                         raise
@@ -1181,7 +1219,7 @@ class Sorter:
                     # that category's folder. The next pass plans from where it lands.
                     self._wait(entry, h, "its files are moving on the seedbox")
                     return
-            entry.update(status="copying", jobs=jobs, dests=sorted({d for _, d in plan}), at=self.now(), why=None)
+            entry.update(status="copying", jobs=jobs, dests=sorted({p[1] for p in plan}), at=self.now(), why=None)
             self.store.event("sorting", h, f"{t.get('name')}: copying to {', '.join(entry['dests'])}"
                                            + (f", beside {os.path.basename(replace)}" if beside
                                               else f" in place of {os.path.basename(replace)}" if replace else ""))
@@ -1426,6 +1464,151 @@ class Sorter:
             self.store.event("sort_waiting", h, f"{entry['name']}: waiting -- {why}")
         entry.update(status="waiting", why=why, at=self.now())
 
+    # -- will Plex match it? --------------------------------------------------------------
+    @staticmethod
+    def _movie_names(t, files):
+        """The names Plex could read a movie by: its biggest video's file name (what Plex
+        reads from a loose file), then the torrent's own name."""
+        videos = [(n, s) for n, s in files if n.lower().endswith(VIDEO) and not SAMPLE.search(os.path.basename(n))]
+        out = [os.path.basename(max(videos, key=lambda v: v[1])[0])] if videos else []
+        return out + ([t["name"]] if t.get("name") else [])
+
+    def check_match(self, t, cat, files, as_name=None):
+        """Whether Plex will match this download in `cat`: (True, the name to copy it as,
+        or None to keep its own), (False, why not), or (None, why) when there is no
+        verdict (no Plex account here, or its search did not answer)."""
+        if not self.matcher:
+            return None, "no Plex account on the NAS"
+        try:
+            if cat["kind"] == MOVIES:
+                names = [as_name] if as_name else self._movie_names(t, files)
+                for i, n in enumerate(names):
+                    words, year = _title_parts(n)
+                    if words and self.matcher.find(words, year, "movie"):
+                        # Matched by a name other than the file's own: copied under it, so
+                        # the file in the library matches as well.
+                        return True, (display_title(n) if as_name or i > 0 else None)
+                words, year = _title_parts(names[0]) if names else ("", None)
+                return False, "Plex finds no movie called " + (f"\u201c{words}\u201d" + (f" ({year})" if year else "")
+                                                               if words else "anything in its name")
+            if as_name:
+                words, year = _title_parts(as_name)
+                if words and (self._find_titled(words, cat) or self.matcher.find(words, year, "show")):
+                    return True, display_title(as_name)
+                return False, f"Plex finds no show called \u201c{words or as_name}\u201d"
+            name = t.get("name") or ""
+            if self._find_show(name, cat):
+                return True, None           # the library has it already
+            title = show_title(name)
+            if title and self.matcher.find(title, None, "show"):
+                return True, None
+            return False, "Plex finds no show called " + (f"\u201c{title}\u201d" if title else "anything in its name")
+        except MatchUnavailable as e:
+            return None, str(e)
+
+    def _copy_as(self, t, cat):
+        """The name Magnet gave it (or the sorter chose) so Plex matches it, in this category."""
+        got = self.store.get("sorter.copy_as", {}).get(t["hash"].lower()) or {}
+        return got.get("name") if got.get("category") == cat["name"] else None
+
+    def _matches(self, t, cat):
+        """False while Plex would not match it (Magnet then asks what to call it). Judged
+        once for each category and name, as soon as qBittorrent knows its files; with no
+        verdict (Plex not answering) it goes ahead as before."""
+        h = t["hash"].lower()
+        as_name = self._copy_as(t, cat)
+        judged = self.store.get("sorter.matched", {}).get(h) or {}
+        if judged.get("category") == cat["name"] and judged.get("as") == (as_name or ""):
+            return judged.get("ok", True)
+        if not qbstate.has_metadata(t) or qbstate.is_checking(t):
+            return True
+        files = self._wanted_files(h)
+        if not files:
+            return True
+        ok, said = self.check_match(t, cat, files, as_name)
+        if ok is None:
+            if self.matcher:
+                self.log(f"sorter: could not ask Plex about {t.get('name')}: {said}")
+            return True
+        unmatched = self.store.get("sorter.unmatched", {})
+        if ok:
+            if unmatched.pop(h, None) is not None:
+                self.store.put("sorter.unmatched", unmatched)
+            if said and said != as_name:
+                copy_as = self.store.get("sorter.copy_as", {})
+                copy_as[h] = {"category": cat["name"], "name": said}
+                self.store.put("sorter.copy_as", copy_as)
+                as_name = said
+                self.store.event("renamed", h, f"{t.get('name')}: copied as {said}, the name Plex matches")
+        else:
+            unmatched[h] = {"hash": h, "name": t.get("name"), "category": cat["name"], "kind": cat["kind"],
+                            "why": said, "suggest": self._suggest(t, cat), "at": self.now()}
+            self.store.put("sorter.unmatched", unmatched)
+            self.store.event("unmatched", h, f"{t.get('name')}: not copied yet -- {said}")
+            self.log(f"sorter: {t.get('name')}: {said}")
+        matched = self.store.get("sorter.matched", {})
+        matched[h] = {"category": cat["name"], "as": as_name or "", "ok": bool(ok)}
+        self.store.put("sorter.matched", matched)
+        return bool(ok)
+
+    @staticmethod
+    def _suggest(t, cat):
+        """What the rename box starts with: the title (and year) from the torrent's name."""
+        name = t.get("name") or ""
+        return display_title(name) if cat["kind"] == MOVIES else (show_title(name) or display_title(name))
+
+    def unmatched_items(self):
+        """Movies and TV downloads Plex would not match under their names, oldest first."""
+        items = [dict(i, key=h) for h, i in self.store.get("sorter.unmatched", {}).items()]
+        items.sort(key=lambda i: i.get("at", 0))
+        return {"items": items}
+
+    def unmatched_action(self, key, action, name=None, category=None):
+        """rename: try `name` (a movie's "Title (Year)", a show's title); when Plex
+        matches it, the download is copied under it. category: give it another category."""
+        key = (key or "").lower()
+        unmatched = self.store.get("sorter.unmatched", {})
+        item = unmatched.get(key)
+        if not item:
+            raise ValueError("nothing is waiting under that hash")
+        if action == "category":
+            category = (category or "").strip()
+            if not category:
+                raise ValueError("which category?")
+            try:
+                self.qbit.post("/api/v2/torrents/setCategory", {"hashes": key, "category": category})
+                self.qbit.post("/api/v2/torrents/setAutoManagement", {"hashes": key, "enable": "true"})
+            except (UpstreamError, AuthRejected) as e:
+                raise ValueError(f"the seedbox did not take the category: {e}") from None
+            del unmatched[key]
+            self.store.put("sorter.unmatched", unmatched)
+            self.store.event("category", key, f"{item['name']}: category {category}")
+            return self.unmatched_items()
+        if action != "rename":
+            raise ValueError("action must be rename or category")
+        name = re.sub(r"\s+", " ", (name or "").strip())
+        if not name or "/" in name or name in (".", ".."):
+            raise ValueError("give it a name")
+        t = self._torrent(key)
+        cat = next((c for c in self.categories() if c["name"] == item["category"]), None)
+        if t is None or cat is None:
+            raise ValueError("it is no longer on the seedbox in that category")
+        ok, said = self.check_match(t, cat, self._wanted_files(key), as_name=name)
+        if ok is None:
+            raise ValueError(said)
+        if not ok:
+            raise ValueError(f"{said} either -- try the title as Plex lists it, with its year")
+        copy_as = self.store.get("sorter.copy_as", {})
+        copy_as[key] = {"category": cat["name"], "name": said or name}
+        self.store.put("sorter.copy_as", copy_as)
+        matched = self.store.get("sorter.matched", {})
+        matched[key] = {"category": cat["name"], "as": said or name, "ok": True}
+        self.store.put("sorter.matched", matched)
+        del unmatched[key]
+        self.store.put("sorter.unmatched", unmatched)
+        self.store.event("renamed", key, f"{item['name']}: copied as {said or name}, which Plex matches")
+        return self.unmatched_items()
+
     # -- where things go ---------------------------------------------------------------
     def plan(self, t, cat):
         """[(relay source, relay destination folder)], or a string saying why not now
@@ -1434,7 +1617,7 @@ class Sorter:
         # alone, never the episodes that were left on the seedbox's list unwanted.
         files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])
                  if f.get("priority", 1) != 0]
-        root = self._seedbox_path(t)
+        root = self._seedbox_path(t, files)
         if root is None:
             return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"
         check = cat.get("check_files", True)
@@ -1479,17 +1662,23 @@ class Sorter:
                     and any(os.path.basename(n).startswith(st) for st in stems)]
             size = sum(s for _, s in keep + subs)
             dest = self._roomiest(cat["folders"], size)
-            return [(src(n), dest) for n, _ in keep + subs] if dest else self._no_room(cat, size)
+            if not dest:
+                return self._no_room(cat, size)
+            as_name = self._copy_as(t, cat)
+            if as_name:
+                names = renamed([n for n, _ in keep], [n for n, _ in subs], as_name)
+                return [(src(n), dest, names[n]) for n, _ in keep + subs]
+            return [(src(n), dest) for n, _ in keep + subs]
         return self._plan_tv(t, cat, files, videos, src)
 
     def _plan_tv(self, t, cat, files, videos, src):
         name = t.get("name") or ""
-        placed = self.place_tv(name, cat, episodes(name, files))
+        placed = self.place_tv(name, cat, episodes(name, files), title=self._copy_as(t, cat))
         if isinstance(placed, str):
             return placed
         return [(src(n), dest) for n, dest in placed]
 
-    def place_tv(self, name, cat, picked, volume=None, dry=False):
+    def place_tv(self, name, cat, picked, volume=None, dry=False, title=None):
         """[(file, season folder)] for `picked` (from `episodes`), or a string saying why
         not. The show's folder is the one the library already has, on whichever volume;
         a show it does not have gets a new folder, in the TV folder on `volume` when there
@@ -1499,15 +1688,17 @@ class Sorter:
             return "refused: no episode in it says which season it belongs to"
         size = sum(s for n, s, _ in picked if n.lower().endswith(VIDEO))
         same = (lambda p: volume is not None and p.split("/")[:3] == volume.rstrip("/").split("/")[:3])
-        show = self._find_show(name, cat)
+        # `title`: the show's name as Magnet gave it, so Plex matches it.
+        show = self._find_titled(_title_parts(title)[0], cat) if title else self._find_show(name, cat)
         if show is None:
-            title = show_title(name)
+            given = title
+            title = _title_parts(title)[0] if title else show_title(name)
             if not title:
                 return "refused: no show name in its name"
             root = next((f for f in cat["folders"] if same(f)), None) or self._roomiest(cat["folders"], size)
             if root is None:
                 return self._no_room(cat, size)
-            folder = safe_folder(self._canonical(title))
+            folder = safe_folder(given if given and _title_parts(given)[1] else self._canonical(title))
             show = f"{root}/{folder}" if dry else self.relay.mkdir(root, folder)
             existing = []
         else:
@@ -1565,6 +1756,17 @@ class Sorter:
                     return f"{folder}/{d}"
         return None
 
+    def _find_titled(self, title, cat):
+        """The relay path of the library's folder for a show of this title, if it has one."""
+        want = norm(title)
+        if not want:
+            return None
+        for folder in cat["folders"]:
+            for d in self._list_dirs(folder):
+                if norm(d) == want:
+                    return f"{folder}/{d}"
+        return None
+
     def _canonical(self, title):
         """"Title (Year)" from Sonarr's lookup when it knows the show, else the title."""
         if self.sonarr:
@@ -1606,14 +1808,30 @@ class Sorter:
                 f"({size / 1024 ** 3:.1f} GB to copy)")
 
     # -- paths ---------------------------------------------------------------------------
-    def _seedbox_path(self, t):
+    def _seedbox_path(self, t, files=None):
+        """The torrent's top on the seedbox, as Files sees it: its folder, or its one
+        file. qBittorrent's content path is the FILE for a one-file torrent even when
+        that file sits in a folder of its own. Taken as the top, the file's path was
+        built as ".../film.mkv/film.mkv", which never exists, and the copy waited for
+        ever on "its files are moving". `files` (the wanted ones) says where the folder
+        ends; without them, the torrent's name does."""
         content = (t.get("content_path") or "").rstrip("/")
         a, b = (x.rstrip("/") for x in self.seedbox_map)
         if content == a:
             return b
         if not content.startswith(a + "/"):
             return None
-        return b + "/" + content[len(a) + 1:]
+        path = b + "/" + content[len(a) + 1:]
+        if files is not None:
+            if len(files) == 1 and "/" in files[0][0]:
+                inner = files[0][0].split("/", 1)[1]
+                if path.endswith("/" + inner):
+                    path = path[:-len(inner) - 1]
+        else:
+            name = t.get("name") or ""
+            if name and os.path.basename(path) != name and os.path.basename(os.path.dirname(path)) == name:
+                path = os.path.dirname(path)
+        return path
 
     def relay_folder(self, sonarr_path):
         """Where Files sees a folder Sonarr names, or None."""

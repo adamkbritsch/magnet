@@ -153,6 +153,21 @@ class FakePlex:
         self.refreshed.append((section, path))
 
 
+class FakeMatcher:
+    """Plex's search: {kind: [(title, year)]}, and every query asked."""
+    def __init__(self, known=None):
+        self.known = known or {}
+        self.asked = []
+        self.down = False
+
+    def find(self, title, year, kind):
+        from automatic.plexmatch import MatchUnavailable, pick
+        self.asked.append((title, year, kind))
+        if self.down:
+            raise MatchUnavailable("Plex's search did not answer")
+        return pick(self.known.get(kind, []), title, year)
+
+
 class Names(unittest.TestCase):
     def test_what_a_name_says(self):
         self.assertEqual(so.classify("Arthur Christmas 2011 MULTi 1080p WEB H264-FW"), so.MOVIES)
@@ -207,6 +222,93 @@ class Sorting(unittest.TestCase):
 
     def kinds(self, n=20):
         return [e["kind"] for e in self.store.events(n)]
+
+    # -- will Plex match it? --------------------------------------------------------------
+    def test_a_movie_plex_matches_by_its_file_name_is_copied_as_it_is(self):
+        self.s.matcher = FakeMatcher({"movie": [("Film", 2011)]})
+        self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film 2011 1080p BluRay/Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 1)
+        self.assertIsNone(self.relay.names[1][0], "its own name")
+        self.assertEqual(self.s.unmatched_items()["items"], [])
+
+    def test_a_movie_matched_only_by_the_torrents_name_is_copied_under_that_name(self):
+        self.s.matcher = FakeMatcher({"movie": [("Old Film", 2011)]})
+        self.torrent("a" * 40, "Old Film 2011 1080p BluRay", [("Old Film 2011 1080p BluRay/ofilm-1080p.mkv", 8 * GB),
+                                                               ("Old Film 2011 1080p BluRay/ofilm-1080p.en.srt", 9000)])
+        self.s.tick()
+        self.assertEqual({self.relay.names[j][0] for j, _, _ in self.relay.jobs},
+                         {"Old Film (2011).mkv", "Old Film (2011).en.srt"})
+        self.assertIn("renamed", self.kinds())
+
+    def test_a_movie_plex_cannot_match_waits_and_magnet_is_asked(self):
+        self.s.matcher = FakeMatcher({"movie": [("Something Else", 2011)]})
+        self.torrent("a" * 40, "Qwzx Plorg 2011 1080p WEB", [("Qwzx Plorg 2011 1080p WEB/qwzx.plorg.2011.mkv", 4 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [], "nothing copied")
+        (item,) = self.s.unmatched_items()["items"]
+        self.assertEqual((item["key"], item["category"], item["suggest"]), ("a" * 40, "Movies", "Qwzx Plorg (2011)"))
+        self.assertIn("Plex finds no movie called", item["why"])
+        self.assertEqual(self.store.get("sorter.torrents")["a" * 40]["status"], "waiting")
+        asked = len(self.s.matcher.asked)
+        self.s.tick()
+        self.assertEqual(len(self.s.matcher.asked), asked, "judged once, not every pass")
+
+    def test_it_is_asked_about_while_it_downloads_before_it_finishes(self):
+        self.s.matcher = FakeMatcher()
+        self.torrent("a" * 40, "Qwzx Plorg 2011 1080p WEB", [("Qwzx Plorg 2011 1080p WEB/q.mkv", 4 * GB)], done=False)
+        self.s.tick()
+        self.assertEqual(len(self.s.unmatched_items()["items"]), 1)
+
+    def test_a_rename_plex_matches_lets_it_be_copied_under_the_new_name(self):
+        self.s.matcher = FakeMatcher({"movie": [("The Real Title", 2011)]})
+        self.torrent("a" * 40, "Qwzx Plorg 2011 1080p WEB", [("Qwzx Plorg 2011 1080p WEB/qwzx.plorg.2011.mkv", 4 * GB)])
+        self.s.tick()
+        with self.assertRaisesRegex(ValueError, "either"):
+            self.s.unmatched_action("a" * 40, "rename", name="Still Wrong (2011)")
+        self.assertEqual(self.s.unmatched_action("a" * 40, "rename", name="The Real Title (2011)"), {"items": []})
+        self.s.tick()
+        ((j, _, dest),) = self.relay.jobs
+        self.assertEqual((self.relay.names[j][0], dest), ("The Real Title (2011).mkv", "/queue/Disk2/Movies"))
+
+    def test_another_category_takes_it_out_of_the_question(self):
+        self.s.matcher = FakeMatcher()
+        self.torrent("a" * 40, "Qwzx Plorg 2011 1080p WEB", [("Qwzx Plorg 2011 1080p WEB/q.mkv", 4 * GB)])
+        self.s.tick()
+        self.s.unmatched_action("a" * 40, "category", category="Videos")
+        self.assertEqual(self.qb.torrents[0]["category"], "Videos")
+        self.assertEqual(self.s.unmatched_items()["items"], [])
+
+    def test_a_show_the_library_has_needs_no_asking(self):
+        self.s.matcher = FakeMatcher()
+        os.makedirs(os.path.join(self.here["Media"], "Some Show (2019)", "Season 1"))
+        self.relay.listing = {"/queue/Media/TV-Shows": [{"name": "Some Show (2019)", "path": "/queue/Media/TV-Shows/Some Show (2019)", "is_dir": True}]}
+        self.torrent("a" * 40, "Some.Show.S01E02.1080p.WEB", [("Some.Show.S01E02.1080p.WEB.mkv", GB)])
+        self.s.tick()
+        self.assertEqual(self.s.matcher.asked, [])
+        self.assertEqual(len(self.relay.jobs), 1)
+
+    def test_a_new_show_plex_does_not_know_is_asked_about_and_a_rename_names_its_folder(self):
+        self.s.matcher = FakeMatcher({"show": [("Severance", 2022)]})
+        self.torrent("a" * 40, "Sevrance.S02E01.2160p.WEB", [("Sevrance.S02E01.2160p.WEB.mkv", 6 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [])
+        self.assertEqual(self.s.unmatched_items()["items"][0]["suggest"], "Sevrance")
+        self.s.unmatched_action("a" * 40, "rename", name="Severance (2022)")
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Severance (2022)/Season 2")
+
+    def test_with_plex_not_answering_it_goes_ahead_as_before(self):
+        self.s.matcher = FakeMatcher()
+        self.s.matcher.down = True
+        self.torrent("a" * 40, "Qwzx Plorg 2011 1080p WEB", [("Qwzx Plorg 2011 1080p WEB/q.mkv", 4 * GB)])
+        self.s.tick()
+        self.assertEqual(len(self.relay.jobs), 1)
+
+    def test_renamed_names_parts_and_subtitles_after_the_video(self):
+        self.assertEqual(so.renamed(["d/b.mkv", "d/a.mkv"], ["d/a.en.srt", "d/b.srt"], "Film (2011)"),
+                         {"d/a.mkv": "Film (2011) - pt1.mkv", "d/b.mkv": "Film (2011) - pt2.mkv",
+                          "d/a.en.srt": "Film (2011) - pt1.en.srt", "d/b.srt": "Film (2011) - pt2.srt"})
 
     def test_a_shows_folder_is_named_both_ways(self):
         here = os.path.join(self.here["Disk2"], "Show (2020)")
@@ -315,6 +417,17 @@ class Sorting(unittest.TestCase):
         self.assertEqual(dests, {("Film.2011.1080p.mkv", "/queue/Disk2/Movies"),
                                  ("Film.2011.1080p.en.srt", "/queue/Disk2/Movies")})
         self.assertTrue(all(src.startswith("/seedbox/downloads/Movies/Film 2011 1080p BluRay/") for _, src, _ in self.relay.jobs))
+
+    def test_one_file_in_a_folder_of_its_own_is_copied_from_where_it_is(self):
+        # qBittorrent's content path for a one-file torrent is the FILE, even inside a folder.
+        name = "Avengers.Doomsday.2026.1080p.HDTS.x264-BOTHD"
+        inner = "Avengers.Doomsday.2026.1080p.HDTS.x264.CHS -BOTHD.mkv"
+        self.torrent("a" * 40, name, [(f"{name}/{inner}", 3 * GB)])
+        self.qb.torrents[0]["content_path"] = f"/downloads/Movies/{name}/{inner}"
+        self.s.tick()
+        ((_, src, dest),) = self.relay.jobs
+        self.assertEqual(src, f"/seedbox/downloads/Movies/{name}/{inner}", "not .../file.mkv/file.mkv")
+        self.assertEqual(dest, "/queue/Disk2/Movies")
 
     def test_no_folder_is_filled_past_the_floor(self):
         self.relay._free = {"/queue/Media": 54 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}

@@ -152,6 +152,8 @@ struct RootView: View {
         .tint(Theme.accent)
         .modifier(QBPaneTriggers(settings: settings, pane: qbPane))
         .modifier(HeldReviewPrompt())
+        // Movies and TV downloads Plex would not match: rename them or change their category.
+        .modifier(UnmatchedReviewPrompt())
         // Torrents waiting out their superseeding in Seeding, and those put out of sight in
         // Hidden, are listed under their category in the pane, and not under All.
         .onReceive(NewTorrents.shared.$apart) { qbPane.setApart($0) }

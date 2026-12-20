@@ -87,7 +87,13 @@ final class FavoritesStore: ObservableObject {
 
     func contains(_ path: String) -> Bool { items.contains { $0.path == path } }
 
+    /// Every change starts from the SAVED list, not this copy: another store can
+    /// have saved since (both panes have one), and writing this copy back whole
+    /// would silently drop whatever that one added.
+    private func reload() { items = Self.load(backend.kind) }
+
     func add(_ entry: Entry) {
+        reload()
         guard !contains(entry.path) else { return }
         items.append(Favorite(path: entry.path, name: entry.name, isDir: entry.isDir))
         save()
@@ -96,6 +102,7 @@ final class FavoritesStore: ObservableObject {
     /// Adds a path with no Entry to hand — the background menu favouriting the
     /// folder the pane is currently showing.
     func addPath(_ path: String) {
+        reload()
         guard !contains(path), path != "/" else { return }
         items.append(Favorite(path: path,
                               name: (path as NSString).lastPathComponent,
@@ -104,6 +111,7 @@ final class FavoritesStore: ObservableObject {
     }
 
     func remove(_ path: String) {
+        reload()
         items.removeAll { $0.path == path }
         save()
     }
@@ -120,6 +128,7 @@ final class FavoritesStore: ObservableObject {
     /// underneath" rather than just equal.
     func rename(from old: String, to new: String) {
         guard old != new else { return }
+        reload()
         var changed = false
         items = items.map { fav in
             guard fav.path == old || fav.path.hasPrefix(old + "/") else { return fav }
@@ -136,6 +145,7 @@ final class FavoritesStore: ObservableObject {
     }
 
     func toggle(_ entry: Entry) {
+        reload()
         contains(entry.path) ? remove(entry.path) : add(entry)
     }
 
