@@ -36,20 +36,23 @@ struct TransfersPane: View {
         JobRow(job: job,
                onCancel: {
                    if job.isLocal { local.cancel(job.id) }
+                   else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, "cancel") } }
                    else { Task { await store.cancel(job.id) } }
                },
                onDismiss: {
                    if job.isLocal { local.dismiss(job.id) }
+                   else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, "dismiss") } }
                    else { Task { await store.dismiss(job.id) } }
                },
                onRetry: {
                    if job.isLocal { local.retry(job.id) }
+                   else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, "retry") } }
                    else { Task { _ = await store.retry(job.id) } }
                },
                // Was never passed, so "Try this again now" on a held transfer did
                // nothing. Held is a relay state; a Mac transfer is never held.
                onStartNow: {
-                   if !job.isLocal { Task { _ = await store.startNow(job.id) } }
+                   if job.isRelay { Task { _ = await store.startNow(job.id) } }
                },
                isSelected: tab == .queued && selected == job.id,
                onSelect: { selected = job.id },
@@ -63,7 +66,8 @@ struct TransfersPane: View {
     /// seconds apart appear in the order they were started rather than grouped by
     /// which engine happens to own them.
     private func rows(for t: Tab) -> [Job] {
-        let mine = local.jobs.map(Job.init)
+        // Transfers onto this Mac, and moves between NAS volumes (done by Automatic).
+        let mine = local.jobs.map(Job.init) + store.moves.map(Job.init)
         let merged: [Job]
         switch t {
         case .queued:
@@ -248,7 +252,7 @@ private struct JobRow: View {
                 if job.isActive {
                     ChromeButton(symbol: "xmark.circle", help: "Stop this transfer", action: onCancel)
                 }
-                if job.kind == .done, !job.isLocal {
+                if job.kind == .done, job.isRelay {
                     ChromeButton(symbol: "checkmark.seal", help: "Verify file counts", action: onVerify)
                 }
                 // Only on a held job: for anything else "start now" is either
@@ -262,7 +266,7 @@ private struct JobRow: View {
                     ChromeButton(symbol: "arrow.clockwise",
                                  help: "Queue this transfer again", action: onRetry)
                 }
-                if !job.isLocal {
+                if job.isRelay {
                     ChromeButton(symbol: "doc.text", help: "Open the rclone log", action: onLog)
                 }
                 if !job.isActive {
@@ -288,10 +292,10 @@ private struct JobRow: View {
             // no rclone log, and nothing on the relay to verify against. Hidden
             // rather than disabled — a button that can never work should not be
             // there at all.
-            if job.kind == .done, !job.isLocal {
+            if job.kind == .done, job.isRelay {
                 Button("Verify File Counts", action: onVerify)
             }
-            if !job.isLocal {
+            if job.isRelay {
                 Button("Open rclone Log", action: onLog)
             }
             Divider()

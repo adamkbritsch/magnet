@@ -73,6 +73,7 @@ class API:
         self.auto_copy = auto_copy
         self.torrents = torrents  # Torrents: the seedbox's torrents and search, for Magnet's MCP server
         self.space = None         # SeedboxSpace: the room the seedbox plan really has
+        self.mover = None         # Mover: moves between the NAS's volumes
         self.sorter = sorter      # Sorter, or None: categories are not sorted
         self.match = match        # SeasonMatch, or None: seasons are not matched
         self.remove_after_copy = remove_after_copy
@@ -1255,6 +1256,18 @@ def make_handler(api):
                             str(body.get("hash") or ""), str(body.get("action") or ""),
                             name=body.get("name"), category=body.get("category")))
                     return self._json(200, api.sorter.unmatched_items())
+                if path == "/v1/moves":
+                    if not api.mover:
+                        return self._json(404, {"error": "moving between volumes needs the NAS's volumes "
+                                                         "mounted for Automatic (deploy.sh does it)"})
+                    if method == "POST":
+                        if body.get("action"):
+                            return self._json(200, api.mover.act(int(body["id"]), str(body["action"])))
+                        return self._json(200, api.mover.enqueue(str(body["src"]), str(body["dest_dir"]),
+                                                                 body.get("dest_name") or None,
+                                                                 overwrite=bool(body.get("overwrite")),
+                                                                 keep=bool(body.get("keep"))))
+                    return self._json(200, api.mover.view())
                 if path.startswith("/v1/torrents"):
                     if not api.torrents:
                         return self._json(404, {"error": "torrents need the seedbox login on the NAS"})

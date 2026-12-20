@@ -248,6 +248,16 @@ to or from this Mac), through the same queue and the same "already there" questi
 - You can also move, replace, delete, make folders (on the NAS and this Mac), bulk-rename
   (on the NAS and this Mac), search either side, keep favorites, check a finished copy's
   file count, and read a transfer's log.
+- **Move goes between NAS volumes too.** The Move sheet climbs to the NAS's list of
+  volumes, so you can pick a folder on another one. Within a volume a move is instant (the
+  relay renames it). The relay cannot reach across volumes, so a move to another one is done
+  by the automatic service on the NAS, which has every volume mounted: it copies the item
+  beside where it goes under a hidden name, checks every file's size against the original,
+  renames it into place, and only then deletes the original. It shows in Transfers with its
+  progress (stop, retry and clear work as usual; there is no rclone log or verify for it).
+  One moves at a time, at the NAS's lowest disk priority, and while Plex is streaming it is
+  held to 20 MB/s (`MOVE_STREAMING_MBPS` in `site.env`; 0 waits for the stream to end). A
+  name already taken there asks first; only a file can replace a file.
 - **Favorites belong to a filesystem.** Each pane's favorites follow whichever of the
   seedbox, the NAS or this Mac it shows, and every change starts from the saved list, so a
   star added in one pane is never lost to the other.
@@ -298,7 +308,7 @@ other category offered for it.
 | Side | A category's folder | Changing a tag |
 |---|---|---|
 | **Seedbox** | Its own folder in qBittorrent's downloads folder (Automatic's episodes share `TV` with yours). qBittorrent keeps each category's torrents there, so the folder and the torrent's category are one and the same. How its copy to the NAS is going shows beside the tag. | Gives the torrent that category, and qBittorrent moves it into the category's folder. The menu says what follows, e.g. "copies to the NAS now, then removes it from the seedbox". Not while its copy to the NAS is running. |
-| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied; a TV episode whose show lives on another volume stays put (below). |
+| **NAS** | The category's folders in Settings → Categories. Other folders (music, YouTube and so on) are not tagged. | Moves it into that category's folder on the same volume, after you confirm. Nothing is copied, except a TV episode whose show lives on another volume (below). |
 | **This Mac** | None, so nothing here is tagged. | Right-click → Category sends it to that category's NAS folder with the most free space (TV: to the show's season folder). |
 
 **Movies and TV take only the video files.** Whichever side it comes from, the folder it
@@ -313,10 +323,9 @@ after a video go with it.
   takes them all.
 
 Giving a NAS folder Movies or TV asks first and says which files go where; on the NAS
-they move within their volume. One whose show lives on another volume is left where it
-is, and the message says so: the relay copies only from the seedbox, so nothing on the
-NAS can be copied between its volumes yet. A folder with no movie or episode in it is
-refused.
+they move within their volume, or, when the show lives on another volume, are copied
+across by the automatic service (the originals stay). A folder with no movie or episode
+in it is refused.
 
 A followed show's tag has a bell. Right-click a show's tag (or the row) to **Follow** it,
 **Unfollow** it or open its **Show Page** beside the files. Following from a NAS folder
@@ -593,7 +602,10 @@ container at `/seedbox/downloads/` — that is where episodes are copied to the 
 The scout's timings (`SCOUT_*`) are in `site.env`; run `deploy.sh` again after changing
 them. For season folders, `deploy.sh` also mounts every TV folder that both Sonarr and
 Plex see, at Sonarr's own paths — it reads them from the two containers, named by
-`SONARR_CONTAINER` and `PLEX_CONTAINER` in `site.env`.
+`SONARR_CONTAINER` and `PLEX_CONTAINER` in `site.env`. For moves between volumes it mounts
+every NAS volume the Files relay serves, at the relay's own `/queue/<Volume>` paths, read
+from the relay's container; `MOVE_ACROSS_VOLUMES=false` leaves them unmounted and Files'
+moves on one volume.
 
 ## Keyboard
 
@@ -627,12 +639,12 @@ Files' keys act only while Files is showing; ⌘↩, ⌘↑ and ⌘⌫ also leav
 ## MCP server
 
 `mcp/magnet_mcp.py` gives an AI client (Claude Code, Claude Desktop) Magnet's tools,
-44 of them, named `magnet_*`:
+46 of them, named `magnet_*`:
 
 | Area | Tools |
 |---|---|
 | **Torrents** | List, files (and which of them download), add (magnet or URL, with a category), start, stop, recheck, set category, delete; search with qBittorrent's search plugins or the NAS's Prowlarr, then grab a result by id |
-| **Files** | Volumes and free space; browse, search, stat, new folder, rename, move, delete on the seedbox and NAS; copy as a transfer job; download a file to this Mac or upload one from it |
+| **Files** | Volumes and free space; browse, search, stat, new folder, rename, move (across NAS volumes too, with its own list, stop, retry and clear), delete on the seedbox and NAS; copy as a transfer job; download a file to this Mac or upload one from it |
 | **Transfers** | The queue; start, retry, cancel, dismiss; a job's log; verify a copy |
 | **Automatic** | Overview, activity, look up and follow or unfollow shows, a show's page, search for an episode now, match a season, quality, suggestions, pause; categories (list, add, change, delete), held torrents (approve or replace), the seedbox plan's real room, where TV would put a download's episodes, the library |
 

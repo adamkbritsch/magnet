@@ -113,13 +113,14 @@ final class RelayBackend: FileBackend {
         "Pick a destination folder first — /queue itself is the list of volumes"
     }
 
-    /// Whether the NAS can copy from one of its volumes to another. The relay's move
-    /// is `os.rename`, which cannot cross volumes (EXDEV), and its copy jobs start
-    /// only from the seedbox, so for now it cannot: off until it can.
+    /// Whether the NAS can move from one of its volumes to another. The relay cannot
+    /// (its move is `os.rename`, which cannot cross volumes, and its copy jobs start
+    /// only from the seedbox); Automatic does it, when it has the volumes mounted,
+    /// and says so in GET v1/moves (`RelayStore.refreshMoves`).
     static var copiesAcrossVolumes = false
 
     /// Up to `/queue`, the list of volumes, once a move can go to another volume
-    /// (a copy job that deletes the original once the copy verifies,
+    /// (Automatic's checked copy that deletes the original after,
     /// `ShuttleView.moveEach`); until then it stops at the volume. The seedbox gets
     /// no Up at all.
     func moveParent(of path: String) -> String? {

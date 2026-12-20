@@ -51,6 +51,14 @@ final class FileTagsFeed {
                                           places: got.places.map { .init(path: $0.path, dest: $0.dest) })
             })
         watch = automatic.$overview.sink { o in FileTags.shared.setAutomaticRows(Self.rows(o)) }
+        // Moves between the NAS's volumes: Automatic does them, since the relay cannot.
+        RelayStore.nasMoves = NASMoveService(
+            list: { try Wire.decoder.decode(NASMove.Page.self, from: await Self.client().movesJSON()) },
+            enqueue: { src, dest, name, overwrite, keep in
+                try NASMove.reply(await Self.client().move(src: src, destDir: dest, destName: name,
+                                                          overwrite: overwrite, keep: keep))
+            },
+            act: { id, action in try await Self.client().moveAction(id, action) })
     }
 
     /// Looks at the NAS every 20 seconds while Files is on screen.

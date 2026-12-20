@@ -281,11 +281,22 @@ async def magnet_files_rename(path: Path_, new_name: Annotated[str, Field(descri
 @mcp.tool(annotations=WRITE)
 async def magnet_files_move(
     path: Path_,
-    dest_dir: Annotated[str, Field(description="NAS folder on the SAME volume")],
+    dest_dir: Annotated[str, Field(description="NAS folder to move it into, on any volume")],
     new_name: str | None = None,
     overwrite: bool = False,
 ) -> dict:
-    """Move within one NAS volume (instant). Across volumes, copy with magnet_files_copy instead."""
+    """Move on the NAS. Within one volume it is instant (the relay renames it). To another
+    volume the NAS copies it, checks every file's size, and only then deletes the original;
+    that returns the queued move (follow it with magnet_moves_list), or {"conflict": ...}
+    when the name is taken there and overwrite is not set (only a file replaces a file)."""
+    def volume(p: str) -> str:
+        bits = p.strip("/").split("/")
+        return bits[1] if len(bits) > 1 and bits[0] == "queue" else ""
+    if volume(path) and volume(dest_dir) and volume(path) != volume(dest_dir):
+        body = {"src": path, "dest_dir": dest_dir, "overwrite": overwrite}
+        if new_name:
+            body["dest_name"] = new_name
+        return await call("automatic", "POST", "v1/moves", body=body, timeout=120)
     body: dict[str, Any] = {"path": path, "dest_dir": dest_dir}
     if new_name:
         body["new_name"] = new_name
@@ -380,6 +391,21 @@ async def magnet_files_upload_from_mac(
                 raise MagnetError(f"the Files relay: {e.read()[:300].decode('utf-8', 'replace') or e.code}") from None
 
     return await asyncio.to_thread(push)
+
+
+# -- moves between NAS volumes (done by the NAS service; the relay cannot) -----------------
+@mcp.tool(annotations=READ)
+async def magnet_moves_list() -> dict:
+    """Moves between NAS volumes (from magnet_files_move): each one's state, progress, and
+    any note, such as waiting for Plex to finish streaming."""
+    return await call("automatic", "GET", "v1/moves")
+
+
+@mcp.tool(annotations=WRITE)
+async def magnet_move_action(id: int, action: Literal["cancel", "retry", "dismiss"]) -> dict:
+    """Stop a move between NAS volumes (its partial copy is removed; the original was never
+    touched), queue a failed or stopped one again, or forget a finished one."""
+    return await call("automatic", "POST", "v1/moves", body={"id": id, "action": action})
 
 
 # -- transfers (the relay's jobs) ---------------------------------------------------------

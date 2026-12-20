@@ -29,6 +29,12 @@ final class RelayStore: ObservableObject {
     @Published private(set) var maxConcurrent = 1
     @Published private(set) var maxConcurrentCeiling = 8
     @Published private(set) var seedbox = SeedboxConfig.empty
+    /// Moves between NAS volumes, done by Automatic: active ones, and those finished
+    /// this session. Shown in Transfers beside the relay's jobs.
+    @Published private(set) var moves: [NASMove] = []
+    /// Automatic's side of those moves; nil until Automatic is set up.
+    static var nasMoves: NASMoveService?
+    private var movesAt = Date.distantPast
 
     let api: RelayAPI
     @Published var baseURL: String {
@@ -290,7 +296,7 @@ final class RelayStore: ObservableObject {
     /// 39 polls in 69s (median gap 2.0s) against 7 in 71s without it, because the
     /// visibility notification fires repeatedly and each one reset the schedule.
     private func reschedule() {
-        var delay = active.isEmpty ? 5.0 : 1.0
+        var delay = active.isEmpty && !moves.contains(where: \.isActive) ? 5.0 : 1.0
         if !NSApplication.shared.isActive { delay += 5.0 }
         nextPollAt = Date().addingTimeInterval(delay)
     }
@@ -351,31 +357,75 @@ final class RelayStore: ObservableObject {
         case .unreachable(let why):
             status = .offline(.unreachable(why))
         }
+        await refreshMoves(force: force)
         reschedule()
     }
 
     // ---------- actions ----------
 
-    enum AcrossOutcome { case queued, clash(ConflictReport), failed(String) }
+    enum AcrossOutcome: Equatable { case queued, clash(ConflictReport), failed(String) }
 
-    /// A NAS move to another volume: a copy job whose `replace` is the source, so
-    /// the relay deletes the original only once the copy has landed and its file
-    /// count and size match. A taken name comes back as a clash, never overwritten
-    /// unless `overwrite` says so.
+    /// A NAS move to another volume, which the relay cannot do: Automatic copies it
+    /// there, checks every file's size, and deletes the original only then. A taken
+    /// name comes back as a clash, never overwritten unless `overwrite` says so (a
+    /// file over a file only).
     func moveAcross(src: String, destDir: String, overwrite: Bool = false,
                     destName: String? = nil) async -> AcrossOutcome {
-        var out = AcrossOutcome.failed("")
-        switch await api.enqueue(src: src, destDir: destDir,
-                                 onConflict: overwrite ? .overwrite : nil,
-                                 destName: destName, replace: src) {
-        case .ok: out = .queued
-        case .conflict(let report): out = .clash(report)
-        case .refused(let why): out = .failed(why)
-        case .unauthorized: status = .offline(.unauthorized); out = .failed("Token rejected")
-        case .unreachable(let why): out = .failed(why)
+        await across(src, destDir, destName, overwrite: overwrite, keep: false)
+    }
+
+    /// The same, keeping the original: a TV episode copied to its show's volume.
+    func copyAcross(src: String, destDir: String) async -> AcrossOutcome {
+        await across(src, destDir, nil, overwrite: false, keep: true)
+    }
+
+    private func across(_ src: String, _ destDir: String, _ destName: String?,
+                        overwrite: Bool, keep: Bool) async -> AcrossOutcome {
+        guard let service = Self.nasMoves else {
+            return .failed("Moving between volumes needs Automatic on the NAS (Settings \u{2192} Automatic)")
         }
-        await poll(force: true)
-        return out
+        do {
+            switch try await service.enqueue(src, destDir, destName, overwrite, keep) {
+            case .queued:
+                await refreshMoves(force: true)
+                return .queued
+            case .clash(let report):
+                return .clash(report)
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Stop, forget or retry a NAS move (from Transfers).
+    func nasMove(_ id: Int, _ action: String) async {
+        guard let service = Self.nasMoves else { return }
+        do {
+            try await service.act(id, action)
+        } catch {
+            show(error.localizedDescription, isError: true)
+        }
+        await refreshMoves(force: true)
+    }
+
+    /// Automatic's moves: every 2 seconds while one is under way, else every 15. One
+    /// that has just finished reloads the panes showing where it went and where it
+    /// came from, as a relay job landing does.
+    func refreshMoves(force: Bool = false) async {
+        guard let service = Self.nasMoves else { return }
+        let every: TimeInterval = moves.contains(where: \.isActive) ? 2 : 15
+        guard force || Date().timeIntervalSince(movesAt) >= every else { return }
+        movesAt = Date()
+        guard let page = try? await service.list() else { return }
+        RelayBackend.copiesAcrossVolumes = page.enabled
+        let wasActive = Set(moves.filter(\.isActive).map(\.id))
+        let finished = page.jobs.filter { wasActive.contains($0.id) && !$0.isActive }
+        if !finished.isEmpty {
+            landedIn = Landing(seq: landedIn.seq &+ 1,
+                               dirs: finished.flatMap { [$0.destDir, ($0.src as NSString).deletingLastPathComponent] })
+        }
+        let session = page.jobs.filter { $0.isActive || ($0.finishedAt ?? 0) >= launchedAt }
+        if session != moves { moves = session }
     }
 
     /// Returns the relay's conflict report when it refused, so the caller can ask.

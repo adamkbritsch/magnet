@@ -374,5 +374,71 @@ MainActor.assumeIsolated {
     if let before { UserDefaults.standard.set(before, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
 }
 
+// Moves between NAS volumes, done by Automatic: its replies, their rows in Transfers, and
+// the store sending a move there.
+MainActor.assumeIsolated {
+    let moveJSON = #"{"id": 7, "state": "running", "is_dir": true, "src": "/queue/Disk2/Show (2001)", "dest_dir": "/queue/Disk3/TV", "dest_name": "Show (2001)", "keep": false, "overwrite": false, "bytes_done": 500, "bytes_total": 1000, "percent": 50.0, "speed": 100.0, "eta": 5, "files_done": 1, "files_total": 2, "error": null, "note": "waiting for Plex to finish streaming", "created_at": 1.0, "updated_at": 2.0, "finished_at": null}"#
+    let page = try? Wire.decoder.decode(NASMove.Page.self,
+                                       from: Data(#"{"enabled": true, "volumes": [], "streaming_mbps": 20, "jobs": [\#(moveJSON)]}"#.utf8))
+    check("Automatic's list of moves decodes", page?.enabled == true && page?.jobs.first?.destDir == "/queue/Disk3/TV"
+              && page?.jobs.first?.isActive == true)
+    if case .queued(let m)? = try? NASMove.reply(Data(#"{"job": \#(moveJSON)}"#.utf8)) {
+        check("a queued move is a move", m.id == 7)
+    } else { check("a queued move is a move", false) }
+    let clashJSON = #"{"conflict": {"dest_name": "A.mkv", "truncated": false, "conflicts": [{"path": "/queue/Disk3/A.mkv", "src_size": 10, "src_mtime": 1.0, "dest_size": 20, "dest_mtime": 2.0}]}}"#
+    if case .clash(let r)? = try? NASMove.reply(Data(clashJSON.utf8)) {
+        check("a taken name comes back as the relay's own conflict report",
+              r.destName == "A.mkv" && r.conflicts.first?.destSize == 20)
+    } else { check("a taken name comes back as the relay's own conflict report", false) }
+
+    if let m = page?.jobs.first {
+        let row = Job(m)
+        check("in Transfers a NAS move is neither a relay job nor a Mac transfer",
+              row.isNASMove && !row.isRelay && !row.isLocal && row.nasMoveID == 7)
+        check("its row says it is waiting for Plex", row.progressText.hasSuffix("waiting for Plex to finish streaming"))
+    }
+    let relayJob = try? Wire.decoder.decode(Job.self, from: Data(#"{"id": 1581, "state": "done", "is_dir": false, "src": "/seedbox/downloads/A.mkv", "dest_dir": "/queue/Disk3/Movies", "dest_name": "A.mkv", "bytes_done": 1, "bytes_total": 1, "percent": 100.0, "speed": 0.0, "eta": 0, "files_done": 1, "files_total": 1, "error": null, "dest_preexisted": false}"#.utf8))
+    check("a relay job still decodes, and stays a relay job with its log and verify",
+          relayJob?.isRelay == true && relayJob?.isNASMove == false && relayJob?.nasNote == nil
+              && relayJob?.progressText.hasPrefix("Copied") == true)
+
+    final class Asked { var enqueued: [(String, String, Bool)] = []; var listed = 0; var done = false
+                        var moved: RelayStore.AcrossOutcome?; var copied: RelayStore.AcrossOutcome?
+                        var clashed: RelayStore.AcrossOutcome?; var failed: RelayStore.AcrossOutcome? }
+    let asked = Asked()
+    let before = RelayStore.nasMoves
+    let store = RelayStore()
+    Task { @MainActor in
+        RelayStore.nasMoves = nil
+        asked.failed = await store.moveAcross(src: "/queue/Disk2/A.mkv", destDir: "/queue/Disk3")
+        RelayStore.nasMoves = NASMoveService(
+            list: { asked.listed += 1; return page ?? NASMove.Page(enabled: true, jobs: []) },
+            enqueue: { src, dest, _, _, keep in
+                asked.enqueued.append((src, dest, keep))
+                if dest.hasSuffix("/Taken") { return try NASMove.reply(Data(clashJSON.utf8)) }
+                return try NASMove.reply(Data(#"{"job": \#(moveJSON)}"#.utf8))
+            },
+            act: { _, _ in })
+        RelayBackend.copiesAcrossVolumes = false
+        asked.moved = await store.moveAcross(src: "/queue/Disk2/Show (2001)", destDir: "/queue/Disk3/TV")
+        asked.copied = await store.copyAcross(src: "/queue/Disk2/E01.mkv", destDir: "/queue/Disk3/TV")
+        asked.clashed = await store.moveAcross(src: "/queue/Disk2/A.mkv", destDir: "/queue/Disk3/Taken")
+        asked.done = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !asked.done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("without Automatic a move across volumes says what it needs",
+          asked.failed == .failed("Moving between volumes needs Automatic on the NAS (Settings \u{2192} Automatic)"))
+    check("a move goes to Automatic, deleting the original; a TV copy keeps it",
+          asked.enqueued.map(\.2) == [false, true, false] && asked.moved == .queued && asked.copied == .queued)
+    if case .clash(let r)? = asked.clashed {
+        check("a taken name there is asked about", r.destName == "A.mkv")
+    } else { check("a taken name there is asked about", false) }
+    check("once queued, the move shows in Transfers and the Move sheet may climb to the volumes",
+          store.moves.map(\.id) == [7] && RelayBackend.copiesAcrossVolumes && asked.listed > 0)
+    RelayBackend.copiesAcrossVolumes = false
+    RelayStore.nasMoves = before
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

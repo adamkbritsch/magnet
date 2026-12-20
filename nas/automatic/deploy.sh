@@ -121,15 +121,29 @@ with open(".env.tmp", "w") as f:
     f.writelines(lines)
 os.chmod(".env.tmp", 0o600)
 os.replace(".env.tmp", ".env")
-if on:
+# Moves between volumes: every NAS volume the relay serves, mounted at its relay path
+# (/queue/<Volume>), so a path means the same thing here as in Files.
+volumes = []
+if (env.get("MOVE_ACROSS_VOLUMES") or "true").lower() == "true":
+    for pair in relay_map:
+        here, host = pair.split("=", 1)
+        if clashes(here):
+            print("    moves: not mounting " + here + " -- the service uses that path itself")
+        else:
+            volumes.append((host, here))
+mounts_out = [(h, s) for h, s, _ in roots] if on else []
+mounts_out += volumes
+if mounts_out:
     with open("docker-compose.override.yml", "w") as f:
-        f.write("# Written by deploy.sh: the TV library at Sonarr's paths, for season folders.\n")
+        f.write("# Written by deploy.sh: the TV library at Sonarr's paths, for season folders,\n"
+                "# and the NAS's volumes at the relay's paths, for moves between them.\n")
         f.write("services:\n  automatic:\n    volumes:\n")
-        for h, s, _ in roots:
+        for h, s in mounts_out:
             f.write("      - " + json.dumps(h + ":" + s) + "\n")
 elif os.path.exists("docker-compose.override.yml"):
     os.remove("docker-compose.override.yml")
 print("    season folders:", ("%d library folders" % len(roots)) if on else "off")
+print("    moves between volumes:", ("%d volumes" % len(volumes)) if volumes else "off")
 PY
 docker compose up -d --force-recreate 2>&1 | tail -2
 sleep 3

@@ -136,6 +136,10 @@ struct Job: Decodable, Identifiable, Equatable {
     /// How many times it has already been held, so the row can say "2nd retry"
     /// rather than implying this is the first.
     let holds: Int?
+    /// A NAS move's note (see `NASMove.note`) and whether it keeps the original.
+    /// Never sent by the relay, so absent on its jobs.
+    var nasNote: String? = nil
+    var nasKeep: Bool? = nil
 
     /// A local transfer, presented as a `Job` so the whole Transfers pane renders it
     /// unchanged. Ids are NEGATIVE — that is the discriminator the pane's row actions
@@ -223,9 +227,11 @@ struct Job: Decodable, Identifiable, Equatable {
             if speed > 0 { bits.append("\(humanBytes(Int64(speed)))/s") }
             bits.append("ETA \(humanETA(eta))")
             if filesTotal > 1 { bits.append("file \(filesDone) of \(filesTotal)") }
+            if let nasNote { bits.append(nasNote) }
             return bits.joined(separator: "  ·  ")
         case .done:
-            return "Copied \(humanBytes(bytesDone))"
+            let verb = isNASMove && nasKeep != true ? "Moved" : "Copied"
+            return "\(verb) \(humanBytes(bytesDone))" + (nasNote.map { "  ·  \($0)" } ?? "")
         case .failed:
             return error ?? "Failed"
         case .cancelled:

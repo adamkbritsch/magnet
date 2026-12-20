@@ -405,6 +405,10 @@ struct ShuttleView: View {
                            : "Select a transfer first, then press ⌘⌫", isError: false)
                 return
             }
+            if id >= NASMove.idBase, store.moves.contains(where: { $0.id == id - NASMove.idBase && $0.isActive }) {
+                Task { await store.nasMove(id - NASMove.idBase, "cancel") }
+                return
+            }
             guard store.active.contains(where: { $0.id == id }) else {
                 // Selected, but already finished -- "select one first" would be
                 // flatly wrong here.
@@ -1026,18 +1030,15 @@ struct ShuttleView: View {
                     return
                 }
             } else {
-                // The relay copies only from the seedbox, so it may well refuse this one:
-                // count it only once it is queued, and keep what it said.
-                switch await store.api.enqueue(src: m.entry.path, destDir: m.dest, onConflict: .skip,
-                                               destName: nil, replace: nil) {
-                case .ok: copied += 1
-                case .conflict: there += 1
-                case .refused(let why), .unreachable(let why): stuck += 1; stuckWhy = why
-                case .unauthorized: stuck += 1; stuckWhy = "Token rejected"
+                // Another volume: Automatic copies it there (the relay cannot), the
+                // original staying. Counted only once it is queued.
+                switch await store.copyAcross(src: m.entry.path, destDir: m.dest) {
+                case .queued: copied += 1
+                case .clash: there += 1
+                case .failed(let why): stuck += 1; stuckWhy = why
                 }
             }
         }
-        if copied > 0 || stuck > 0 { await store.poll(force: true) }
         var said: [String] = []
         if moved > 0 { said.append("moved \(moved) \(moved == 1 ? "file" : "files") in") }
         if copied > 0 {
@@ -1425,7 +1426,7 @@ struct ShuttleView: View {
     }
 
     /// One item into `folder`: a rename on the same volume, or, on the NAS across
-    /// volumes, a copy job that deletes the original once the copy verifies.
+    /// volumes, Automatic's checked copy that deletes the original after.
     private func relocate(_ path: String, into folder: String, pane: BrowseStore,
                           newName: String?, overwrite: Bool) async -> MoveOutcome {
         guard pane.kind.crossesVolumes(path, into: folder) else {

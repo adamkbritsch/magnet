@@ -701,6 +701,22 @@ struct AutoClient: Sendable {
         try decode(AutoReview.self, await request("POST", "v1/review", body: ["hash": key, "action": action], timeout: 60))
     }
 
+    /// Moves between the NAS's volumes, which Automatic does because the relay cannot.
+    /// The replies are Files' to read (`NASMove`), so they come back as they are.
+    func movesJSON() async throws -> Data {
+        try await request("GET", "v1/moves")
+    }
+
+    func move(src: String, destDir: String, destName: String?, overwrite: Bool, keep: Bool) async throws -> Data {
+        var body: [String: Any] = ["src": src, "dest_dir": destDir, "overwrite": overwrite, "keep": keep]
+        if let destName { body["dest_name"] = destName }
+        return try await request("POST", "v1/moves", body: body, timeout: 120)
+    }
+
+    func moveAction(_ id: Int, _ action: String) async throws {
+        _ = try await request("POST", "v1/moves", body: ["id": id, "action": action])
+    }
+
     func unmatched() async throws -> AutoUnmatched {
         try decode(AutoUnmatched.self, await request("GET", "v1/unmatched"))
     }

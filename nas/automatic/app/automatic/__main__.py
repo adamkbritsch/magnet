@@ -9,6 +9,7 @@ import threading
 from .api import API, make_handler as api_handler
 from .gate import Gate, make_handler as gate_handler
 from .match import SeasonMatch
+from .mover import Mover
 from .sorter import Relay, Sorter
 from .qbit import QBit
 from .torrents import Torrents
@@ -129,6 +130,16 @@ def main():
     threading.Thread(target=scout.run, name="scout", daemon=True).start()
     if sorter:
         threading.Thread(target=sorter.run, name="sorter", daemon=True).start()
+    # Moves between the NAS's volumes, which the relay cannot do: each volume it serves
+    # is mounted here at its relay path by deploy.sh. Off when none is mounted.
+    api.mover = None
+    if env("MOVE_ACROSS_VOLUMES", "true").lower() == "true":
+        roots = [r for r in (p.split("=", 1)[0] for p in os.environ.get("RELAY_MAP", "").split("|") if "=" in p)
+                 if r.startswith("/queue/") and os.path.isdir(r)]
+        if roots:
+            api.mover = Mover(roots, store, log, streaming=api.streaming,
+                              streaming_mbps=float(env("MOVE_STREAMING_MBPS", "20")))
+            threading.Thread(target=api.mover.run, name="mover", daemon=True).start()
     threading.Thread(target=space.run, name="space", daemon=True).start()
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
@@ -137,7 +148,8 @@ def main():
     threading.Thread(target=gate_srv.serve_forever, name="gate", daemon=True).start()
     log(f"magnet-automatic: gate on :{gate_srv.server_address[1]}, API on :{api_srv.server_address[1]};"
         f" seedbox login {'present' if qbit.configured else 'NOT SET'};"
-        f" season folders {'on, ' + str(len(library.roots)) + ' library folders' if seasons else 'off'}")
+        f" season folders {'on, ' + str(len(library.roots)) + ' library folders' if seasons else 'off'};"
+        f" moves between volumes {'on, ' + str(len(api.mover.roots)) + ' volumes' if api.mover else 'off'}")
     api_srv.serve_forever()
 
 
