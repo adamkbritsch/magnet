@@ -51,6 +51,10 @@ final class QBPaneController: NSObject, ObservableObject {
     private var gateTimeout: DispatchWorkItem?
     private var hideTask: DispatchWorkItem?
     private var crashRetries = 0
+    /// Reloads spent on a page that finished loading with nothing on it. Once seen
+    /// after a launch: signed in, cover gone, and the pane left an empty dark page
+    /// until Magnet was restarted. Bounded, and reset once the WebUI shows.
+    private var blankRetries = 0
 
     /// Sign-in is attempted at most once per load, and stops for the launch after two
     /// rejections. qBittorrent bans an IP after a handful of failed logins, and the IP it
@@ -531,6 +535,27 @@ extension QBPaneController: WKNavigationDelegate {
         failure = nil
         attemptSignIn()
         applyApart()
+        checkNotBlank(generation)
+    }
+
+    /// A few seconds after a load, a page with no text at all (not the WebUI, not its
+    /// login form) is reloaded, at most twice in a row.
+    private func checkNotBlank(_ gen: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, gen == self.generation, !self.webView.isLoading,
+                  !self.inFlight, !self.isAuthenticating, self.failure == nil else { return }
+            let js = "document.body ? document.body.innerText.trim().length : 0"
+            self.webView.evaluateJavaScript(js) { [weak self] value, _ in
+                guard let self, gen == self.generation else { return }
+                if ((value as? NSNumber)?.intValue ?? 0) > 0 {
+                    self.blankRetries = 0
+                    return
+                }
+                guard self.blankRetries < 2 else { return }
+                self.blankRetries += 1
+                self.reload()
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
