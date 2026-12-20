@@ -271,4 +271,12 @@ extension Notification.Name {
     static let qbModeFiles = Notification.Name("qb.mode.files")
     static let qbTogglePane = Notification.Name("qb.pane.toggle")
     static let qbCredentialsChanged = Notification.Name("qb.credentials.changed")
+    // The browser's tabs and address bar. Acted on only while Browser is showing.
+    static let browserNewTab = Notification.Name("browser.tab.new")
+    static let browserCloseTab = Notification.Name("browser.tab.close")
+    static let browserReopenTab = Notification.Name("browser.tab.reopen")
+    static let browserNextTab = Notification.Name("browser.tab.next")
+    static let browserPrevTab = Notification.Name("browser.tab.previous")
+    static let browserForward = Notification.Name("browser.forward")
+    static let browserOpenLocation = Notification.Name("browser.location")
 }

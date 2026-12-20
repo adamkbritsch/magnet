@@ -162,7 +162,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Home", action: #selector(goHome), keyEquivalent: "H").target = self
         viewMenu.addItem(withTitle: "Back", action: #selector(goBack), keyEquivalent: "[").target = self
+        viewMenu.addItem(withTitle: "Forward", action: #selector(goForward), keyEquivalent: "]").target = self
         viewMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r").target = self
+        viewMenu.addItem(.separator())
+        // The browser's tabs. Each acts only while Browser is showing.
+        viewMenu.addItem(withTitle: "New Tab", action: #selector(newTab), keyEquivalent: "t").target = self
+        viewMenu.addItem(withTitle: "Close Tab", action: #selector(closeTab), keyEquivalent: "w").target = self
+        let reopen = viewMenu.addItem(withTitle: "Reopen Closed Tab", action: #selector(reopenTab),
+                                      keyEquivalent: "t")
+        reopen.keyEquivalentModifierMask = [.command, .shift]
+        reopen.target = self
+        viewMenu.addItem(withTitle: "Open Location\u{2026}", action: #selector(openLocation),
+                         keyEquivalent: "l").target = self
+        // Shift-] types "}", which is what the key event carries.
+        let next = viewMenu.addItem(withTitle: "Show Next Tab", action: #selector(nextTab), keyEquivalent: "}")
+        next.keyEquivalentModifierMask = [.command, .shift]
+        next.target = self
+        let previous = viewMenu.addItem(withTitle: "Show Previous Tab", action: #selector(previousTab),
+                                        keyEquivalent: "{")
+        previous.keyEquivalentModifierMask = [.command, .shift]
+        previous.target = self
+        // Control-Tab and Control-Shift-Tab too, as in every browser; hidden duplicates,
+        // since an item shows one shortcut.
+        for (title, action, key, mask) in [
+            ("Show Next Tab", #selector(nextTab), "\t", NSEvent.ModifierFlags.control),
+            ("Show Previous Tab", #selector(previousTab), "\u{19}", [.control, .shift]),
+        ] as [(String, Selector, String, NSEvent.ModifierFlags)] {
+            let item = viewMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mask
+            item.isHidden = true
+            item.allowsKeyEquivalentWhenHidden = true
+            item.target = self
+        }
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Check Routes Again",
                          action: #selector(recheck), keyEquivalent: "").target = self
@@ -220,6 +251,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func goHome() { NotificationCenter.default.post(name: .qbHome, object: nil) }
     @objc private func goBack() { NotificationCenter.default.post(name: .qbBack, object: nil) }
     @objc private func reload() { NotificationCenter.default.post(name: .qbReload, object: nil) }
+    @objc private func goForward() { post(.browserForward) }
+    @objc private func newTab() { post(.browserNewTab) }
+    /// Closes a tab in the main window; in any other window (About, a panel) Cmd-W
+    /// closes that window, as everywhere else on the Mac.
+    @objc private func closeTab() {
+        if let key = NSApp.keyWindow, key !== NSApp.mainWindow {
+            key.performClose(nil)
+            return
+        }
+        post(.browserCloseTab)
+    }
+    @objc private func reopenTab() { post(.browserReopenTab) }
+    @objc private func openLocation() { post(.browserOpenLocation) }
+    @objc private func nextTab() { post(.browserNextTab) }
+    @objc private func previousTab() { post(.browserPrevTab) }
     @objc private func recheck() { NotificationCenter.default.post(name: .qbRecheck, object: nil) }
     @objc private func showManual() { NotificationCenter.default.post(name: .qbModeManual, object: nil) }
     @objc private func showFiles() { NotificationCenter.default.post(name: .qbModeFiles, object: nil) }

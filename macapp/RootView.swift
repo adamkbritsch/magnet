@@ -3,7 +3,8 @@ import SwiftUI
 
 struct RootView: View {
     @StateObject private var routes = RouteStore()
-    @StateObject private var web = WebController()
+    /// The browser's tabs, each with its own page.
+    @StateObject private var tabs = TabStore()
     @StateObject private var bookmarks = BookmarkStore()
     @StateObject private var blocker = ContentBlocker()
     @StateObject private var plugins = SearchPluginSync()
@@ -15,7 +16,6 @@ struct RootView: View {
     /// built the first time it is shown and then kept.
     @StateObject private var shuttle = ShuttleStores()
     @State private var shuttleMounted = false
-    @State private var generation = 0
     @ObservedObject private var settings = AppSettings.shared
     @State private var showSettings = false
     /// The tab Settings opens on; Automatic mode's own "Settings..." asks for its tab.
@@ -168,14 +168,13 @@ struct RootView: View {
         .task {
             guard !started else { return }
             started = true
-            web.onLoadFailure = { _ in }
             bookmarks.start()
             connectServices()
             // After the bar is read, never before: sent earlier, the list would hold only
             // the hand-added sites, and the NAS would stop searching all the others.
             syncSources()
             DownloadManager.shared.onMessage = { text, isError in
-                web.showToast(text, isError: isError)
+                tabs.showToast(text, isError: isError)
             }
             // Every site in the bar counts as a download source, so bookmarking a new
             // one in Firefox is all it takes for its downloads to be captured.
@@ -187,7 +186,7 @@ struct RootView: View {
                 return domains
             }
             MirrorDirectory.shared.onSwitch = { name, url in
-                web.showToast("\(name) moved to \(url.host ?? url.absoluteString)", isError: false)
+                tabs.showToast("\(name) moved to \(url.host ?? url.absoluteString)", isError: false)
             }
             // Independent of the web view, so it must not delay first paint.
             Task { await MirrorDirectory.shared.refresh() }
@@ -212,7 +211,7 @@ struct RootView: View {
             goHome()
         }
         .onReceive(NotificationCenter.default.publisher(for: .qbBack)) { _ in
-            if !settings.shuttleShown { web.goBack() }
+            if !settings.shuttleShown { tabs.selected.goBack() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .qbReload)) { _ in
             // The side with the keyboard: Cmd-R while working in qBittorrent reloads
@@ -222,7 +221,7 @@ struct RootView: View {
                 NotificationCenter.default.post(name: .shuttleRefresh, object: nil)
                 if automatic.filesPane != nil { Task { await automatic.refresh() } }
             }
-            else if web.isLoading { web.stop() } else { web.reload() }
+            else if tabs.selected.isLoading { tabs.selected.stop() } else { tabs.selected.reload() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .qbSettings)) { _ in
             // Settings opens on what is showing: Files' own tab while Files is up.
@@ -242,18 +241,19 @@ struct RootView: View {
         }
         .onChange(of: routes.proxyNeedsCredentials) { _, needed in
             if needed {
-                web.showToast("The NAS proxy sign-in could not be read, so every site is "
+                tabs.showToast("The NAS proxy sign-in could not be read, so every site is "
                               + "refused. Open Settings \u{2192} Connection and set it again.",
                               isError: true)
             }
         }
-        .onChange(of: settings.siteZoom) { _, _ in web.applyZoom() }
+        .onChange(of: settings.siteZoom) { _, _ in tabs.applyZoom() }
         .modifier(PluginSyncTriggers(bookmarks: bookmarks, settings: settings,
                                      sync: syncPlugins))
         .modifier(AutomaticTriggers(bookmarks: bookmarks, settings: settings,
                                     automatic: automatic, sources: sources, syncSources: syncSources))
         .modifier(FilesTriggers(settings: settings, store: shuttle.store, automatic: automatic,
                                 mounted: $shuttleMounted))
+        .modifier(TabCommands(tabs: tabs, settings: settings))
         .modifier(ProxyTriggers(settings: settings, apply: {
             await routes.resolve()
             applyRoute()
@@ -308,7 +308,7 @@ struct RootView: View {
         }
         // Over both sides: a download or a magnet can finish while Files is up.
         .overlay(alignment: .bottom) { toastView }
-        .animation(.easeInOut(duration: 0.2), value: web.toast)
+        .animation(.easeInOut(duration: 0.2), value: tabs.toast)
     }
 
     /// Automatic, inside Files: its strip, its views over the panes, a show's page beside them.
@@ -323,12 +323,10 @@ struct RootView: View {
 
     private func browserColumn(inTitlebar: Bool, gutter: Bool, paneAxis: PaneSplit.Axis) -> some View {
         VStack(spacing: 0) {
-            TopBar(routes: routes, web: web, bookmarks: bookmarks,
-                   blocker: blocker, settings: settings, automatic: automatic,
-                   showSettings: $showSettings, inTitlebar: inTitlebar, gutter: gutter,
-                   paneAxis: paneAxis, onTogglePane: togglePane,
-                   onToggleShuttle: toggleShuttle,
-                   onHome: { goHome() })
+            BrowserBar(routes: routes, tabs: tabs, bookmarks: bookmarks, blocker: blocker,
+                       settings: settings, showSettings: $showSettings, inTitlebar: inTitlebar,
+                       gutter: gutter, paneAxis: paneAxis, onTogglePane: togglePane,
+                       onToggleShuttle: toggleShuttle, home: homeURL)
             Divider().overlay(Theme.hairline)
             content
         }
@@ -361,9 +359,9 @@ struct RootView: View {
                         }, onDismiss: { routes.dismissNote() })
                     }
                     ZStack {
-                        WebPane(controller: web, generation: generation)
-                            .modifier(PageTranslationHost(translator: web.translator, settings: settings))
-                        if web.isChallenged {
+                        WebPane(controller: tabs.selected, generation: tabs.generation)
+                            .modifier(PageTranslationHost(translator: tabs.selected.translator, settings: settings))
+                        if tabs.selected.isChallenged {
                             Theme.surface
                             VStack(spacing: 12) {
                                 ProgressView().controlSize(.small)
@@ -384,13 +382,13 @@ struct RootView: View {
     /// while Automatic is showing is still heard about.
     @ViewBuilder
     private var toastView: some View {
-        if let toast = web.toast {
+        if let toast = tabs.toast {
             Text(toast)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(
-                    Capsule().fill(web.toastIsError
+                    Capsule().fill(tabs.toastIsError
                                    ? Theme.red
                                    : Theme.green)
                 )
@@ -405,6 +403,7 @@ struct RootView: View {
     private func openHome() async {
         guard let configured = settings.home else {
             homeURL = nil
+            tabs.setHome(nil)
             return
         }
         // Resolved, not probed. This used to pre-flight the home domain and then every
@@ -414,19 +413,22 @@ struct RootView: View {
         // failure path already moves to one that answers. So: show the page, and let
         // being wrong cost a redirect rather than making being right cost half a minute.
         homeURL = MirrorDirectory.shared.resolve(configured)
+        // A new home leaves the open tabs alone; only the first one needs the route.
+        if tabs.restored {
+            tabs.setHome(homeURL)
+            return
+        }
         await routes.resolve()
         applyRoute()
     }
 
-    /// Rebuilds the web view so a stylesheet change takes effect, and puts the user
-    /// back on the page they were reading rather than bouncing them home.
+    /// Rebuilds every tab on the route and filters now in force, each keeping its page:
+    /// the one on screen reloads, the others when next shown.
     private func applyRoute() {
-        web.rebuild(proxies: routes.proxyConfigurations(), ruleLists: blocker.ruleLists)
-        generation += 1
-        if let homeURL { web.load(homeURL) }
+        tabs.rebuildAll(proxies: routes.proxyConfigurations(), ruleLists: blocker.ruleLists, home: homeURL)
     }
 
-    private func goHome() { if let homeURL { web.load(homeURL) } }
+    private func goHome() { if let homeURL { tabs.selected.load(homeURL) } }
 
     private func syncPlugins() {
         let sites = Bookmark.withHome(bookmarks.visible, home: settings.home).map(\.url)
@@ -497,6 +499,39 @@ private struct AutomaticTriggers: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .qbModeFiles)) { _ in
                 guard (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil else { return }
                 settings.shuttleShown = true
+            }
+    }
+}
+
+/// The View menu's tab commands. They act only while Browser is showing and nothing
+/// is attached to the window: a tab closed under a sheet would take the sheet's page.
+private struct TabCommands: ViewModifier {
+    @ObservedObject var tabs: TabStore
+    @ObservedObject var settings: AppSettings
+
+    private var active: Bool {
+        !settings.shuttleShown && (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .browserNewTab)) { _ in
+                if active { tabs.newTab() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .browserCloseTab)) { _ in
+                if active { tabs.close(tabs.list.current.id) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .browserReopenTab)) { _ in
+                if active { tabs.reopen() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .browserNextTab)) { _ in
+                if active { tabs.step(1) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .browserPrevTab)) { _ in
+                if active { tabs.step(-1) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .browserForward)) { _ in
+                if active { tabs.selected.goForward() }
             }
     }
 }
@@ -614,392 +649,7 @@ private struct PluginSyncTriggers: ViewModifier {
     }
 }
 
-// MARK: - Top bar
-
-private struct TopBar: View {
-    @ObservedObject var routes: RouteStore
-    @ObservedObject var web: WebController
-    @ObservedObject var bookmarks: BookmarkStore
-    @ObservedObject var blocker: ContentBlocker
-    @ObservedObject var settings: AppSettings
-    @ObservedObject var automatic: AutomaticModel
-    @Binding var showSettings: Bool
-    /// In the window's titlebar row, so its controls line up with the window buttons.
-    let inTitlebar: Bool
-    /// At the window's left edge, so it leaves room for the window buttons.
-    let gutter: Bool
-    let paneAxis: PaneSplit.Axis
-    let onTogglePane: () -> Void
-    let onToggleShuttle: () -> Void
-    let onHome: () -> Void
-
-    /// Hands the page to the default browser, which reaches it directly rather than
-    /// through the proxy. Falls back to the home site when nothing has loaded yet --
-    /// which is exactly the case where the proxy is down and this button is the only
-    /// thing on screen that still works.
-    private func openExternally() {
-        guard let url = web.currentURL
-            ?? AppSettings.shared.home.map({ MirrorDirectory.shared.resolve($0) })
-        else { return }
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
-        else { return }
-        NSWorkspace.shared.open(url)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .bottom) {
-                Theme.chrome
-                if inTitlebar { WindowDragArea() }
-
-                HStack(spacing: 10) {
-                    if gutter { Color.clear.frame(width: Theme.trafficLightGutter, height: 1) }
-
-                    // qBittorrent's own interface, beside the browser in a wide window and
-                    // above it in a narrow one. Absent until qBittorrent's address is set.
-                    if settings.qbPaneAvailable {
-                        let shown = settings.qbPaneVisible
-                        ChromeButton(symbol: paneAxis == .horizontal
-                                        ? "sidebar.left" : "rectangle.topthird.inset.filled",
-                                     help: (shown ? "Hide" : "Show") + " qBittorrent (\u{2303}\u{2318}S)",
-                                     isOn: shown,
-                                     action: onTogglePane)
-                    }
-
-                    // The window's one switch, in the same place on Files' bar.
-                    ModeSwitch(files: false, onToggle: onToggleShuttle)
-
-                    ChromeButton(symbol: "chevron.left", help: "Back") { web.goBack() }
-                        .opacity(web.canGoBack ? 1 : 0.3)
-                        .disabled(!web.canGoBack)
-
-                    Button(action: onHome) {
-                        HStack(spacing: 6) {
-                            if let icon = NSApp.applicationIconImage {
-                                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-                            }
-                            Text("1337x")
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                    }
-                    .buttonStyle(QBTabButtonStyle(selected: false, resting: Theme.pillFill))
-                    .help("Back to the homepage")
-                    .contextMenu {
-                        if let home = AppSettings.shared.home {
-                            InstanceMenuItems(url: home,
-                                              open: { web.load($0) },
-                                              report: { web.showToast($0, isError: $1) })
-                            Button("Copy Address") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(
-                                    MirrorDirectory.shared.resolve(home).absoluteString,
-                                    forType: .string)
-                            }
-                            Divider()
-                        }
-                        Button("Reload") { web.reload() }
-                        Button("Settings\u{2026}") { showSettings = true }
-                    }
-
-                    Spacer(minLength: 8)
-
-                    ShieldPill(blocker: blocker)
-                    RoutePill(routes: routes, showSettings: $showSettings)
-                    // The way out. Everything here goes through the NAS, so when a
-                    // site wants something this app deliberately will not do -- a
-                    // sign-in, a payment page, a download it refuses -- the answer is
-                    // a real browser, which reaches it directly and is built for it.
-                    ChromeButton(symbol: "arrow.up.forward.app",
-                                 help: "Open this page in your browser") {
-                        openExternally()
-                    }
-                    ChromeButton(symbol: web.isLoading ? "xmark" : "arrow.clockwise",
-                                 help: web.isLoading ? "Stop" : "Reload") {
-                        web.isLoading ? web.stop() : web.reload()
-                    }
-                    // Settings used to be reachable only from the route pill's menu
-                    // and Cmd-comma, which is no way to find a seven-tab pane.
-                    ChromeButton(symbol: "gearshape", help: "Settings") {
-                        showSettings = true
-                    }
-                    // The window's top-right corner, in the same place on Files' bar.
-                    TorrentHistoryButton()
-                }
-                .padding(.horizontal, 12)
-                .frame(height: inTitlebar ? Theme.titlebarBandHeight : Theme.barHeight)
-                .frame(maxHeight: .infinity, alignment: .top)
-
-                if web.isLoading {
-                    GeometryReader { geo in
-                        Rectangle().fill(Theme.accent)
-                            .frame(width: geo.size.width * max(0.02, web.progress), height: 2)
-                    }
-                    .frame(height: 2)
-                }
-            }
-            .frame(height: Theme.barHeight)
-
-            BookmarkBar(bookmarks: bookmarks, web: web)
-        }
-        .animation(.easeInOut(duration: 0.18), value: web.isLoading)
-    }
-}
-
-/// The configured Firefox bookmark folder plus any sites added by hand, grouped by
-/// what each site is actually for. Grouping is presentation only -- the underlying list, its order,
-/// and pinning are untouched, so a pinned chip still leads its own section.
-///
-/// Chips can be dragged between sections to correct the built-in classification.
-private struct BookmarkBar: View {
-    @ObservedObject var bookmarks: BookmarkStore
-    @ObservedObject var web: WebController
-    @ObservedObject private var categories = CategoryStore.shared
-    @ObservedObject private var mirrors = MirrorDirectory.shared
-    @State private var hoveredID: String?
-    @State private var hoveredLabel: String?
-    @State private var dropTarget: BookmarkCategory?
-
-    var body: some View {
-        ZStack {
-            Theme.chrome
-            HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        // Empty sections are kept so there is always somewhere to drop
-                        // a chip, even for a category nothing is filed under yet.
-                        ForEach(Categoriser.group(bookmarks.visible, includingEmpty: true)) { group in
-                            section(group)
-                        }
-                        if bookmarks.visible.isEmpty {
-                            Text(emptyBarMessage)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-            }
-        }
-        .frame(height: 30)
-    }
-
-    /// With nothing configured the bar is legitimately empty, so this says what to do
-    /// rather than reporting a failure.
-    private var emptyBarMessage: String {
-        if bookmarks.folderName.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "No sites yet \u{2014} add one in Settings"
-        }
-        if let error = bookmarks.lastError { return error }
-        return bookmarks.folderFound
-            ? "No sites in the \u{201C}\(bookmarks.folderName)\u{201D} folder"
-            : "Looking for bookmarks\u{2026}"
-    }
-
-    @ViewBuilder
-    private func section(_ group: BookmarkGroup) -> some View {
-        let targeted = dropTarget == group.category
-        let collapsed = categories.isCollapsed(group.category)
-        HStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    categories.toggleCollapsed(group.category)
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: group.category.symbol)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(labelStyle(targeted: targeted, hovered: hoveredLabel == group.id))
-                        .frame(width: 16)
-                    // Collapsed sections say how much is folded away, so nothing
-                    // looks like it has gone missing.
-                    if collapsed, !group.items.isEmpty {
-                        Text("\(group.items.count)")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(0.55))
-                            .padding(.horizontal, 4)
-                            .frame(height: 13)
-                            .background(Capsule().fill(Theme.pillFill))
-                    }
-                }
-                .fixedSize()
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hoveredLabel = $0 ? group.id : nil }
-            .help(collapsed
-                  ? "\(group.category.label) \u{2014} click to show"
-                  : "\(group.category.label) \u{2014} click to hide")
-            .padding(.trailing, collapsed ? 0 : 7)
-
-            if !collapsed {
-                HStack(spacing: 6) {
-                    ForEach(group.items) { chip($0) }
-                }
-                // A landing strip, so an empty section is still a target you can hit.
-                if group.items.isEmpty {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Theme.pillFill)
-                        .frame(width: 30, height: 21)
-                }
-            }
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(targeted ? Theme.accent.opacity(0.18) : Color.clear)
-        )
-        .padding(.trailing, 14)
-        .onDrop(of: [.utf8PlainText], isTargeted: targeting(group.category)) { providers in
-            accept(providers, into: group.category)
-        }
-    }
-
-    private func labelStyle(targeted: Bool, hovered: Bool) -> AnyShapeStyle {
-        if targeted { return AnyShapeStyle(Theme.accent) }
-        if hovered { return AnyShapeStyle(Color.primary.opacity(0.75)) }
-        return AnyShapeStyle(.tertiary)
-    }
-
-    private func targeting(_ category: BookmarkCategory) -> Binding<Bool> {
-        Binding(
-            get: { dropTarget == category },
-            set: { isIn in
-                if isIn { dropTarget = category }
-                else if dropTarget == category { dropTarget = nil }
-            }
-        )
-    }
-
-    private func accept(_ providers: [NSItemProvider], into category: BookmarkCategory) -> Bool {
-        guard let provider = providers.first else { return false }
-        _ = provider.loadObject(ofClass: NSString.self) { value, _ in
-            guard let text = value as? String, let url = URL(string: text) else { return }
-            Task { @MainActor in
-                CategoryStore.shared.set(category, for: url)
-                // Show the result rather than dropping it into a fold.
-                CategoryStore.shared.expand(category)
-                dropTarget = nil
-            }
-        }
-        return true
-    }
-
-    @ViewBuilder
-    private func chip(_ bm: Bookmark) -> some View {
-        Button {
-            let url = MirrorDirectory.shared.resolve(bm.url)
-            // A click here is the deliberate act that re-arms a blocked NAS mount.
-            DownloadManager.shared.userOpenedFromBar(url)
-            web.load(url)
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(hoveredID == bm.id ? Color.white.opacity(0.85) : Theme.accent)
-                    .frame(width: 5, height: 5)
-                Text(bm.chipLabel)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 21)
-        }
-        .buttonStyle(QBTabButtonStyle(selected: false, resting: Theme.pillFill))
-        .onHover { hoveredID = $0 ? bm.id : nil }
-        .help(bm.title.isEmpty ? bm.url.absoluteString : bm.title)
-        .onDrag { NSItemProvider(object: bm.url.absoluteString as NSString) }
-        .contextMenu {
-            InstanceMenuItems(url: bm.url,
-                              open: { web.load($0) },
-                              report: { web.showToast($0, isError: $1) })
-            if bookmarks.isPinned(bm) {
-                Button("Unpin from Left") { bookmarks.setPinned(bm, false) }
-            } else {
-                Button("Pin to Left") { bookmarks.setPinned(bm, true) }
-            }
-            Button("Hide from Bar") { bookmarks.setHidden(bm, true) }
-            Divider()
-            Menu("Move to Section") {
-                ForEach(Categoriser.alwaysShown) { category in
-                    Button {
-                        categories.set(category, for: bm.url)
-                    } label: {
-                        Label(category.label, systemImage: category.symbol)
-                    }
-                }
-            }
-            if categories.isOverridden(bm.url) {
-                Button("Reset Category") { categories.reset(bm.url) }
-            }
-            Divider()
-            Text(bm.url.absoluteString)
-        }
-    }
-}
-
-/// Every domain the app knows for a site, so one can be chosen by hand.
-///
-/// Automatic picks by probing, and probes run DIRECTLY from this Mac -- on a proxied
-/// route that measures the wrong thing, and the domain it settles on may not be the
-/// one that actually works. This is the manual override for that.
-private struct InstanceMenuItems: View {
-    @ObservedObject private var mirrors = MirrorDirectory.shared
-    let url: URL
-    let open: (URL) -> Void
-    let report: (String, Bool) -> Void
-
-    var body: some View {
-        if let set = mirrors.set(owning: url), set.candidates.count > 1 {
-            Menu("Instance") {
-                Button {
-                    mirrors.clearOverride(for: set.id)
-                    open(mirrors.resolve(url))
-                } label: {
-                    if mirrors.override(for: set.id) == nil {
-                        Label("Automatic", systemImage: "checkmark")
-                    } else {
-                        Text("Automatic")
-                    }
-                }
-                Divider()
-                ForEach(set.candidates, id: \.absoluteString) { candidate in
-                    Button {
-                        mirrors.use(candidate, for: set.id)
-                        open(mirrors.resolve(url))
-                    } label: {
-                        if candidate.host == mirrors.override(for: set.id)?.host {
-                            Label(candidate.host ?? candidate.absoluteString, systemImage: "checkmark")
-                        } else {
-                            Text(candidate.host ?? candidate.absoluteString)
-                        }
-                    }
-                }
-                Divider()
-                Button("Check Instances\u{2026}") { survey(set) }
-            }
-            Divider()
-        }
-    }
-
-    /// Reports which domains answer, so choosing one is informed rather than a guess.
-    private func survey(_ set: MirrorSet) {
-        report("Checking \(set.candidates.count) instances of \(set.name)\u{2026}", false)
-        Task {
-            let results = await mirrors.survey(set.id)
-            let live = results.filter(\.answers).compactMap { $0.url.host }
-            if live.isEmpty {
-                report("None of \(set.name)'s instances answer from this Mac. "
-                       + "On a proxied route they may still work \u{2014} pick one by hand.", true)
-            } else {
-                report("Answering: \(live.joined(separator: ", "))", false)
-            }
-        }
-    }
-}
-
-private struct ShieldPill: View {
+struct ShieldPill: View {
     @ObservedObject var blocker: ContentBlocker
 
     var body: some View {
@@ -1020,7 +670,7 @@ private struct ShieldPill: View {
     }
 }
 
-private struct RoutePill: View {
+struct RoutePill: View {
     @ObservedObject var routes: RouteStore
     @Binding var showSettings: Bool
 

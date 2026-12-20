@@ -31,8 +31,12 @@ needs neither; the file downloader and automatic TV use both.
   beside the browser, so you can watch the torrent arrive.
 - **Dead sites keep working.** When a site's address stops answering, Magnet switches to
   one of its mirrors.
+- **A browser, not just a page.** Tabs, back and forward, an address bar that also
+  searches, and a bookmarks bar of your sites with their icons. Your tabs come back when
+  Magnet opens again.
 - **Pages cannot run off with you.** A page cannot send you to another site or start a
-  torrent unless you clicked it, and it never gets to open a new window.
+  torrent unless you clicked it. A window a page opens by itself is dropped; a link meant
+  to open in a new window gets a tab only when you clicked that very link.
 - **Sites load even where they are blocked.** Every page goes through a proxy you run (see
   [What you need](#what-you-need)).
 
@@ -108,10 +112,28 @@ because a build without an Apple Team ID is new to the Keychain every time.
 
 ## The browser (Browser)
 
-**The site bar.** Your sites, grouped into **Everything**, **Movies & TV**, **Games**,
-**Books** and **Other**, filled from a Firefox bookmark folder, from sites you add, or
-both. Drag a chip to move it to another section, or right-click it for **Move to Section**
-and to pick one of its addresses by hand. This bar is also where automatic TV searches.
+**Tabs.** The tabs sit in the window's top row, beside **Browser | Transfer**. **+** or
+⌘T opens one on your home site; ⌘-click or middle-click a link to open it in a tab
+behind the one you are reading. ⌘W closes a tab (closing the last one leaves a fresh
+home tab), ⇧⌘T brings back the last one you closed, and ⇧⌘] / ⇧⌘[ (or ⌃Tab / ⌃⇧Tab)
+move between them. Tabs come back when Magnet opens again; each loads when you first
+look at it. A change of route (Check Again, a new proxy address) keeps every tab's page.
+
+**The address bar.** Shows the site in full and the rest of the address dimmer. Click it
+or press ⌘L to type: an address goes there (`https://` is assumed), anything else
+searches your home site.
+
+**The star.** Filled when the page's site is one of your sites, under any of its
+addresses. Click an empty star to add the site: it joins the bar, Automatic searches it,
+and its downloads are caught. A filled star on a site you added asks before removing it;
+sites from your Firefox folder are changed in Firefox.
+
+**The site bar.** Your home site first, then your sites, grouped into **Everything**,
+**Movies & TV**, **Games**, **Books** and **Other**, filled from a Firefox bookmark folder,
+from sites you add, or both. Each shows the site's icon once you have visited it. Click a
+site to open it in this tab, or ⌘-click to open it in a new one. Drag a chip to move it
+to another section, or right-click it for **Move to Section** and to pick one of its
+addresses by hand. This bar is also where automatic TV searches.
 
 **Magnets and torrent files.** Click a magnet and it goes to qBittorrent — only after a
 real click on that link, so a page cannot add torrents on its own. A `.torrent` file is
@@ -614,13 +636,18 @@ moves on one volume.
 | ⌘1 / ⌘2 | Browser / Transfer |
 | ⌃⌘S | Show or hide the qBittorrent pane |
 | ⌘R | Reload what you are using — the page, Files (and the Automatic view showing), or qBittorrent when it has the keyboard; on a page still loading, stop it |
-| ⌘[ | Back |
+| ⌘[ / ⌘] | Back / Forward |
+| ⌘T / ⌘W | New tab / close tab |
+| ⇧⌘T | Reopen the last closed tab |
+| ⇧⌘] / ⇧⌘[ or ⌃Tab / ⌃⇧Tab | Next / previous tab |
+| ⌘L | Type in the address bar |
 | ⇧⌘H | Home |
 | ⌘, | Settings |
 | ⌃⌘F | Full screen |
 | In Files | ⌘↩ send, ⌘↑ up a folder, ⌘⌫ stop a transfer, ⌘F find, ⇧⌘F favorites, ⌘D add a favorite |
 
 Files' keys act only while Files is showing; ⌘↩, ⌘↑ and ⌘⌫ also leave text fields alone.
+The tab keys and ⌘L act only while Browser is showing.
 
 ## Settings
 
