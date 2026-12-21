@@ -13,14 +13,17 @@ import base64
 import datetime
 import fcntl
 import glob
+import html
 import http.client
 import json
 import os
 import random
+import re
 import socket
 import struct
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -43,6 +46,15 @@ SKIP_RETRY_DAYS = 7         # ... and tried again once a week
 PROTOCOL_ID = 0x41727101980
 CONN_TTL_S = 55             # a BEP 15 connection id lasts a minute
 USER_AGENT = "magnet-worker/1"
+
+QUERY_GAP_S = 3             # one query every 3 s per site
+SEARCH_TIMEOUT_S = 15
+SEARCH_MAX_BYTES = 2 << 20
+SEARCH_UA = "Mozilla/5.0 (X11; Linux x86_64) magnet-worker/1"
+# Only interstitial pages carry these. A bare "challenge-platform" is not one: Cloudflare puts
+# /cdn-cgi/challenge-platform/scripts/jsd/ on ordinary pages too (seen on LimeTorrents, 2026-12).
+CHALLENGE_MARKERS = ("__cf_chl_", "_cf_chl_opt", "/cdn-cgi/challenge-platform/h/", "<title>just a moment",
+                     "cf-browser-verification")
 
 
 def _iso(t):
@@ -319,8 +331,213 @@ def scrape(items, state, deadline):
     return out
 
 
+def _q(s):
+    return urllib.parse.quote(s, safe="")
+
+
+def _req_apibay(base, q):
+    return base + "/q.php?q=" + _q(q) + "&cat=0", None, {}
+
+
+def _req_torrents_csv(base, q):
+    return base + "/service/search?q=" + _q(q) + "&size=50", None, {}
+
+
+def _req_limetorrents(base, q):
+    return base + "/search/all/" + _q(q.replace(" ", "-")) + "/seeds/1/", None, {}
+
+
+def _req_knaben(base, q):
+    body = {"search_type": "score", "search_field": "title", "query": q, "order_by": "seeders",
+            "order_direction": "desc", "size": 50, "hide_unsafe": True, "hide_xxx": True}
+    return base + "/v1", json.dumps(body).encode(), {"Content-Type": "application/json"}
+
+
+def _result(name, infohash, seeders, leechers, size, page="", magnet=""):
+    return {"name": name, "infohash": infohash, "magnet": magnet, "seeders": seeders,
+            "leechers": leechers, "size": size, "page": page}
+
+
+def _int(v):
+    try:
+        return int(str(v).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+_UNITS = {"B": 1, "KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40}
+
+
+def _size(text):
+    m = re.match(r"^\s*([\d.,]+)\s*([KMGT]?B)\s*$", text or "", re.I)
+    if not m:
+        return 0
+    return int(round(float(m.group(1).replace(",", "")) * _UNITS[m.group(2).upper()]))
+
+
+def _parse_apibay(data, base):
+    rows = json.loads(data)
+    if not isinstance(rows, list):
+        return None
+    out = []
+    for r in rows:
+        if not isinstance(r, dict) or "info_hash" not in r or "name" not in r:
+            return None
+        hx = _hex_hash(r["info_hash"])
+        if not hx or hx == "0" * 40:        # the "No results returned" placeholder row
+            continue
+        out.append(_result(r["name"], hx, _int(r.get("seeders")), _int(r.get("leechers")), _int(r.get("size")),
+                           page="https://thepiratebay.org/description.php?id=%s" % r.get("id", "")))
+    return out
+
+
+def _parse_torrents_csv(data, base):
+    d = json.loads(data)
+    if not isinstance(d, dict) or not isinstance(d.get("torrents"), list):
+        return None
+    out = []
+    for r in d["torrents"]:
+        hx = _hex_hash(r.get("infohash")) if isinstance(r, dict) else None
+        if hx:
+            out.append(_result(r.get("name") or "", hx, _int(r.get("seeders")), _int(r.get("leechers")),
+                               _int(r.get("size_bytes"))))
+    return out
+
+
+def _parse_knaben(data, base):
+    d = json.loads(data)
+    if not isinstance(d, dict) or not isinstance(d.get("hits"), list):
+        return None
+    out = []
+    for r in d["hits"]:
+        hx = _hex_hash(r.get("hash")) if isinstance(r, dict) else None
+        if not hx:
+            continue
+        magnet = r.get("magnetUrl") if str(r.get("magnetUrl") or "").startswith("magnet:") else ""
+        out.append(_result(r.get("title") or "", hx, _int(r.get("seeders")), _int(r.get("peers")), _int(r.get("bytes")),
+                           page=r.get("details") or "", magnet=magnet))
+    return out
+
+
+_LIME_ROW = re.compile(r'<tr[^>]*>\s*<td class="tdleft">.*?</tr>', re.S)
+
+
+def _parse_limetorrents(data, base):
+    text = data.decode("utf-8", "replace")
+    start = text.find('class="table2"')
+    if start < 0:
+        return [] if re.search(r"<h2[^>]*>\s*No results found\s*</h2>", text) else None
+    end = text.find("</table>", start)
+    table = text[start:end if end > 0 else len(text)]
+    out = []
+    for m in _LIME_ROW.finditer(table):
+        row = m.group(0)
+        hm = re.search(r'/torrent/([0-9A-Fa-f]{40})\.torrent(?:\?title=([^"]*))?"', row)
+        pm = re.search(r'<a href="(/[^"]+?\.html)">([^<]*)</a>', row)
+        if not (hm and pm):
+            continue
+        name = html.unescape(pm.group(2)).strip()
+        if name.endswith("..") and hm.group(2):     # the list cuts long names; the link's title doesn't
+            name = re.sub(r"\s+", " ", urllib.parse.unquote(hm.group(2)).replace("-", " ")).strip()
+        seeds = re.search(r'class="tdseed">([^<]*)<', row)
+        leech = re.search(r'class="tdleech">([^<]*)<', row)
+        size = next((_size(c) for c in re.findall(r'class="tdnormal">([^<]*)<', row) if _size(c)), 0)
+        out.append(_result(name, hm.group(1).lower(), _int(seeds and seeds.group(1)), _int(leech and leech.group(1)),
+                           size, page=base + pm.group(1)))
+    return out or None          # a table with no row we can read is a shape we don't know
+
+
+SITES = {
+    "apibay": {"base": "https://apibay.org", "request": _req_apibay, "parse": _parse_apibay},
+    "torrents-csv": {"base": "https://torrents-csv.com", "request": _req_torrents_csv, "parse": _parse_torrents_csv},
+    "limetorrents": {"base": "https://www.limetorrents.fun", "request": _req_limetorrents, "parse": _parse_limetorrents},
+    "knaben": {"base": "https://api.knaben.org", "request": _req_knaben, "parse": _parse_knaben},
+}
+
+
+def _fetch(site, url, body=None, headers=None):
+    """One HTTP request. Returns (status, lowercased headers, body bytes); raises OSError,
+    ValueError or http.client.HTTPException when there is no HTTP answer at all."""
+    h = {"User-Agent": SEARCH_UA, "Accept": "*/*"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, data=body, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT_S) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read(SEARCH_MAX_BYTES)
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read(SEARCH_MAX_BYTES)
+
+
+def _is_challenge(headers, data):
+    if headers.get("cf-mitigated", "").strip().lower() == "challenge":
+        return True
+    text = data[:300000].decode("utf-8", "replace").lower()
+    return any(m in text for m in CHALLENGE_MARKERS)
+
+
+def _search_row(item, error, results=()):
+    return {"query": item.get("query"), "site": item.get("site"), "error": error, "results": list(results)}
+
+
 def search(items, deadline, sleep=time.sleep, now=time.time):
-    return []
+    """I4 search: each item {"query", "site"} -> {"query", "site", "error", "results"}.
+    Sites are taken round-robin, one query every QUERY_GAP_S per site. A challenge page or a
+    429 stops that site for the rest of the run; a reply whose shape the parser doesn't
+    recognise is an error, never an empty result. error "" means the site really answered."""
+    out = [None] * len(items)
+    queues, first_seen = {}, {}
+    for i, it in enumerate(items):
+        it = it if isinstance(it, dict) else {}
+        site, q = it.get("site"), it.get("query")
+        if site not in SITES or not isinstance(q, str) or not q.strip():
+            out[i] = _search_row(it, "skipped")
+            continue
+        first_seen.setdefault(site, len(first_seen))
+        queues.setdefault(site, []).append(i)
+    next_ok, stopped = {}, {}
+    while any(queues.values()):
+        site = min((s for s in queues if queues[s]), key=lambda s: (next_ok.get(s, 0.0), first_seen[s]))
+        i = queues[site].pop(0)
+        it = items[i]
+        if site in stopped:
+            out[i] = _search_row(it, stopped[site])
+            continue
+        wait = next_ok.get(site, 0.0) - now()
+        if wait > 0:
+            sleep(wait)
+        if now() >= deadline:
+            out[i] = _search_row(it, "skipped")
+            continue
+        spec = SITES[site]
+        url, body, headers = spec["request"](spec["base"], it["query"].strip())
+        try:
+            status, hdrs, data = _fetch(site, url, body, headers)
+        except (OSError, ValueError, http.client.HTTPException):
+            stopped[site] = "network"
+            out[i] = _search_row(it, "network")
+            continue
+        finally:
+            next_ok[site] = now() + QUERY_GAP_S
+        if _is_challenge(hdrs, data):
+            stopped[site] = out_err = "challenge"
+        elif status == 429:
+            stopped[site] = out_err = "rate-limited"
+        elif status >= 500:
+            out_err = "network"
+        elif status != 200:
+            out_err = "unrecognised"
+        else:
+            try:
+                rows = spec["parse"](data, spec["base"])
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+                rows = None
+            if rows is None:
+                out_err = "unrecognised"
+            else:
+                out[i] = _search_row(it, "", rows)
+                continue
+        out[i] = _search_row(it, out_err)
+    return out
 
 
 def run_job(job, state, deadline):

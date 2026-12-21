@@ -1,0 +1,30 @@
+[
+ {
+  "id": "10000001",
+  "name": "Example Film 2017 2160p UHD BluRay REMUX DV HDR10 TrueHD 7.1 Atmos-GROUP",
+  "info_hash": "ABABABABABABABABABABABABABABABABABABABAB",
+  "leechers": "7",
+  "seeders": "42",
+  "num_files": "3",
+  "size": "64424509440",
+  "username": "uploader",
+  "added": "1700000000",
+  "status": "vip",
+  "category": "207",
+  "imdb": "tt0000000"
+ },
+ {
+  "id": "10000002",
+  "name": "Example Film 2017 1080p BluRay x264-OTHER",
+  "info_hash": "CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD",
+  "leechers": "2",
+  "seeders": "15",
+  "num_files": "1",
+  "size": "2147483648",
+  "username": "uploader",
+  "added": "1600000000",
+  "status": "member",
+  "category": "201",
+  "imdb": ""
+ }
+]

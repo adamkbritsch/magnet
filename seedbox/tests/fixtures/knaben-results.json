@@ -1,0 +1,61 @@
+{
+ "hits": [
+  {
+   "bytes": 64424509440,
+   "cachedOrigin": "https://example.invalid/",
+   "category": "Movies",
+   "categoryId": [
+    3000000
+   ],
+   "date": "2023-11-14T22:13:20+00:00",
+   "description": null,
+   "details": "https://example.invalid/torrent/10000001",
+   "grabs": 900,
+   "hash": "ABABABABABABABABABABABABABABABABABABABAB",
+   "id": "0000000000000000000000000000000000989681",
+   "lastSeen": "2026-12-21T21:16:02+00:00",
+   "link": "https://example.invalid/download/10000001.torrent",
+   "livePeers": 7,
+   "liveSeeders": 42,
+   "magnetUrl": "magnet:?xt=urn:btih:ABABABABABABABABABABABABABABABABABABABAB&dn=Example+Film+2017+2160p+UHD+BluRay+REMUX+DV+HDR10+TrueHD+7.1+Atmos-GROUP&tr=udp%3A%2F%2Ftracker.example.invalid%3A1337%2Fannounce",
+   "peers": 7,
+   "score": null,
+   "seeders": 42,
+   "title": "Example Film 2017 2160p UHD BluRay REMUX DV HDR10 TrueHD 7.1 Atmos-GROUP",
+   "tracker": "The Pirate Bay",
+   "trackerId": "thepiratebay",
+   "virusDetection": 0.0
+  },
+  {
+   "bytes": 2147483648,
+   "cachedOrigin": "https://example.invalid/",
+   "category": "Movies",
+   "categoryId": [
+    3000000
+   ],
+   "date": "2023-11-14T22:13:20+00:00",
+   "description": null,
+   "details": "https://example.invalid/torrent/10000002",
+   "grabs": 900,
+   "hash": "CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD",
+   "id": "0000000000000000000000000000000000989682",
+   "lastSeen": "2026-12-21T21:16:02+00:00",
+   "link": "https://example.invalid/download/10000002.torrent",
+   "livePeers": 2,
+   "liveSeeders": 15,
+   "magnetUrl": "magnet:?xt=urn:btih:CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD&dn=Example+Film+2017+1080p+BluRay+x264-OTHER&tr=udp%3A%2F%2Ftracker.example.invalid%3A1337%2Fannounce",
+   "peers": 2,
+   "score": null,
+   "seeders": 15,
+   "title": "Example Film 2017 1080p BluRay x264-OTHER",
+   "tracker": "The Pirate Bay",
+   "trackerId": "thepiratebay",
+   "virusDetection": 0.0
+  }
+ ],
+ "max_score": null,
+ "total": {
+  "relation": "eq",
+  "value": 2
+ }
+}

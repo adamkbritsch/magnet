@@ -1,0 +1,27 @@
+{
+ "torrents": [
+  {
+   "infohash": "abababababababababababababababababababab",
+   "name": "Example Film 2017 2160p UHD BluRay REMUX DV HDR10 TrueHD 7.1 Atmos-GROUP",
+   "size_bytes": 64424509440,
+   "created_unix": 1700000000,
+   "seeders": 42,
+   "leechers": 7,
+   "completed": 900,
+   "scraped_date": 1766300000,
+   "id": 101
+  },
+  {
+   "infohash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+   "name": "Example Film 2017 1080p BluRay x264-OTHER",
+   "size_bytes": 2147483648,
+   "created_unix": 1600000000,
+   "seeders": 15,
+   "leechers": 2,
+   "completed": 300,
+   "scraped_date": 1766300000,
+   "id": 102
+  }
+ ],
+ "next": 102
+}
