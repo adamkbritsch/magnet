@@ -6,7 +6,9 @@ no test reaches the internet. Fixture names and hashes are made up; only the sha
 import http.server
 import json
 import os
+import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from unittest import mock
@@ -45,6 +47,40 @@ class FakeSites:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            do_GET = do_POST = _answer
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class DripServer:
+    """A 200 whose body comes one byte every `gap` seconds: each read is quick, the whole reply is not."""
+
+    def __init__(self, body, gap=0.1):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _answer(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                if n:
+                    self.rfile.read(n)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    for b in body:
+                        self.wfile.write(bytes([b]))
+                        self.wfile.flush()
+                        time.sleep(gap)
+                except OSError:
+                    pass            # the client gave up, which is the point
 
             do_GET = do_POST = _answer
 
@@ -243,6 +279,87 @@ class SitesTest(unittest.TestCase):
             self.assertTrue(all(b - a >= magnet_worker.QUERY_GAP_S for a, b in zip(times, times[1:])), times)
         # interleaved: the two sites' first queries don't wait on each other
         self.assertEqual(stamps[0][1], stamps[1][1])
+
+    def run_main(self, jobs):
+        """Jobs through the worker's own loop, as the box runs them; returns {id: result}."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.makedirs(os.path.join(tmp.name, "jobs"))
+        for n, job in enumerate(jobs):
+            path = os.path.join(tmp.name, "jobs", job["id"] + ".json")
+            with open(path, "w") as f:
+                json.dump(job, f)
+            os.utime(path, (1000 + n, 1000 + n))        # oldest first = list order
+        with mock.patch.object(magnet_worker, "_log"):
+            magnet_worker.main(tmp.name)
+        out = {}
+        for job in jobs:
+            with open(os.path.join(tmp.name, "results", job["id"] + ".json")) as f:
+                out[job["id"]] = json.load(f)
+        return out
+
+    def test_i4_job_with_a_sites_list_searches_each_site(self):
+        self.serve("results")
+        res = self.run_main([{"id": "s1", "kind": "search",
+                              "items": [{"query": "Example Film 2017", "sites": ["apibay", "knaben"]}]}])["s1"]
+        self.assertEqual([(r["query"], r["site"], r["error"]) for r in res["items"]],
+                         [("Example Film 2017", "apibay", ""), ("Example Film 2017", "knaben", "")])
+        self.assertEqual([len(r["results"]) for r in res["items"]], [2, 2])
+
+    def test_site_values_that_are_not_names_are_skipped_not_a_crash(self):
+        out = self.run_search([{"query": "Example Film 2017", "site": ["apibay"]},
+                               {"query": "Example Film 2017", "sites": [{"x": 1}, "nowhere"]}])
+        self.assertEqual([o["error"] for o in out], ["skipped", "skipped", "skipped"])
+        self.assertEqual(self.fake.hits, [])
+
+    def test_a_site_dripping_bytes_is_cut_off_as_network(self):
+        drip = DripServer(b"[" + b" " * 40 + b"]")
+        self.addCleanup(drip.close)
+        magnet_worker.SITES["apibay"]["base"] = drip.base          # SITES is this test's own copy
+        with mock.patch.object(magnet_worker, "SEARCH_TIMEOUT_S", 0.3), \
+                mock.patch.object(magnet_worker, "SEARCH_TOTAL_S", 0.8):
+            t0 = time.monotonic()
+            out = self.run_search([{"query": "Example Film 2017", "site": "apibay"}])
+            took = time.monotonic() - t0
+        self.assertEqual(out[0]["error"], "network")
+        self.assertLess(took, 2.0)
+
+    def test_a_stop_and_the_pacing_last_the_whole_run(self):
+        self.fake.replies["apibay"] = (429, JSON, b"{}")
+        self.fake.replies["knaben"] = (200, JSON, fixture("knaben-none.json"))
+        stamps = []
+        real_fetch = magnet_worker._fetch
+
+        def fetch(*a, **kw):
+            stamps.append((a[0], time.monotonic()))
+            return real_fetch(*a, **kw)
+
+        jobs = [{"id": j, "kind": "search", "items": [{"query": "Film " + j, "sites": ["apibay", "knaben"]}]}
+                for j in ("a", "b")]
+        with mock.patch.object(magnet_worker, "_fetch", fetch), mock.patch.object(magnet_worker, "QUERY_GAP_S", 0.5):
+            res = self.run_main(jobs)
+        self.assertEqual([r["error"] for r in res["b"]["items"]], ["rate-limited", ""])
+        self.assertEqual([s for s, _ in stamps].count("apibay"), 1)       # job b never asks apibay again
+        knaben = [t for s, t in stamps if s == "knaben"]
+        self.assertGreaterEqual(knaben[1] - knaben[0], 0.49)              # the gap holds across jobs
+
+    def test_rows_in_a_changed_shape_are_unrecognised_not_empty(self):
+        knaben = json.loads(fixture("knaben-results.json"))
+        knaben["hits"] = [{("infoHash" if k == "hash" else k): v for k, v in hit.items()} for hit in knaben["hits"]]
+        csv = json.loads(fixture("torrentscsv-results.json"))
+        csv["torrents"] = [{("info_hash" if k == "infohash" else k): v for k, v in r.items()} for r in csv["torrents"]]
+        self.fake.replies["knaben"] = (200, JSON, json.dumps(knaben).encode())
+        self.fake.replies["torrents-csv"] = (200, JSON, json.dumps(csv).encode())
+        self.fake.replies["apibay"] = (200, JSON, b"[]")        # apibay always sends its placeholder row
+        out = self.run_search([{"query": "Example Film 2017", "site": s} for s in ("knaben", "torrents-csv", "apibay")])
+        self.assertEqual([o["error"] for o in out], ["unrecognised"] * 3)
+
+    def test_knaben_is_asked_for_every_word_of_the_query(self):
+        self.fake.replies["knaben"] = (200, JSON, fixture("knaben-none.json"))
+        self.run_search([{"query": "Example Film 2017", "site": "knaben"}])
+        body = json.loads([hit[3] for hit in self.fake.hits if hit[0] == "knaben"][0])
+        self.assertEqual((body["search_type"], body["search_field"], body["query"]),
+                         ("100%", "title", "Example Film 2017"))
 
     def test_results_keep_item_order_and_fields(self):
         for site in magnet_worker.SITES:

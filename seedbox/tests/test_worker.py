@@ -118,8 +118,8 @@ class JobLoopTest(unittest.TestCase):
         clock = [5000.0]
         real_run_job = magnet_worker.run_job
 
-        def run_job(job, state, deadline):
-            res = real_run_job(job, state, deadline)
+        def run_job(job, state, deadline, run=None):
+            res = real_run_job(job, state, deadline, run)
             clock[0] += magnet_worker.RUN_BUDGET_S + 1     # the first job used the whole budget
             return res
 

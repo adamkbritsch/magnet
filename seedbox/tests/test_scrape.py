@@ -2,8 +2,11 @@
 the real default trackers are patched out, so no test ever contacts a tracker."""
 import datetime
 import http.server
+import json
+import os
 import socket
 import struct
+import tempfile
 import threading
 import time
 import unittest
@@ -87,7 +90,7 @@ class FakeUDPTracker:
 class FakeHTTPTracker:
     """GET /scrape?info_hash=... answering a bencoded files dict."""
 
-    def __init__(self, counts):
+    def __init__(self, counts, raw=None):
         tracker = self
         self.paths = []
 
@@ -106,7 +109,7 @@ class FakeHTTPTracker:
                         b = urllib.parse.unquote_to_bytes(v)
                         s, c, l = counts.get(b.hex(), (0, 0, 0))
                         files[b] = {"complete": s, "downloaded": c, "incomplete": l}
-                body = benc({"files": files})
+                body = raw if raw is not None else benc({"files": files})
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -119,6 +122,35 @@ class FakeHTTPTracker:
         self.url = "http://127.0.0.1:%d/announce" % self.server.server_address[1]
         self._t = threading.Thread(target=self.server.serve_forever, daemon=True)
         self._t.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class DripHTTPTracker:
+    """A /scrape whose reply comes one byte every `gap` seconds: each read is quick, the whole reply is not."""
+
+    def __init__(self, body, gap=0.1):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    for b in body:
+                        self.wfile.write(bytes([b]))
+                        self.wfile.flush()
+                        time.sleep(gap)
+                except OSError:
+                    pass
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d/announce" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -182,22 +214,26 @@ class ScrapeTest(unittest.TestCase):
         self.assertEqual(out[0]["per_tracker"], [{"tracker": t.url, "ok": False}])
 
     def test_tracker_failing_three_runs_is_skipped_then_retried_after_7_days(self):
-        t = self.udp(silent=True)
+        t, ok = self.udp(silent=True), self.udp(counts={h(1): (1, 0, 0)})   # ok: the box itself was online
         state = {}
-        items = [{"infohash": h(1), "trackers": [t.url]}]
+        items = [{"infohash": h(1), "trackers": [t.url, ok.url]}]
+
+        def row(out):
+            return next(p for p in out[0]["per_tracker"] if p["tracker"] == t.url)
+
         for _ in range(3):
-            magnet_worker.scrape(items, state, self.later())
+            magnet_worker.scrape(items, state, self.later())          # a direct call is a run of its own
         self.assertEqual(state["skip"][t.url]["fails"], 3)
         before = t.packets
         out = magnet_worker.scrape(items, state, self.later())
         self.assertEqual(t.packets, before)                       # skipped: not contacted
-        self.assertEqual(out[0]["per_tracker"], [{"tracker": t.url, "ok": False}])
+        self.assertEqual(row(out), {"tracker": t.url, "ok": False})
         eight_days_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=8)
         state["skip"][t.url]["since"] = eight_days_ago.isoformat(timespec="seconds")
         t.silent = False
         out = magnet_worker.scrape(items, state, self.later())
         self.assertGreater(t.packets, before)                     # retried after 7 days
-        self.assertTrue(out[0]["per_tracker"][0]["ok"])
+        self.assertTrue(row(out)["ok"])
         self.assertNotIn(t.url, state.get("skip", {}))            # an answer clears it
 
     def test_scrape_stops_at_deadline_and_marks_rest_not_ok(self):
@@ -207,6 +243,58 @@ class ScrapeTest(unittest.TestCase):
         self.assertEqual(out[0]["per_tracker"], [{"tracker": t.url, "ok": False}])
         self.assertEqual(t.packets, 0)
         self.assertEqual(state.get("skip", {}), {})               # not asked is not a failure
+
+    def run_main(self, jobs):
+        """Scrape jobs through the worker's own loop; returns the state it saved."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.makedirs(os.path.join(tmp.name, "jobs"))
+        for n, job in enumerate(jobs):
+            path = os.path.join(tmp.name, "jobs", job["id"] + ".json")
+            with open(path, "w") as f:
+                json.dump(job, f)
+            os.utime(path, (1000 + n, 1000 + n))
+        with mock.patch.object(magnet_worker, "_log"):
+            magnet_worker.main(tmp.name)
+        with open(os.path.join(tmp.name, "state.json")) as f:
+            return json.load(f)
+
+    def test_skip_list_counts_one_failure_per_run_not_per_job(self):
+        silent, ok = self.udp(silent=True), self.udp(counts={h(1): (5, 0, 0)})
+        jobs = [{"id": "j%d" % i, "kind": "scrape", "items": [{"infohash": h(1), "trackers": [silent.url, ok.url]}]}
+                for i in range(3)]
+        self.assertEqual(self.run_main(jobs)["skip"][silent.url]["fails"], 1)
+
+    def test_a_run_where_no_tracker_answers_counts_no_failures(self):
+        silent = self.udp(silent=True)
+        jobs = [{"id": "j1", "kind": "scrape", "items": [{"infohash": h(1), "trackers": [silent.url]}]}]
+        self.assertEqual(self.run_main(jobs).get("skip", {}), {})        # the box was offline, not the tracker
+
+    def test_malformed_tracker_url_is_no_answer_not_a_crash(self):
+        t = self.udp(counts={h(1): (5, 0, 0)})
+        bad = ["udp://[bad/announce", "http://[bad/announce"]
+        out = magnet_worker.scrape([{"infohash": h(1), "trackers": bad + [t.url]}], {}, self.later())
+        by = {p["tracker"]: p for p in out[0]["per_tracker"]}
+        self.assertEqual([by[b] for b in bad], [{"tracker": b, "ok": False} for b in bad])
+        self.assertEqual(by[t.url]["seeders"], 5)
+
+    def test_bad_bencode_reply_is_no_answer_not_a_crash(self):
+        f = FakeHTTPTracker({}, raw=b"dli1eei2ee")          # a list as a dict key
+        self.fakes.append(f)
+        t = self.udp(counts={h(1): (5, 0, 0)})
+        out = magnet_worker.scrape([{"infohash": h(1), "trackers": [f.url, t.url]}], {}, self.later())
+        by = {p["tracker"]: p for p in out[0]["per_tracker"]}
+        self.assertEqual((by[f.url], by[t.url]["seeders"]), ({"tracker": f.url, "ok": False}, 5))
+
+    def test_http_tracker_dripping_bytes_is_cut_off(self):
+        d = DripHTTPTracker(b"d5:filesde" + b" " * 30)
+        self.fakes.append(d)
+        with mock.patch.object(magnet_worker, "HTTP_TOTAL_S", 0.8):
+            t0 = time.monotonic()
+            out = magnet_worker.scrape([{"infohash": h(1), "trackers": [d.url]}], {}, self.later())
+            took = time.monotonic() - t0
+        self.assertEqual(out[0]["per_tracker"], [{"tracker": d.url, "ok": False}])
+        self.assertLess(took, 2.0)
 
 
 if __name__ == "__main__":

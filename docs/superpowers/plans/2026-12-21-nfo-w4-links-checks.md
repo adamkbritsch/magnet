@@ -128,7 +128,7 @@ both. This plan names private files by their hub path only and never copies thei
   - Does a cron process count against the 150-thread cap like an ssh session?
 - [ ] **Step 2: Record the answers** in `w4-seedbox.md`, with the cron line to install. The line holds the real
   root and lives on the box only, never in the repo:
-  `*/5 * * * * <python3> <root>/.magnet-worker/magnet_worker.py <root>/.magnet-worker >> <root>/.magnet-worker/worker.log 2>&1`.
+  `*/5 * * * * timeout 285 <python3> <root>/.magnet-worker/magnet_worker.py <root>/.magnet-worker >> <root>/.magnet-worker/worker.log 2>&1`.
 - [ ] **Step 3: Decide.** If cron (or an equivalent) is allowed, Task 5 deploys with it. If not, tell the hub
   that I4's fallback is needed (a dedicated ssh key in the service, one short session per batch, W1's side).
   Tasks 2-4 don't change either way.

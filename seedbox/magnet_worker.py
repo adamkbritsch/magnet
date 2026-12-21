@@ -10,6 +10,7 @@ Python 3 standard library only, one thread, one process at a time (an flock on <
 Nothing is installed on the box: this file is the whole worker.
 """
 import base64
+import contextlib
 import datetime
 import fcntl
 import glob
@@ -19,6 +20,7 @@ import json
 import os
 import random
 import re
+import signal
 import socket
 import struct
 import sys
@@ -39,7 +41,8 @@ DEFAULT_TRACKERS = (        # asked for every hash; in the 2026-12 spike these f
 )
 UDP_BATCH = 70              # hashes per BEP 15 scrape packet
 HTTP_BATCH = 40             # info_hash parameters per /scrape request
-TIMEOUT_S = 3               # per UDP try or HTTP request
+TIMEOUT_S = 3               # per UDP try, and per read of an HTTP request
+HTTP_TOTAL_S = 10           # one whole HTTP /scrape request, however its bytes arrive
 TRIES = 2                   # UDP sends per request
 SKIP_AFTER_RUNS = 3         # a tracker with no answer in 3 runs in a row is skipped ...
 SKIP_RETRY_DAYS = 7         # ... and tried again once a week
@@ -48,7 +51,8 @@ CONN_TTL_S = 55             # a BEP 15 connection id lasts a minute
 USER_AGENT = "magnet-worker/1"
 
 QUERY_GAP_S = 3             # one query every 3 s per site
-SEARCH_TIMEOUT_S = 15
+SEARCH_TIMEOUT_S = 15       # per read
+SEARCH_TOTAL_S = 30         # one whole site request
 SEARCH_MAX_BYTES = 2 << 20
 SEARCH_UA = "Mozilla/5.0 (X11; Linux x86_64) magnet-worker/1"
 # Only interstitial pages carry these. A bare "challenge-platform" is not one: Cloudflare puts
@@ -70,6 +74,25 @@ def _write_json(path, obj):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+class _Overtime(TimeoutError):
+    """A whole request ran past its limit (an OSError, so callers treat it as no answer)."""
+
+
+@contextlib.contextmanager
+def _time_limit(seconds):
+    """Bound one whole request: connect, headers and a body that may drip in a byte at a time.
+    A socket timeout only bounds each read. Single-threaded, so the one interval timer is ours."""
+    def _overtime(signum, frame):
+        raise _Overtime()
+    old = signal.signal(signal.SIGALRM, _overtime)
+    signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.01))
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
 
 
 def _clock():
@@ -249,7 +272,7 @@ def _http(url, hashes, deadline):
         asked = True
         try:
             req = urllib.request.Request(full, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            with _time_limit(HTTP_TOTAL_S), urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
                 reply = bdecode(r.read(4 << 20))
         except (OSError, ValueError, http.client.HTTPException):
             continue
@@ -271,10 +294,29 @@ def _http(url, hashes, deadline):
     return asked, answered, counts
 
 
-def scrape(items, state, deadline):
+def _new_run():
+    """What lasts for one whole run of the worker, across its jobs."""
+    return {"failed": set(), "answered": False, "next_ok": {}, "stopped": {}}
+
+
+def _settle_skip(state, run):
+    """End of a run: one more failure for each tracker that never answered in it, unless no
+    tracker answered at all (then the box was offline, not the trackers)."""
+    if not run["answered"]:
+        return
+    skip = state.setdefault("skip", {})
+    for url in sorted(run["failed"]):
+        entry = skip.get(url) or {}
+        skip[url] = {"fails": entry.get("fails", 0) + 1, "since": _iso(_clock())}
+
+
+def scrape(items, state, deadline, run=None):
     """I4 scrape: each item {"infohash", "trackers"} is asked of its own trackers plus
     DEFAULT_TRACKERS, each tracker once. Returns [{"infohash", "per_tracker": [...]}]; a
-    tracker that gave no answer is {"tracker", "ok": False} with no counts, never zeros."""
+    tracker that gave no answer is {"tracker", "ok": False} with no counts, never zeros.
+    run: the run's shared state from main(); a direct call is a run of its own."""
+    own_run = run is None
+    run = _new_run() if own_run else run
     skip = state.setdefault("skip", {})
     want = {}                           # lowercased url -> [url as first seen, [hashes]]
     per_item = []
@@ -305,16 +347,21 @@ def scrape(items, state, deadline):
         if _clock() >= deadline:
             continue
         scheme = url.split(":", 1)[0].lower()
-        if scheme == "udp":
-            asked, answered, counts = _udp(url, hashes, deadline)
-        elif scheme in ("http", "https"):
-            asked, answered, counts = _http(url, hashes, deadline)
-        else:
+        try:
+            if scheme == "udp":
+                asked, answered, counts = _udp(url, hashes, deadline)
+            elif scheme in ("http", "https"):
+                asked, answered, counts = _http(url, hashes, deadline)
+            else:
+                asked, answered, counts = False, False, {}
+        except Exception:               # a malformed URL or reply is one tracker with no answer
             asked, answered, counts = False, False, {}
         if answered:
             skip.pop(url, None)
+            run["failed"].discard(url)
+            run["answered"] = True
         elif asked:
-            skip[url] = {"fails": entry.get("fails", 0) + 1, "since": _iso(_clock())}
+            run["failed"].add(url)      # counted once per run, in _settle_skip
         found[k] = counts
 
     out = []
@@ -328,6 +375,8 @@ def scrape(items, state, deadline):
                 rows.append({"tracker": want[k][0], "ok": True,
                              "seeders": c[0], "leechers": c[2], "completed": c[1]})
         out.append({"infohash": raw, "per_tracker": rows})
+    if own_run:
+        _settle_skip(state, run)
     return out
 
 
@@ -348,7 +397,8 @@ def _req_limetorrents(base, q):
 
 
 def _req_knaben(base, q):
-    body = {"search_type": "score", "search_field": "title", "query": q, "order_by": "seeders",
+    # "100%": every word of the query must match; "score" ignored the query (2026-12 capture).
+    body = {"search_type": "100%", "search_field": "title", "query": q, "order_by": "seeders",
             "order_direction": "desc", "size": 50, "hide_unsafe": True, "hide_xxx": True}
     return base + "/v1", json.dumps(body).encode(), {"Content-Type": "application/json"}
 
@@ -412,8 +462,8 @@ def _knaben_size(b, tracker):
 
 def _parse_apibay(data, base):
     rows = json.loads(data)
-    if not isinstance(rows, list):
-        return None
+    if not isinstance(rows, list) or not rows:
+        return None                         # apibay says "no results" with its placeholder row, never []
     out = []
     for r in rows:
         if not isinstance(r, dict) or "info_hash" not in r or "name" not in r:
@@ -436,7 +486,7 @@ def _parse_torrents_csv(data, base):
         if hx:
             out.append(_result(r.get("name") or "", hx, _int(r.get("seeders")), _int(r.get("leechers")),
                                _int(r.get("size_bytes"))))
-    return out
+    return out if out or not d["torrents"] else None    # rows we can't read are a shape we don't know
 
 
 def _parse_knaben(data, base):
@@ -452,7 +502,7 @@ def _parse_knaben(data, base):
         size, tol = _knaben_size(r.get("bytes"), r.get("tracker"))
         out.append(_result(r.get("title") or "", hx, _int(r.get("seeders")), _int(r.get("peers")), size,
                            page=r.get("details") or "", magnet=magnet, size_tol=tol))
-    return out
+    return out if out or not d["hits"] else None        # rows we can't read are a shape we don't know
 
 
 _LIME_ROW = re.compile(r'<tr[^>]*>\s*<td class="tdleft">.*?</tr>', re.S)
@@ -497,11 +547,12 @@ def _fetch(site, url, body=None, headers=None):
     h = {"User-Agent": SEARCH_UA, "Accept": "*/*"}
     h.update(headers or {})
     req = urllib.request.Request(url, data=body, headers=h)
-    try:
-        with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT_S) as r:
-            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read(SEARCH_MAX_BYTES)
-    except urllib.error.HTTPError as e:
-        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read(SEARCH_MAX_BYTES)
+    with _time_limit(SEARCH_TOTAL_S):
+        try:
+            with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT_S) as r:
+                return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read(SEARCH_MAX_BYTES)
+        except urllib.error.HTTPError as e:
+            return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read(SEARCH_MAX_BYTES)
 
 
 def _is_challenge(headers, data):
@@ -515,22 +566,36 @@ def _search_row(item, error, results=()):
     return {"query": item.get("query"), "site": item.get("site"), "error": error, "results": list(results)}
 
 
-def search(items, deadline, sleep=time.sleep, now=time.time):
-    """I4 search: each item {"query", "site"} -> {"query", "site", "error", "results"}.
+def _per_site(items):
+    """I4 items {"query", "sites": [...]} -> one {"query", "site"} per site; {"query", "site"} kept."""
+    rows = []
+    for it in items:
+        it = it if isinstance(it, dict) else {}
+        sites = it.get("sites")
+        for site in (sites if isinstance(sites, list) else [it.get("site")]):
+            rows.append({"query": it.get("query"), "site": site})
+    return rows
+
+
+def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
+    """I4 search: each item {"query", "sites": [...]} (or one "site") gives one
+    {"query", "site", "error", "results"} per site, in item order.
     Sites are taken round-robin, one query every QUERY_GAP_S per site. A challenge page or a
-    429 stops that site for the rest of the run; a reply whose shape the parser doesn't
-    recognise is an error, never an empty result. error "" means the site really answered."""
+    429 stops that site for the rest of the run (run: main()'s, across jobs); a reply whose
+    shape the parser doesn't recognise is an error, never an empty result. error "" means
+    the site really answered."""
+    items = _per_site(items)
+    run = _new_run() if run is None else run
     out = [None] * len(items)
     queues, first_seen = {}, {}
     for i, it in enumerate(items):
-        it = it if isinstance(it, dict) else {}
         site, q = it.get("site"), it.get("query")
-        if site not in SITES or not isinstance(q, str) or not q.strip():
+        if not isinstance(site, str) or site not in SITES or not isinstance(q, str) or not q.strip():
             out[i] = _search_row(it, "skipped")
             continue
         first_seen.setdefault(site, len(first_seen))
         queues.setdefault(site, []).append(i)
-    next_ok, stopped = {}, {}
+    next_ok, stopped = run["next_ok"], run["stopped"]
     while any(queues.values()):
         site = min((s for s in queues if queues[s]), key=lambda s: (next_ok.get(s, 0.0), first_seen[s]))
         i = queues[site].pop(0)
@@ -576,15 +641,15 @@ def search(items, deadline, sleep=time.sleep, now=time.time):
     return out
 
 
-def run_job(job, state, deadline):
-    """One job dict in, its I4 result dict out. Never raises."""
+def run_job(job, state, deadline, run=None):
+    """One job dict in, its I4 result dict out. Never raises. run: main()'s run-wide state."""
     kind = job.get("kind")
     out = {"id": job.get("id")}
     try:
         if kind == "scrape":
-            out["items"] = scrape(job.get("items") or [], state, deadline)
+            out["items"] = scrape(job.get("items") or [], state, deadline, run)
         elif kind == "search":
-            out["items"] = search(job.get("items") or [], deadline)
+            out["items"] = search(job.get("items") or [], deadline, run=run)
         else:
             out["error"] = "unknown kind"
     except Exception as e:      # a bug in one job must not wedge the queue
@@ -606,6 +671,7 @@ def main(root, now=time.time):
     try:
         deadline = now() + RUN_BUDGET_S
         state = _load_state(root)
+        run = _new_run()
         paths = sorted(glob.glob(os.path.join(root, JOB_GLOB)),
                        key=lambda p: (os.path.getmtime(p), p))
         done = 0
@@ -622,11 +688,13 @@ def main(root, now=time.time):
                 os.replace(path, path + ".bad")
                 continue
             job.setdefault("id", stem)
-            result = run_job(job, state, deadline)
+            result = run_job(job, state, deadline, run)
             _write_json(os.path.join(root, "results", stem + ".json"), result)
             os.remove(path)
             _write_json(os.path.join(root, "state.json"), state)
             done += 1
+        _settle_skip(state, run)
+        _write_json(os.path.join(root, "state.json"), state)
         left = len(glob.glob(os.path.join(root, JOB_GLOB)))
         _log(f"{_iso(now())} jobs done {done}, left {left}")
         return 0
