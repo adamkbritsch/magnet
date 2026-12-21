@@ -440,5 +440,64 @@ MainActor.assumeIsolated {
     RelayStore.nasMoves = before
 }
 
+// MARK: - .nfo notes for the NAS service
+
+MainActor.assumeIsolated {
+    let p = "/queue/Media/Movies/Film (2020)"
+    let h40 = String(repeating: "a", count: 40)
+    func same(_ n: NfoNote, _ want: [String: Any]) -> Bool { (n.json as NSDictionary) == (want as NSDictionary) }
+    check("a note's JSON is the I3 shape",
+          same(.moved(from: p, to: p + " x", isDir: true, replaced: false),
+               ["op": "moved", "from": p, "to": p + " x", "is_dir": true])
+          && same(.arrived(path: p, isDir: false), ["op": "arrived", "path": p, "is_dir": false, "via": "mac"])
+          && same(.removed(path: p), ["op": "removed", "path": p])
+          && same(.expect(src: "/seedbox/downloads/Movies/F", destDir: "/queue/Media/Movies", destName: "F", hash: h40),
+                  ["op": "expect", "src": "/seedbox/downloads/Movies/F", "dest_dir": "/queue/Media/Movies",
+                   "dest_name": "F", "hash": h40]))
+    check("moved says replaced only when it replaced something",
+          NfoNote.moved(from: p, to: p, isDir: false, replaced: true).json["replaced"] as? Bool == true)
+    let odd = "/queue/Disk2/Movies/Tom & Jerry <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
+    let sent = try! JSONSerialization.data(withJSONObject: ["notes": [NfoNote.removed(path: odd).json]])
+    let back = (try! JSONSerialization.jsonObject(with: sent) as! [String: Any])["notes"] as? [[String: Any]]
+    check("names with & < > \" ' and unicode round-trip", back?.first?["path"] as? String == odd, "\(String(describing: back))")
+    check("isMagnetNfo is the exact name in any case",
+          NfoNotes.isMagnetNfo("Movie.NFO") && NfoNotes.isMagnetNfo("tvshow.nfo")
+          && !NfoNotes.isMagnetNfo("Film (2020).nfo") && !NfoNotes.isMagnetNfo("movie.nfo.bak"))
+}
+
+MainActor.assumeIsolated {
+    final class Calls { var sizes: [Int] = [] }
+    struct Said: LocalizedError { let errorDescription: String? }
+    final class Done { var yes = false }
+    let one = Calls(), many = Calls(), older = Calls(), flaky = Calls(), quiet = Calls(), done = Done()
+    let n = NfoNote.removed(path: "/queue/Media/x")
+    let q1 = NfoNoteQueue(debounce: 0.05, retryAfter: 0.05) { one.sizes.append($0.count); return $0.count }
+    let q2 = NfoNoteQueue(debounce: 0.05, retryAfter: 0.05) { many.sizes.append($0.count); return $0.count }
+    let q3 = NfoNoteQueue(debounce: 0.05, retryAfter: 0.05) {
+        older.sizes.append($0.count); throw Said(errorDescription: "no such endpoint")
+    }
+    let q4 = NfoNoteQueue(debounce: 0.05, retryAfter: 0.05) {
+        flaky.sizes.append($0.count); throw Said(errorDescription: "The NAS did not answer in time.")
+    }
+    let q5 = NfoNoteQueue(debounce: 0.05, retryAfter: 0.05) { quiet.sizes.append($0.count); return nil }
+    Task { @MainActor in
+        for _ in 0..<20 { q1.add([n]) }
+        q2.add(Array(repeating: n, count: 1200))
+        q3.add([n]); q4.add([n]); q5.add([n])
+        try? await Task.sleep(for: .milliseconds(400))
+        q3.add([n]); q4.add([n]); q5.add([n])
+        try? await Task.sleep(for: .milliseconds(400))
+        done.yes = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !done.yes && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("twenty adds inside the debounce make one call", one.sizes == [20], "\(one.sizes)")
+    check("1,200 notes go as three calls", many.sizes == [500, 500, 200], "\(many.sizes)")
+    check("an older NAS turns notes off for the launch", older.sizes == [1] && q3.off, "\(older.sizes)")
+    // Each batch: one call and one retry, then dropped; the second batch still goes.
+    check("a failure is retried once, then dropped", flaky.sizes == [1, 1, 1, 1] && !q4.off, "\(flaky.sizes)")
+    check("no hook drops notes without turning them off", quiet.sizes == [1, 1] && !q5.off, "\(quiet.sizes)")
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

@@ -2014,6 +2014,9 @@ enum FilesHooks {
     /// dest name, on-conflict) -> (still waiting, what to say). Set at launch; nil when
     /// Automatic is not part of this build.
     @MainActor static var copyWhenDone: ((String, String, String?, String?) async throws -> (waiting: Bool, message: String))?
+    /// Hand notes to the NAS service's `POST /v1/nfo/notes` -> how many it queued. Set at
+    /// launch; nil when Automatic is not part of this build. Only `NfoNoteQueue` calls it.
+    @MainActor static var nfoNotes: (([NfoNote]) async throws -> Int)?
 }
 
 /// Files following qBittorrent: its own modifier, so the window's body stays one the

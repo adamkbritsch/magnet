@@ -1,0 +1,114 @@
+import Foundation
+
+/// What Files tells Magnet's NAS service about a change it cannot see for itself.
+///
+/// The service is the only writer of `movie.nfo` and `tvshow.nfo`, and it watches the
+/// relay's finished jobs on its own, so a copy needs no note. What happens outside a
+/// job does: a rename, a move or a delete on the NAS, a file pushed up from this Mac,
+/// and which torrent a copy is coming from. The service then fixes the .nfo files.
+enum NfoNote: Equatable {
+    case moved(from: String, to: String, isDir: Bool, replaced: Bool)
+    /// Always a push from this Mac: the relay's jobs cover every other arrival.
+    case arrived(path: String, isDir: Bool)
+    case removed(path: String)
+    case expect(src: String, destDir: String, destName: String, hash: String)
+
+    /// One entry of `POST /v1/nfo/notes {"notes": [...]}`, tagged by "op".
+    var json: [String: Any] {
+        switch self {
+        case let .moved(from, to, isDir, replaced):
+            var o: [String: Any] = ["op": "moved", "from": from, "to": to, "is_dir": isDir]
+            if replaced { o["replaced"] = true }
+            return o
+        case let .arrived(path, isDir):
+            return ["op": "arrived", "path": path, "is_dir": isDir, "via": "mac"]
+        case let .removed(path):
+            return ["op": "removed", "path": path]
+        case let .expect(src, destDir, destName, hash):
+            return ["op": "expect", "src": src, "dest_dir": destDir, "dest_name": destName, "hash": hash]
+        }
+    }
+}
+
+enum NfoNotes {
+    /// The service's own .nfo files. A release's scene .nfo has some other name.
+    static let names: Set<String> = ["movie.nfo", "tvshow.nfo"]
+
+    static func isMagnetNfo(_ name: String) -> Bool { names.contains(name.lowercased()) }
+
+    /// What a service from before the .nfo work answers, with a 404, for a route it does
+    /// not have. Every version has said exactly this, so it is how Files knows to stop.
+    static let olderNAS = "no such endpoint"
+}
+
+/// Gathers notes for a moment and sends them together: a bulk rename of two hundred
+/// items is one call, not two hundred. Notes never hold up or fail what they describe;
+/// a batch the NAS cannot take is dropped, and the service's own sweep catches up.
+@MainActor
+final class NfoNoteQueue {
+    static let shared = NfoNoteQueue()
+
+    typealias Send = @MainActor ([NfoNote]) async throws -> Int?
+
+    private let debounce: TimeInterval
+    private let retryAfter: TimeInterval
+    private let chunk: Int
+    private let send: Send
+    private var pending: [NfoNote] = []
+    private var worker: Task<Void, Never>?
+    /// True once the NAS has said it has no notes route: nothing more goes this launch.
+    private(set) var off = false
+
+    /// `send` answers nil when there is nothing to send to (no Automatic in this build).
+    init(debounce: TimeInterval = 1.0, retryAfter: TimeInterval = 5.0, chunk: Int = 500,
+         send: @escaping Send = { try await FilesHooks.nfoNotes?($0) }) {
+        self.debounce = debounce
+        self.retryAfter = retryAfter
+        self.chunk = max(1, chunk)
+        self.send = send
+    }
+
+    func add(_ notes: [NfoNote]) {
+        guard !off, !notes.isEmpty else { return }
+        pending += notes
+        schedule()
+    }
+
+    /// One sender at a time, so notes reach the NAS in the order they happened: a rename
+    /// of A to B and then of B to C must not arrive the other way round.
+    private func schedule() {
+        guard worker == nil, !pending.isEmpty, !off else { return }
+        let wait = debounce
+        worker = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self else { return }
+            await self.flush()
+            self.worker = nil
+            self.schedule()
+        }
+    }
+
+    private func flush() async {
+        let batch = pending
+        pending = []
+        var start = 0
+        while start < batch.count, !off {
+            let end = min(start + chunk, batch.count)
+            await deliver(Array(batch[start..<end]), retry: true)
+            start = end
+        }
+    }
+
+    private func deliver(_ part: [NfoNote], retry: Bool) async {
+        do {
+            _ = try await send(part)
+        } catch let e where e.localizedDescription == NfoNotes.olderNAS {
+            off = true
+            pending = []
+        } catch {
+            guard retry else { return }
+            try? await Task.sleep(for: .seconds(retryAfter))
+            if !off { await deliver(part, retry: false) }
+        }
+    }
+}
