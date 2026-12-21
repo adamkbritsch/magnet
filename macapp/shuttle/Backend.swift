@@ -55,10 +55,10 @@ protocol FileBackend: AnyObject {
     func stat(_ path: String) async -> StatResultOutcome
     func mkdir(parent: String, name: String) async -> ActionResult
     func mkdirJoining(parent: String, name: String) async -> MkdirOutcome
-    func rename(path: String, newName: String) async -> RenameResult
+    func rename(path: String, newName: String, isDir: Bool) async -> RenameResult
     func delete(_ path: String) async -> ActionResult
     func move(_ path: String, into destDir: String,
-              newName: String?, overwrite: Bool) async -> MoveOutcome
+              newName: String?, overwrite: Bool, isDir: Bool) async -> MoveOutcome
     /// Free bytes on the volume holding `path`, or nil if it cannot be determined.
     func freeBytes(for path: String) -> Int64?
 
@@ -147,15 +147,26 @@ final class RelayBackend: FileBackend {
         await api.mkdirJoining(parent: parent, name: name)
     }
 
-    func rename(path: String, newName: String) async -> RenameResult {
-        await api.rename(path: path, newName: newName)
+    // Rename, delete and move are where the NAS changes outside a relay job, so each
+    // tells the NAS service, which keeps the .nfo files (NfoNotes).
+    func rename(path: String, newName: String, isDir: Bool) async -> RenameResult {
+        let result = await api.rename(path: path, newName: newName)
+        NfoNoteQueue.shared.add(NfoNotes.forRename(kind: kind, path: path, isDir: isDir, result: result))
+        return result
     }
 
-    func delete(_ path: String) async -> ActionResult { await api.delete(path) }
+    func delete(_ path: String) async -> ActionResult {
+        let result = await api.delete(path)
+        NfoNoteQueue.shared.add(NfoNotes.forDelete(kind: kind, path: path, result: result))
+        return result
+    }
 
     func move(_ path: String, into destDir: String,
-              newName: String?, overwrite: Bool) async -> MoveOutcome {
-        await api.move(path, into: destDir, newName: newName, overwrite: overwrite)
+              newName: String?, overwrite: Bool, isDir: Bool) async -> MoveOutcome {
+        let result = await api.move(path, into: destDir, newName: newName, overwrite: overwrite)
+        NfoNoteQueue.shared.add(NfoNotes.forMove(kind: kind, path: path, into: destDir, newName: newName,
+                                                 overwrite: overwrite, isDir: isDir, result: result))
+        return result
     }
 
     /// Longest-prefix match, not first-match: `/queue/Media` and `/queue/Media2`

@@ -39,6 +39,30 @@ enum NfoNotes {
     /// What a service from before the .nfo work answers, with a 404, for a route it does
     /// not have. Every version has said exactly this, so it is how Files knows to stop.
     static let olderNAS = "no such endpoint"
+
+    // MARK: What each change tells the service. Only the NAS has .nfo files.
+
+    /// A rename the relay has done. A deferred one (the copy still running) tells
+    /// nothing yet: the relay gives the job its new name, and the service sees it land.
+    static func forRename(kind: BackendKind, path: String, isDir: Bool, result: RenameResult) -> [NfoNote] {
+        guard kind == .nas, case .renamed(let name) = result else { return [] }
+        let to = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(name)
+        return [.moved(from: path, to: to, isDir: isDir, replaced: false)]
+    }
+
+    /// A move inside one volume. One to another volume is Automatic's copy, which the
+    /// service follows itself.
+    static func forMove(kind: BackendKind, path: String, into destDir: String, newName: String?,
+                        overwrite: Bool, isDir: Bool, result: MoveOutcome) -> [NfoNote] {
+        guard kind == .nas, case .moved = result else { return [] }
+        let to = (destDir as NSString).appendingPathComponent(newName ?? (path as NSString).lastPathComponent)
+        return [.moved(from: path, to: to, isDir: isDir, replaced: overwrite)]
+    }
+
+    static func forDelete(kind: BackendKind, path: String, result: ActionResult) -> [NfoNote] {
+        guard kind == .nas, case .ok = result else { return [] }
+        return [.removed(path: path)]
+    }
 }
 
 /// Gathers notes for a moment and sends them together: a bulk rename of two hundred

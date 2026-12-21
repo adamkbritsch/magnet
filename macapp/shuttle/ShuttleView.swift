@@ -307,7 +307,8 @@ struct ShuttleView: View {
                                 return
                             }
                             Task {
-                                let didRename = await store.rename(on: actingPane.backend, path: path, newName: newName)
+                                let didRename = await store.rename(on: actingPane.backend, path: path, newName: newName,
+                                                                    isDir: entry.isDir)
                                 if didRename {
                                     let moved = ((path as NSString).deletingLastPathComponent
                                                  as NSString).appendingPathComponent(newName)
@@ -1017,7 +1018,8 @@ struct ShuttleView: View {
         var moved = 0, copied = 0, there = 0, stuck = 0, stuckWhy = ""
         for m in plan.moves {
             if FileTags.volume(m.dest) == FileTags.volume(m.entry.path) {
-                switch await p.pane.backend.move(m.entry.path, into: m.dest, newName: nil, overwrite: false) {
+                switch await p.pane.backend.move(m.entry.path, into: m.dest, newName: nil, overwrite: false,
+                                                 isDir: m.entry.isDir) {
                 case .moved:
                     moved += 1
                     favoritesFor(p.pane).rename(from: m.entry.path,
@@ -1392,7 +1394,8 @@ struct ShuttleView: View {
         var moved = 0, copying = 0
         for (i, item) in items.enumerated() {
             let across = pane.kind.crossesVolumes(item.path, into: folder)
-            switch await relocate(item.path, into: folder, pane: pane, newName: nil, overwrite: false) {
+            switch await relocate(item.path, into: folder, pane: pane, newName: nil, overwrite: false,
+                                  isDir: item.isDir) {
             case .moved:
                 if across { copying += 1 } else { moved += 1 }
                 // A move is a rename of the path, so a bookmark follows it for the
@@ -1428,9 +1431,10 @@ struct ShuttleView: View {
     /// One item into `folder`: a rename on the same volume, or, on the NAS across
     /// volumes, Automatic's checked copy that deletes the original after.
     private func relocate(_ path: String, into folder: String, pane: BrowseStore,
-                          newName: String?, overwrite: Bool) async -> MoveOutcome {
+                          newName: String?, overwrite: Bool, isDir: Bool) async -> MoveOutcome {
         guard pane.kind.crossesVolumes(path, into: folder) else {
-            return await pane.backend.move(path, into: folder, newName: newName, overwrite: overwrite)
+            return await pane.backend.move(path, into: folder, newName: newName, overwrite: overwrite,
+                                           isDir: isDir)
         }
         switch await store.moveAcross(src: path, destDir: folder,
                                       overwrite: overwrite, destName: newName) {
@@ -1481,7 +1485,7 @@ struct ShuttleView: View {
         Task {
             let outcome = await relocate(clash.item.path, into: clash.folder, pane: pane,
                                          newName: overwrite ? nil : newName,
-                                         overwrite: overwrite)
+                                         overwrite: overwrite, isDir: clash.item.isDir)
             if case .moved = outcome {
                 let landed = overwrite ? clash.item.name : newName
                 favoritesFor(pane).rename(
@@ -1529,7 +1533,12 @@ struct ShuttleView: View {
                                            report: report, remaining: [])
                 return
             }
-            switch await store.api.rename(path: landed, newName: newName) {
+            // The relay's own call, not the pane's backend: this pane may not be the
+            // NAS. It is a rename the relay's jobs do not show, so the service hears of it.
+            let renamed = await store.api.rename(path: landed, newName: newName)
+            NfoNoteQueue.shared.add(NfoNotes.forRename(kind: dest.kind, path: landed, isDir: entry.isDir,
+                                                       result: renamed))
+            switch renamed {
             case .deferred:
                 store.show("Will arrive as “\(newName)”", isError: false)
             case .renamed:

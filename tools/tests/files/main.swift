@@ -499,5 +499,45 @@ MainActor.assumeIsolated {
     check("no hook drops notes without turning them off", quiet.sizes == [1, 1] && !q5.off, "\(quiet.sizes)")
 }
 
+do {
+    let dir = "/queue/Media/Movies"
+    check("a NAS rename notes the move",
+          NfoNotes.forRename(kind: .nas, path: dir + "/Old (2020)", isDir: true, result: .renamed("New (2020)"))
+          == [.moved(from: dir + "/Old (2020)", to: dir + "/New (2020)", isDir: true, replaced: false)])
+    check("a deferred rename notes nothing",
+          NfoNotes.forRename(kind: .nas, path: dir + "/Old (2020)", isDir: true,
+                             result: .deferred("Will arrive as New")) == [])
+    check("seedbox and Mac renames note nothing",
+          NfoNotes.forRename(kind: .seedbox, path: "/seedbox/downloads/a", isDir: false, result: .renamed("b")) == []
+          && NfoNotes.forRename(kind: .mac, path: "/tmp/a", isDir: false, result: .renamed("b")) == [])
+    check("a refused rename notes nothing",
+          NfoNotes.forRename(kind: .nas, path: dir + "/a", isDir: false, result: .refused("no")) == [])
+    check("a move notes from and to, with the new name when given",
+          NfoNotes.forMove(kind: .nas, path: "/queue/Media/In/Film.mkv", into: dir + "/Film (2020)", newName: nil,
+                           overwrite: false, isDir: false, result: .moved(dir + "/Film (2020)"))
+          == [.moved(from: "/queue/Media/In/Film.mkv", to: dir + "/Film (2020)/Film.mkv", isDir: false, replaced: false)]
+          && NfoNotes.forMove(kind: .nas, path: "/queue/Media/In/Film.mkv", into: dir, newName: "Film (2020).mkv",
+                              overwrite: false, isDir: false, result: .moved(dir))
+          == [.moved(from: "/queue/Media/In/Film.mkv", to: dir + "/Film (2020).mkv", isDir: false, replaced: false)])
+    check("a replacing move says so",
+          NfoNotes.forMove(kind: .nas, path: "/queue/Media/In/a.mkv", into: dir, newName: nil, overwrite: true,
+                           isDir: false, result: .moved(dir))
+          == [.moved(from: "/queue/Media/In/a.mkv", to: dir + "/a.mkv", isDir: false, replaced: true)])
+    check("a clash notes nothing",
+          NfoNotes.forMove(kind: .nas, path: "/queue/Media/In/a.mkv", into: dir, newName: nil, overwrite: false,
+                           isDir: false, result: .clash(name: "a.mkv", existing: dir + "/a.mkv")) == [])
+    check("a NAS delete notes the removal",
+          NfoNotes.forDelete(kind: .nas, path: dir + "/x", result: .ok("Deleted")) == [.removed(path: dir + "/x")]
+          && NfoNotes.forDelete(kind: .nas, path: dir + "/x", result: .refused("no")) == []
+          && NfoNotes.forDelete(kind: .seedbox, path: "/seedbox/downloads/x", result: .ok("Deleted")) == [])
+    var spec = BulkRenameSpec()
+    spec.find = "Old"
+    spec.replace = "New"
+    let plan = BulkRenamePlan.make(items: [Entry(name: "Old A", path: dir + "/Old A", isDir: true, size: nil, mtime: nil),
+                                           Entry(name: "Old b.mkv", path: dir + "/Old b.mkv", isDir: false, size: 1, mtime: nil)],
+                                   spec: spec, existingNames: [])
+    check("bulk rename steps carry isDir", plan.steps.map(\.isDir) == [true, false], "\(plan.steps)")
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

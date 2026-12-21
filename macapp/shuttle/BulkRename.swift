@@ -89,6 +89,7 @@ struct BulkRenameRow: Identifiable, Equatable {
 struct BulkRenameStep: Equatable {
     let path: String
     let newName: String
+    let isDir: Bool
 }
 
 struct BulkRenamePlan: Equatable {
@@ -151,7 +152,7 @@ struct BulkRenamePlan: Equatable {
             let ready = pending.filter { !held.contains($0.newName) }
             if ready.isEmpty { break }        // everything left is in a cycle
             for r in ready {
-                steps.append(BulkRenameStep(path: r.entry.path, newName: r.newName))
+                steps.append(BulkRenameStep(path: r.entry.path, newName: r.newName, isDir: r.entry.isDir))
                 held.remove(r.entry.name)
             }
             let done = Set(ready.map(\.entry.path))

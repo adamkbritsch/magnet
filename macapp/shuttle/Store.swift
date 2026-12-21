@@ -166,8 +166,8 @@ final class RelayStore: ObservableObject {
 
     /// Returns true when the rename actually happened, so the caller knows whether to
     /// reload the listing (a deferred one changes nothing on disk yet).
-    func rename(on backend: FileBackend, path: String, newName: String) async -> Bool {
-        switch await backend.rename(path: path, newName: newName) {
+    func rename(on backend: FileBackend, path: String, newName: String, isDir: Bool) async -> Bool {
+        switch await backend.rename(path: path, newName: newName, isDir: isDir) {
         case .renamed(let n): show("Renamed to \(n)", isError: false); return true
         case .deferred(let msg): show(msg, isError: false); return false
         case .unauthorized:
@@ -199,7 +199,7 @@ final class RelayStore: ObservableObject {
                     _ steps: [BulkRenameStep]) async -> BulkRenameOutcome {
         var out = BulkRenameOutcome()
         for step in steps {
-            switch await backend.rename(path: step.path, newName: step.newName) {
+            switch await backend.rename(path: step.path, newName: step.newName, isDir: step.isDir) {
             case .renamed:
                 out.renamed += 1
             case .deferred:

@@ -172,7 +172,7 @@ final class LocalBackend: FileBackend {
     /// The Mac has no equivalent of the relay's deferred rename — nothing here is
     /// writing into the folder behind your back — so this only ever answers
     /// `.renamed`.
-    func rename(path: String, newName: String) async -> RenameResult {
+    func rename(path: String, newName: String, isDir: Bool) async -> RenameResult {
         if let bad = Self.badName(newName) { return .refused(bad) }
         let dest = ((path as NSString).deletingLastPathComponent as NSString)
             .appendingPathComponent(newName)
@@ -208,7 +208,7 @@ final class LocalBackend: FileBackend {
     /// So this is not volume-bounded, and the Move sheet lets you leave the volume
     /// on the Mac side.
     func move(_ path: String, into destDir: String,
-              newName: String?, overwrite: Bool) async -> MoveOutcome {
+              newName: String?, overwrite: Bool, isDir: Bool) async -> MoveOutcome {
         let name = newName ?? (path as NSString).lastPathComponent
         if let bad = Self.badName(name) { return .refused(bad) }
         let dest = (destDir as NSString).appendingPathComponent(name)
