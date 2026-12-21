@@ -8,7 +8,7 @@ weekly from the seedbox. Each version, season and show gets a 0-100 re-download 
 more searching.
 
 **Architecture:**
-- A stdlib worker runs on the seedbox from cron. It reads job files the NAS service drops through the relay,
+- A stdlib worker runs on the seedbox in a screen loop (the owner's choice, Task 1). It reads job files the NAS service drops through the relay,
   does every tracker scrape and every automatable site search, and writes result files back.
 - Three pure service modules turn results into .nfo data:
   - `nfo/check.py`: interpretation, weekly schedule, abandonment, and the qBittorrent metadata check;
@@ -49,7 +49,7 @@ both. This plan names private files by their hub path only and never copies thei
 - Links: up to 5 per version or season. Alive = 2+ seeders, or 1 confirmed on a second tracker. Low-score
   threshold 60.
 - Constants come from `nfo/constants.py` (I5): `MAX_LINKS`, `LOW_SCORE`, `CHECK_EVERY_DAYS`, `DEAD_CHECKS`,
-  `METADATA_TIMEOUT_S`, `RECHECK_MONTHS`, `REVIVE_SEEDERS`, `ALIVE_MIN_SEEDERS`, `CHECK_CATEGORY`. They are never
+  `METADATA_TIMEOUT_S`, `RECHECK_MONTHS`, `REVIVE_SEEDERS`, `REVIVE_CHECKS`, `ALIVE_MIN_SEEDERS`, `CHECK_CATEGORY`. They are never
   re-typed. W4-only tuning values live at the top of the W4 file that uses them (listed per task).
 - Worker pacing (I4): one query every 3 s per site; stop that site on a 429 or a challenge page. Tracker skip
   list: trackers that fail 3 runs in a row.
@@ -76,6 +76,48 @@ both. This plan names private files by their hub path only and never copies thei
 - **N5 (I4 sites, optional):** `"eztv"` as a fifth site for episode targets only, kept only if its API answers
   without a challenge (fail closed). Left out until the hub agrees; nothing below depends on it.
 
+## The W1 contract (hub ruling and Automatic's surface, 2026-12-21; W1 plan: Hub rulings, Tasks 6 and 11)
+
+W4's modules keep their pure functions and add `run(ctx: NfoContext) -> None` for their queue kinds. They read and
+save only through `ctx`; only W1's writer writes .nfo files.
+- `ctx.read(target) -> MovieDoc | ShowDoc | None`: read-only; None when the file is absent or unreadable.
+- `ctx.enqueue(row) -> bool`, where `row` is a `queue.py` builder's tuple: `link(target, unit, link)`,
+  `check(target, infohash, check, status, odds)`, `abandon(target, infohash, reason, since, recheck_until)`,
+  `search(target, unit, last, result, next)`. The writer applies them.
+- `ctx.store.nfo_links(kind=None, target=None) -> list[dict]`: the writer's index of every live link, keys `target,
+  link_id, kind, covers, infohash, uri, name, size, status, odds, checked, since, recheck_until`; reset on every write
+  of that .nfo.
+- `ctx.store.nfo_items(kind=None) -> list[dict]`: per .nfo `path, kind, redownload, reason`.
+- `ctx.store.nfo_check_log(target, link_id, infohash, units: list[str], check: Check) -> None`: the never-pruned check
+  log (the owner's yes). Called once per result, beside `enqueue(check(...))`. `nfo_check_history(target, link_id)`
+  reads it, oldest first.
+- `ctx.store.get/put` for W4's own state under `nfo.check.*`, `nfo.search.*` (the metadata check: `nfo.check.metacheck`).
+- `ctx.attention(key, title, detail)`, `ctx.attention_clear(key)`, keys `nfo-*`.
+- `ctx.streaming()`, `ctx.clock()`, `ctx.log(msg)`.
+- Kinds by module: `check.py` enqueues `check` and `abandon`; `search.py` enqueues `search` and `link`. `score.py` stays
+  pure and W1's `derive` calls it (W1 Task 13). `search.live_next(store, site, limit) -> list[dict]` and
+  `search.live_result(store, body) -> dict` are W4's; W1 routes `/v1/nfo/live/*` and passes each item's optional `page`
+  and the reply's optional `remaining` straight through.
+- `Candidate` gains `size_tol: int = 0` (bytes); W1's `rank` treats sizes within it as the same. The worker's site
+  results carry `size_tol` (Task 4).
+- I5 gains `REVIVE_CHECKS = 2` (Task 7).
+- I4 search items gain an optional `imdb` (W1 fills it from Plex guids or Sonarr). EZTV uses it; the other
+  sites ignore it (hub ruling on N5).
+
+Open with Automatic (PENDING, asked 2026-12-21; Tasks 8, 10, 12 and 16 assume the proposals):
+- P1: `nfo_links` keeps links abandoned as `dead-a-month` while `recheck_until` is in the future (status
+  `dead-a-month`, `since`/`recheck_until` set), so the monthly recheck needs no `ctx.read` of every .nfo.
+- P2: raw job files on the seedbox: `Relay.upload(path, data: bytes)` (POST `v1/upload?path=`), `Relay.fetch(path,
+  limit=4 MiB) -> bytes` (GET `v1/fetch?path=`); `WORKER_ROOT = "/seedbox/downloads/.magnet-worker"` in constants.
+- P3: `NfoContext.torrents` (the existing `Torrents`) for the metadata check's add.
+- P4: `search.py` also enqueues `abandon(target, infohash, "displaced", since, "")` when `pick` displaces a link.
+- P5: `live_next` returns `{"items": [...], "remaining": N}` rather than a bare list, so the reply can carry
+  `remaining`.
+- P6: when an abandoned `dead-a-month` link revives (Task 8's `revive`), the writer restores it to the live
+  links on a `check` row whose status is alive. If W1 wants a separate builder for this, name it.
+- P7: the format of `covers` in `nfo_links`. W4 assumes comma-joined unit keys.
+- P8: the attention key `nfo-worker-stale` (the hub's ruling), posted and cleared by W4's runners.
+
 ## Review Focus
 
 1. Junk seeder counts: "1 seeder" from a tracker that never saw the hash, "0" from one that doesn't know it.
@@ -88,7 +130,7 @@ both. This plan names private files by their hub path only and never copies thei
    pushes the next search 30 days out. The worker reports an error, and search treats an error as "not
    searched". Tests: Task 4 `test_challenge_page_stops_site_and_reports_error`,
    `test_unparseable_reply_is_error_not_empty`; Task 12 `test_site_error_does_not_count_as_no_match`.
-4. A worker run killed mid-job (box restart, cron overlap): no half-written result read, no job lost, no second
+4. A worker run killed mid-job (box restart, `timeout 285`, an overlapping start): no half-written result read, no job lost, no second
    copy running. Tests (Task 2): `test_second_run_exits_while_locked`,
    `test_result_written_atomically_before_job_deleted`, `test_partial_tmp_result_is_ignored`.
 5. Five copies of one fragile release making a file look safe. Test (Task 9):
@@ -116,24 +158,32 @@ both. This plan names private files by their hub path only and never copies thei
 
 ---
 
-### Task 1: Confirm the seedbox scheduler and box facts (gate, no code)
+### Task 1: The seedbox scheduler and box facts (gate, no code) — decided 2026-12-21
 
 **Files:** private notes only: `~/magnet-hub/projects/nfo/w4-seedbox.md`.
 
-- [ ] **Step 1: Ask the Seedbox chat** (id in the hub README), read-only:
-  - Is a user crontab allowed, or another per-user scheduler? A 5-min entry runs one single-threaded process.
-  - Which path on the ssh container is the relay's `/seedbox/downloads`? Is it the same storage qB writes to?
-  - The `python3` path, and whether outbound HTTPS reaches apibay.org, torrents-csv.com, a LimeTorrents mirror
-    and api.knaben.org without a challenge.
-  - Does a cron process count against the 150-thread cap like an ssh session?
-- [ ] **Step 2: Record the answers** in `w4-seedbox.md`, with the cron line to install. The line holds the real
-  root and lives on the box only, never in the repo:
-  `*/5 * * * * timeout 285 <python3> <root>/.magnet-worker/magnet_worker.py <root>/.magnet-worker >> <root>/.magnet-worker/worker.log 2>&1`.
-- [ ] **Step 3: Decide.** If cron (or an equivalent) is allowed, Task 5 deploys with it. If not, tell the hub
-  that I4's fallback is needed (a dedicated ssh key in the service, one short session per batch, W1's side).
-  Tasks 2-4 don't change either way.
-- [ ] **Step 4: Report** the decision to the hub in 2 lines. In the same report, ask for the owner's go on the
-  denied Magnet tools Task 5 needs: `magnet_files_upload_from_mac`, `magnet_files_mkdir`, `magnet_files_browse`.
+- [x] **Step 1: Asked the Seedbox chat** (read-only). Its answers:
+  - The box runs cron, but the provider's FAQ bars ssh users from cron jobs, so there is no crontab.
+  - The relay's `/seedbox/downloads` is the container's `/downloads`, the same storage qB writes to.
+  - `python3` is 3.12, stdlib only.
+  - Every process counts against `pids.max = 150` threads. 82-102 are in use, and the cap has been hit twice
+    since 11-20.
+  - Nothing restarts user processes after a container restart.
+- [x] **Step 2: The owner chose the screen loop** ("use the screen loop on the seedbox"), the way the engine
+  already runs:
+  - a `while true` loop with a 5-minute sleep in a detached screen session, each run wrapped in `timeout 285`;
+  - `sleep 300 || break`, so the loop ends instead of spinning when the thread cap makes a fork fail;
+  - one short ssh command starts it, and that command refuses to start a second copy. The owner's yes covers
+    that one command and nothing else over ssh;
+  - no ticket, no crontab. The worker needs only one change for it: it caps the `worker.log` the loop
+    appends to (past 1 MiB it keeps the last 256 KiB; the Seedbox chat's ask).
+
+  The command, with the real root only in `w4-seedbox.md`:
+  `screen -ls | grep -q '[.]magnet-worker[[:space:]]' && echo 'magnet-worker already running' || screen -dmS magnet-worker sh -c 'while true; do timeout 285 <python3> <root>/.magnet-worker/magnet_worker.py <root>/.magnet-worker >> <root>/.magnet-worker/worker.log 2>&1; sleep 300 || break; done'`
+- [x] **Step 3: Restarts.** A box restart stops the loop.
+  - Task 16's `nfo-worker-stale` attention item says so after 30 minutes without results.
+  - The Seedbox chat has offered to add the worker to its `start-all.sh`, so the same single restart brings it
+    back. That waits on the hub's go.
 
 ### Task 2: Worker job loop, lock and atomic results
 
@@ -263,21 +313,38 @@ def test_apibay_placeholder_row_means_no_results(self):       # apibay's "No res
 - [ ] **Step 7: Commit** the worker, `tests/test_sites.py` and `tests/fixtures/*`, message "Seedbox worker: site
   search with pacing, fail closed".
 
-### Task 5: Deploy the worker and a live smoke run (after Task 1 and the owner's go on the Magnet tools)
+### Task 5: Deploy the worker and a live smoke run (after the owner has cleared the Magnet tools)
 
-**Files:** none in the repo; the box gets `<root>/.magnet-worker/magnet_worker.py` and the cron line.
+**Files:** none in the repo. The box gets `<root>/.magnet-worker/magnet_worker.py`, plus `jobs/` and
+`results/`, through Magnet's upload only.
 
-- [ ] **Step 1: Upload** `seedbox/magnet_worker.py` to `/seedbox/downloads/.magnet-worker/` through Magnet (MCP
-  `magnet_files_upload_from_mac`, or Files). Create `jobs/` and `results/` there (`magnet_files_mkdir`).
-- [ ] **Step 2: Ask the Seedbox chat to install the cron line** from `w4-seedbox.md`. It's their box.
-- [ ] **Step 3: Smoke-test the scrape.** Upload a job of 5 infohashes taken from the hub's `known-hashes.tsv`
-  (the file stays private; only the job file travels, and it stays on the box). Within 10 min,
-  `results/<id>.json` exists, the job is gone, and the 5 hashes' max seeders match the 2026-12-21 spike
-  (`known-hashes-scrape.tsv`) within reason.
-- [ ] **Step 4: Smoke-test the search.** Upload a search job for the public-domain film from Task 4. Each site
-  returns results or a named error, never an empty list for a challenge.
-- [ ] **Step 5: Read `worker.log` once** through Files, then remove the smoke results (W4's own files). Report
-  to the hub: deployed, runtime per job, thread use (from the Seedbox chat).
+- [ ] **Step 1: Wait for the hub's word** that the owner has cleared the blocked tools himself:
+  `magnet_files_upload_from_mac`, `magnet_files_mkdir`, `magnet_files_browse`.
+- [ ] **Step 2: Upload** `seedbox/magnet_worker.py` to `/seedbox/downloads/.magnet-worker/` through Magnet.
+  Create `jobs/` and `results/` there.
+- [ ] **Step 3: Check with the Seedbox chat first:** the thread count right then, and the start command from
+  `w4-seedbox.md` (Task 1).
+- [ ] **Step 4: Start the loop** with that one short ssh command: the only ssh step the owner's yes covers,
+  with nothing held open. Then `screen -ls` (still within that one command) shows `magnet-worker`.
+- [ ] **Step 5: Smoke-test the scrape.**
+  - Upload a job of 5 infohashes from the hub's `known-hashes.tsv`. The file stays private: only the job file
+    travels, and it stays on the box.
+  - Within 10 min, `results/<id>.json` exists and the job is gone.
+  - The 5 hashes' max seeders match the 2026-12-21 spike (`known-hashes-scrape.tsv`) within reason.
+- [ ] **Step 6: Smoke-test the search.**
+  - Upload a search job for the public-domain film from Task 4, with every site.
+  - Add an EZTV episode query with an IMDb id. This checks EZTV's domain and reply shape, which come from docs,
+    not a capture.
+  - Each site returns results or a named error, never an empty list for a challenge.
+- [ ] **Step 7: Read `worker.log` once** through Files. Leave the smoke results where they are. The owner's
+  yes on deletes covers only Task 16's guarded deletes of result files the runner has saved; any other delete
+  on the box needs its own yes. Report to the hub: deployed, the runtime per job, and thread use from the
+  Seedbox chat.
+
+**The owner's yes on result deletes** (2026-12-21, verbatim): "yes, the result file deletes are fine". It
+covers only the NAS runner deleting worker result files after saving them, under Task 16's guard: only files
+it has saved, only inside `.magnet-worker/results`, only names matching the result pattern, and a test proving
+it refuses anything else. It covers no other delete on the box.
 
 ### Task 6: Scrape interpretation (`nfo/check.py`, part 1)
 
@@ -348,8 +415,8 @@ def test_add_check_keeps_newest_eight(self):
       verdict is "dead";
     - `("wrong", "")` when the verdict is "wrong";
     - otherwise None.
-  - `revived(checks_since: list[Check]) -> bool`: the two newest answered checks both have seeders >=
-    `REVIVE_SEEDERS`.
+  - `revived(checks_since: list[Check]) -> bool`: the `REVIVE_CHECKS` newest answered checks all have seeders
+    >= `REVIVE_SEEDERS` (I5; `REVIVE_CHECKS = 2`, never a literal 2).
 
 - [ ] **Step 1: Write failing tests:**
 ```python
@@ -381,8 +448,9 @@ def test_pack_missing_a_covered_episode_is_wrong(self):
   `{"checks", "status", "needs_metadata": bool, "revive": bool}`.
   - `needs_metadata` is set when `needs_metadata_check` turns true for an active link.
   - `revive` is set when an abandoned dead link meets `revived`.
-  - W1 persists the result and recomputes the score with `score_movie` / `score_show`. W1 queues a search
-    (Task 12) when the score is below `LOW_SCORE`.
+  - Task 16's `check.tick(ctx)` saves it: `ctx.store.nfo_check_log(...)` and `ctx.enqueue(check(...))`, with
+    `odds` from Task 9's `link_odds`. W1's `derive` recomputes the scores (W1 Task 13), and Task 12's
+    `backfill_targets` picks up a score below `LOW_SCORE`.
 
 - [ ] **Step 1: Failing tests:** `test_apply_result_appends_and_restatuses`,
   `test_apply_result_flags_metadata_on_fourth_zero`, `test_apply_result_revives_abandoned_dead_link`.
@@ -448,25 +516,26 @@ def test_movie_summary_is_lowest_version(self):
 - [ ] **Step 4: Run** the same command. Expected: 11 tests OK.
 - [ ] **Step 5: Commit** `score.py` and `test_nfo_score.py`, message "nfo: link odds and re-download score".
 
-### Task 10: The metadata check in `magnet-check` (`MetadataChecker`) and the sorter's reserved category
+### Task 10: The metadata check in `magnet-check` (`MetadataChecker`)
 
 **Files:**
 - Modify: `nfo/check.py`; create `nas/automatic/tests/test_nfo_metadata.py` (uses `tests/fakes.py`'s qB
   stand-ins).
-- Modify (W1-owned; tell Automatic first, then commit only these lines):
-  - `sorter.py`: add `CHECK = CHECK_CATEGORY` beside `SEEDING`/`HIDDEN` at line 313, and exclude it in
-    `_reconcile` (line 825), `_remember_homes` (1353, 1368) and the superseed skip (1387);
-  - `tests/test_sorter.py`.
+- The sorter's part is in W1 Task 10 (agreed with Automatic 2026-12-21, so `sorter.py` has one writer):
+  `CHECK = CHECK_CATEGORY` beside `SEEDING`/`HIDDEN`, excluded in `_reconcile`, the `_home` lookup, the
+  per-torrent homes record and the superseed skip, plus W4's two tests in `test_sorter.py` under W4's names
+  (`test_check_category_is_reserved`, `test_sorter_never_touches_worker_folder`). Automatic sends the commit.
 
 **Interfaces:**
 - Consumes: `Torrents.add(urls, category, metadata_only=True)` (torrents.py:80), the qB client's
   `get_json`/`post`, the store's kv `get`/`put`.
 - Produces: `MetadataChecker(torrents, qbit, store, clock=time.time)`:
   - `queue(infohash: str, magnet: str, covers: list[str], nas_size: int | None)`: deduplicated;
-    `store` key `nfo.metacheck`;
+    `store` key `nfo.check.metacheck`;
   - `tick() -> list[dict]`: finished checks as `{infohash, verdict}`, using `metadata_verdict` from Task 7.
   - Values: `AT_ONCE = 3`, `QB_BUSY = 10` (no new check while qB has 10 or more downloading torrents; its
     limit is 12).
+  - Task 16 builds it from `ctx.torrents` (P3), `ctx.qbit`, `ctx.store` and `ctx.clock`.
 
 Behaviour:
 - **Hash already in qB** (any category): read its files in place. It is never added and never deleted.
@@ -485,19 +554,13 @@ def test_downloaded_bytes_means_keep_files_and_flag(self):     # downloaded > 0 
 def test_no_new_checks_while_qb_busy(self):                    # 10 downloading -> nothing added
 def test_three_at_once_and_queue_survives_restart(self):       # new checker on same store resumes
 ```
-  And in `tests/test_sorter.py`:
-```python
-def test_check_category_is_reserved(self):   # qB has "magnet-check": not a custom category, no folder check, no superseed, no parking
-def test_sorter_never_touches_worker_folder(self):  # a tick over fake qB + relay: no relay call path contains "/.magnet-worker"
-```
-- [ ] **Step 2: Run** `cd nas/automatic && PYTHONPATH=app:tests python3 -m unittest test_nfo_metadata
-  test_sorter -v`. Expected: the new tests FAIL.
-- [ ] **Step 3: Implement** `MetadataChecker` and the four sorter exclusions.
+- [ ] **Step 2: Run** `cd nas/automatic && PYTHONPATH=app:tests python3 -m unittest test_nfo_metadata -v`.
+  Expected: the new tests FAIL.
+- [ ] **Step 3: Implement** `MetadataChecker`.
 - [ ] **Step 4: Run** the whole NAS suite:
   `cd nas/automatic && PYTHONPATH=app:tests python3 -m unittest discover -s tests`. Expected: OK, no
   regressions.
-- [ ] **Step 5: Commit** the two W4 files plus `sorter.py` and `test_sorter.py`, message "nfo: metadata check
-  in magnet-check; sorter reserves it". Tell Automatic which sorter lines changed.
+- [ ] **Step 5: Commit** the two W4 files, message "nfo: metadata check in magnet-check".
 
 ### Task 11: Hide `magnet-check` on the Mac (pane, category question, bell)
 
@@ -529,20 +592,24 @@ Starts once W1 has merged `nfo/release.py`, `nfo/match.py`, `nfo/types.py`.
 **Interfaces:**
 - Consumes: `Release`, `parse_release`, `match`, `rank`, `Candidate`; Task 6's `is_alive`.
 - Produces:
-  - `SITES = ("apibay", "torrents-csv", "limetorrents", "knaben")`.
+  - `SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")`. EZTV (N5) answers only episode
+    queries that carry an IMDb id; the worker skips it for anything else.
   - `query_for(target: dict) -> str`:
     - target is `{"kind": "movie"|"season"|"episode", "title", "year", "resolution", "season", "episodes",
-      "air_date"}`;
+      "air_date", "imdb"?}`, where `imdb` comes from W1 (Plex guids or Sonarr, hub ruling 2026-12-21);
     - movie: `"Title Year Resolution"`, the resolution left out when unknown; season: `"Title S01"`; episode:
       `"Title S01E05"`; daily: `"Title YYYY MM DD"`;
     - normalising: `&` becomes `and`, NFKD with accents dropped, `:'"!?,.()[]{}` become spaces, spaces
       collapsed.
   - `search_jobs(targets: list[dict], make_id) -> list[dict]`: I4 search jobs of at most
-    `SEARCH_JOB_MAX = 25` distinct queries, each with `sites=list(SITES)`.
+    `SEARCH_JOB_MAX = 25` distinct queries, each with `sites=list(SITES)` and the target's `imdb` when
+    known.
   - `candidates(items: list[dict]) -> list[Candidate]`:
     - takes one query's items (all sites) and merges them by infohash (max seeders, first page);
     - drops rows with no valid hash and converts base32 to hex;
-    - a missing magnet is built from the hash, the URL-encoded name and the worker's default trackers.
+    - a missing magnet is built from the hash, the URL-encoded name and the worker's default trackers;
+    - the merged name is the longest one seen (Knaben cuts TPB titles at 64 characters, LimeTorrents' list
+      cuts with ".."), and `size_tol` comes from the row the size came from (Task 4; 0 = exact).
   - `searched(items) -> bool`: false when every site's item has an `error`, so nothing is recorded and
     `next_search` is not pushed.
   - `@dataclass(frozen=True) class Pick: adds: tuple[tuple[Candidate, str], ...]; displaced: tuple[str, ...]`.
@@ -574,6 +641,7 @@ Starts once W1 has merged `nfo/release.py`, `nfo/match.py`, `nfo/types.py`.
 def test_query_normalises_ampersand_unicode_punctuation(self):  # "Ame & Lie: Deja Vu (Cut)" w/ accents -> "Ame and Lie Deja Vu Cut 2017 2160p"
 def test_season_and_episode_and_daily_queries(self):
 def test_jobs_dedupe_queries_and_cap_25(self):
+def test_episode_job_items_carry_the_imdb_id_when_known(self):
 def test_candidates_merge_sites_by_hash_and_build_magnet(self):
 def test_site_error_does_not_count_as_no_match(self):           # all items error -> searched() False
 def test_worse_release_is_never_added(self):                     # 1080p candidate for a 2160p DV remux -> no adds
@@ -588,7 +656,7 @@ def test_low_score_target_researched_after_seven_days(self):
 - [ ] **Step 2: Run** `cd nas/automatic && PYTHONPATH=app:tests python3 -m unittest test_nfo_search -v`.
   Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run.** Expected: 13 tests OK.
+- [ ] **Step 4: Run.** Expected: 14 tests OK.
 - [ ] **Step 5: Commit** `search.py` and `test_nfo_search.py`, message "nfo: search jobs, candidates and pick".
 
 ### Task 13: Known links import (after G2)
@@ -660,9 +728,8 @@ def test_low_score_target_researched_after_seven_days(self):
 
 The reads below use Magnet tools (Files, the weak list); they wait for the owner's go like Task 5.
 
-- [ ] **Step 1:** Ask Automatic to confirm that the wiring is deployed: scrape jobs every hour for due links,
-  `apply_result`, `MetadataChecker.tick`, scores after each result, `backfill_targets` feeding `search_jobs`,
-  and pick results written to the .nfo.
+- [ ] **Step 1:** Ask Automatic to confirm the NAS runs W1 Task 13's wiring: the `check` and `search` threads
+  started on W4's `run(ctx)` (Task 16), and `derive` scoring from the checks.
 - [ ] **Step 2:** After one cycle, compare with the spike: of the attached known links, the alive/dead split
   should be close to 223/19 out of 242. Read 3 movie.nfo and 1 tvshow.nfo through Files: checks newest first,
   status, odds and redownload present.
@@ -672,6 +739,119 @@ The reads below use Magnet tools (Files, the weak list); they wait for the owner
   no-match, site errors per site, and the share left for W5's live queue. The design expects 10-15% of
   movies.
 
+### Task 16: The runners: `check.run(ctx)`, `search.run(ctx)` and the live endpoints' functions
+
+Starts once W1's `NfoContext` (W1 Task 11) and `queue.py` (W1 Task 6) are merged and P1-P5 are agreed. It
+consumes Tasks 6-10 and 12. It runs on the NAS and contacts no tracker or site: only the relay (job files)
+and qB through `ctx.torrents`/`ctx.qbit`.
+
+**Files:** Modify `nfo/check.py`, `nfo/search.py`. Create `nas/automatic/tests/test_nfo_runners.py`, with a
+`FakeCtx`: a dict store with `get/put`, `nfo_links`, `nfo_items`, `nfo_check_log`; a relay holding files in a
+dict; and lists recording `enqueue`, `attention` and `log` calls.
+
+**Interfaces:**
+- Consumes: the W1 contract above; I4 job and result files under `WORKER_ROOT` (P2); `ctx.relay.upload`,
+  `ctx.relay.fetch`, `ctx.relay.call` (`v1/browse`, `v1/rename`, `v1/delete`); `ctx.torrents` (P3).
+- Produces:
+  - `check.tick(ctx) -> float` and `search.tick(ctx) -> float`, each returning the seconds until its next tick;
+  - `check.run(ctx, sleep=time.sleep) -> None` and `search.run(ctx, sleep=time.sleep) -> None`: forever
+    `sleep(tick(ctx))`. An exception goes to `ctx.log` and the runner waits `TICK_S`, so it never dies.
+  - `search.live_next(store, site: str, limit: int) -> dict`: `{"items": [{"id", "query", "target",
+    "min_seeders", "page"?}], "remaining": int}` (P5). It takes the oldest unleased items for that site and
+    leases each for `LIVE_LEASE_S`. `page` appears only when an item carries one; nothing fills it yet.
+  - `search.live_result(store, body: dict) -> dict`: stores the I3 result under `nfo.search.live_results` for
+    the next `search.tick`, and returns `{"queued": 1}`. An unknown id gets `{"error": "unknown id"}`.
+  - `delete_result(ctx, key: str, job_id: str) -> bool` (in `check.py`; `search.py` uses it too). The guard
+    (the owner's yes, Task 5):
+    - it deletes `WORKER_ROOT + "/results/" + job_id + ".json"` only when `job_id` matches
+      `[A-Za-z0-9_-]{1,64}`;
+    - and only when the job is recorded under the runner's store key `key` with `"saved": true`. The runner sets
+      that in the same store write that saves the result;
+    - it builds the path itself, never from a browse listing;
+    - anything else is refused, logged with `ctx.log`, and returns False.
+  - Values: `TICK_S = 3600`, `STREAM_WAIT_S = 60`, `JOB_STALE_S = 2 * 86400`, `LIVE_LEASE_S = 1800`,
+    `LIVE_SITES = ("1337x",)`, `WORKER_STALE_S = 1800`.
+  - Load on trackers and sites: each tick submits at most one scrape job and one search job. That's no more than
+    2000 hashes and 25 queries an hour from the seedbox's IP (the same IP qB announces from). Each hash is
+    scraped about once a week (`CHECK_EVERY_DAYS`).
+
+`check.tick`, in order:
+1. While `ctx.streaming()`: return `STREAM_WAIT_S` and do nothing else.
+2. **Results.** Browse `WORKER_ROOT/results`. Take only files whose id is in `nfo.check.jobs`, and leave every
+   other file alone.
+   - Each item becomes `interpret(per_tracker, at)`.
+   - Then, for each `(target, link_id, units)` waiting on that hash:
+     - `apply_result`;
+     - `ctx.store.nfo_check_log(...)`;
+     - `ctx.enqueue(check(target, infohash, c, status, link_odds(...)))`;
+     - when `needs_metadata`, `MetadataChecker.queue(...)` with the link's `uri` as the magnet.
+   - Mark the job `saved` in the same store write. Then `delete_result` removes the file, and the id is
+     dropped.
+   - Each saved result also sets `nfo.worker.last_result` to now. Both runners do this.
+3. **Stale jobs.** An id older than `JOB_STALE_S` without a result is dropped, so its links are due again.
+   - **Worker health:** when a job has waited longer than `WORKER_STALE_S` and `nfo.worker.last_result` is
+     older than `WORKER_STALE_S`, post `ctx.attention("nfo-worker-stale", ...)`. It says no result has come
+     back from the seedbox worker for 30 minutes, and a restart there may have stopped its screen loop.
+   - Once a result arrives, `attention_clear("nfo-worker-stale")`. The key is P8 below.
+4. **Metadata.** For each finished check from `MetadataChecker.tick()`:
+   - `abandon(...)` gives the reason and recheck date; enqueue `abandon(target, infohash, reason, since,
+     recheck_until)` when it isn't None;
+   - `"left": true` posts `ctx.attention("nfo-check-left-<first 8 of hash>", ...)`.
+5. **Submit.**
+   - Take the links in `ctx.store.nfo_links()` (P1: with `dead-a-month` rows) for which `due` holds and that
+     no pending job already has. Each link's trackers are its `uri`'s `tr=` values.
+   - `scrape_jobs` builds the jobs, and at most one goes up per tick. It goes up as `jobs/<id>.json.part`
+     with `upload`, then `v1/rename` to `<id>.json`, so the worker never reads half a file.
+   - Record each job in `nfo.check.jobs` as `{id: {"at", "links": [[target, link_id, infohash, units]]}}`.
+6. Return `TICK_S`.
+
+`search.tick`, in order:
+1. While streaming: return `STREAM_WAIT_S`.
+2. **Results** (jobs in `nfo.search.jobs` as `{id: {"at", "queries": {query: [[target, unit]]}}}`), and the
+   live results that `live_result` stored. For each `(target, unit)` of a query:
+   - When `searched(items)` is False, nothing is recorded.
+   - Otherwise read the doc with `ctx.read(target)`. Take `pick`'s inputs from it: the NAS release, its size,
+     the existing links and the excluded hashes. Enqueue one `link(target, unit, link)` for each add, and one
+     `abandon(target, infohash, "displaced", now, "")` for each displaced link (P4).
+   - Then enqueue `search(target, unit, now, "matched" | "no-match", next_search(...))`.
+   - A box search with no match adds one live item for each site in `LIVE_SITES` to `nfo.search.live`.
+     A live result then goes through the same steps.
+   - Mark the job `saved`, `delete_result` its file, then drop the id (or drop the live result).
+3. **Stale jobs**, as in `check.tick`.
+4. **Submit.** Read the docs from `ctx.store.nfo_items()`, lowest `redownload` first, until `backfill_targets`
+   has `SEARCH_JOB_MAX` targets. Then `search_jobs` builds one job, which goes up like a scrape job.
+5. Return `TICK_S`.
+
+- [ ] **Step 1: Failing tests** (`test_nfo_runners.py`, made-up names, `FakeCtx`):
+```python
+def test_ticks_do_nothing_while_streaming(self):                 # no relay call, no enqueue; returns 60
+def test_due_links_go_up_as_part_files_then_renamed(self):       # upload jobs/<id>.json.part, rename to <id>.json, nfo.check.jobs records the links
+def test_scrape_result_is_logged_enqueued_and_deleted(self):     # one nfo_check_log + one check row per waiting link; v1/delete of results/<id>.json
+def test_result_files_not_ours_are_left_alone(self):             # an unknown results/x.json: no fetch, no delete
+def test_stale_job_is_dropped_and_its_links_are_due_again(self):
+def test_result_delete_refuses_anything_else(self):              # "../x", "a/b", ".x.json.tmp", an unsaved id, an id not ours: no v1/delete, ctx.log says so
+def test_worker_stale_posts_then_clears_attention(self):         # job waiting 31 min, last result 31 min old -> nfo-worker-stale; a result -> cleared
+def test_one_scrape_job_per_tick(self):                          # 4500 due links -> one job of 2000 this tick
+def test_dead_verdict_abandons_and_left_posts_attention(self):   # fake MetadataChecker: "dead" -> abandon row; left -> nfo-check-left-*
+def test_dead_a_month_link_is_rechecked_monthly(self):           # P1 row: due after 30 days, not before
+def test_search_result_adds_links_and_records_the_search(self):
+def test_all_sites_failed_records_nothing(self):
+def test_displaced_link_is_abandoned_as_displaced(self):         # P4
+def test_no_box_match_queues_a_live_item_per_live_site(self):
+def test_live_next_leases_and_counts_remaining(self):            # second call within LIVE_LEASE_S gets other items; remaining counts pending
+def test_live_result_is_picked_on_the_next_tick(self):
+def test_live_result_with_unknown_id_is_refused(self):
+def test_run_logs_an_exception_and_keeps_going(self):            # tick raises once: ctx.log has it, sleep(TICK_S), next tick runs
+```
+- [ ] **Step 2: Run** `cd nas/automatic && PYTHONPATH=app:tests python3 -m unittest test_nfo_runners -v`.
+  Expected: FAIL.
+- [ ] **Step 3: Implement.** **Step 4: Run** it, then the whole NAS suite. Expected: OK, no regressions.
+- [ ] **Step 5: Commit** `check.py`, `search.py` and `test_nfo_runners.py` by path, message "nfo: the check
+  and search runners".
+- [ ] **Step 6:** Before Task 5's deploy, ask the owner through the hub to approve that the runner deletes
+  `results/<id>.json` files on the seedbox. It deletes only result files whose ids it uploaded itself. These
+  deletes are permanent, like every delete on the box.
+
 ## Execution order
 
 1. Task 1 (gate), with Tasks 2-4 alongside.
@@ -680,6 +860,7 @@ The reads below use Magnet tools (Files, the weak list); they wait for the owner
 4. Task 12 once W1's release/match are merged.
 5. Task 13 after G2.
 6. Task 14 after G2 and N2.
-7. Task 15 last.
+7. Task 16 once W1's `NfoContext` and `queue.py` are merged and P1-P5 are agreed.
+8. Task 15 last.
 
 W5 starts after Task 12's results flow through `pick`.
