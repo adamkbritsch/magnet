@@ -25,6 +25,26 @@
 - The prep notes with file:line: `~/magnet-hub/projects/nfo/prep-automatic.md`, `prep-files.md`.
 - The private golden set: `~/magnet-hub/projects/nfo/golden-renames.tsv`. It is never copied into this repo.
 
+## Hub rulings (2026-12-21, cleared to build Tasks 0-11)
+
+- **Questions 1-5 below: all accepted as proposed.** For question 3, the users are poster_guard (W2, keys `poster-guard*`) and W1's own `nfo-*` keys. W5 is out: its pause notice stays local on the Mac.
+- **W4's runners (question 4).** W4's modules keep their pure functions and add `run(ctx: NfoContext)` for their queue kinds. They read and save only through the context below (Task 11), and only W1's writer writes .nfo files.
+  - `ctx.read(target) -> MovieDoc | ShowDoc | None`: read-only; None when the file is absent or unreadable.
+  - `ctx.enqueue(row) -> bool`, where `row` is a `queue.py` builder's tuple.
+  - `ctx.store.nfo_links(kind=None, target=None) -> list[dict]`: the writer's index of every link (Task 6).
+  - `ctx.store.nfo_items(kind=None)`: the per-.nfo summary.
+  - `ctx.store.nfo_check_log(target, link_id, infohash, units, check) -> None`: the check log (Task 6).
+  - `ctx.store.get/put` for a runner's own state under `nfo.<module>.*` keys.
+  - `ctx.attention(key, title, detail)` and `ctx.attention_clear(key)` (keys `nfo-*`).
+  - `ctx.streaming()`, `ctx.clock()`, `ctx.log(msg)`.
+  - Kinds by module: `check.py` enqueues `check` and `abandon`; `search.py` enqueues `search` and `link`. `score.py` stays pure, and `derive` calls it (Task 13).
+- **The check log (owner's yes).** Every link-check result is kept in the service DB and never pruned: the link, its units and every `Check` field. The .nfo still keeps only the last `CHECKS_KEPT`. Table and method in Task 6.
+- **The play log (owner's yes, no UI).** Every 60 s the service reads Plex's `/status/sessions` with the token read at run time as now. Each new play is recorded and never pruned: time, ratingKey, the part file played, the client's product, platform and device name, and the account. It keeps running during streams; one light request a minute is the whole load. Task 11a.
+- **Sizes.** `Candidate` gains `size_tol: int = 0` (bytes; 0 means exact). `rank` treats sizes within `size_tol` as the same size. Sites that show rounded sizes, and W5's live results, send half a unit of the last shown digit, in the site's own unit base. The metadata check still confirms the exact size later. Tasks 1 and 4.
+- **`/v1/nfo/live/next`.** Items may carry an optional `page` (a known detail page) and the reply an optional `remaining` (pending items for that site). W4's `live_next` fills both, and the endpoint passes them through. Task 11.
+- **Movies `place`.** Files' Movies category still drops movie files loose in the Movies root. `POST /v1/place` gains a Movies branch that returns the same `Title (Year)/` folder the sorter uses; Files' Task 4 calls it, and an older NAS keeps today's behaviour. Task 10a.
+- **Task 12 waits.** The real-library dry run and the deploy go over ssh, which needs the owner's OK. Tell the hub on reaching it. Tasks 13-15 follow their own gates.
+
 ## Interface questions for the hub (asked before execution; the tasks below assume the proposals)
 
 1. **Package path: settled (hub ruling N3, 2026-12-21).** The package is `nas/automatic/app/automatic/nfo/`, and the master plan now says so. The import name `automatic.nfo` is unchanged.
@@ -175,7 +195,8 @@ class Basics(unittest.TestCase):
         from dataclasses import fields, FrozenInstanceError
         from automatic.nfo.types import Candidate, Check, ScoredLink
         self.assertEqual([f.name for f in fields(Candidate)],
-                         ["name", "infohash", "magnet", "seeders", "leechers", "size", "page", "site"])
+                         ["name", "infohash", "magnet", "seeders", "leechers", "size", "page", "site", "size_tol"])
+        self.assertEqual(Candidate("n", "h", None, 1, 0, 10, None, "s").size_tol, 0)
         self.assertEqual([f.name for f in fields(Check)],
                          ["at", "seeders", "leechers", "completed", "trackers", "method", "confirmed"])
         self.assertEqual([f.name for f in fields(ScoredLink)], ["id", "covers", "odds", "dep_key"])
@@ -387,6 +408,7 @@ Rules (design 10.5 and 10.7):
   - drops non-matches, and duplicates by `infohash` (keeping the most seeders);
   - applies "better only when no exact exists" (10.5) here, so every caller gets it;
   - orders by: same size as the NAS file, then same group, then exact before better before source-unverified, then seeders, highest first.
+  - "Same size" means `abs(cand.size - nas_size) <= cand.size_tol` (hub ruling; `size_tol` 0 = exact). A `None` size on either side is never the same size.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -423,6 +445,10 @@ def test_unknown_nas_source_is_source_unverified(self):
 def test_rank_orders_size_then_group_then_exact_then_seeders_and_hides_better_when_exact_exists(self):
     ...  # 5 Candidates: same size (low seeders), same group, exact (many seeders), better, worse
     self.assertEqual([c.infohash for c in rank(NAS, 1000, cands)], ["size", "group", "exact"])
+
+def test_rank_counts_a_rounded_size_within_its_tolerance_as_the_same_size(self):
+    # cand size 1050, size_tol 50 -> same size as NAS 1000; size_tol 49 -> not
+
 ```
 
 - [ ] **Step 2: Run them.** Expected: ERROR `No module named 'automatic.nfo.match'`.
@@ -541,6 +567,21 @@ CREATE TABLE IF NOT EXISTS nfo_items (
     size INTEGER NOT NULL DEFAULT 0, mtime REAL NOT NULL DEFAULT 0,   -- of the file as last written
     written REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS nfo_links (     -- the writer's index of every link, rebuilt per .nfo on each write
+    target TEXT NOT NULL, link_id TEXT NOT NULL,
+    kind TEXT NOT NULL, covers TEXT NOT NULL DEFAULT '',
+    infohash TEXT NOT NULL DEFAULT '', uri TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
+    size INTEGER, status TEXT NOT NULL DEFAULT '', odds REAL,
+    checked TEXT NOT NULL DEFAULT '', since TEXT NOT NULL DEFAULT '', recheck_until TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (target, link_id)
+);
+CREATE TABLE IF NOT EXISTS nfo_checks (    -- the check log: every result, never pruned
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded REAL NOT NULL,
+    target TEXT NOT NULL, link_id TEXT NOT NULL, infohash TEXT NOT NULL DEFAULT '', units TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL, seeders INTEGER NOT NULL, leechers INTEGER NOT NULL, completed INTEGER NOT NULL,
+    trackers INTEGER NOT NULL, method TEXT NOT NULL, confirmed INTEGER NOT NULL
+);
 ```
 
 - Store methods:
@@ -548,7 +589,9 @@ CREATE TABLE IF NOT EXISTS nfo_items (
   - `nfo_due(now: float, limit: int) -> list[dict]` (queued or waiting, `due <= now`, oldest first, with `body` decoded);
   - `nfo_mark(ids: list[int], state: str, due: float = 0) -> None` (also bumps `tries` for `waiting` and `failed`);
   - `nfo_prune(older_than: float) -> int` (written rows only);
-  - `nfo_item(path) -> dict | None`, `nfo_index(path, kind, redownload, reason, size, mtime) -> None`, `nfo_items(kind: str | None = None) -> list[dict]`.
+  - `nfo_item(path) -> dict | None`, `nfo_index(path, kind, redownload, reason, size, mtime) -> None`, `nfo_items(kind: str | None = None) -> list[dict]`;
+  - `nfo_links_set(target, links: list[dict]) -> None` (replaces that target's rows in one transaction; the writer calls it after each write) and `nfo_links(kind: str | None = None, target: str | None = None) -> list[dict]`;
+  - `nfo_check_log(target, link_id, infohash, units: list[str], check: Check) -> None` (one INSERT; nothing ever deletes from `nfo_checks`) and `nfo_check_history(target, link_id) -> list[dict]` (oldest first).
 - `queue.py`. Builders return `(target, kind, hash, body)`; producers pass them to `nfo_enqueue`.
   - The entry key for a file is `sha1(f"{relpath}|{size}|{mtime}")[:16]`, so a replaced file is a new row and a retry is not.
   - Every file row (`arrival`, `process`, `moved`, `removed`) uses the file key as `hash`, and carries the infohash in its body. Keyed by infohash, a season pack's files would collapse into one row, and the sorter, the relay watcher and a Mac note for one file would be three rows.
@@ -582,6 +625,9 @@ def test_concurrent_queue_entries_same_show_all_land(self):
 
 def test_waiting_rows_come_back_when_due(self):
 def test_prune_keeps_queued_and_failed_rows(self):
+def test_links_index_is_replaced_per_target(self):      # set 3 links, then 1: one row left; another target untouched
+def test_check_log_keeps_every_result_and_prune_never_touches_it(self):
+    # 3 results logged for one link; nfo_prune(far future) -> nfo_check_history still has 3, every Check field intact
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL (`Store` has no `nfo_enqueue`).
@@ -739,7 +785,7 @@ Rules:
      - **`reread`:** index only (the hand edit is the new truth).
      - **W4 kinds:** apply to `links`, `checks` (newest first, `CHECKS_KEPT`), `history` and `search`.
   3. `derive(doc)`.
-  4. Render the doc. When it equals the file on disk, ignoring the `written` attribute, write nothing. This keeps Magnet's own .nfo write, seen by the nas-watcher and sent back through `/v1/nfo/process`, from looping. Otherwise write `<folder>/<name>.magnet-tmp`, fsync, `os.replace` to `movie.nfo` / `tvshow.nfo`, then `nfo_index`.
+  4. Render the doc. When it equals the file on disk, ignoring the `written` attribute, write nothing. This keeps Magnet's own .nfo write, seen by the nas-watcher and sent back through `/v1/nfo/process`, from looping. Otherwise write `<folder>/<name>.magnet-tmp`, fsync, `os.replace` to `movie.nfo` / `tvshow.nfo`, then `nfo_index` and `nfo_links_set(target, <every link in the doc, history excluded>)`. The links index is set even when nothing was written, so it always matches the file.
   5. Mark the rows `written`.
 - **Phase b** hooks `rename` in between steps 3 and 4 (Task 15). In phase a `rename` is None.
 - **A loose movie** (no target) stays `waiting` with daily `due`. It lands after the weekly loose-movies sweep folders it (W2).
@@ -848,6 +894,42 @@ git add nas/automatic/app/automatic/sorter.py nas/automatic/app/automatic/api.py
 git commit -m "NFO: every arrival and move is queued, magnet links recorded before the seedbox copy goes"
 ```
 
+### Task 10a: A movie's own folder for Files (`POST /v1/place`, Movies)
+
+**Files:**
+- Modify: `app/automatic/sorter.py` (`place`, and the movie-folder choice the copy plan already makes, factored out so both use it)
+- Test: `tests/test_sorter.py`
+
+**Interfaces:**
+- Consumes: the sorter's `_film_folder`, `FILM_FOLDER`, `display_title`, `_roomiest`, `_free`, `floor` and `relay.mkdir`.
+- Produces: `POST /v1/place` with a Movies category: body `{category, name, files: [{path, size}], volume?, dry?}`, as for TV. Reply:
+  - `{"folder": <relay path>, "loose": bool, "places": [{"path", "dest"}]}`, with every listed file going to `folder` (Files chooses which files to send);
+  - `folder` is the library's existing `Title (Year)` folder for the film on any volume, as the sorter does. Otherwise it is a new `Title (Year)` folder under `volume`'s Movies folder when given, else under the roomiest;
+  - a name with no year gives `loose: true` and the Movies root as `folder`, as the sorter does;
+  - `dry` plans and creates nothing; otherwise the new folder is made with `relay.mkdir`;
+  - 400 with the sorter's own reason when there is no room or the volume is under the floor.
+- The TV reply (`{show, places}`) is unchanged. An older NAS answers 400 "is not placed episode by episode" for Movies, which Files reads as "keep today's behaviour". The reply shape is agreed with Magnet: Files.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_place_movies_joins_the_existing_title_year_folder_on_any_volume(self):
+def test_place_movies_makes_a_new_folder_on_the_roomiest_volume_or_the_one_given(self):
+def test_place_movies_without_a_year_is_loose_in_the_root(self):
+def test_place_movies_dry_creates_nothing(self):
+def test_place_tv_reply_is_unchanged(self):
+```
+
+- [ ] **Step 2: Run them.** `PYTHONPATH=app:tests python3 -m unittest test_sorter -v`. Expected: the new tests FAIL (400 "is not placed episode by episode").
+- [ ] **Step 3: Implement** the Movies branch, using the same folder choice as the copy plan so the two can never disagree.
+- [ ] **Step 4: Run** `test_sorter`, then the full suite. Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/sorter.py nas/automatic/tests/test_sorter.py
+git commit -m "Place: a movie from Files gets its own Title (Year) folder, as the sorter's do"
+```
+
 ### Task 11: Endpoints, settings and startup
 
 **Files:**
@@ -858,7 +940,7 @@ git commit -m "NFO: every arrival and move is queued, magnet links recorded befo
 **Interfaces:**
 - Consumes: everything above; the router in `api.make_handler`.
 - Produces:
-  - **`NfoContext`** (dataclass): `store, relay, qbit, paths, roots, plex, log, streaming`. W4's runners get it (question 4).
+  - **`NfoContext`** (dataclass): `store, relay, qbit, paths, roots, plex, log, streaming, clock`, plus the methods W4's runners use (Hub rulings): `read(target)`, `enqueue(row)`, `attention(key, title, detail)` and `attention_clear(key)`. W4's runners get it (question 4).
   - **`Nfo(ctx, env_rename: bool)`:**
     - `settings() -> dict` and `set_settings(body) -> dict`. kv `nfo.rename`, defaulting to `env_rename`. Setting `rename` to true also clears kv `nfo.rename.halted` (Task 15).
     - `notes(body) -> dict`, `process(body) -> dict`, `known(body) -> dict`, `weak(below: int) -> list`.
@@ -872,7 +954,7 @@ git commit -m "NFO: every arrival and move is queued, magnet links recorded befo
 | `POST /v1/nfo/notes` | `{"queued": N}`. Each note maps to a queue builder. `arrived` with `is_dir` queues every video file inside. Unknown `op`: 400, and nothing is queued. |
 | `POST /v1/nfo/process` | `{"queued": N}`. `reason` must be `watcher`, `backfill` or `manual`. At most 500 paths per call (W2 batches). |
 | `POST /v1/nfo/known` | `{"attached": N, "unmatched": N}`. A row is attached when its `nas_path` has an entry and `match(entry, parse_release(row.name), entry.size, None)` passes; it then queues a `link` with `found how="known-record"`. Otherwise it counts as unmatched. A row with `made_from {release, by}` (N2) may give `nas_path` as the master's basename alone, which is looked up in `nfo_items`. It is unmatched when that basename matches no file or 2+ files, never guessed. Otherwise the row attaches to that version: its `<made_from release by>` is set, and the link is matched against `parse_release(made_from.release)`, not the master's own quality. |
-| `GET /v1/nfo/live/next`, `POST /v1/nfo/live/result` | W4's functions, or 404 `{"error": "live search is not built on this NAS yet"}` |
+| `GET /v1/nfo/live/next`, `POST /v1/nfo/live/result` | W4's functions, or 404 `{"error": "live search is not built on this NAS yet"}`. The reply is passed through as W4 returns it, including each item's optional `page` and the optional top-level `remaining`. |
 | `GET /v1/nfo/weak?below=60` | scored `nfo_items` below `below`: `[{path, kind, redownload, reason}]`; unscored items are left out |
 | `POST /v1/attention` | `{"ok": true}` |
 
@@ -897,6 +979,8 @@ def test_known_made_from_basename_on_two_files_is_unmatched(self):
 def test_live_endpoints_say_not_built_until_w4(self):
 def test_weak_lists_scored_items_below_the_threshold(self):
 def test_posted_attention_items_show_and_clear(self):
+def test_live_next_passes_page_and_remaining_through(self):   # a stub search module returns them; the reply has both
+def test_context_reads_docs_and_enqueues_builder_rows(self):  # ctx.read(target) on a written movie; ctx.enqueue(queue.check(...)) -> True
 def test_nfo_routes_are_404_when_the_writer_is_off(self):
 def test_put_needs_the_token_like_every_v1_route(self):
 ```
@@ -909,6 +993,58 @@ def test_put_needs_the_token_like_every_v1_route(self):
 ```bash
 git add nas/automatic/app/automatic/nfo/service.py nas/automatic/app/automatic/api.py nas/automatic/app/automatic/__main__.py nas/automatic/site.env.example nas/automatic/deploy.sh nas/automatic/tests/test_nfo_api.py
 git commit -m "NFO: settings, notes, process, known and weak endpoints; posted attention items"
+```
+
+### Task 11a: The play log (owner's yes; no UI)
+
+**Files:**
+- Create: `app/automatic/plays.py`
+- Modify: `app/automatic/store.py` (table `plays`), `app/automatic/__main__.py` (the `plays` thread)
+- Test: `tests/test_plays.py`
+
+**Interfaces:**
+- Consumes: the service's Plex access (`plex_access()`: url and token read at run time, never stored or printed).
+- Produces:
+  - **SCHEMA:**
+
+```sql
+CREATE TABLE IF NOT EXISTS plays (       -- every play Plex reported; never pruned
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,                    -- when this poll first saw it
+    session TEXT NOT NULL DEFAULT '', rating_key TEXT NOT NULL DEFAULT '',
+    file TEXT NOT NULL DEFAULT '',       -- the Part file being played
+    product TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT '',
+    account TEXT NOT NULL DEFAULT ''
+);
+```
+
+  - `Store.play_add(at, session, rating_key, file, product, platform, device, account) -> None` and `Store.plays(since: float = 0) -> list[dict]`;
+  - `PlayLog(store, fetch, clock=time.time, log=print)` with `tick() -> int` (new plays recorded) and `run(interval=60)`. `fetch()` returns the parsed JSON of `GET /status/sessions` (Accept: application/json, timeout 10).
+
+Rules:
+- A play is `(sessionKey, ratingKey)`. It is new when the previous poll didn't list it. The set seen last is kept in kv `plays.seen`, so a restart mid-stream doesn't record it twice.
+- Fields: `Metadata[].Media[0].Part[0].file`; `Player.product`, `Player.platform` and `Player.title` (the device name); `User.title` (the account). A missing field is stored empty.
+- A failed or slow fetch logs once an hour and keeps the seen set, so a play is never recorded twice across a Plex hiccup.
+- One request a minute, during streams too; the thread never waits on the stream gate. It runs whether or not `NFO_WRITE` is on.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_a_new_play_is_recorded_once_across_polls(self):     # same session 3 polls -> 1 row with every field
+def test_a_second_episode_in_the_same_session_is_a_new_play(self):
+def test_a_restart_mid_stream_records_nothing_new(self):     # new PlayLog on the same store sees the kv set
+def test_a_failed_fetch_records_nothing_and_keeps_the_seen_set(self):
+def test_play_rows_are_never_pruned(self):                   # nothing in the service deletes from plays
+```
+
+- [ ] **Step 2: Run them.** `PYTHONPATH=app:tests python3 -m unittest test_plays -v`. Expected: ERROR `No module named 'automatic.plays'`.
+- [ ] **Step 3: Implement** `plays.py`, the table and methods, and the thread in `__main__`.
+- [ ] **Step 4: Run them, then the full suite.** Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/plays.py nas/automatic/app/automatic/store.py nas/automatic/app/automatic/__main__.py nas/automatic/tests/test_plays.py
+git commit -m "Play log: every Plex play, recorded once a minute, never pruned"
 ```
 
 ### Task 12: G1. Dry run on the real library, golden set, deploy with renaming off
