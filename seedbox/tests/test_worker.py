@@ -42,9 +42,10 @@ class JobLoopTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = self._tmp.name
-        quiet = mock.patch.object(magnet_worker, "_log")
-        quiet.start()
-        self.addCleanup(quiet.stop)
+        for p in (mock.patch.object(magnet_worker, "_log"),
+                  mock.patch.object(magnet_worker, "DEFAULT_TRACKERS", ())):   # never a real tracker from tests
+            p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
