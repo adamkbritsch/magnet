@@ -1,0 +1,62 @@
+{
+ "imdb_id": "1234567",
+ "torrents_count": 3,
+ "limit": 100,
+ "page": 1,
+ "torrents": [
+  {
+   "id": 9000001,
+   "hash": "abababababababababababababababababababab",
+   "filename": "Example.Show.S01E05.1080p.WEB.H264-GROUP[eztv].mkv",
+   "episode_url": "https://example.invalid/ep/9000001/example-show-s01e05/",
+   "torrent_url": "https://example.invalid/torrents/9000001.torrent",
+   "magnet_url": "magnet:?xt=urn:btih:abababababababababababababababababababab&dn=Example+Show+S01E05+1080p+WEB+H264-GROUP+EZTV",
+   "title": "Example Show S01E05 1080p WEB H264-GROUP EZTV",
+   "imdb_id": "1234567",
+   "season": "1",
+   "episode": "5",
+   "small_screenshot": "",
+   "large_screenshot": "",
+   "seeds": 42,
+   "peers": 7,
+   "date_released_unix": 1765999999,
+   "size_bytes": "2147483648"
+  },
+  {
+   "id": 9000002,
+   "hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+   "filename": "Example.Show.S01E05.720p.WEB.H264-OTHER[eztv].mkv",
+   "episode_url": "https://example.invalid/ep/9000002/example-show-s01e05/",
+   "torrent_url": "https://example.invalid/torrents/9000002.torrent",
+   "magnet_url": "magnet:?xt=urn:btih:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd&dn=Example+Show+S01E05+720p+WEB+H264-OTHER+EZTV",
+   "title": "Example Show S01E05 720p WEB H264-OTHER EZTV",
+   "imdb_id": "1234567",
+   "season": "1",
+   "episode": "5",
+   "small_screenshot": "",
+   "large_screenshot": "",
+   "seeds": 15,
+   "peers": 2,
+   "date_released_unix": 1765999998,
+   "size_bytes": "1073741824"
+  },
+  {
+   "id": 9000003,
+   "hash": "efefefefefefefefefefefefefefefefefefefef",
+   "filename": "Example.Show.S01E04.1080p.WEB.H264-GROUP[eztv].mkv",
+   "episode_url": "https://example.invalid/ep/9000003/example-show-s01e04/",
+   "torrent_url": "https://example.invalid/torrents/9000003.torrent",
+   "magnet_url": "magnet:?xt=urn:btih:efefefefefefefefefefefefefefefefefefefef&dn=Example+Show+S01E04+1080p+WEB+H264-GROUP+EZTV",
+   "title": "Example Show S01E04 1080p WEB H264-GROUP EZTV",
+   "imdb_id": "1234567",
+   "season": "1",
+   "episode": "4",
+   "small_screenshot": "",
+   "large_screenshot": "",
+   "seeds": 30,
+   "peers": 3,
+   "date_released_unix": 1765999997,
+   "size_bytes": "2147483000"
+  }
+ ]
+}

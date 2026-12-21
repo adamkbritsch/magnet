@@ -361,6 +361,48 @@ class SitesTest(unittest.TestCase):
         self.assertEqual((body["search_type"], body["search_field"], body["query"]),
                          ("100%", "title", "Example Film 2017"))
 
+    def eztv(self, reply, item):
+        self.fake.replies["eztv"] = reply
+        return self.run_search([dict({"sites": ["eztv"]}, **item)])
+
+    def test_eztv_reads_only_the_asked_episode(self):
+        out = self.eztv((200, JSON, fixture("eztv-results.json")), {"query": "Example Show S01E05", "imdb": "tt1234567"})
+        self.assertEqual((out[0]["site"], out[0]["error"]), ("eztv", ""))
+        rows = out[0]["results"]
+        self.assertEqual([r["infohash"] for r in rows], ["ab" * 20, "cd" * 20])          # S01E04 left out
+        self.assertEqual((rows[0]["name"], rows[0]["seeders"], rows[0]["leechers"], rows[0]["size"], rows[0]["size_tol"]),
+                         ("Example Show S01E05 1080p WEB H264-GROUP", 42, 7, 2147483648, 0))
+        self.assertTrue(rows[0]["magnet"].startswith("magnet:?xt=urn:btih:" + "ab" * 20))
+        self.assertEqual(rows[0]["page"], "https://example.invalid/ep/9000001/example-show-s01e05/")
+        path = [hit[2] for hit in self.fake.hits if hit[0] == "eztv"][0]
+        self.assertEqual(path, "/eztv/api/get-torrents?imdb_id=1234567&limit=100&page=1")
+
+    def test_eztv_with_no_match_is_empty_not_error(self):
+        out = self.eztv((200, JSON, fixture("eztv-none.json")), {"query": "Example Show S01E05", "imdb": "1234567"})
+        self.assertEqual((out[0]["error"], out[0]["results"]), ("", []))
+
+    def test_eztv_needs_an_episode_query_and_an_imdb_id(self):
+        out = self.run_search([{"query": "Example Show S01", "sites": ["eztv"], "imdb": "tt1234567"},
+                               {"query": "Example Show S01E05", "sites": ["eztv"]},
+                               {"query": "Example Show S01E05", "sites": ["eztv"], "imdb": "not-an-id"}])
+        self.assertEqual([o["error"] for o in out], ["skipped"] * 3)
+        self.assertEqual(self.fake.hits, [])
+
+    def test_eztv_episode_not_on_the_first_page_is_incomplete_not_empty(self):
+        doc = json.loads(fixture("eztv-results.json"))
+        doc["torrents_count"] = 250                     # 100 per page: this episode may be on a later one
+        out = self.eztv((200, JSON, json.dumps(doc).encode()), {"query": "Example Show S02E01", "imdb": "1234567"})
+        self.assertEqual((out[0]["error"], out[0]["results"]), ("incomplete", []))
+
+    def test_eztv_rows_in_a_changed_shape_are_unrecognised(self):
+        doc = json.loads(fixture("eztv-results.json"))
+        doc["torrents"] = [{("info_hash" if k == "hash" else k): v for k, v in r.items()} for r in doc["torrents"]]
+        out = self.eztv((200, JSON, json.dumps(doc).encode()), {"query": "Example Show S01E05", "imdb": "1234567"})
+        self.assertEqual(out[0]["error"], "unrecognised")
+        out = self.eztv((200, JSON, b'{"torrents_count": 5, "limit": 100, "page": 1}'),
+                        {"query": "Example Show S01E05", "imdb": "1234567"})
+        self.assertEqual(out[0]["error"], "unrecognised")
+
     def test_results_keep_item_order_and_fields(self):
         for site in magnet_worker.SITES:
             self.fake.replies[site] = (200, HTML, fixture("blank.html"))

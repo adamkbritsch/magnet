@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Magnet's seedbox worker.
 
-Cron starts it every 5 minutes:  magnet_worker.py <root>
+A screen loop on the box runs it every 5 minutes, each run under `timeout 285`:  magnet_worker.py <root>
+The loop appends its output to <root>/worker.log, which the worker trims to its last LOG_KEEP bytes.
 <root>/jobs/*.json are jobs the NAS service dropped through the relay; each one becomes
 <root>/results/<id>.json, and then the job file is removed. Every tracker scrape and every
 automatable site search runs here, on the seedbox, never on the NAS or the Mac.
@@ -29,7 +30,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-RUN_BUDGET_S = 240          # finish before the next 5-minute run starts
+RUN_BUDGET_S = 240          # finish well inside the loop's `timeout 285`
+LOG_NAME = "worker.log"     # where the loop appends each run's output
+LOG_MAX = 1 << 20           # past 1 MiB ...
+LOG_KEEP = 256 << 10        # ... keep the last 256 KiB, from a line start
 JOB_GLOB = "jobs/*.json"
 
 DEFAULT_TRACKERS = (        # asked for every hash; in the 2026-12 spike these five answered for all of them
@@ -384,23 +388,40 @@ def _q(s):
     return urllib.parse.quote(s, safe="")
 
 
-def _req_apibay(base, q):
+def _req_apibay(base, q, item=None):
     return base + "/q.php?q=" + _q(q) + "&cat=0", None, {}
 
 
-def _req_torrents_csv(base, q):
+def _req_torrents_csv(base, q, item=None):
     return base + "/service/search?q=" + _q(q) + "&size=50", None, {}
 
 
-def _req_limetorrents(base, q):
+def _req_limetorrents(base, q, item=None):
     return base + "/search/all/" + _q(q.replace(" ", "-")) + "/seeds/1/", None, {}
 
 
-def _req_knaben(base, q):
+def _req_knaben(base, q, item=None):
     # "100%": every word of the query must match; "score" ignored the query (2026-12 capture).
     body = {"search_type": "100%", "search_field": "title", "query": q, "order_by": "seeders",
             "order_direction": "desc", "size": 50, "hide_unsafe": True, "hide_xxx": True}
     return base + "/v1", json.dumps(body).encode(), {"Content-Type": "application/json"}
+
+
+EZTV_PAGE = 100             # rows per EZTV API page, its maximum
+
+
+def _eztv_want(item):
+    """(IMDb digits, season, episode) for an episode query that carries an IMDb id, else None.
+    EZTV (hub ruling N5) is optional: its own API only, episodes only, and it fails closed."""
+    item = item if isinstance(item, dict) else {}
+    m = re.fullmatch(r"(?:tt)?(\d{5,10})", str(item.get("imdb") or "").strip())
+    e = re.search(r"\bS(\d{1,2})E(\d{1,3})\b", str(item.get("query") or ""), re.I)
+    return (m.group(1), int(e.group(1)), int(e.group(2))) if m and e else None
+
+
+def _req_eztv(base, q, item=None):
+    imdb = _eztv_want(item)[0]
+    return base + "/api/get-torrents?imdb_id=%s&limit=%d&page=1" % (imdb, EZTV_PAGE), None, {"Accept": "application/json"}
 
 
 def _result(name, infohash, seeders, leechers, size, page="", magnet="", size_tol=0):
@@ -460,7 +481,7 @@ def _knaben_size(b, tracker):
     return b, 0
 
 
-def _parse_apibay(data, base):
+def _parse_apibay(data, base, item=None):
     rows = json.loads(data)
     if not isinstance(rows, list) or not rows:
         return None                         # apibay says "no results" with its placeholder row, never []
@@ -476,7 +497,7 @@ def _parse_apibay(data, base):
     return out
 
 
-def _parse_torrents_csv(data, base):
+def _parse_torrents_csv(data, base, item=None):
     d = json.loads(data)
     if not isinstance(d, dict) or not isinstance(d.get("torrents"), list):
         return None
@@ -489,7 +510,7 @@ def _parse_torrents_csv(data, base):
     return out if out or not d["torrents"] else None    # rows we can't read are a shape we don't know
 
 
-def _parse_knaben(data, base):
+def _parse_knaben(data, base, item=None):
     d = json.loads(data)
     if not isinstance(d, dict) or not isinstance(d.get("hits"), list):
         return None
@@ -508,7 +529,7 @@ def _parse_knaben(data, base):
 _LIME_ROW = re.compile(r'<tr[^>]*>\s*<td class="tdleft">.*?</tr>', re.S)
 
 
-def _parse_limetorrents(data, base):
+def _parse_limetorrents(data, base, item=None):
     text = data.decode("utf-8", "replace")
     start = text.find('class="table2"')
     if start < 0:
@@ -533,11 +554,46 @@ def _parse_limetorrents(data, base):
     return out or None          # a table with no row we can read is a shape we don't know
 
 
+def _parse_eztv(data, base, item=None):
+    """EZTV's API lists a whole show, newest first: keep the asked episode's rows. The domain and the
+    no-match reply are from the box's 2026-12-21 capture; the row fields are from third-party wrappers'
+    docs, not a capture, so any other shape reads as unrecognised."""
+    d = json.loads(data)
+    if not isinstance(d, dict):
+        return None
+    rows = d.get("torrents")
+    if rows is None:                        # no match: the reply carries no torrents at all
+        return [] if str(d.get("torrents_count")).strip() == "0" else None
+    if not isinstance(rows, list):
+        return None
+    _, season, episode = _eztv_want(item)
+    out, readable = [], 0
+    for r in rows:
+        hx = _hex_hash(r.get("hash")) if isinstance(r, dict) else None
+        if not hx:
+            continue
+        readable += 1
+        if _int(r.get("season")) != season or _int(r.get("episode")) != episode:
+            continue
+        magnet = r.get("magnet_url") if str(r.get("magnet_url") or "").startswith("magnet:") else ""
+        name = re.sub(r"\s+EZTV\s*$", "", str(r.get("title") or ""), flags=re.I).strip()
+        out.append(_result(name, hx, _int(r.get("seeds")), _int(r.get("peers")), _int(r.get("size_bytes")),
+                           page=r.get("episode_url") or "", magnet=magnet))
+    if rows and not readable:
+        return None                         # rows we can't read are a shape we don't know
+    if not out and _int(d.get("torrents_count")) > len(rows):
+        return "incomplete"                 # only the first page was read: not finding it here isn't "none"
+    return out
+
+
 SITES = {
     "apibay": {"base": "https://apibay.org", "request": _req_apibay, "parse": _parse_apibay},
     "torrents-csv": {"base": "https://torrents-csv.com", "request": _req_torrents_csv, "parse": _parse_torrents_csv},
     "limetorrents": {"base": "https://www.limetorrents.fun", "request": _req_limetorrents, "parse": _parse_limetorrents},
     "knaben": {"base": "https://api.knaben.org", "request": _req_knaben, "parse": _parse_knaben},
+    # Optional (N5). eztvx.to answered from the box on 2026-12-21; the domain has moved before (eztv.ag, eztv.re).
+    "eztv": {"base": "https://eztvx.to", "request": _req_eztv, "parse": _parse_eztv,
+             "accepts": lambda item: _eztv_want(item) is not None},
 }
 
 
@@ -567,13 +623,13 @@ def _search_row(item, error, results=()):
 
 
 def _per_site(items):
-    """I4 items {"query", "sites": [...]} -> one {"query", "site"} per site; {"query", "site"} kept."""
+    """I4 items {"query", "sites": [...], "imdb"?} -> one {"query", "site", "imdb"} per site."""
     rows = []
     for it in items:
         it = it if isinstance(it, dict) else {}
         sites = it.get("sites")
         for site in (sites if isinstance(sites, list) else [it.get("site")]):
-            rows.append({"query": it.get("query"), "site": site})
+            rows.append({"query": it.get("query"), "site": site, "imdb": it.get("imdb")})
     return rows
 
 
@@ -590,7 +646,9 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
     queues, first_seen = {}, {}
     for i, it in enumerate(items):
         site, q = it.get("site"), it.get("query")
-        if not isinstance(site, str) or site not in SITES or not isinstance(q, str) or not q.strip():
+        spec = SITES.get(site) if isinstance(site, str) else None
+        accepts = spec.get("accepts") if spec else None
+        if spec is None or not isinstance(q, str) or not q.strip() or (accepts and not accepts(it)):
             out[i] = _search_row(it, "skipped")
             continue
         first_seen.setdefault(site, len(first_seen))
@@ -610,7 +668,7 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
             out[i] = _search_row(it, "skipped")
             continue
         spec = SITES[site]
-        url, body, headers = spec["request"](spec["base"], it["query"].strip())
+        url, body, headers = spec["request"](spec["base"], it["query"].strip(), it)
         try:
             status, hdrs, data = _fetch(site, url, body, headers)
         except (OSError, ValueError, http.client.HTTPException):
@@ -629,11 +687,13 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
             out_err = "unrecognised"
         else:
             try:
-                rows = spec["parse"](data, spec["base"])
+                rows = spec["parse"](data, spec["base"], it)
             except (ValueError, KeyError, TypeError, AttributeError, IndexError):
                 rows = None
             if rows is None:
                 out_err = "unrecognised"
+            elif isinstance(rows, str):     # a parser's own error word, e.g. "incomplete"
+                out_err = rows
             else:
                 out[i] = _search_row(it, "", rows)
                 continue
@@ -659,6 +719,24 @@ def run_job(job, state, deadline, run=None):
     return out
 
 
+def _trim_log(root):
+    """Keep worker.log small. In place, so the loop's `>>` still points at the same file."""
+    path = os.path.join(root, LOG_NAME)
+    try:
+        if os.path.getsize(path) <= LOG_MAX:
+            return
+        with open(path, "rb") as f:
+            f.seek(-LOG_KEEP, os.SEEK_END)
+            tail = f.read()
+        cut = tail.find(b"\n")
+        tail = tail[cut + 1:] if cut >= 0 else tail
+        with open(path, "r+b") as f:
+            f.truncate(0)
+            f.write(tail)
+    except OSError:
+        pass                    # no log yet, or not ours to trim: never a reason to skip the jobs
+
+
 def main(root, now=time.time):
     for sub in ("jobs", "results"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
@@ -669,6 +747,7 @@ def main(root, now=time.time):
         lock.close()
         return 0                # another run holds it; this one has nothing to do
     try:
+        _trim_log(root)
         deadline = now() + RUN_BUDGET_S
         state = _load_state(root)
         run = _new_run()

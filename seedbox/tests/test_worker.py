@@ -129,6 +129,24 @@ class JobLoopTest(unittest.TestCase):
         self.assertFalse(exists(root, "results/a-new.json"))
         self.assertTrue(exists(root, "jobs/a-new.json"))
 
+    def test_long_log_is_trimmed_to_its_tail(self):
+        lines = ["2026-12-21T00:00:00+00:00 run %06d jobs done 0, left 0\n" % i for i in range(40000)]   # ~2 MB
+        with open(os.path.join(self.root, "worker.log"), "w") as f:
+            f.writelines(lines)
+        self.assertEqual(magnet_worker.main(self.root), 0)
+        with open(os.path.join(self.root, "worker.log")) as f:
+            kept = f.read()
+        self.assertLessEqual(len(kept), magnet_worker.LOG_KEEP)
+        self.assertTrue(kept.endswith(lines[-1]))
+        self.assertIn(kept[:kept.index("\n") + 1], lines)          # cut at a line start, no half line
+
+    def test_short_log_is_left_alone(self):
+        with open(os.path.join(self.root, "worker.log"), "w") as f:
+            f.write("one line\n")
+        magnet_worker.main(self.root)
+        with open(os.path.join(self.root, "worker.log")) as f:
+            self.assertEqual(f.read(), "one line\n")
+
     def test_bad_json_job_is_moved_aside(self):
         root = self.root
         write(root, "jobs/j2.json", None, raw="{not json")
