@@ -1,7 +1,11 @@
 """W4 Task 6: reading a scrape (or qB's tracker list) into a Check, and what a Check means."""
 import unittest
+import datetime
+import itertools
 
-from automatic.nfo.check import add_check, interpret, interpret_qb, is_alive, is_zero, status
+from automatic.nfo.check import (SCRAPE_JOB_MAX, abandon, add_check, due, interpret, interpret_qb, is_alive,
+                                 is_zero, metadata_verdict, needs_metadata_check, revived, scrape_jobs, status,
+                                 zero_streak)
 from automatic.nfo.constants import CHECKS_KEPT
 from automatic.nfo.types import Check
 
@@ -75,6 +79,109 @@ class InterpretTest(unittest.TestCase):
         self.assertEqual(len(checks), CHECKS_KEPT)
         self.assertEqual([c.at for c in checks], [at(i) for i in range(9, 1, -1)])     # newest first
         self.assertEqual(status(checks), "alive")                                       # the newest decides
+
+
+UTC = datetime.timezone.utc
+NOW = datetime.datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+
+
+def ago(**kw):
+    return (NOW - datetime.timedelta(**kw)).isoformat(timespec="seconds")
+
+
+def ck(seeders, trackers=1, at=AT):
+    return Check(at, seeders, 0, 0, trackers, "scrape", 1 if seeders else 0)
+
+
+NOK = Check(AT, 0, 0, 0, 0, "scrape", 0)     # nobody answered
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_new_link_is_due_at_once(self):
+        self.assertTrue(due({"status": "unchecked", "last_check": "", "abandoned": None}, NOW))
+
+    def test_active_link_due_after_seven_days(self):
+        self.assertFalse(due({"status": "alive", "last_check": ago(days=6, hours=23), "abandoned": None}, NOW))
+        self.assertTrue(due({"status": "alive", "last_check": ago(days=7), "abandoned": None}, NOW))
+
+    def test_dead_link_rechecked_monthly_for_six_months(self):
+        gone = {"reason": "dead-a-month", "since": ago(days=40), "recheck_until": (NOW + datetime.timedelta(days=100)).isoformat()}
+        self.assertFalse(due({"status": "no-seeders", "last_check": ago(days=29), "abandoned": gone}, NOW))
+        self.assertTrue(due({"status": "no-seeders", "last_check": ago(days=30), "abandoned": gone}, NOW))
+        over = dict(gone, recheck_until=ago(days=1))
+        self.assertFalse(due({"status": "no-seeders", "last_check": ago(days=31), "abandoned": over}, NOW))
+
+    def test_wrong_and_displaced_are_never_due(self):
+        for reason in ("wrong", "displaced"):
+            with self.subTest(reason=reason):
+                gone = {"reason": reason, "since": ago(days=90), "recheck_until": ""}
+                self.assertFalse(due({"status": "alive", "last_check": ago(days=90), "abandoned": gone}, NOW))
+
+    def test_zero_streak_skips_no_answer_and_breaks_on_lone_one(self):
+        self.assertEqual(zero_streak([ck(0), NOK, ck(0), ck(0), ck(1), ck(0)]), 3)
+        self.assertEqual(zero_streak([NOK, NOK]), 0)
+
+    def test_four_zero_weeks_need_metadata_check(self):
+        self.assertFalse(needs_metadata_check([ck(0), ck(0), ck(0), NOK]))
+        self.assertTrue(needs_metadata_check([ck(0), NOK, ck(0), ck(0), ck(0)]))
+
+    def test_dead_a_month_needs_failed_metadata_too(self):
+        zeros = [ck(0)] * 4
+        self.assertIsNone(abandon(zeros, "ok", NOW))
+        self.assertIsNone(abandon([ck(0)] * 3, "dead", NOW))         # not yet four weeks of zeros
+        self.assertEqual(abandon(zeros, "dead", NOW), ("dead-a-month", "2027-06-21T12:00:00+00:00"))
+
+    def test_metadata_wrong_abandons_at_once(self):
+        self.assertEqual(abandon([ck(5)], "wrong", NOW), ("wrong", ""))
+
+    def test_recheck_until_is_six_calendar_months(self):
+        end_of_august = datetime.datetime(2026, 8, 31, 9, 30, tzinfo=UTC)
+        self.assertEqual(abandon([ck(0)] * 4, "dead", end_of_august), ("dead-a-month", "2027-02-28T09:30:00+00:00"))
+
+    def test_revived_after_two_checks_of_two_seeders(self):
+        self.assertTrue(revived([ck(2), ck(2)]))
+        self.assertFalse(revived([ck(2), ck(1)]))
+        self.assertTrue(revived([ck(2), NOK, ck(2)]))
+        self.assertFalse(revived([ck(5)]))                            # one check is not REVIVE_CHECKS of them
+
+    def test_scrape_jobs_split_at_2000(self):
+        ids = (f"job{i}" for i in itertools.count())
+        links = [{"infohash": f"{i:040x}", "trackers": ["udp://t.example.invalid:1337/announce"]} for i in range(4500)]
+        links.append({"infohash": f"{7:040x}", "trackers": ["udp://u.example.invalid:80/announce"]})   # one hash, two links
+        jobs = scrape_jobs(links, lambda: next(ids))
+        self.assertEqual(SCRAPE_JOB_MAX, 2000)
+        self.assertEqual([len(j["items"]) for j in jobs], [2000, 2000, 500])
+        self.assertEqual([(j["id"], j["kind"]) for j in jobs], [("job0", "scrape"), ("job1", "scrape"), ("job2", "scrape")])
+        seven = next(it for it in jobs[0]["items"] if it["infohash"] == f"{7:040x}")
+        self.assertEqual(seven["trackers"], ["udp://t.example.invalid:1337/announce", "udp://u.example.invalid:80/announce"])
+
+    def test_pack_missing_a_covered_episode_is_wrong(self):
+        files = [("Example.Show.S01E01.1080p.mkv", 900), ("Example.Show.S01E02E03.1080p.mkv", 1800), ("sample.txt", 1)]
+        self.assertEqual(metadata_verdict(files, None, ["S01E01", "S01E03"]), "ok")
+        self.assertEqual(metadata_verdict(files, None, ["S01E01", "S01E04"]), "wrong")
+        self.assertEqual(metadata_verdict(files, None, ["S01E02-E03"]), "ok")          # W1's episode_key spelling
+        self.assertEqual(metadata_verdict([("Example.Show.2026.03.14.mkv", 9)], None, ["2026-03-14"]), "ok")
+        self.assertEqual(metadata_verdict([("Example.Show.2026.03.14.mkv", 9)], None, ["2026-03-15"]), "wrong")
+        self.assertEqual(metadata_verdict(None, 1000, ["S01E01"]), "dead")
+
+    def test_pack_verdict_reads_w1s_covers_grammar(self):
+        season_one = [("Example.Show.S01E01.mkv", 9), ("Example.Show.S01E02.mkv", 9)]
+        self.assertEqual(metadata_verdict(season_one, None, "S01"), "ok")                # a season pack (W1: kind season-pack, covers S0N)
+        self.assertEqual(metadata_verdict(season_one, None, "S01-S02"), "wrong")         # no season 2 in it
+        self.assertEqual(metadata_verdict(season_one + [("Example.Show.S02E01.mkv", 9)], None, "S01-S02"), "ok")
+        three_five = [("Example.Show.S02E03.mkv", 9), ("Example.Show.S02E05.mkv", 9)]
+        self.assertEqual(metadata_verdict(three_five, None, "S02E03-E05"), "wrong")      # E04 is in the range
+        self.assertEqual(metadata_verdict(three_five + [("Example.Show.S02E04.mkv", 9)], None, "S02E03-E05"), "ok")
+        self.assertEqual(metadata_verdict(season_one, None, "S01E01,S01E02"), "ok")      # the DB keeps covers comma-joined
+        self.assertEqual(metadata_verdict(season_one, None, "S01E01, S01E03"), "wrong")
+        self.assertEqual(metadata_verdict(season_one, None, "season one"), "wrong")      # unreadable: never passed as covered
+
+    def test_movie_size_within_fifteen_percent(self):
+        files = [("Example.Film.2017.mkv", 1_000), ("Example.Film.2017.sample.mkv", 50)]
+        self.assertEqual(metadata_verdict(files, 1_150, []), "ok")
+        self.assertEqual(metadata_verdict(files, 1_200, []), "wrong")
+        self.assertEqual(metadata_verdict(files, None, []), "ok")      # nothing on the NAS to compare with
+        self.assertEqual(metadata_verdict([("readme.txt", 5)], 1_000, []), "wrong")
 
 
 if __name__ == "__main__":

@@ -3,8 +3,18 @@
 A tracker that gave no answer says nothing: it is never read as zero seeders. A link counts as
 dead only when every tracker that did answer says zero.
 """
-from .constants import ALIVE_MIN_SEEDERS, CHECKS_KEPT
+import calendar
+import datetime
+import os
+import re
+
+from .constants import (ALIVE_MIN_SEEDERS, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS, RECHECK_MONTHS,
+                        REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS)
 from .types import Check
+
+RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
+SCRAPE_JOB_MAX = 2000       # infohashes per I4 scrape job
+SIZE_TOLERANCE = 0.15       # a movie's largest video file vs the NAS copy
 
 _SWARM_ROWS = "** ["            # qB's DHT, PeX and LSD rows: swarm sources, not trackers
 
@@ -71,3 +81,161 @@ def status(checks: list[Check]) -> str:
 def add_check(checks: list[Check], c: Check) -> list[Check]:
     """Newest first, at most CHECKS_KEPT (the .nfo's share; the service DB keeps every check)."""
     return sorted([c] + list(checks), key=lambda x: x.at, reverse=True)[:CHECKS_KEPT]
+
+
+# Part 2: the weekly schedule, scrape jobs and abandonment.
+
+def _when(iso):
+    try:
+        t = datetime.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+
+
+def due(link: dict, now: datetime.datetime) -> bool:
+    """Is this link's check due? Active links weekly; "dead-a-month" ones monthly until recheck_until;
+    any other abandoned reason ("wrong", "displaced") never."""
+    gone = link.get("abandoned")
+    last = _when(link.get("last_check") or "")
+    if gone:
+        if gone.get("reason") != "dead-a-month":
+            return False
+        until = _when(gone.get("recheck_until") or "")
+        if until is None or now >= until:
+            return False
+        return last is None or now - last >= datetime.timedelta(days=RECHECK_EVERY_DAYS)
+    return last is None or now - last >= datetime.timedelta(days=CHECK_EVERY_DAYS)
+
+
+def scrape_jobs(links: list[dict], make_id) -> list[dict]:
+    """I4 scrape jobs of at most SCRAPE_JOB_MAX hashes. A hash on several links is asked once, with all
+    their trackers; the worker adds its defaults."""
+    merged = {}
+    for link in links:
+        h = str(link.get("infohash") or "").lower()
+        if not h:
+            continue
+        trackers = merged.setdefault(h, [])
+        for t in link.get("trackers") or []:
+            if t not in trackers:
+                trackers.append(t)
+    items = [{"infohash": h, "trackers": t} for h, t in merged.items()]
+    return [{"id": make_id(), "kind": "scrape", "items": items[i:i + SCRAPE_JOB_MAX]}
+            for i in range(0, len(items), SCRAPE_JOB_MAX)]
+
+
+def zero_streak(checks: list[Check]) -> int:
+    """Answered checks in a row, newest first, where every answering tracker said zero. Checks nobody
+    answered are skipped; the first answered check with a seeder ends the streak."""
+    n = 0
+    for c in checks:
+        if c.trackers == 0:
+            continue
+        if not is_zero(c):
+            break
+        n += 1
+    return n
+
+
+def needs_metadata_check(checks: list[Check]) -> bool:
+    return zero_streak(checks) >= DEAD_CHECKS
+
+
+_EP = re.compile(r"(?i)(?<![a-z0-9])s(\d{1,2})((?:[ ._-]?e\d{1,3})+)(?!\d)")
+_DATE = re.compile(r"(?<!\d)(\d{4})[ ._-](\d{2})[ ._-](\d{2})(?!\d)")
+
+
+def _episodes(text):
+    """{(season, episode)} named in a file name: S01E01, S01E02E03, S01E02-E03."""
+    out = set()
+    for m in _EP.finditer(text):
+        season = int(m.group(1))
+        out.update((season, int(e)) for e in re.findall(r"(?i)e(\d{1,3})", m.group(2)))
+    return out
+
+
+def _dates(text):
+    return {"-".join(m.groups()) for m in _DATE.finditer(text)}
+
+
+def _is_video(name):
+    return os.path.splitext(name)[1].lower() in VIDEO_EXTS
+
+
+_TERMS = (
+    (re.compile(r"(?i)s(\d{1,2})"), lambda m: ("seasons", range(int(m[1]), int(m[1]) + 1))),
+    (re.compile(r"(?i)s(\d{1,2})-s(\d{1,2})"), lambda m: ("seasons", range(int(m[1]), int(m[2]) + 1))),
+    (re.compile(r"(?i)s(\d{1,2})e(\d{1,3})"), lambda m: ("episodes", [(int(m[1]), int(m[2]))])),
+    (re.compile(r"(?i)s(\d{1,2})e(\d{1,3})-e(\d{1,3})"),
+     lambda m: ("episodes", [(int(m[1]), e) for e in range(int(m[2]), int(m[3]) + 1)])),
+    (re.compile(r"(\d{4})-(\d{2})-(\d{2})"), lambda m: ("dates", ["-".join(m.groups())])),
+)
+
+
+def _covered_units(covers):
+    """I1's covers grammar (S01, S01-S05, S02E03, S02E03-E05, S00E01, YYYY-MM-DD, comma-separated) ->
+    {"seasons", "episodes", "dates"}, or None when a term can't be read. Accepts the DB's comma-joined
+    string or a list of terms."""
+    terms = covers.split(",") if isinstance(covers, str) else list(covers)
+    want = {"seasons": set(), "episodes": set(), "dates": set()}
+    for term in (str(t).strip() for t in terms):
+        if not term:
+            continue
+        for pattern, read in _TERMS:
+            m = pattern.fullmatch(term)
+            if m:
+                kind, units = read(m)
+                want[kind].update(units)
+                break
+        else:
+            return None
+    return want
+
+
+def metadata_verdict(files, nas_size, covers) -> str:
+    """The metadata check's verdict: "dead" when no metadata came back in time; "ok" or "wrong" by the
+    torrent's files.
+    - A pack holds every covered unit: each covered episode and date, and at least one episode of each
+      covered season. A covers term this check can't read is never passed as covered.
+    - A movie (empty covers): its largest video file is within SIZE_TOLERANCE of the NAS copy; with no NAS
+      size to compare, any video file will do."""
+    if files is None:
+        return "dead"
+    videos = [(str(n), s) for n, s in files if _is_video(str(n))]
+    if not videos:
+        return "wrong"
+    want = _covered_units(covers or "")
+    if want is None:
+        return "wrong"
+    if any(want.values()):
+        have = set().union(*(_episodes(n) for n, _ in videos))
+        dates = set().union(*(_dates(n) for n, _ in videos))
+        seasons = {season for season, _ in have}
+        ok = want["episodes"] <= have and want["dates"] <= dates and want["seasons"] <= seasons
+        return "ok" if ok else "wrong"
+    if not nas_size:
+        return "ok"
+    largest = max(s for _, s in videos)
+    return "ok" if abs(largest - nas_size) <= SIZE_TOLERANCE * nas_size else "wrong"
+
+
+def _add_months(t, months):
+    y, m = divmod(t.month - 1 + months, 12)
+    y, m = t.year + y, m + 1
+    return t.replace(year=y, month=m, day=min(t.day, calendar.monthrange(y, m)[1]))
+
+
+def abandon(checks: list[Check], verdict: str, now: datetime.datetime):
+    """(reason, recheck_until) when the link is abandoned, else None."""
+    if verdict == "wrong":
+        return ("wrong", "")
+    if verdict == "dead" and needs_metadata_check(checks):
+        return ("dead-a-month", _add_months(now, RECHECK_MONTHS).isoformat(timespec="seconds"))
+    return None
+
+
+def revived(checks_since: list[Check]) -> bool:
+    """The REVIVE_CHECKS newest answered checks all saw REVIVE_SEEDERS or more seeders."""
+    answered = [c for c in checks_since if c.trackers >= 1][:REVIVE_CHECKS]
+    return len(answered) == REVIVE_CHECKS and all(c.seeders >= REVIVE_SEEDERS for c in answered)
