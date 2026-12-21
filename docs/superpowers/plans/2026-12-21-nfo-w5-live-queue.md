@@ -271,6 +271,9 @@ git commit -m "Live queue: fail-closed page classifier"
   - On `didFinish`, call `callAsyncJavaScript(PageSnapshot.script, arguments: [:], in: nil, contentWorld: .world(name: "magnet-queue"))`.
   - Decode, then classify with the table's response. A run-loop wait as in `tools/tests/banners/main.swift`,
     20 s deadline.
+  - App's conditions for the run.sh line:
+    - the suite always ends by itself: a 120 s deadline for the whole run, then a `FAIL` line and `exit(1)`;
+    - it prints the usual `  PASS  name` / `  FAIL  name` lines.
 
 ```swift
 let table: [(String, ExpectedPage, MainResponse, (PageState) -> Bool)] = [
@@ -309,7 +312,7 @@ enum LeetxQuery { static func clean(_ q: String) -> String }
 enum LeetxURL { static func search(mirror: URL, query: String, target: LiveItem.Target) -> URL
                 static func detail(mirror: URL, href: String) -> URL? }
 enum RowPicker { static func pick(_ rows: [ListRow], minSeeders: Int, limit: Int) -> [ListRow] }
-enum SizeText { static func bytes(_ s: String) -> Int? }
+enum SizeText { static func bytes(_ s: String) -> Int?; static func tolerance(_ s: String) -> Int? }
 enum MagnetText { static func displayName(_ uri: String) -> String?; static func infohash(_ uri: String) -> String? }
 ```
 - Rules:
@@ -320,8 +323,9 @@ enum MagnetText { static func displayName(_ uri: String) -> String?; static func
   - `detail`: only an href starting `/torrent/` resolves, against the mirror; anything absolute or off-site ->
     nil.
   - `pick`: rows with `seeders >= minSeeders`, highest seeders first, stable on ties, at most `limit`.
-  - `bytes`: `KB`/`MB`/`GB`/`TB` at 1024 steps, rounded down. These are approximate (the list rounds), and the
-    hub is told so.
+  - `bytes`: `KB`/`MB`/`GB`/`TB` at 1024 steps, rounded down. These are approximate (the list rounds).
+  - `tolerance` (I3 `size_tol`, the hub's ruling): half a unit of the last digit shown, in the same 1024 base,
+    rounded down. `"61.2 GB"` is 0.05 GB; `"700 MB"` is 0.5 MB. W1's rank treats sizes within it as the same size.
   - `displayName`: the `dn` item, percent-decoded, `+` as space. `infohash`: 40-hex lowercase; base32 is
     converted.
 - Constants, in one place:
@@ -344,6 +348,8 @@ enum LiveQueueConstants {
     `minSeeders: 10` -> only 412.
   - `test_pick_skips_unknown_seeders`: a row with `seeders: nil` is never picked.
   - `test_size_text`: `bytes("61.2 GB") == 65712999628`, `bytes("700.5 MB") == 734527488`, `bytes("n/a") == nil`.
+  - `test_size_tolerance`: `tolerance("61.2 GB") == 53687091`, `tolerance("700.5 MB") == 52428`,
+    `tolerance("700 MB") == 524288`, `tolerance("1.25 GB") == 5368709`, `tolerance("n/a") == nil`.
   - `test_magnet_dn`: `displayName("magnet:?xt=urn:btih:0123...67&dn=Harbor.of.Glass+2031%20REMUX") == "Harbor.of.Glass 2031 REMUX"`.
   - `test_infohash_base32`: the base32 of a known hex hash converts back to that hex.
 - [ ] **Step 2: Run, expect FAIL** (same command as Task 2).
@@ -403,7 +409,7 @@ struct LiveNext: Codable, Equatable { let items: [LiveItem]; let remaining: Int?
 struct LiveResult: Codable, Equatable {
     enum Outcome: String, Codable { case results, noResults = "no-results" }
     struct Entry: Codable, Equatable { let name: String; let magnet: String; let seeders: Int; let leechers: Int
-                                       let size: Int?; let page: String }
+                                       let size: Int?; let sizeTol: Int?; let page: String }   // "size_tol"
     let id: String; let outcome: Outcome; let results: [Entry]
 }
 final class LiveOutbox { init(file: URL); var pending: [LiveResult] { get }; func add(_ r: LiveResult); func remove(id: String) }
@@ -418,7 +424,7 @@ extension AutoClient { func liveNext(site: String, limit: Int) async throws -> L
     `{"items":[{"id":"m1","query":"Harbor of Glass 2031","target":"movie","min_seeders":2}]}` decodes with
     `minSeeders == 2`, `page == nil` and `remaining == nil`.
   - `test_live_result_encodes_i3_keys`: encoding a `.noResults` result gives `"outcome":"no-results"`. Keys
-    are exactly `id, outcome, results`; entry keys exactly `name, magnet, seeders, leechers, size, page`.
+    are exactly `id, outcome, results`; entry keys exactly `name, magnet, seeders, leechers, size, size_tol, page`.
   - `test_outbox_survives_reload`: add two, make a new `LiveOutbox` on the same file -> `pending.map(\.id) == ["m1", "m2"]`.
   - `test_outbox_one_entry_per_item`: adding `m1` twice leaves one `m1`, the newer one.
   - `test_outbox_remove_only_acknowledged`: `remove(id: "m1")` leaves `m2`.
@@ -532,7 +538,7 @@ struct LiveQueueMachine {
 - [ ] **Step 1: Failing tests** (fake `LiveNext` with made-up items; `t0` a fixed date):
   - `test_machine_search_then_two_details_then_post`: start -> fetched(1 item) -> `.load(search URL, after: 18)`
     -> finished -> `.snapshot(after: 1.5)` -> `.results` of 4 rows -> two `.load(detail)` in seeder order -> two
-    `.magnet` -> exactly one `.post` whose entries carry the list rows' seeders/leechers, `size` from `SizeText`,
+    `.magnet` -> exactly one `.post` whose entries carry the list rows' seeders/leechers, `size` and `size_tol` from `SizeText`,
     `name` from `dn`, and `page` = the detail URL.
   - `test_machine_low_seed_rows_skip_detail`: all rows below `min_seeders` -> no detail load; `.post` `.noResults`.
   - `test_machine_no_results_posts_no_results` and `test_machine_bad_query_posts_no_results`.
@@ -602,6 +608,9 @@ struct LiveQueueMachine {
     times in ms (the 12-hour measurement).
 - Never: `NSApp.activate`, `tabs.select`, or making a window key. Only a notification click selects the tab
   (Task 10).
+- `LiveQueue` owns its one repeating recheck: a `Timer` every `LiveQueueConstants.idleRecheck` that calls
+  `startIfWork()`. Created once in `init`, invalidated in `closeTab()`. This is App's ruling: no timer in RootView, where
+  a SwiftUI rebuild could double it.
 
 - [ ] **Step 1: Write the AutomaticNotify lines first** (after Automatic's OK). They reference `LiveQueue.notificationID`.
 - [ ] **Step 2: Run the typecheck, expect FAIL:** "cannot find 'LiveQueue' in scope". **Step 3: Implement `LiveQueue`.**
@@ -617,12 +626,14 @@ struct LiveQueueMachine {
 - Modify: `macapp/BrowserChrome.swift:175-` (`TabItem` gets `needsYou: Bool`; its icon becomes
   `exclamationmark.circle.fill` in the theme's warning tint while true).
 - Modify: `macapp/RootView.swift`:
-  - `:362-375`: the queue bar above `WebPane` when `tabs.selected.isLiveQueue`; the challenge cover only when
-    `!tabs.selected.isLiveQueue`;
+  - `:362-375`: the queue bar inside the existing VStack, under `RouteNoteBar` and above the ZStack, when
+    `tabs.selected.isLiveQueue`; the challenge cover stays for every tab except the queue tab;
   - `:88-98`: `AutoNotifier.shared.onOpenQueue` = activate, browser mode, `tabs.select(queue id)`. This is the
     owner's click, so the focus change is theirs.
-  - Start `LiveQueue.startIfWork()` when the route goes live, and every 30 min.
-  - Tell App (RootView's owner) through the hub.
+  - Call `LiveQueue.startIfWork()` once at launch and when the route goes live (from `applyRoute`). No timer here:
+    the repeat lives in `LiveQueue` (Task 9).
+  - App owns RootView, `build.sh` and `run.sh`, and agreed to these changes on 2026-12-21. Tell App right before
+    each commit that touches them (Tasks 2, 3, 6, 10), and commit with `git commit -- <paths>`.
 
 **Interfaces:**
 - Consumes: `LiveQueue` (Task 9), `TabStore.liveQueueID` (Task 7).
@@ -645,6 +656,8 @@ struct LiveQueueMachine {
   - `git add macapp/LiveQueueView.swift macapp/BrowserChrome.swift macapp/RootView.swift macapp/build.sh`;
   - `git pull --rebase --autostash && git push`;
   - message `Live queue: the Search queue tab`.
+- [ ] **Step 5: Send App one or two plain lines on the Search queue tab** for the README and the 1.4.0 release notes
+  (W5 ships in 1.4.0).
 
 ### Task 11: First live run, owner present (gate before any unattended run)
 
@@ -673,20 +686,23 @@ struct LiveQueueMachine {
 
 ---
 
-## Open with the hub (interface asks; nothing here is built until answered)
+## Settled with the hub (2026-12-21)
 
-1. **I3 `/live/next` items: an optional `page`** (a known 1337x detail page; the design's 85 known pages). With
-   it, W5 skips the search. Coded as optional (Task 6, Task 8 `test_machine_page_item_skips_search`).
-2. **I3 `/live/next` reply: an optional `remaining`** (pending items for the site), for "412 of 1,150".
-   Without it the bar shows "412 done".
-3. **Notification path: the local `AutoNotifier.post` only.** I3's `/v1/attention` row lists W5's
-   `search-queue-paused` key, but no such POST route exists (`api.py:537` computes attention items). A NAS
-   attention item would also notify a second time about 2 minutes later through AutoNotifier's poll. Proposal:
-   drop W5 from that row.
-4. **AutomaticNotify is about 4 lines, not one:** `post` made internal, plus a click route for the queue's
-   notification (today a click opens Files at Activity). Plus two words in `Automatic.swift`
-   (`request`/`decode` internal).
-5. **Result `size` is approximate** (the list's rounded "61.2 GB"). The service's "same size" ranking needs a
-   tolerance (W1/W4 `rank`).
-6. **Start and stop:** the queue starts by itself, behind, when Magnet is open, the route is live and items
-   exist. X stops it until the next launch.
+Execution: superpowers:executing-plans in this chat, with one fresh reviewer at the end. Task 1 runs first, when the owner
+is at the Mac. Tasks 2-10 follow the fixtures. Task 11 waits for W4's live run.
+
+1. **`page` on `/live/next` items: accepted, optional.** W4's `live_next` fills it and W1's endpoint passes it through.
+   With it, W5 skips the search (Task 6; Task 8 `test_machine_page_item_skips_search`).
+2. **`remaining` on the `/live/next` reply: accepted, optional**, for "412 of 1,150". Without it the bar shows
+   "412 done".
+3. **The pause notice stays local** (`AutoNotifier.post`). W5 is out of I3's `/v1/attention` row: no such POST
+   route exists, and a NAS item would notify a second time through AutoNotifier's poll.
+4. **AutomaticNotify: about 4 lines** (`post` internal, plus the queue's click route), **plus 2 words in
+   `Automatic.swift`** (`request`/`decode` internal). Automatic owns both files: tell it before committing them
+   (Tasks 6 and 9).
+5. **Results carry `size_tol`** (Task 4 `SizeText.tolerance`, Task 6 `LiveResult.Entry.sizeTol`). W1's rank treats
+   sizes within it as the same size.
+6. **Start and stop:**
+   - the queue starts by itself, behind, when Magnet is open, the route is live and items exist;
+   - X stops it until the next launch;
+   - it never brings Magnet to the front.
