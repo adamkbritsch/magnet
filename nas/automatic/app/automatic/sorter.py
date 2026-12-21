@@ -271,6 +271,18 @@ def display_title(name):
     return safe_folder(f"{words} ({year})" if year else words)
 
 
+# A film's own folder, as the library's renamers recognise one: "Title (Year)".
+FILM_FOLDER = re.compile(r"^(.+?) \((?:19|20)\d{2}\)$")
+
+
+def film_folder(title, year):
+    """The folder for a film as Plex lists it: "Old Film (2011)". A title a folder cannot
+    hold is written the way the library's renamer writes it: "Mission - Impossible (1996)"."""
+    t = str(title).replace("/", " ").replace(":", " -")
+    t = re.sub(r"\s+", " ", re.sub(r'[<>"\\|?*]', "", t)).strip()
+    return f"{t} ({year})" if year else t
+
+
 def renamed(videos, subs, as_name):
     """{file: new name} for a movie copied as `as_name` ("Old Film (2011)"): the video
     "Old Film (2011).mkv" (parts of one in name order: "... - pt1.mkv"), and each subtitle
@@ -691,7 +703,7 @@ class Sorter:
         time (so cancelling the torrent before then leaves the library as it was)."""
         if cat is None:
             return "refused: it has no category"
-        plan = self.plan(t, cat)
+        plan = self.plan(t, cat, make=False)
         if isinstance(plan, str) or cat["kind"] == TV:
             return plan                 # TV: its own placement is the lookalike's season folder
         size = sum(int(f.get("size") or 0) for f in self.qbit.files(t["hash"]) if f.get("priority", 1) != 0)
@@ -720,7 +732,8 @@ class Sorter:
             self.store.event("category", t["hash"].lower(),
                              f"{name} moved into {os.path.basename(together)} to sit with {t.get('name')}")
             self._tell_plex([parent])       # so Plex sees it moved rather than missing
-        return [(src, together) for src, _ in plan]
+        # A third item is the name it lands under (a film renamed so Plex matches it).
+        return [(src, together, *named) for src, _, *named in plan]
 
     def replacements(self):
         """Every standing replace decision, for Magnet's new-torrent rows -- whatever made
@@ -1476,35 +1489,37 @@ class Sorter:
     def check_match(self, t, cat, files, as_name=None):
         """Whether Plex will match this download in `cat`: (True, the name to copy it as,
         or None to keep its own), (False, why not), or (None, why) when there is no
-        verdict (no Plex account here, or its search did not answer)."""
+        verdict (no Plex account here, or its search did not answer). A third item is the
+        film as Plex lists it, (title, year), when Plex matched a movie: its folder's name."""
         if not self.matcher:
-            return None, "no Plex account on the NAS"
+            return None, "no Plex account on the NAS", None
         try:
             if cat["kind"] == MOVIES:
                 names = [as_name] if as_name else self._movie_names(t, files)
                 for i, n in enumerate(names):
                     words, year = _title_parts(n)
-                    if words and self.matcher.find(words, year, "movie"):
+                    hit = self.matcher.find(words, year, "movie") if words else None
+                    if hit:
                         # Matched by a name other than the file's own: copied under it, so
                         # the file in the library matches as well.
-                        return True, (display_title(n) if as_name or i > 0 else None)
+                        return True, (display_title(n) if as_name or i > 0 else None), tuple(hit)
                 words, year = _title_parts(names[0]) if names else ("", None)
                 return False, "Plex finds no movie called " + (f"\u201c{words}\u201d" + (f" ({year})" if year else "")
-                                                               if words else "anything in its name")
+                                                               if words else "anything in its name"), None
             if as_name:
                 words, year = _title_parts(as_name)
                 if words and (self._find_titled(words, cat) or self.matcher.find(words, year, "show")):
-                    return True, display_title(as_name)
-                return False, f"Plex finds no show called \u201c{words or as_name}\u201d"
+                    return True, display_title(as_name), None
+                return False, f"Plex finds no show called \u201c{words or as_name}\u201d", None
             name = t.get("name") or ""
             if self._find_show(name, cat):
-                return True, None           # the library has it already
+                return True, None, None     # the library has it already
             title = show_title(name)
             if title and self.matcher.find(title, None, "show"):
-                return True, None
-            return False, "Plex finds no show called " + (f"\u201c{title}\u201d" if title else "anything in its name")
+                return True, None, None
+            return False, "Plex finds no show called " + (f"\u201c{title}\u201d" if title else "anything in its name"), None
         except MatchUnavailable as e:
-            return None, str(e)
+            return None, str(e), None
 
     def _copy_as(self, t, cat):
         """The name Magnet gave it (or the sorter chose) so Plex matches it, in this category."""
@@ -1525,7 +1540,7 @@ class Sorter:
         files = self._wanted_files(h)
         if not files:
             return True
-        ok, said = self.check_match(t, cat, files, as_name)
+        ok, said, plex = self.check_match(t, cat, files, as_name)
         if ok is None:
             if self.matcher:
                 self.log(f"sorter: could not ask Plex about {t.get('name')}: {said}")
@@ -1547,7 +1562,7 @@ class Sorter:
             self.store.event("unmatched", h, f"{t.get('name')}: not copied yet -- {said}")
             self.log(f"sorter: {t.get('name')}: {said}")
         matched = self.store.get("sorter.matched", {})
-        matched[h] = {"category": cat["name"], "as": as_name or "", "ok": bool(ok)}
+        matched[h] = {"category": cat["name"], "as": as_name or "", "ok": bool(ok), "plex": list(plex) if plex else None}
         self.store.put("sorter.matched", matched)
         return bool(ok)
 
@@ -1593,7 +1608,7 @@ class Sorter:
         cat = next((c for c in self.categories() if c["name"] == item["category"]), None)
         if t is None or cat is None:
             raise ValueError("it is no longer on the seedbox in that category")
-        ok, said = self.check_match(t, cat, self._wanted_files(key), as_name=name)
+        ok, said, plex = self.check_match(t, cat, self._wanted_files(key), as_name=name)
         if ok is None:
             raise ValueError(said)
         if not ok:
@@ -1602,7 +1617,7 @@ class Sorter:
         copy_as[key] = {"category": cat["name"], "name": said or name}
         self.store.put("sorter.copy_as", copy_as)
         matched = self.store.get("sorter.matched", {})
-        matched[key] = {"category": cat["name"], "as": said or name, "ok": True}
+        matched[key] = {"category": cat["name"], "as": said or name, "ok": True, "plex": list(plex) if plex else None}
         self.store.put("sorter.matched", matched)
         del unmatched[key]
         self.store.put("sorter.unmatched", unmatched)
@@ -1610,9 +1625,10 @@ class Sorter:
         return self.unmatched_items()
 
     # -- where things go ---------------------------------------------------------------
-    def plan(self, t, cat):
+    def plan(self, t, cat, make=True):
         """[(relay source, relay destination folder)], or a string saying why not now
-        ("refused: ..." when never)."""
+        ("refused: ..." when never). A film's own folder is made unless `make` is False
+        (Keep Both puts it in the folder it shares instead)."""
         # Only the files set to download: one episode taken from a season pack is copied
         # alone, never the episodes that were left on the seedbox's list unwanted.
         files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])
@@ -1660,16 +1676,62 @@ class Sorter:
             stems = {os.path.splitext(os.path.basename(n))[0] for n, _ in keep}
             subs = [(n, s) for n, s in files if n.lower().endswith(SUBTITLES)
                     and any(os.path.basename(n).startswith(st) for st in stems)]
-            size = sum(s for _, s in keep + subs)
-            dest = self._roomiest(cat["folders"], size)
-            if not dest:
-                return self._no_room(cat, size)
+            # Its .nfo goes with it (never a sample's), under its own name.
+            nfos = [(n, s) for n, s in files if n.lower().endswith(".nfo") and not SAMPLE.search(n)]
+            size = sum(s for _, s in keep + subs + nfos)
+            # Every film has a folder of its own: the one the library has for it already
+            # (another version of it), on whichever volume, else a new one.
+            name = self._film_name(t, cat, files)
+            if not FILM_FOLDER.match(name):
+                # No year to name its folder by: the renamers would not take a folder
+                # without one for a film's, so it lands where they look, as it always did.
+                dest = self._roomiest(cat["folders"], size)
+                if not dest:
+                    return self._no_room(cat, size)
+            elif dest := self._film_folder(cat, name):
+                if self._free(dest) - size < self.floor:
+                    return f"the volume {dest} is on has less than {self.floor // 1000 ** 3} GB free"
+            else:
+                movies = self._roomiest(cat["folders"], size)
+                if not movies:
+                    return self._no_room(cat, size)
+                dest = self.relay.mkdir(movies, name) if make else f"{movies}/{name}"
             as_name = self._copy_as(t, cat)
             if as_name:
                 names = renamed([n for n, _ in keep], [n for n, _ in subs], as_name)
-                return [(src(n), dest, names[n]) for n, _ in keep + subs]
-            return [(src(n), dest) for n, _ in keep + subs]
+                return [(src(n), dest, names[n]) for n, _ in keep + subs] + [(src(n), dest) for n, _ in nfos]
+            return [(src(n), dest) for n, _ in keep + subs + nfos]
         return self._plan_tv(t, cat, files, videos, src)
+
+    def _film_name(self, t, cat, files):
+        """A film's folder name: "Title (Year)" as Plex lists it when its match check found
+        it, else the title and year in the name it is copied as, its torrent's name, or its
+        biggest video's."""
+        judged = self.store.get("sorter.matched", {}).get(t["hash"].lower()) or {}
+        plex = judged.get("plex") if judged.get("category") == cat["name"] else None
+        if plex and plex[0]:
+            return film_folder(plex[0], plex[1])
+        for n in [self._copy_as(t, cat), t.get("name")] + self._movie_names({}, files):
+            if n and _title_parts(n)[0]:
+                return display_title(n)
+        return safe_folder(t.get("name") or t["hash"])
+
+    def _film_folder(self, cat, name):
+        """The library's folder for the film `name` names, if it has one: a folder of that
+        very name first, else a "Title (Year)" one of the same title and year ("Mission
+        Impossible (1996)"). A folder under a release name is not a film's folder: the
+        library's renamers never look inside one."""
+        want = title_year(name)
+        alike = None
+        for folder in cat["folders"]:
+            for e in self._browse(folder):
+                if not e.get("is_dir") or not FILM_FOLDER.match(e["name"]):
+                    continue
+                if e["name"] == name:
+                    return e["path"]
+                if alike is None and want[0] and title_year(e["name"]) == want:
+                    alike = e["path"]
+        return alike
 
     def _plan_tv(self, t, cat, files, videos, src):
         name = t.get("name") or ""

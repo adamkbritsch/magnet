@@ -239,6 +239,7 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         self.assertEqual({self.relay.names[j][0] for j, _, _ in self.relay.jobs},
                          {"Old Film (2011).mkv", "Old Film (2011).en.srt"})
+        self.assertEqual({dest for _, _, dest in self.relay.jobs}, {"/queue/Disk2/Movies/Old Film (2011)"})
         self.assertIn("renamed", self.kinds())
 
     def test_a_movie_plex_cannot_match_waits_and_magnet_is_asked(self):
@@ -269,7 +270,18 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.s.unmatched_action("a" * 40, "rename", name="The Real Title (2011)"), {"items": []})
         self.s.tick()
         ((j, _, dest),) = self.relay.jobs
-        self.assertEqual((self.relay.names[j][0], dest), ("The Real Title (2011).mkv", "/queue/Disk2/Movies"))
+        self.assertEqual((self.relay.names[j][0], dest),
+                         ("The Real Title (2011).mkv", "/queue/Disk2/Movies/The Real Title (2011)"))
+
+    def test_a_rename_names_the_films_folder_as_plex_lists_it(self):
+        self.s.matcher = FakeMatcher({"movie": [("The Real Title", 2011)]})
+        self.torrent("a" * 40, "Qwzx Plorg 2011 1080p WEB", [("Qwzx Plorg 2011 1080p WEB/qwzx.plorg.2011.mkv", 4 * GB)])
+        self.s.tick()
+        self.s.unmatched_action("a" * 40, "rename", name="real title (2011)")
+        self.s.tick()
+        ((j, _, dest),) = self.relay.jobs
+        self.assertEqual((self.relay.names[j][0], dest),
+                         ("real title (2011).mkv", "/queue/Disk2/Movies/The Real Title (2011)"))
 
     def test_another_category_takes_it_out_of_the_question(self):
         self.s.matcher = FakeMatcher()
@@ -407,16 +419,86 @@ class Sorting(unittest.TestCase):
                          "what was already on the seedbox, and Automatic's own, are left alone")
 
     # -- movies ----------------------------------------------------------------------
-    def test_a_movie_goes_to_the_roomiest_folder_without_its_sample(self):
+    def test_a_movie_goes_into_a_folder_of_its_own_in_the_roomiest_movies_folder(self):
         self.torrent("a" * 40, "Film 2011 1080p BluRay", [("Film 2011 1080p BluRay/Film.2011.1080p.mkv", 8 * GB),
                                                            ("Film 2011 1080p BluRay/Sample/sample.mkv", 50 * 1024 ** 2),
+                                                           ("Film 2011 1080p BluRay/Sample/sample.nfo", 900),
                                                            ("Film 2011 1080p BluRay/Film.2011.1080p.en.srt", 90000),
-                                                           ("Film 2011 1080p BluRay/info.nfo", 1000)])
+                                                           ("Film 2011 1080p BluRay/info.nfo", 1000),
+                                                           ("Film 2011 1080p BluRay/cover.jpg", 50000)])
         self.s.tick()
         dests = {(src.rsplit("/", 1)[1], dest) for _, src, dest in self.relay.jobs}
-        self.assertEqual(dests, {("Film.2011.1080p.mkv", "/queue/Disk2/Movies"),
-                                 ("Film.2011.1080p.en.srt", "/queue/Disk2/Movies")})
+        self.assertEqual(dests, {("Film.2011.1080p.mkv", "/queue/Disk2/Movies/Film (2011)"),
+                                 ("Film.2011.1080p.en.srt", "/queue/Disk2/Movies/Film (2011)"),
+                                 ("info.nfo", "/queue/Disk2/Movies/Film (2011)")},
+                         "the film, its subtitles and its .nfo; never the sample's")
+        self.assertEqual(self.relay.made, ["/queue/Disk2/Movies/Film (2011)"])
         self.assertTrue(all(src.startswith("/seedbox/downloads/Movies/Film 2011 1080p BluRay/") for _, src, _ in self.relay.jobs))
+
+    def test_a_movies_folder_is_named_as_plex_lists_the_film(self):
+        self.s.matcher = FakeMatcher({"movie": [("The Old Film", 2012)]})
+        self.torrent("a" * 40, "Old Film 2011 1080p BluRay", [("Old Film 2011 1080p BluRay/Old.Film.2011.1080p.mkv", 8 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Movies/Old Film 2011 1080p BluRay/Old.Film.2011.1080p.mkv",
+                                            "/queue/Disk2/Movies/The Old Film (2012)")])
+        self.assertIsNone(self.relay.names[1][0], "the file keeps its own name")
+
+    def test_a_plex_title_a_folder_cannot_hold_is_written_the_way_the_renamer_writes_it(self):
+        self.assertEqual(so.film_folder("Mission: Impossible", 1996), "Mission - Impossible (1996)")
+        self.assertEqual(so.film_folder("Face/Off", 1997), "Face Off (1997)")
+        self.assertEqual(so.film_folder('What "Is" It? <Cut|1>*', 2005), "What Is It Cut1 (2005)")
+        self.assertEqual(so.film_folder("Untitled", None), "Untitled")
+
+    def test_with_no_word_from_plex_the_folder_is_the_title_and_year_in_its_name(self):
+        self.s.matcher = FakeMatcher()
+        self.s.matcher.down = True
+        self.torrent("a" * 40, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)])
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Disk2/Movies/Old Film (2011)"])
+
+    def test_another_version_of_a_film_joins_its_folder_on_whichever_volume_it_is(self):
+        self.entry("/queue/Media/Movies", "Old Film (2011)", True)
+        self.entry("/queue/Disk2/Movies", "Old Film (1998)", True)
+        self.torrent("a" * 40, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)])
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Media/Movies/Old Film (2011)"],
+                         "not the 1998 film, and not a second folder on the roomier volume")
+        self.assertEqual(self.relay.made, [])
+
+    def test_a_film_folder_written_a_little_differently_takes_the_new_version_too(self):
+        folder = self.entry("/queue/Disk3/Movies", "Mission - Impossible (1996)", True)
+        self.torrent("a" * 40, "Mission.Impossible.1996.2160p.WEB-GRP", [("Mission.Impossible.1996.2160p.mkv", 5 * GB)])
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], [folder])
+
+    def test_a_folder_under_a_release_name_is_not_a_films_folder(self):
+        # The library's renamers only take "Title (Year)" for a film's folder: a copy put
+        # in a release-named one would never be renamed or tagged.
+        self.entry("/queue/Disk3/Movies", "Old.Film.2011.1080p.BluRay-GRP", True)
+        self.torrent("a" * 40, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 5 * GB)])
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Disk2/Movies/Old Film (2011)"])
+
+    def test_a_film_with_no_year_anywhere_stays_out_of_a_folder(self):
+        # A folder without a year is not a film's folder to the renamers, so it lands where
+        # they look, as before, for a person to sort out.
+        self.s.matcher = FakeMatcher()
+        self.s.matcher.down = True
+        self.torrent("a" * 40, "Some Home Movie 1080p", [("Some Home Movie 1080p/home.movie.mkv", 5 * GB)], category="Movies")
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Disk2/Movies"])
+        self.assertEqual(self.relay.made, [])
+
+    def test_a_film_whose_folder_is_on_a_full_volume_waits_for_room(self):
+        self.entry("/queue/Disk3/Movies", "Old Film (2011)", True)
+        h = "a" * 40
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [], "60 GB free there less 20 GB is under the 50 GB floor")
+        self.assertEqual(self.store.get("sorter.torrents")[h]["status"], "waiting")
+        self.relay._free["/queue/Disk3"] = 200 * GB
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Disk3/Movies/Old Film (2011)"])
 
     def test_one_file_in_a_folder_of_its_own_is_copied_from_where_it_is(self):
         # qBittorrent's content path for a one-file torrent is the FILE, even inside a folder.
@@ -427,7 +509,7 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         ((_, src, dest),) = self.relay.jobs
         self.assertEqual(src, f"/seedbox/downloads/Movies/{name}/{inner}", "not .../file.mkv/file.mkv")
-        self.assertEqual(dest, "/queue/Disk2/Movies")
+        self.assertEqual(dest, "/queue/Disk2/Movies/Avengers Doomsday (2026)")
 
     def test_no_folder_is_filled_past_the_floor(self):
         self.relay._free = {"/queue/Media": 54 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}
@@ -437,7 +519,7 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.kinds(1), ["sort_waiting"])
         self.relay._free["/queue/Disk3"] = 400 * GB
         self.s.tick()
-        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk3/Movies", "it goes once there is room")
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk3/Movies/Film (2011)", "it goes once there is room")
 
     def test_a_fake_with_an_executable_is_never_copied(self):
         self.torrent("a" * 40, "Film 2011 1080p WEB", [("Film 2011 1080p WEB/Film.mkv", 3 * GB),
@@ -684,7 +766,7 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.qb.deleted, [], "not while the copy runs")
         self.relay.states[1]["state"] = "done"
         self.s.tick()
-        self.assertEqual(self.plex.refreshed, [("2", "/media/Movies")])
+        self.assertEqual(self.plex.refreshed, [("2", "/media/Movies/Film (2011)")], "the film's own folder")
         self.assertEqual(self.qb.deleted, [], "it superseeds first, a week by default")
         self.now[0] += 7 * 86400 + 1
         self.s.tick()
@@ -793,7 +875,7 @@ class Sorting(unittest.TestCase):
         t.update(progress=1.0, state="stalledUP", amount_left=0)
         self.s.tick()
         self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Hidden/Slow.Film.2011.1080p.BluRay",
-                                            "/queue/Disk2/Movies")], "copied from Hidden, as a Movies torrent")
+                                            "/queue/Disk2/Movies/Slow Film (2011)")], "copied from Hidden, as a Movies torrent")
         self.relay.states[1]["state"] = "done"
         self.s.tick()
         self.assertEqual(self.store.get("sorter.torrents")[h]["status"], "done")
@@ -1212,6 +1294,20 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Old.Film.2011.2160p.WEB-GRP", pool)])
         self.assertIsNone(self.relay.replaces[1], "both kept: nothing is deleted")
         self.assertEqual(self.relay.names[1], (None, "skip"))
+
+    def test_keep_both_pools_a_film_renamed_for_plex_without_a_second_folder(self):
+        movies = "/queue/Media/Movies"
+        loose = self.entry(movies, "Old.Film.2011.1080p.BluRay.mkv", False, 8 * GB)
+        pool = f"{movies}/Old Film (2011)"
+        h = "e" * 40
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.WEB-GRP/of-2160p.mkv", 20 * GB)],
+                     category="Movies")
+        self.store.put("sorter.copy_as", {h: {"category": "Movies", "name": "Old Film (2011)"}})
+        self.s.replace_when_done(h, loose, "beside")
+        self.s.tick()
+        self.assertEqual(self.relay.made, [pool], "the pool only, not a folder of its own on the roomier volume")
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Old.Film.2011.2160p.WEB-GRP/of-2160p.mkv", pool)])
+        self.assertEqual(self.relay.names[1][0], "Old Film (2011).mkv")
 
     def test_keep_both_with_a_film_folder_adds_the_new_one_to_it(self):
         movies = "/queue/Media/Movies"
