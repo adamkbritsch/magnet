@@ -17,7 +17,7 @@
 | 1-5 | Magnet: Files | `macapp/shuttle/*`, `tools/tests/files/main.swift` |
 | 6-9 | Magnet: App & releases | `macapp/Automatic.swift`, `macapp/RootView.swift`, `mcp/magnet_mcp.py`, `tools/tests/automatic/main.swift`, `tools/tests/mcp/check.py`, `macapp/build.sh`, `README.md` |
 
-App & releases agreed this split, and gave its own tasks' details, on 2026-12-21.
+Confirmed by App & releases on 2026-12-21, with its own tasks' details.
 
 Order: 1, then 2-5 in any order (Files). 6 after 1 (it fills the hook Task 1 declares). App builds 6-8 against I3 once W1's endpoints are merged; W3 can build before W1 deploys. One install for all of W3, Files' and App's together, after Tasks 1-8, via the hub's install tool. 9 is last.
 
@@ -428,7 +428,7 @@ extension AutoClient {
 - UI, inside the existing `if AutoClient.current() != nil` block:
   - `@State private var nfo: NfoSettings?` (nil = row hidden) and `@State private var nfoError: String?`.
   - It loads in the tab's `.task` with the plan, and is set only after a successful GET. So the row is hidden with no NAS service, on an older NAS (404) and on an unreachable one. That needs no status code on `AutoClientError`.
-  - Row: `SettingRow(label: "Rename files to match the .nfo", hint: <hint>)` holding a checkbox, below Seedbox plan; `nfoError` under it in `Theme.red` at 10.5 pt, as `planError` is.
+  - Row: `SettingRow(label: "Rename files to match the .nfo", hint: <hint>)` holding a `Toggle` with `.toggleStyle(.checkbox)` and its label hidden, below Seedbox plan (the tab's other toggles, such as Notifications, are checkboxes); `nfoError` under it in `Theme.red` at 10.5 pt, as `planError` is.
   - A click PUTs the new value. On failure it flips back and shows the NAS's message; on success it takes the reply.
   - The hint says: the .nfo is written either way; with the box off, names stay as downloaded, so Plex shows an edition only when the name has `{edition-...}`, and Visionary reads the bracketed tokens. App words it; the hub confirms it with the owner.
   - The default is the NAS's (`NFO_RENAME`). The app never sets it on its own.
@@ -473,14 +473,15 @@ def nfo_notes_for(op: str, path: str, *, is_dir: bool = False, reply: dict | Non
                   overwrite: bool = False) -> list[dict]
     # op: "rename" | "move" | "delete" | "upload"; Task 1's JSON; [] unless path is under /queue/
 async def _send_notes(notes: list[dict]) -> None
-    # POST v1/nfo/notes {"notes": notes}; with no Automatic set up, or on any error (404 included),
-    # it returns without a word, and the tool's own result is unchanged
+    # POST v1/nfo/notes {"notes": notes}; catches Exception, not only MagnetError: with no Automatic
+    # set up, or on any error (404 included), it returns None without a word, and the tool's result is unchanged
 ```
 - Rules, applied after the relay call succeeds:
   - rename: `reply["deferred"]` true -> `[]`; else `moved` to `<parent of path>/reply["name"]`.
   - move (relay branch only; the Automatic `v1/moves` branch is the mover's): `moved` to `dest_dir/(new_name or last component)`, `"replaced": True` when `overwrite`.
   - delete: `removed`. upload: `arrived`, `is_dir` False, `via` `"mac"`.
   - `is_dir` for rename and move comes from one `v1/stat` of the new path; when that stat fails, no note.
+  - Before Step 3, App reads the relay's rename reply in `~/shuttle-app` (read only) to confirm it carries `deferred` and `name`.
 
 - [ ] **Step 1: Write the failing tests.** Before loading the module, point `HOME` at the test's empty temp folder and drop every `MAGNET_*` variable, so no call can reach a real service. Then load it from `SERVER` with `importlib.util`; the tool list comes from the running server, as today.
 ```python
@@ -502,7 +503,7 @@ try:
     await m._send_notes([{"op": "removed", "path": d + "/x"}]); quiet = True
 except Exception:
     quiet = False
-check("test_note_failure_never_fails_the_tool", quiet)
+check("test_note_failure_never_fails_the_tool", quiet)   # awaited inside main(): asyncio.run cannot nest in its loop
 ```
 - [ ] **Step 2: Run the MCP check.** Expected: FAIL (`nfo_notes_for` missing; the tool not listed).
 - [ ] **Step 3: Implement** the tool, the builder, the sender and the four call sites.
@@ -519,7 +520,7 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
 
 **Owner:** Magnet: App & releases
 
-**Gate:** the README any time after Tasks 6-8. The release once W3 and W5 are merged and the NAS is deployed. Publishing needs the owner's yes, relayed by the hub. Whether 1.3.0 is published first is App & releases' open question for the hub.
+**Gate:** the README any time after Tasks 6-8. The release once W3 and W5 are merged and the NAS is deployed. Publishing needs the owner's yes typed in App & releases' own chat (the hub points the owner to the question, as for 1.3.0); a relayed yes does not stand in for it on a public publish. 1.3.0 is already published (v1.3.0 at d1a7272).
 
 **Files:**
 - Modify: `README.md`:
@@ -527,12 +528,13 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
   - a short .nfo paragraph in the Automatic / Categories text: what Magnet writes, the checkbox, what is lost with it off;
   - `NFO_RENAME` in "Set it up";
   - `magnet_nfo_weak` in the MCP list.
-- `site.env.example`'s `NFO_RENAME=0` is W1's (`nas/automatic`).
+- `site.env.example`'s `NFO_RENAME=0` is W1's (`nas/automatic`). `VERSION="1.4.0"` is already in Task 6.
 
-- [ ] **Step 1: README.** The four edits above, in the README's own voice. Commit `git add README.md`, message "README: the .nfo files, the rename checkbox and magnet_nfo_weak".
-- [ ] **Step 2: Check the release commit in a clean worktree.** Run: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
-- [ ] **Step 3: Build there with no `local.env`** (bundle id `com.example.magnet`, ad hoc signing), giving `Magnet-1.4.0.zip`, and write the release notes.
-- [ ] **Step 4: Publish, only on the owner's yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --title "Magnet 1.4.0" --notes-file <notes>`. Expected: the release page lists the zip.
+- [ ] **Step 1: README.** The four edits above, in the README's own voice. Commit and push: `git add README.md`, message "README: the .nfo files, the rename checkbox and magnet_nfo_weak".
+- [ ] **Step 2: Check that commit in a clean worktree** (`git worktree add` at its full sha), not the shared tree, which carries other chats' uncommitted work. Run there: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
+- [ ] **Step 3: Build there with no `local.env`** (bundle id `com.example.magnet`), re-sign ad hoc, and zip it as `Magnet-1.4.0.zip`. Write the release notes: every commit since v1.3.0, plus "Upgrading the NAS side" (`NFO_RENAME`).
+- [ ] **Step 4: Scan the zip's files and the notes with the hygiene patterns.** Expected: no hit.
+- [ ] **Step 5: Publish, only on the owner's own yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --target <full sha> --title "Magnet 1.4.0 – <headline>" --notes-file <notes>`. Expected: the release page lists the zip and is marked Latest.
 
 ---
 
