@@ -539,5 +539,20 @@ do {
     check("bulk rename steps carry isDir", plan.steps.map(\.isDir) == [true, false], "\(plan.steps)")
 }
 
+do {
+    let film = "/queue/Media/Movies/Film (2020)"
+    check("a Mac upload to the NAS notes its arrival",
+          NfoNotes.forUpload(dest: film, isDir: true) == [.arrived(path: film, isDir: true)])
+    check("an upload to the seedbox notes nothing",
+          NfoNotes.forUpload(dest: "/seedbox/downloads/Movies/F", isDir: false) == [])
+    check("an existing movie.nfo is not uploaded over",
+          NfoNotes.uploadSkips(name: "movie.nfo", dest: film + "/movie.nfo", remoteExists: true)
+          && NfoNotes.uploadSkips(name: "TVSHOW.NFO", dest: "/queue/Media/TV/Show/tvshow.nfo", remoteExists: nil))
+    check("a new movie.nfo, a scene .nfo and the seedbox are uploaded as usual",
+          !NfoNotes.uploadSkips(name: "movie.nfo", dest: film + "/movie.nfo", remoteExists: false)
+          && !NfoNotes.uploadSkips(name: "Film (2020).nfo", dest: film + "/Film (2020).nfo", remoteExists: true)
+          && !NfoNotes.uploadSkips(name: "movie.nfo", dest: "/seedbox/downloads/Movies/movie.nfo", remoteExists: true))
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

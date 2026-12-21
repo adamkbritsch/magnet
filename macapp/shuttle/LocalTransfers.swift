@@ -233,6 +233,21 @@ final class LocalTransfers: NSObject, ObservableObject {
             let remote = isDir
                 ? (job.dest as NSString).appendingPathComponent(file.rel)
                 : job.dest
+            // Never over the NAS service's own .nfo: it may be newer than this copy.
+            let remoteName = (remote as NSString).lastPathComponent
+            if NfoNotes.isMagnetNfo(remoteName), remote.hasPrefix("/queue/") {
+                let exists: Bool?
+                switch await api.stat(remote) {
+                case .stat: exists = true
+                case .refused: exists = false
+                case .unreachable: exists = nil
+                }
+                if NfoNotes.uploadSkips(name: remoteName, dest: remote, remoteExists: exists) {
+                    done += file.size
+                    update(id) { $0.bytesDone = done; $0.filesDone = i + 1 }
+                    continue
+                }
+            }
             let base = done
             var outcome = await uploadOne(id, file.local, to: remote, base: base)
             if case .unreachable = outcome, !cancelled.contains(id) {
@@ -247,6 +262,8 @@ final class LocalTransfers: NSObject, ObservableObject {
                 return finish(id, cancelled.contains(id) ? .cancelled : .failed, error: why)
             }
         }
+        // The relay's jobs do not show a push from this Mac, so the NAS service hears of it.
+        NfoNoteQueue.shared.add(NfoNotes.forUpload(dest: job.dest, isDir: isDir))
         finish(id, .done, error: nil)
     }
 

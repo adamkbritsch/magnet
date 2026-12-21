@@ -63,6 +63,18 @@ enum NfoNotes {
         guard kind == .nas, case .ok = result else { return [] }
         return [.removed(path: path)]
     }
+
+    /// A file or folder pushed up from this Mac, once all of it is there.
+    static func forUpload(dest: String, isDir: Bool) -> [NfoNote] {
+        dest.hasPrefix("/queue/") ? [.arrived(path: dest, isDir: isDir)] : []
+    }
+
+    /// True when an upload must leave the NAS's own .nfo in place: a folder sent back up
+    /// from this Mac may carry an older copy of the one the service has since rewritten.
+    /// `remoteExists` nil means the NAS could not be asked; keep its copy then too.
+    static func uploadSkips(name: String, dest: String, remoteExists: Bool?) -> Bool {
+        isMagnetNfo(name) && dest.hasPrefix("/queue/") && remoteExists != false
+    }
 }
 
 /// Gathers notes for a moment and sends them together: a bulk rename of two hundred
