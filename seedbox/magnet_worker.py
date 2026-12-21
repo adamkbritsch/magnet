@@ -353,9 +353,10 @@ def _req_knaben(base, q):
     return base + "/v1", json.dumps(body).encode(), {"Content-Type": "application/json"}
 
 
-def _result(name, infohash, seeders, leechers, size, page="", magnet=""):
+def _result(name, infohash, seeders, leechers, size, page="", magnet="", size_tol=0):
+    """size_tol: bytes either side of size that a rounded display can't tell apart; 0 = exact."""
     return {"name": name, "infohash": infohash, "magnet": magnet, "seeders": seeders,
-            "leechers": leechers, "size": size, "page": page}
+            "leechers": leechers, "size": size, "size_tol": size_tol, "page": page}
 
 
 def _int(v):
@@ -369,10 +370,44 @@ _UNITS = {"B": 1, "KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40}
 
 
 def _size(text):
-    m = re.match(r"^\s*([\d.,]+)\s*([KMGT]?B)\s*$", text or "", re.I)
+    """A shown size like "1.51 GB" (binary units) -> (bytes, half a unit of its last digit); (0, 0) if not a size."""
+    m = re.match(r"^\s*([\d,]+)(?:\.(\d+))?\s*([KMGT]?B)\s*$", text or "", re.I)
     if not m:
-        return 0
-    return int(round(float(m.group(1).replace(",", "")) * _UNITS[m.group(2).upper()]))
+        return 0, 0
+    unit, decimals = _UNITS[m.group(3).upper()], m.group(2) or ""
+    value = float(m.group(1).replace(",", "") + ("." + decimals if decimals else ""))
+    return int(round(value * unit)), (int(round(0.5 * 10 ** -len(decimals) * unit)) if unit > 1 else 0)
+
+
+def _rounded(b, base, max_decimals=2):
+    """When b is v * base**n for a v with at most max_decimals decimals: (v, n, decimals), fewest first."""
+    if not isinstance(b, int) or b < base:
+        return None
+    n = 1
+    while n < 4 and b >= base ** (n + 1):
+        n += 1
+    unit = base ** n
+    for d in range(max_decimals + 1):
+        v = round(b / unit, d)
+        if abs(v * unit - b) < 1:          # rounded or truncated to whole bytes
+            return v, n, d
+    return None
+
+
+def _knaben_size(b, tracker):
+    """Knaben rebuilds most byte counts from its sources' rounded displays (2026-12 capture: 34 of 44 TPB rows
+    off by up to ~1 MB). TPB and YTS show two decimals in binary units. 1337x shows binary units too, but
+    Knaben scales its number by 1000 ("40.7 GB" -> 40,700,000,000), so those rows are rescaled."""
+    b = _int(b)
+    if tracker == "1337x":
+        r = _rounded(b, 1000)
+        if r:
+            v, n, d = r
+            return int(round(v * 1024 ** n)), int(round(0.5 * 10 ** -d * 1024 ** n))
+    r = _rounded(b, 1024)
+    if r:
+        return b, int(round(0.005 * 1024 ** r[1]))
+    return b, 0
 
 
 def _parse_apibay(data, base):
@@ -414,8 +449,9 @@ def _parse_knaben(data, base):
         if not hx:
             continue
         magnet = r.get("magnetUrl") if str(r.get("magnetUrl") or "").startswith("magnet:") else ""
-        out.append(_result(r.get("title") or "", hx, _int(r.get("seeders")), _int(r.get("peers")), _int(r.get("bytes")),
-                           page=r.get("details") or "", magnet=magnet))
+        size, tol = _knaben_size(r.get("bytes"), r.get("tracker"))
+        out.append(_result(r.get("title") or "", hx, _int(r.get("seeders")), _int(r.get("peers")), size,
+                           page=r.get("details") or "", magnet=magnet, size_tol=tol))
     return out
 
 
@@ -441,9 +477,9 @@ def _parse_limetorrents(data, base):
             name = re.sub(r"\s+", " ", urllib.parse.unquote(hm.group(2)).replace("-", " ")).strip()
         seeds = re.search(r'class="tdseed">([^<]*)<', row)
         leech = re.search(r'class="tdleech">([^<]*)<', row)
-        size = next((_size(c) for c in re.findall(r'class="tdnormal">([^<]*)<', row) if _size(c)), 0)
+        size, tol = next((_size(c) for c in re.findall(r'class="tdnormal">([^<]*)<', row) if _size(c)[0]), (0, 0))
         out.append(_result(name, hm.group(1).lower(), _int(seeds and seeds.group(1)), _int(leech and leech.group(1)),
-                           size, page=base + pm.group(1)))
+                           size, page=base + pm.group(1), size_tol=tol))
     return out or None          # a table with no row we can read is a shape we don't know
 
 

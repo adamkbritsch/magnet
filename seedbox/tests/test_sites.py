@@ -63,6 +63,8 @@ class FakeSites:
 JSON = {"Content-Type": "application/json"}
 HTML = {"Content-Type": "text/html; charset=UTF-8"}
 
+GIB = 1 << 30
+HALF_HUNDREDTH_GIB = round(0.005 * GIB)     # "2.00 GB": half a unit of the last shown digit
 N1 = "Example Film 2017 2160p UHD BluRay REMUX DV HDR10 TrueHD 7.1 Atmos-GROUP"
 N2 = "Example Film 2017 1080p BluRay x264-OTHER"
 SITE_FIXTURES = {           # site -> (results fixture, no-results fixture, headers)
@@ -115,7 +117,9 @@ class SitesTest(unittest.TestCase):
                 self.assertEqual(o["error"], "")
                 rows = sorted(o["results"], key=lambda r: -r["seeders"])
                 self.assertEqual([r["infohash"] for r in rows], ["ab" * 20, "cd" * 20])
-                self.assertEqual(set(rows[0]), {"name", "infohash", "magnet", "seeders", "leechers", "size", "page"})
+                self.assertEqual(set(rows[0]), {"name", "infohash", "magnet", "seeders", "leechers", "size", "size_tol", "page"})
+                tol = {"apibay": 0, "torrents-csv": 0}.get(o["site"], HALF_HUNDREDTH_GIB)   # exact sizes vs rounded ones
+                self.assertEqual(rows[1]["size_tol"], tol)
                 self.assertEqual((rows[1]["name"], rows[1]["seeders"], rows[1]["leechers"], rows[1]["size"]),
                                  (N2, 15, 2, 2147483648))
                 self.assertEqual((rows[0]["leechers"], rows[0]["size"], rows[0]["page"]), (7, 64424509440, pages[o["site"]]))
@@ -145,6 +149,31 @@ class SitesTest(unittest.TestCase):
         self.fake.replies["limetorrents"] = (200, HTML, page)
         out = self.run_search([{"query": "Example Film 2017", "site": "limetorrents"}])
         self.assertEqual((out[0]["error"], len(out[0]["results"])), ("", 2))
+
+    def knaben_one(self, **hit):
+        doc = json.loads(fixture("knaben-results.json"))
+        doc["hits"] = [dict(doc["hits"][1], **hit)]
+        self.fake.replies["knaben"] = (200, JSON, json.dumps(doc).encode())
+        return self.run_search([{"query": "Example Film 2017", "site": "knaben"}])[0]["results"][0]
+
+    def test_knaben_size_rebuilt_from_a_rounded_display_gets_a_tolerance(self):
+        r = self.knaben_one(bytes=round(9.85 * GIB), tracker="The Pirate Bay")
+        self.assertEqual((r["size"], r["size_tol"]), (round(9.85 * GIB), HALF_HUNDREDTH_GIB))
+        r = self.knaben_one(bytes=int(1.62 * GIB), tracker="The Pirate Bay")  # Knaben truncates as often as it rounds
+        self.assertEqual((r["size"], r["size_tol"]), (int(1.62 * GIB), HALF_HUNDREDTH_GIB))
+        r = self.knaben_one(bytes=10575236092, tracker="The Pirate Bay")      # a real byte count
+        self.assertEqual((r["size"], r["size_tol"]), (10575236092, 0))
+
+    def test_knaben_1337x_size_is_rescaled_to_binary_units(self):
+        r = self.knaben_one(bytes=40700000000, tracker="1337x")              # its "40.7 GB" is GiB, scaled by 1000
+        self.assertEqual((r["size"], r["size_tol"]), (round(40.7 * GIB), round(0.05 * GIB)))
+
+    def test_limetorrents_tolerance_follows_the_shown_decimals(self):
+        page = fixture("limetorrents-results.html").replace(b">2.00 GB<", b">5.8 GB<")
+        self.fake.replies["limetorrents"] = (200, HTML, page)
+        rows = self.run_search([{"query": "Example Film 2017", "site": "limetorrents"}])[0]["results"]
+        self.assertEqual({(r["size"], r["size_tol"]) for r in rows},
+                         {(60 * GIB, HALF_HUNDREDTH_GIB), (round(5.8 * GIB), round(0.05 * GIB))})
 
     def test_rows_without_a_valid_hash_are_dropped(self):
         rows = json.loads(fixture("apibay-results.json"))
