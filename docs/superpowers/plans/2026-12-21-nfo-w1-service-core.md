@@ -27,7 +27,9 @@
 
 ## Interface questions for the hub (asked before execution; the tasks below assume the proposals)
 
-1. **Package path.** I2/I5 write `nas/automatic/automatic/nfo/`, but the package lives at `nas/automatic/app/automatic/`. This plan uses `nas/automatic/app/automatic/nfo/`. The import name `automatic.nfo` is unchanged.
+1. **Package path: settled (hub ruling N3, 2026-12-21).** The package is `nas/automatic/app/automatic/nfo/`, and the master plan now says so. The import name `automatic.nfo` is unchanged.
+
+   The hub's other rulings from W4's notes are folded into the tasks below: N1 `Check.confirmed` (Tasks 1 and 5) and N2 `made_from` on `/v1/nfo/known` rows (Task 11). The W4 sorter change agreed with Torrents is in Task 10.
 2. **Two more source names.** Some current movie names carry the bare tokens `WEB` and `REMUX`. I2's source list has neither, so those names can't round-trip, and G1's "plan 0 renames" would fail on them. Proposal:
    - add both to `Release.source`;
    - `SOURCE_RANK`: UHD BluRay REMUX 90, BluRay REMUX 80, REMUX 80, UHD BluRay 70, BluRay 60, WEB-DL 50, WEBRip 40, WEB 40, HDTV 30, DVD 20, DVDRip 10.
@@ -62,7 +64,8 @@
 - NAS heavy work:
   - check Plex sessions first (stream-gate) and take `~/nas-lock`;
   - write .nfo files in batches (Plex file-change scans are on);
-  - deletes on the NAS are permanent and need the owner's yes.
+  - deletes on the NAS are permanent and need the owner's yes;
+  - tell the hub before every deploy. `deploy.sh` goes over ssh, and the owner said ssh is unreliable, so any ssh route (deploys, installs) needs the owner's OK first (hub ruling, 2026-12-21). Ask through the hub.
 - Renames:
   - only on a new arrival or a replaced file (size/mtime changed); never on a re-check, never library-wide because a rule changed;
   - at most 50 per run, a rollback written before each, poster_guard after each batch;
@@ -174,10 +177,10 @@ class Basics(unittest.TestCase):
         self.assertEqual([f.name for f in fields(Candidate)],
                          ["name", "infohash", "magnet", "seeders", "leechers", "size", "page", "site"])
         self.assertEqual([f.name for f in fields(Check)],
-                         ["at", "seeders", "leechers", "completed", "trackers", "method"])
+                         ["at", "seeders", "leechers", "completed", "trackers", "method", "confirmed"])
         self.assertEqual([f.name for f in fields(ScoredLink)], ["id", "covers", "odds", "dep_key"])
         with self.assertRaises(FrozenInstanceError):
-            Check("t", 1, 0, 0, 1, "qb").seeders = 2
+            Check("t", 1, 0, 0, 1, "qb", 1).seeders = 2
 ```
 
 - [ ] **Step 2: Run it.** `PYTHONPATH=app:tests python3 -m unittest test_nfo_basics -v`. Expected: ERROR `No module named 'automatic.nfo'`.
@@ -188,7 +191,10 @@ class Basics(unittest.TestCase):
 ```bash
 git add nas/automatic/app/automatic/nfo/__init__.py nas/automatic/app/automatic/nfo/constants.py nas/automatic/app/automatic/nfo/types.py nas/automatic/tests/test_nfo_basics.py
 git commit -m "NFO: package, shared constants and types"
+git pull --rebase --autostash && git push
 ```
+
+W4's Tasks 6-15 wait for `types.py` and `constants.py`, so push this task at once, on its own, and tell Magnet: Torrents the commit.
 
 ### Task 2: `parse_release`
 
@@ -466,12 +472,14 @@ Rules:
   - It rebuilds the summary counts: movie `versions`/`covered`/`links`/`checked`; TV `files`/`covered`/`missing`/`seasons`/`links`/`checked`, with `uncovered`, `missing` and `weakest`.
   - It fills `redownload` only through the score hook (Task 13); until then the attribute is empty.
   - `checked` is the newest `check at`, and `checks` are trimmed to `CHECKS_KEPT`, newest first.
+  - Each `<check>` carries all seven `Check` fields, `confirmed` included (N1: the answering trackers that reported 1+ seeder). A `<check>` without `confirmed`, written before N1, reads as `confirmed=0`. Task 5's round-trip test includes a check with `confirmed="2"`.
 - **`docs/nfo-schema.md`.** I1 with made-up names (the "Example Show" sample shape), plus one paragraph on "Magnet's .nfo vs a release's scene .nfo".
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def test_movie_doc_round_trips_through_xml(self):        # written, read back, equal
+def test_movie_doc_round_trips_through_xml(self):        # written, read back, equal; one check has confirmed="2"
+def test_a_check_without_confirmed_reads_as_zero(self):
 def test_show_doc_round_trips_through_xml(self):
 def test_writer_escapes_file_attr(self):
     d = movie_doc(versions=[version(file='A & B <x> "q" (2001) [1080p BluRay x264].mkv')])
@@ -772,7 +780,8 @@ git commit -m "NFO: the single writer, with Plex's analysis awaited and never bl
 
 **Files:**
 - Modify:
-  - `app/automatic/sorter.py`: `_advance`, the copying-to-done branch; before `_tell_plex` (1261) and `qbit.delete` (1266) as of 6d7ab24;
+  - `app/automatic/sorter.py`: `_advance`, the copying-to-done branch; before `_tell_plex` (1261) and `qbit.delete` (1266) as of 6d7ab24. It also gets W4's reserved category (below), so only this chat edits sorter.py;
+  - `tests/test_sorter.py`: W4's two reserved-category tests;
   - `app/automatic/api.py`: `check_transfers`, the three `update_transfer(..., "done", ...)` calls (729/748/779);
   - `app/automatic/mover.py`: `_finish` on `state == "done"` (259);
   - `app/automatic/seasons.py`: `_move` / `_after_move` (387/414).
@@ -800,6 +809,11 @@ The hooks only queue:
   2. an entry whose file is gone gets `removed`;
   3. a .nfo whose size or mtime differs from `nfo_items` gets `reread`;
   4. a movie file whose name disagrees with its .nfo entry gets event `nfo_mismatch` (for the hub report), and is never renamed from here.
+- **W4's reserved category** (W4 Task 10's sorter part, done here instead, by agreement with Magnet: Torrents). The metadata check puts its torrents in `CHECK_CATEGORY` (`magnet-check`), and the seedbox worker keeps its job files in `.magnet-worker`. The sorter must leave both alone:
+  - `CHECK = CHECK_CATEGORY` beside `SEEDING` and `HIDDEN` (sorter.py 309-313);
+  - excluded wherever those two are: `_reconcile`'s reserved names (825), the `_home` lookup (about 1353), the per-torrent homes record (about 1368) and the superseed skip (about 1387);
+  - no relay call from the sorter ever names a path containing `/.magnet-worker`.
+  - When this commit lands, tell Torrents the commit and the lines, because W4's Task 10 then keeps only `check.py` and its own test.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -817,13 +831,20 @@ def test_sweep_waits_while_someone_streams(self):
 def test_hooks_are_inert_without_nfo(self):            # nfo=None: existing behaviour, no rows
 ```
 
+And in `tests/test_sorter.py`, W4's two tests with W4's names:
+
+```python
+def test_check_category_is_reserved(self):   # qB has "magnet-check": not a custom category, no folder check, no superseed, no parking
+def test_sorter_never_touches_worker_folder(self):  # a tick over fake qB + relay: no relay call path contains "/.magnet-worker"
+```
+
 - [ ] **Step 2: Run them.** Expected: FAIL (hooks don't queue yet).
 - [ ] **Step 3: Implement** the hook lines (one queue call each, guarded by `if self.nfo`) and `watch.py`.
-- [ ] **Step 4: Run** `test_nfo_hooks`, then the full suite. Expected: OK, with `test_sorter`, `test_mover`, `test_seasons` and `test_autocopy` unchanged and green.
+- [ ] **Step 4: Run** `test_nfo_hooks`, then the full suite. Expected: OK. `test_mover`, `test_seasons` and `test_autocopy` are unchanged and green, and `test_sorter` is green with only W4's two tests added.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add nas/automatic/app/automatic/sorter.py nas/automatic/app/automatic/api.py nas/automatic/app/automatic/mover.py nas/automatic/app/automatic/seasons.py nas/automatic/app/automatic/nfo/watch.py nas/automatic/tests/test_nfo_hooks.py
+git add nas/automatic/app/automatic/sorter.py nas/automatic/app/automatic/api.py nas/automatic/app/automatic/mover.py nas/automatic/app/automatic/seasons.py nas/automatic/app/automatic/nfo/watch.py nas/automatic/tests/test_nfo_hooks.py nas/automatic/tests/test_sorter.py
 git commit -m "NFO: every arrival and move is queued, magnet links recorded before the seedbox copy goes"
 ```
 
@@ -850,7 +871,7 @@ git commit -m "NFO: every arrival and move is queued, magnet links recorded befo
 | `PUT /v1/nfo/settings` | the same after setting it; 400 unless `rename` is a bool |
 | `POST /v1/nfo/notes` | `{"queued": N}`. Each note maps to a queue builder. `arrived` with `is_dir` queues every video file inside. Unknown `op`: 400, and nothing is queued. |
 | `POST /v1/nfo/process` | `{"queued": N}`. `reason` must be `watcher`, `backfill` or `manual`. At most 500 paths per call (W2 batches). |
-| `POST /v1/nfo/known` | `{"attached": N, "unmatched": N}`. A row is attached when its `nas_path` has an entry and `match(entry, parse_release(row.name), entry.size, None)` passes; it then queues a `link` with `found how="known-record"`. Otherwise it counts as unmatched. |
+| `POST /v1/nfo/known` | `{"attached": N, "unmatched": N}`. A row is attached when its `nas_path` has an entry and `match(entry, parse_release(row.name), entry.size, None)` passes; it then queues a `link` with `found how="known-record"`. Otherwise it counts as unmatched. A row with `made_from {release, by}` (N2) may give `nas_path` as the master's basename alone, which is looked up in `nfo_items`. It is unmatched when that basename matches no file or 2+ files, never guessed. Otherwise the row attaches to that version: its `<made_from release by>` is set, and the link is matched against `parse_release(made_from.release)`, not the master's own quality. |
 | `GET /v1/nfo/live/next`, `POST /v1/nfo/live/result` | W4's functions, or 404 `{"error": "live search is not built on this NAS yet"}` |
 | `GET /v1/nfo/weak?below=60` | scored `nfo_items` below `below`: `[{path, kind, redownload, reason}]`; unscored items are left out |
 | `POST /v1/attention` | `{"ok": true}` |
@@ -870,6 +891,9 @@ def test_settings_put_rejects_a_non_bool(self):
 def test_notes_queue_each_kind_and_reject_an_unknown_op_whole(self):
 def test_process_rejects_an_unknown_reason_and_more_than_500_paths(self):
 def test_known_attaches_matching_rows_and_counts_the_rest(self):
+def test_known_made_from_row_attaches_by_basename_and_matches_the_source(self):
+    # a master "Example Movie (2001) [... AI-Enhanced ...].mkv" + made_from BluRay: <made_from> set, link matched against the BluRay
+def test_known_made_from_basename_on_two_files_is_unmatched(self):
 def test_live_endpoints_say_not_built_until_w4(self):
 def test_weak_lists_scored_items_below_the_threshold(self):
 def test_posted_attention_items_show_and_clear(self):
@@ -918,6 +942,7 @@ git commit -m "NFO: a dry run over the real library and a private golden-set run
 
 - [ ] **Step 6: Deploy with renaming off.**
   - Pull, run the full suite and push.
+  - Tell the hub and wait for the owner's OK on the deploy route (Global Constraints).
   - Check Plex sessions (the stream-guard ACTIVE flag absent), then `bash nas/automatic/deploy.sh`.
   - Expected: the container is `Up (healthy)`, the log line lists the nfo thread, and `GET /v1/nfo/settings` answers `{"rename": false}`.
 - [ ] **Step 7: The G1 checks** (under stream-gate and `~/nas-lock`):
