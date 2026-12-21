@@ -76,6 +76,24 @@ else
 fi
 echo
 
+# The .nfo tools, stdlib only: the seedbox worker (seedbox/) and the Mac-side import (tools/nfo/).
+echo "=============== nfo tools (python) ==============="
+if command -v python3 >/dev/null 2>&1; then
+  for dir in seedbox tools/nfo; do
+    [ -d "$ROOT/$dir/tests" ] || continue
+    PYOUT="$(cd "$ROOT/$dir" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python3 -m unittest discover -s tests 2>&1)"; rc=$?
+    RAN="$(echo "$PYOUT" | grep -E '^Ran [0-9]+ tests' | head -1)"
+    if [ $rc -eq 0 ] && [ -n "$RAN" ] && [ "$RAN" != "Ran 0 tests" ]; then
+      echo "  PASS  $dir: $RAN"
+    else
+      echo "  FAIL  $dir"; echo "$PYOUT" | tail -40 | sed 's/^/        /'; fail=1
+    fi
+  done
+else
+  echo "  SKIP  python3 not found"
+fi
+echo
+
 # The MCP server (mcp/magnet_mcp.py): starts, lists its tools, explains a missing setup.
 echo "=============== mcp (python) ==============="
 if python3 -c "import mcp.server.mcpserver" 2>/dev/null; then
