@@ -658,12 +658,14 @@ The tab keys and ⌘L act only while Browser is showing.
 | **Sites** | Your home site, the sites in the bar, and a Firefox bookmark folder to fill the bar from |
 | **Connection** | The proxy everything goes through — **required** — and its home-network address |
 | **Torrent Client** | qBittorrent's address and sign-in: magnets, search plugins, the qBittorrent pane |
-| **Files** | The Shuttle relay's address and token |
-| **Automatic** | The automatic TV service, which of your sites it can search, and its notifications |
+| **Files** | The Shuttle relay's address and token, and how many transfers it runs at once |
+| **Automatic** | The automatic TV service, the seedbox sign-in it uses, the seedbox plan's size, which of your sites it can search, and its notifications |
+| **Categories** | Your categories and each one's NAS folders, whether a download with a program in it is held, whether a torrent leaves the seedbox after copying, and how long it superseeds |
 | **Downloads** | The shared folder direct downloads are filed into, and file hosts allowed to send them |
 | **Mirrors** | Other addresses for sites that move, and FMHY's list |
-| **Appearance** | Page zoom |
+| **Appearance** | Page zoom, and translating pages into this Mac's language |
 | **Blocking** | Filter-list status |
+| **About** | The version, the bundle id and the staging folder |
 
 ## MCP server
 
