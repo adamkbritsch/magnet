@@ -1,0 +1,1050 @@
+# .nfo W1: service core and step 1 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Magnet's NAS service becomes the only writer of `movie.nfo` / `tvshow.nfo`. It describes every new file from Plex plus its name, records the magnet link before the seedbox copy is deleted, and (phase b, behind a setting) renames new movie files from the .nfo.
+
+**Architecture:**
+- A new package `automatic.nfo` holds the parts:
+  - the shared release-name code (parse, format, match);
+  - the .nfo document model;
+  - a single-writer queue in sqlite and one `nfo` thread that writes per folder;
+  - the ported step 1 (the four old renamers' rules);
+  - hooks in the sorter, the Sonarr transfer watcher, the mover and the season tidy;
+  - a watcher of the relay's finished jobs, a safety-net sweep, and the `/v1/nfo/*` endpoints.
+- Every producer only queues. Only the `nfo` thread touches .nfo files and (phase b) renames.
+
+**Tech Stack:**
+- Python 3.12 stdlib only: `xml.etree.ElementTree`, `sqlite3`, `dataclasses`, `urllib`.
+- The existing service container (python:3.12-alpine).
+- Tests use `unittest`.
+
+**Spec:**
+- The design: `~/magnet-hub/projects/nfo/design.md` (private).
+- The master plan: `~/magnet-hub/projects/nfo/plans/2026-12-21-nfo-master-plan.md` (private). Its interfaces I1-I5 are binding; their names are used here unchanged.
+- The prep notes with file:line: `~/magnet-hub/projects/nfo/prep-automatic.md`, `prep-files.md`.
+- The private golden set: `~/magnet-hub/projects/nfo/golden-renames.tsv`. It is never copied into this repo.
+
+## Interface questions for the hub (asked before execution; the tasks below assume the proposals)
+
+1. **Package path.** I2/I5 write `nas/automatic/automatic/nfo/`, but the package lives at `nas/automatic/app/automatic/`. This plan uses `nas/automatic/app/automatic/nfo/`. The import name `automatic.nfo` is unchanged.
+2. **Two more source names.** Some current movie names carry the bare tokens `WEB` and `REMUX`. I2's source list has neither, so those names can't round-trip, and G1's "plan 0 renames" would fail on them. Proposal:
+   - add both to `Release.source`;
+   - `SOURCE_RANK`: UHD BluRay REMUX 90, BluRay REMUX 80, REMUX 80, UHD BluRay 70, BluRay 60, WEB-DL 50, WEBRip 40, WEB 40, HDTV 30, DVD 20, DVDRip 10.
+   - In `match`, a NAS file whose source is the ambiguous `WEB` needs WEB-DL or better; a candidate's `WEB` counts as WEBRip. A worse release can then never pass.
+3. **`POST /v1/attention` does not exist yet.** api.py:537 is only the computed list that GET `/v1/activity` returns. W1 adds the POST:
+   - `{"key","title","detail"}` adds or replaces an item;
+   - `{"key","clear":true}` removes it;
+   - items are stored in kv `attention.posted` and listed after the computed items.
+
+   W2 (poster_guard) and W5 (`search-queue-paused`) use this body.
+4. **The W1 to W4 contract.** W1 defines it here, and W4's plan should use the same names:
+   - the queue kinds W4 enqueues (`link`, `check`, `abandon`, `search`, with payloads in Task 6);
+   - `NfoContext`, and the rule that each W4 runner module exposes `run(ctx: NfoContext) -> None`;
+   - the two functions the live endpoints call: `search.live_next(store, site: str, limit: int) -> list[dict]` and `search.live_result(store, body: dict) -> dict`;
+   - one I5 addition, `REVIVE_CHECKS = 2` (the "2 checks in a row" of `REVIVE_SEEDERS`).
+5. **The golden set does not exist yet.** Task 0 builds it privately. One of its sources is the rollback scripts in Sonarr's `_backup`, which `maint_cleanup.sh` deletes after 30 days. Copying them into the private folder now loses fewer pairs.
+
+## Global Constraints
+
+- Public repo:
+  - no usernames, no personal names, no tailnet IPs, no `*.ts.net` hosts, no NAS volume names, no real library titles;
+  - tests use made-up volumes (Media / Disk2 / Disk3) and made-up titles;
+  - `bash tools/tests/run.sh` (hygiene included) passes before every push.
+- Git:
+  - stage your own files by explicit path (never `git add -A`);
+  - `git pull --rebase --autostash` before push;
+  - commit trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- No emojis anywhere.
+- Private data stays in `~/magnet-hub/projects/nfo/` and never goes to the repo or to a free model:
+  - the choice log, `known-hashes.tsv`, `golden-renames.tsv`, real titles, Plex captures.
+  - The Plex token is read at runtime from Plex's Preferences.xml (`__main__.py` `plex_access`) and is never stored or printed.
+- NAS heavy work:
+  - check Plex sessions first (stream-gate) and take `~/nas-lock`;
+  - write .nfo files in batches (Plex file-change scans are on);
+  - deletes on the NAS are permanent and need the owner's yes.
+- Renames:
+  - only on a new arrival or a replaced file (size/mtime changed); never on a re-check, never library-wide because a rule changed;
+  - at most 50 per run, a rollback written before each, poster_guard after each batch;
+  - a new rule must plan 0 renames on the real library before going live;
+  - never rename Visionary masters (" HDR10 DV upscaled" / " SDR upscaled"), multi-part stacks, extras, or any TV episode.
+- `.nfo` file names: `movie.nfo` (one per movie folder) and `tvshow.nfo` (one per show folder). Release scene .nfo files are never touched.
+- Matching: equal or better on every feature, never worse; exact preferred; "better" marked.
+- Links: up to 5 per version or season. Alive = 2+ seeders, or 1 confirmed on a second tracker. Low-score threshold 60.
+- No tracker or swarm contact from the NAS: W1 never scrapes. qB's own API (torrents/info, torrents/trackers) is fine.
+- Only the Automatic chat deploys `nas/automatic`. Deploy with `nfo.rename` OFF until G3.
+
+## Review Focus
+
+1. Plex recreating items while files are renamed (posters, watch state, addedAt lost): the rename runner refuses the next batch when the ratingKey check fails or a `poster-guard` attention item is open. Test: Task 15 `test_rename_batch_stops_on_guard_failure`.
+2. Two producers writing one tvshow.nfo at once (sorter, Sonarr import, Mac notes): every entry survives. Test: Task 6 `test_concurrent_queue_entries_same_show_all_land`.
+3. Names the parser can't round-trip make renamers fight. The cases:
+   - fan-cut titles, `&`, unicode;
+   - years in titles, "(Year)" twice;
+   - specials words before the year.
+
+   Tests: Task 3 `test_roundtrip_property_edge_names`; Task 5 `test_writer_escapes_file_attr` (`& < > "` in `file=`).
+4. Plex scans paused by stream-guard: the readiness poll never blocks the writer. Test: Task 9 `test_readiness_poll_requeues_without_blocking`.
+5. A hand-edited .nfo that no longer parses is left untouched, the folder skipped and reported; it is never replaced by a fresh file. Test: Task 9 `test_unreadable_nfo_is_left_alone_and_reported`.
+6. A replaced file (same name, new size/mtime: a Visionary swap-in-place or a Sonarr upgrade) rebuilds only its own entry, and links that no longer match leave its covered_by. Test: Task 9 `test_replaced_file_rebuilds_only_its_entry`.
+7. A movie or show folder moved or renamed rewrites nothing, because names inside are relative; only the index follows. Test: Task 9 `test_folder_move_rewrites_nothing`.
+8. The same arrival seen three ways (sorter hook, relay job, Mac note) gives one entry and one link. Test: Task 10 `test_one_arrival_seen_three_ways_lands_once`.
+
+---
+
+## File map
+
+All paths are under `nas/automatic/`.
+
+| File | Responsibility |
+|---|---|
+| `app/automatic/nfo/__init__.py` | empty package marker |
+| `app/automatic/nfo/constants.py` | I5 constants, plus W1's own (`NFO_MOVIE`, `NFO_SHOW`, `SCHEMA_VERSION`, `CHECKS_KEPT`, `VIDEO_EXTS`) |
+| `app/automatic/nfo/types.py` | I2 `Candidate`, `Check`, `ScoredLink` |
+| `app/automatic/nfo/release.py` | I2 `Release`, `parse_release`, `format_movie_name`, `SOURCE_RANK`; the phrase vocabulary; `is_visionary_master`, `leave_alone` |
+| `app/automatic/nfo/units.py` | episode `key` and `covers` grammar (I1) |
+| `app/automatic/nfo/match.py` | I2 `match`, `rank` |
+| `app/automatic/nfo/doc.py` | the .nfo model: read, render, derive covered_by and the summary |
+| `app/automatic/nfo/paths.py` | relay / host / Plex / Sonarr path conversions; movie and show roots |
+| `app/automatic/nfo/plexinfo.py` | finding a file's Plex item, readiness, stream fields |
+| `app/automatic/nfo/step1.py` | the port: one file described from Plex + name + folder; edition promotion; group stripping; the planned name |
+| `app/automatic/nfo/queue.py` | queue kinds and payload builders used by every producer |
+| `app/automatic/nfo/writer.py` | the `nfo` thread: merge queue rows per folder, write, index |
+| `app/automatic/nfo/watch.py` | the relay finished-jobs watcher and the periodic sweep |
+| `app/automatic/nfo/service.py` | `Nfo` (endpoint logic) and `NfoContext` |
+| `app/automatic/nfo/rename.py` | phase b: the guarded rename runner |
+| `app/automatic/nfo/dryrun.py` | `python3 -m automatic.nfo.dryrun`: G1's real-library plan, plus the private Plex capture |
+| `app/automatic/store.py` | `nfo_queue` and `nfo_items` tables and their methods |
+| `app/automatic/api.py` | `/v1/nfo/*` and `POST /v1/attention` routes, `do_PUT`, posted attention items |
+| `app/automatic/sorter.py`, `api.py`, `mover.py`, `seasons.py` | one queue call at each hook |
+| `app/automatic/__main__.py` | builds `NfoContext`, starts the `nfo` and `nfo-watch` threads |
+| `docs/nfo-schema.md` | the repo copy of I1, made-up names only |
+| `nfo_golden.py` | runs the private golden set locally (path given on the command line) |
+| `rollback_nfo_renames.py` | replays a phase-b rename rollback file newest-first |
+| `site.env.example`, `deploy.sh` | `NFO_RENAME` (0) and `NFO_WRITE` (true) |
+| `tests/test_nfo_*.py` | one test module per task |
+
+Test commands below run from `nas/automatic` as `PYTHONPATH=app:tests python3 -m unittest <module>[.<Class>.<test>] -v`. "The full suite" means `bash tools/tests/run.sh` from the repo root, and passing means it prints `ALL SUITES PASS`.
+
+---
+
+## Phase a (gate G1)
+
+### Task 0: The private golden set (no repo change)
+
+**Files:**
+- Create (private): `~/magnet-hub/projects/nfo/golden-renames.tsv`
+
+Tab-separated columns: `old_name`, `new_name`, `source` (`rollback:<file>` | `dryrun-plan` | `current`).
+
+- [ ] **Step 1: Collect the pairs from the NAS, read-only.** Sources:
+  - every `R 'new' 'old'` line in the rollback `.sh` files in Sonarr's `_backup` folder;
+  - every `old`/`new` pair in the pipeline's `logs/mediainfo-dryrun-plan.json`;
+  - one `current` row (old = new) per movie file in the library today. The library has converged: Movies runs plan 0 renames apart from new drops.
+
+  Basenames only, no paths. Check the stream-guard ACTIVE flag first.
+- [ ] **Step 2: Check the file.** `wc -l` and one `awk -F'\t' 'NF!=3'` that prints nothing. It is never staged.
+
+### Task 1: Package, constants, types
+
+**Files:**
+- Create: `app/automatic/nfo/__init__.py`, `app/automatic/nfo/constants.py`, `app/automatic/nfo/types.py`
+- Test: `tests/test_nfo_basics.py`
+
+**Interfaces:**
+- Produces:
+  - **I5 constants:** `MAX_LINKS`, `LOW_SCORE`, `CHECK_EVERY_DAYS`, `DEAD_CHECKS`, `METADATA_TIMEOUT_S`, `RECHECK_MONTHS`, `REVIVE_SEEDERS`, `REVIVE_CHECKS` (question 4), `ALIVE_MIN_SEEDERS`, `RENAME_GUARD_MAX`, `CHECK_CATEGORY`.
+  - **W1's own constants:** `NFO_MOVIE = "movie.nfo"`, `NFO_SHOW = "tvshow.nfo"`, `SCHEMA_VERSION = 1`, `CHECKS_KEPT = 8`, `VIDEO_EXTS = (".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv")`.
+  - **Types:** I2's `Candidate`, `Check`, `ScoredLink`, as frozen dataclasses with exactly I2's fields and order.
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+class Basics(unittest.TestCase):
+    def test_constants_match_the_master_plan(self):
+        from automatic.nfo import constants as c
+        self.assertEqual((c.MAX_LINKS, c.LOW_SCORE, c.CHECK_EVERY_DAYS, c.DEAD_CHECKS, c.METADATA_TIMEOUT_S,
+                          c.RECHECK_MONTHS, c.REVIVE_SEEDERS, c.REVIVE_CHECKS, c.ALIVE_MIN_SEEDERS,
+                          c.RENAME_GUARD_MAX, c.CHECK_CATEGORY),
+                         (5, 60, 7, 4, 300, 6, 2, 2, 2, 50, "magnet-check"))
+
+    def test_types_are_frozen_with_the_master_plans_fields(self):
+        from dataclasses import fields, FrozenInstanceError
+        from automatic.nfo.types import Candidate, Check, ScoredLink
+        self.assertEqual([f.name for f in fields(Candidate)],
+                         ["name", "infohash", "magnet", "seeders", "leechers", "size", "page", "site"])
+        self.assertEqual([f.name for f in fields(Check)],
+                         ["at", "seeders", "leechers", "completed", "trackers", "method"])
+        self.assertEqual([f.name for f in fields(ScoredLink)], ["id", "covers", "odds", "dep_key"])
+        with self.assertRaises(FrozenInstanceError):
+            Check("t", 1, 0, 0, 1, "qb").seeders = 2
+```
+
+- [ ] **Step 2: Run it.** `PYTHONPATH=app:tests python3 -m unittest test_nfo_basics -v`. Expected: ERROR `No module named 'automatic.nfo'`.
+- [ ] **Step 3: Implement** the three files with exactly the names and values above.
+- [ ] **Step 4: Run it.** Expected: 2 tests OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/__init__.py nas/automatic/app/automatic/nfo/constants.py nas/automatic/app/automatic/nfo/types.py nas/automatic/tests/test_nfo_basics.py
+git commit -m "NFO: package, shared constants and types"
+```
+
+### Task 2: `parse_release`
+
+**Files:**
+- Create: `app/automatic/nfo/release.py`
+- Test: `tests/test_nfo_release.py`
+
+**Interfaces:**
+- Produces:
+  - I2's `Release` dataclass (frozen; I2's fields in I2's order) and `parse_release(name: str) -> Release`.
+  - Helpers used by later tasks:
+    - `is_visionary_master(name: str) -> bool` ("hdr10 dv upscaled" / "sdr upscaled", case-insensitive);
+    - `leave_alone(name: str, folder_title: str | None) -> bool` (multi-part stack or extra; a port of the renamers' `leave_alone`, `STACK_RE` and `EXTRA_RE`);
+    - `SPECIALS_ORDER`.
+
+Decisions the implementer cannot make alone:
+- **Canonical names.** Matched with
+  `^(?P<t>.+) \((?P<y>(?:19|20)\d{2})\)(?:\s*\{edition-(?P<e>[^}]*)\})?(?:\s*\[(?P<s>[^\]]*)\])?(?:-(?P<g>[A-Za-z][A-Za-z0-9]+))?$`
+  on the name without its extension. The greedy title makes the LAST "(Year)" the year.
+- **Scene names (dots, or no brackets).** Port the renamers' shared `find_year` / `tail_after_title` and `rename_movies._finish_parse`:
+  - tokens are read only from the text after the year;
+  - a year-less name starts at its first quality word;
+  - the group is a trailing `-GROUP` not in `BAD_GROUPS` (port that set).
+- **Bracket tokens are phrases, matched longest first.**
+  - Sources: `UHD BluRay REMUX`, `BluRay REMUX`, `REMUX`, `UHD BluRay`, `BluRay`, `WEB-DL`, `WEBRip`, `WEB`, `HDTV`, `DVD`, `DVDRip`.
+  - Audio: the values of the old renamer's `AUDIO_CODECS` (`TrueHD`, `DTS-HD MA`, `DTS`, `DDP`, `AC3`, `AAC`, `FLAC`, `Opus`, `VORBIS`, `PCM`, `MP3`, `MP2`, `ALAC`, `WMA`).
+  - Codecs: the values of `VIDEO_CODECS`, plus `x265`. `10bit` sets `bitdepth=10`.
+  - Channels: `7.1`, `5.1`, `2.0`, `1.0`.
+  - HDR: `HDR10+`, `HDR10`, `HDR`. `DV` sets `dv`; `Atmos` sets `atmos`.
+- **Specials vocabulary.** `SPECIALS_ORDER` = (`AI-Enhanced`, `60fps`, `RIFE`, `OpenMatte`, `Remastered`, `REPACK`, `PROPER`, `IMAX`, `Extended`, `Final Cut`, `Directors Cut`, `Collectors Cut`, `Theatrical`, `Unrated`), the old renamer's order. `specials` keeps the name's own order.
+- **TV.**
+  - Keys: `S(\d{1,2})E(\d{2,3})` with further `-E\d+` or `E\d+` giving `episodes`.
+  - Daily: `YYYY-MM-DD` or `YYYY.MM.DD` gives `air_date`.
+  - Packs: a bare `S01` gives `pack="season-pack"`; `S01-S05` or `S01-05` gives `multi-season`; "Complete Series" or "Complete" gives `complete-series`.
+  - A TV title is the text before the key, with dots as spaces.
+- **Defaults.** `hdr="none"` when no HDR token; `edition=""` when none; empty `specials`/`episodes` are `()`.
+
+- [ ] **Step 1: Write the failing tests** (made-up titles only)
+
+```python
+P = parse_release
+
+def test_canonical_bracket_name(self):
+    r = P("Harbor Lights (2019) {edition-IMAX} [2160p UHD BluRay REMUX HDR10 DV HEVC 10bit TrueHD 7.1 Atmos Remastered]-GROUP.mkv")
+    self.assertEqual((r.title, r.year, r.edition, r.resolution, r.source, r.hdr, r.dv, r.codec, r.bitdepth,
+                      r.audio, r.channels, r.atmos, r.specials, r.group),
+                     ("Harbor Lights", 2019, "IMAX", "2160p", "UHD BluRay REMUX", "HDR10", True, "HEVC", 10,
+                      "TrueHD", "7.1", True, ("Remastered",), "GROUP"))
+
+def test_scene_name_reads_tokens_only_after_the_year(self):
+    r = P("An.Extended.Evening.2011.1080p.BluRay.x264.DTS-GRP.mkv")
+    self.assertEqual((r.title, r.year, r.source, r.specials, r.group),
+                     ("An Extended Evening", 2011, "BluRay", (), "GRP"))
+
+def test_hyphenated_title_word_is_not_a_group(self):
+    self.assertIsNone(P("Sky-Hook (1999) [1080p BluRay x264 AC3 5.1].mkv").group)
+
+def test_last_year_in_parentheses_is_the_year(self):
+    r = P("Night Train (1984) (2020) [1080p WEB-DL x264 AAC 2.0].mkv")
+    self.assertEqual((r.title, r.year), ("Night Train (1984)", 2020))
+
+def test_bare_web_and_remux_are_kept(self):          # question 2
+    self.assertEqual(P("Quiet Bay (2015) [1080p WEB x264 AAC 2.0].mkv").source, "WEB")
+    self.assertEqual(P("Quiet Bay (2015) [1080p REMUX AVC DTS-HD MA 5.1].mkv").source, "REMUX")
+
+def test_tv_keys_and_packs(self):
+    self.assertEqual(P("Example.Show.S01E02-E03.1080p.WEB-DL.DDP5.1-GRP.mkv").episodes, (2, 3))
+    self.assertEqual(P("Example Show S01E100 720p HDTV.mkv").episodes, (100,))
+    self.assertEqual(P("Example.Show.2024.01.05.720p.WEB.mkv").air_date, "2024-01-05")
+    self.assertEqual(P("Example.Show.S02.1080p.BluRay.x264-GRP").pack, "season-pack")
+    self.assertEqual(P("Example.Show.S01-S05.1080p.WEB-DL-GRP").pack, "multi-season")
+    self.assertEqual(P("Example Show Complete Series 1080p BluRay").pack, "complete-series")
+
+def test_visionary_masters_stacks_and_extras(self):
+    self.assertTrue(is_visionary_master("Quiet Bay (2015) [2160p ...] HDR10 DV upscaled.mkv"))
+    self.assertTrue(leave_alone("Quiet Bay (2015) - cd1.avi", "Quiet Bay"))
+    self.assertTrue(leave_alone("Trailer.mkv", "Quiet Bay"))
+    self.assertFalse(leave_alone("Quiet Bay (2015) [1080p BluRay x264].mkv", "Quiet Bay"))
+```
+
+- [ ] **Step 2: Run them.** `PYTHONPATH=app:tests python3 -m unittest test_nfo_release -v`. Expected: ERROR `No module named 'automatic.nfo.release'`.
+- [ ] **Step 3: Implement** `release.py` per the decisions above. Port the old parsing functions rather than inventing new rules. The private golden set (Task 12) checks the port.
+- [ ] **Step 4: Run them.** Expected: all OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/release.py nas/automatic/tests/test_nfo_release.py
+git commit -m "NFO: one release-name parser for bracket and scene names"
+```
+
+### Task 3: `format_movie_name`, `SOURCE_RANK` and the round-trip property
+
+**Files:**
+- Modify: `app/automatic/nfo/release.py`
+- Test: `tests/test_nfo_release.py` (class `RoundTrip`)
+
+**Interfaces:**
+- Consumes: Task 2's `Release` and `parse_release`.
+- Produces: `format_movie_name(r: Release, ext: str) -> str`, and `SOURCE_RANK: dict[str, int]` with question 2's values.
+
+Format: `Title (Year)`, then ` {edition-X}` when `edition`, then ` [tokens]` when any token, then `-GROUP`, then `ext`. The title is written as given; step1 sanitizes it first. Token order (today's renamers):
+1. resolution;
+2. source;
+3. hdr unless `"none"`;
+4. `DV`;
+5. codec, plus ` 10bit` when `bitdepth == 10` and codec is `HEVC` or `x264`;
+6. audio;
+7. channels;
+8. `Atmos`;
+9. specials in their own order, without duplicates.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+EDGE_TITLES = ["Fox & Hound Redux", "Café Müller", "Station 2049", "Night Train (1984)",
+               "Extended Stay", "IMAX Pioneers", "Harbor Lights - The Long Cut"]
+
+def releases():
+    """A grid of formattable movie releases: every edge title x a spread of token sets."""
+    for t in EDGE_TITLES:
+        for res, src, hdr, dv, codec, bd, audio, ch, atmos, spec, grp, ed in TOKEN_GRID:
+            yield Release(t, 2001, ed, res, src, hdr, dv, codec, bd, audio, ch, atmos, spec, grp,
+                          None, (), None, None)
+
+def test_roundtrip_property_edge_names(self):
+    for r in releases():
+        name = format_movie_name(r, ".mkv")
+        self.assertEqual(parse_release(name), r, name)
+
+def test_token_order_is_todays(self):
+    r = parse_release("Quiet Bay (2015) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1 Atmos REPACK]-GRP.mkv")
+    self.assertEqual(format_movie_name(r, ".mkv"),
+                     "Quiet Bay (2015) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1 Atmos REPACK]-GRP.mkv")
+
+def test_source_rank_is_best_first(self):
+    order = ["UHD BluRay REMUX", "BluRay REMUX", "UHD BluRay", "BluRay", "WEB-DL", "WEBRip", "HDTV", "DVD", "DVDRip"]
+    self.assertEqual(sorted(order, key=SOURCE_RANK.get, reverse=True), order)
+    self.assertEqual(SOURCE_RANK["REMUX"], SOURCE_RANK["BluRay REMUX"])
+    self.assertEqual(SOURCE_RANK["WEB"], SOURCE_RANK["WEBRip"])
+```
+
+`TOKEN_GRID` is a list of about 20 tuples in the test module. It covers:
+- every source and HDR value, DV on and off;
+- multi-word audio and specials (`DTS-HD MA`, `Directors Cut`);
+- no group, and no tokens at all;
+- an edition with spaces (`"Long Night Cut"`).
+
+- [ ] **Step 2: Run them.** Expected: FAIL / ERROR (`format_movie_name` missing).
+- [ ] **Step 3: Implement** `format_movie_name` and `SOURCE_RANK`.
+- [ ] **Step 4: Run** `test_nfo_release`. Expected: all OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/release.py nas/automatic/tests/test_nfo_release.py
+git commit -m "NFO: movie names written from a release, round-trip proven"
+```
+
+### Task 4: `match` and `rank`
+
+**Files:**
+- Create: `app/automatic/nfo/match.py`
+- Test: `tests/test_nfo_match.py`
+
+**Interfaces:**
+- Consumes: `Release`, `parse_release`, `SOURCE_RANK` (Tasks 2-3); `Candidate` (Task 1).
+- Produces (I2):
+  - `match(nas: Release, cand: Release, nas_size: int | None, cand_size: int | None) -> str | None`;
+  - `rank(nas: Release, nas_size: int | None, cands: list[Candidate]) -> list[Candidate]`.
+
+Rules (design 10.5 and 10.7):
+- **Title, year and edition must agree.**
+  - Titles compare as lowercase alphanumerics.
+  - The years must be equal when both are known. A missing candidate year passes only for TV (`nas.season is not None` or `nas.air_date`).
+  - The edition compares together with the edition-like specials, as one set that must be equal. The edition-like specials: IMAX, Extended, Final Cut, Directors Cut, Collectors Cut, Theatrical, Unrated, OpenMatte, Remastered.
+- **Equal or better on each feature.**
+  - Resolution: 2160p > 1080p > 720p > 576p > 480p.
+  - Source: `SOURCE_RANK`, with question 2's WEB rule.
+  - `dv` when the NAS has it; `HDR10+` when the NAS has it; HDR present when the NAS has any.
+  - Lossless audio (TrueHD, DTS-HD MA, FLAC, PCM, ALAC) when the NAS has it; `atmos` when the NAS has it.
+  - Channels: numerically, equal or more.
+  - A NAS feature that is `None` constrains nothing. A candidate `None` where the NAS has a value fails.
+- **Not compared:** codec, bitdepth, REPACK, PROPER.
+- **Result:**
+  - `"source-unverified"` when the NAS source is `None` and everything else passes;
+  - else `"exact"` when every compared feature is equal;
+  - else `"better"`;
+  - `None` when anything fails.
+- **`rank`:**
+  - parses each `cand.name`;
+  - drops non-matches, and duplicates by `infohash` (keeping the most seeders);
+  - applies "better only when no exact exists" (10.5) here, so every caller gets it;
+  - orders by: same size as the NAS file, then same group, then exact before better before source-unverified, then seeders, highest first.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+NAS = parse_release("Quiet Bay (2015) [2160p UHD BluRay REMUX HDR10 DV HEVC 10bit TrueHD 7.1 Atmos]-GRP.mkv")
+
+def test_same_release_is_exact(self):
+    self.assertEqual(match(NAS, parse_release("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.TrueHD.7.1.Atmos-GRP"),
+                           None, None), "exact")
+
+def test_missing_dv_or_lossless_or_atmos_is_no_match(self):
+    for worse in ("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.HEVC.TrueHD.7.1.Atmos-X",
+                  "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.DDP.7.1.Atmos-X",
+                  "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.TrueHD.7.1-X"):
+        self.assertIsNone(match(NAS, parse_release(worse), None, None), worse)
+
+def test_sdr_never_matches_hdr(self):
+    hdr = parse_release("Quiet Bay (2015) [1080p WEB-DL HDR x264 AAC 2.0].mkv")
+    self.assertIsNone(match(hdr, parse_release("Quiet.Bay.2015.1080p.WEB-DL.x264.AAC2.0-X"), None, None))
+
+def test_edition_like_specials_must_match(self):
+    imax = parse_release("Quiet Bay (2015) {edition-IMAX} [1080p BluRay x264 DTS 5.1].mkv")
+    self.assertIsNone(match(imax, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS-X"), None, None))
+
+def test_codec_and_repack_are_ignored_and_more_channels_is_better(self):
+    nas = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1].mkv")
+    self.assertEqual(match(nas, parse_release("Quiet.Bay.2015.REPACK.1080p.BluRay.HEVC.DTS.7.1-X"), None, None), "better")
+
+def test_unknown_nas_source_is_source_unverified(self):
+    nas = parse_release("Example Show - S01E01 [1080p x264 AAC 2.0].mkv")
+    self.assertEqual(match(nas, parse_release("Example.Show.S01.1080p.BluRay.x264.AAC2.0-X"), None, None),
+                     "source-unverified")
+
+def test_rank_orders_size_then_group_then_exact_then_seeders_and_hides_better_when_exact_exists(self):
+    ...  # 5 Candidates: same size (low seeders), same group, exact (many seeders), better, worse
+    self.assertEqual([c.infohash for c in rank(NAS, 1000, cands)], ["size", "group", "exact"])
+```
+
+- [ ] **Step 2: Run them.** Expected: ERROR `No module named 'automatic.nfo.match'`.
+- [ ] **Step 3: Implement** `match.py`.
+- [ ] **Step 4: Run them.** Expected: all OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/match.py nas/automatic/tests/test_nfo_match.py
+git commit -m "NFO: the equal-or-better match rule and link ranking"
+```
+
+### Task 5: The .nfo document (I1), units grammar and the schema doc
+
+**Files:**
+- Create: `app/automatic/nfo/units.py`, `app/automatic/nfo/doc.py`, `docs/nfo-schema.md`
+- Test: `tests/test_nfo_doc.py`
+
+**Interfaces:**
+- Consumes: `Release`, `match`, `Check`, constants.
+- Produces:
+  - **`units.py`:**
+    - `episode_key(season: int, episodes: tuple[int, ...], air_date: str | None) -> str`: `S01E01`, `S01E100`, `S01E02-E03`, `YYYY-MM-DD`;
+    - `key_parts(key: str) -> tuple[int | None, tuple[int, ...], str | None]`;
+    - `covers(spec: str, key: str) -> bool`, for I1's `covers` grammar: `S01`, `S01-S05`, `S02E03`, `S02E03-E05`, `S00E01`, `YYYY-MM-DD`, comma-separated. An empty spec covers a movie version.
+  - **`doc.py`** (dataclasses, mutable; every field named as in I1):
+    - `Quality` maps the `<quality>` attributes to and from `Release` plus `width` and `source_from`;
+    - `Version(file, size, mtime, quality, release, made_from, search, covered_by, redownload)`;
+    - `Episode(key, abs, on_nas, missing, file, title, aired, size, mtime, quality, release, made_from, search, covered_by)`;
+    - `Season(number, folder, episodes, redownload)`;
+    - `Link(id, kind, covers, covers_from, rank, match, status, odds, uri, infohash, name, size, quality, found, checks, reason, since, recheck_until)`;
+    - `MovieDoc(title, year, ids, written, versions, links, history, foreign)`;
+    - `ShowDoc(title, year, ids, written, episode_list, seasons, extras, links, history, foreign)`;
+    - `class NfoUnreadable(Exception)`;
+    - `read_doc(path: str) -> MovieDoc | ShowDoc | None` (None when absent; raises `NfoUnreadable` on bad XML or an unknown root);
+    - `render(doc) -> bytes`;
+    - `derive(doc, match_fn=match) -> None`.
+
+Rules:
+- **Rendering.**
+  - `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`; I1's element and attribute names and order; 2-space indent.
+  - Absent optional values are empty attributes. Elements marked optional (`made_from`, `search`) are omitted when absent.
+  - ElementTree does the escaping; there is no string templating.
+  - `foreign` keeps, verbatim, every top-level element other than `title`, `year`, `uniqueid` and `magnet` (hand-added Kodi fields), and every unknown element inside `<magnet>`.
+- **`derive`.**
+  - It rebuilds every `covered_by` from each link's `covers` plus `match_fn(entry_quality, link_quality, entry.size, link.size) is not None`. Links with status `abandoned` live in `history` and never count.
+  - It rebuilds the summary counts: movie `versions`/`covered`/`links`/`checked`; TV `files`/`covered`/`missing`/`seasons`/`links`/`checked`, with `uncovered`, `missing` and `weakest`.
+  - It fills `redownload` only through the score hook (Task 13); until then the attribute is empty.
+  - `checked` is the newest `check at`, and `checks` are trimmed to `CHECKS_KEPT`, newest first.
+- **`docs/nfo-schema.md`.** I1 with made-up names (the "Example Show" sample shape), plus one paragraph on "Magnet's .nfo vs a release's scene .nfo".
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_movie_doc_round_trips_through_xml(self):        # written, read back, equal
+def test_show_doc_round_trips_through_xml(self):
+def test_writer_escapes_file_attr(self):
+    d = movie_doc(versions=[version(file='A & B <x> "q" (2001) [1080p BluRay x264].mkv')])
+    self.assertEqual(read_doc(write(d)).versions[0].file, 'A & B <x> "q" (2001) [1080p BluRay x264].mkv')
+def test_foreign_elements_survive_a_rewrite(self):       # <plot> at the top, <note> inside <magnet>
+def test_unreadable_file_raises_nfo_unreadable(self):
+def test_covered_by_is_derived_and_ignores_a_stale_value(self):
+    # the link covers S01; S01E02 is covered; a hand-written covered_by="L9" on S02E01 is cleared
+def test_a_worse_pack_does_not_cover_a_better_file(self):
+def test_tv_summary_lists_uncovered_missing_and_weakest(self):
+    # uncovered "S00E02", missing "S02E05, S03E01" (on_nas false, missing ""), weakest "Specials"
+def test_units_grammar(self):
+    self.assertEqual(episode_key(1, (2, 3), None), "S01E02-E03")
+    self.assertEqual(episode_key(1, (100,), None), "S01E100")
+    self.assertTrue(covers("S01-S05", "S03E07"))
+    self.assertTrue(covers("S02E03-E05", "S02E04"))
+    self.assertFalse(covers("S02E03-E05", "S02E06"))
+    self.assertTrue(covers("2024-01-05", "2024-01-05"))
+```
+
+- [ ] **Step 2: Run them.** Expected: ERROR (modules missing).
+- [ ] **Step 3: Implement** `units.py`, `doc.py`, and write `docs/nfo-schema.md`.
+- [ ] **Step 4: Run** `test_nfo_doc`. Expected: all OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/units.py nas/automatic/app/automatic/nfo/doc.py nas/automatic/docs/nfo-schema.md nas/automatic/tests/test_nfo_doc.py
+git commit -m "NFO: movie.nfo and tvshow.nfo read, written and derived (schema v1)"
+```
+
+### Task 6: The queue and the index in the store
+
+**Files:**
+- Modify: `app/automatic/store.py` (SCHEMA and methods)
+- Create: `app/automatic/nfo/queue.py`
+- Test: `tests/test_nfo_queue.py`
+
+**Interfaces:**
+- Produces, in `store.py` SCHEMA:
+
+```sql
+CREATE TABLE IF NOT EXISTS nfo_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,            -- the .nfo's folder, as a relay path
+    kind TEXT NOT NULL,
+    hash TEXT NOT NULL DEFAULT '',   -- infohash, or the entry key below
+    body TEXT NOT NULL DEFAULT '{}',
+    state TEXT NOT NULL DEFAULT 'queued',   -- queued | written | waiting | failed
+    tries INTEGER NOT NULL DEFAULT 0,
+    due REAL NOT NULL DEFAULT 0,
+    created REAL NOT NULL, updated REAL NOT NULL,
+    UNIQUE (target, kind, hash)
+);
+CREATE TABLE IF NOT EXISTS nfo_items (
+    path TEXT PRIMARY KEY,           -- the .nfo file, relay path
+    kind TEXT NOT NULL,              -- movie | show
+    redownload INTEGER,              -- NULL until scored
+    reason TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0, mtime REAL NOT NULL DEFAULT 0,   -- of the file as last written
+    written REAL NOT NULL DEFAULT 0
+);
+```
+
+- Store methods:
+  - `nfo_enqueue(target: str, kind: str, hash: str, body: dict, due: float = 0) -> bool` (INSERT OR IGNORE; True when added);
+  - `nfo_due(now: float, limit: int) -> list[dict]` (queued or waiting, `due <= now`, oldest first, with `body` decoded);
+  - `nfo_mark(ids: list[int], state: str, due: float = 0) -> None` (also bumps `tries` for `waiting` and `failed`);
+  - `nfo_prune(older_than: float) -> int` (written rows only);
+  - `nfo_item(path) -> dict | None`, `nfo_index(path, kind, redownload, reason, size, mtime) -> None`, `nfo_items(kind: str | None = None) -> list[dict]`.
+- `queue.py`. Builders return `(target, kind, hash, body)`; producers pass them to `nfo_enqueue`.
+  - The entry key for a file is `sha1(f"{relpath}|{size}|{mtime}")[:16]`, so a replaced file is a new row and a retry is not.
+  - Every file row (`arrival`, `process`, `moved`, `removed`) uses the file key as `hash`, and carries the infohash in its body. Keyed by infohash, a season pack's files would collapse into one row, and the sorter, the relay watcher and a Mac note for one file would be three rows.
+  - W1 kinds:
+    - `arrival(file: str, infohash: str | None, magnet: str | None, release: str | None, via: str, replaced: bool = False)`;
+    - `moved(src: str, dest: str, is_dir: bool, replaced: bool = False)`;
+    - `removed(path: str)`;
+    - `expect(src: str, dest_dir: str, dest_name: str | None, infohash: str)`;
+    - `process(path: str, reason: str)`;
+    - `reread(nfo_path: str)`.
+  - W4 kinds (question 4):
+    - `link(target, unit: str, link: dict)` (I1 link fields; `hash` = infohash);
+    - `check(target, infohash: str, check: Check, status: str, odds: float)` (`hash` = `f"{infohash}@{check.at}"`);
+    - `abandon(target, infohash: str, reason: str, since: str, recheck_until: str)`;
+    - `search(target, unit: str, last: str, result: str, next: str)` (`hash` = `f"{unit}@{last}"`).
+  - The target of a file is its movie folder (a `Title (Year)` folder under a Movies root) or its show folder (the first folder under a TV root). `Roots` (Task 7) computes it.
+  - Every builder takes that target as its first argument. A loose movie file has no target: its rows use the file's own folder, with `body["loose"] = true`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_a_retry_adds_nothing_but_a_replaced_file_does(self):
+    self.assertTrue(store.nfo_enqueue(*arrival_for(size=1, mtime=1)))
+    self.assertFalse(store.nfo_enqueue(*arrival_for(size=1, mtime=1)))
+    self.assertTrue(store.nfo_enqueue(*arrival_for(size=2, mtime=5)))
+
+def test_concurrent_queue_entries_same_show_all_land(self):
+    # 4 threads x 50 distinct episode arrivals for one show folder, started together
+    ...
+    self.assertEqual(len(store.nfo_due(now, 1000)), 200)
+
+def test_waiting_rows_come_back_when_due(self):
+def test_prune_keeps_queued_and_failed_rows(self):
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL (`Store` has no `nfo_enqueue`).
+- [ ] **Step 3: Implement** the SCHEMA additions, the store methods and `queue.py`.
+- [ ] **Step 4: Run** `test_nfo_queue`, then the full suite. Expected: OK; the existing store tests still pass.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/store.py nas/automatic/app/automatic/nfo/queue.py nas/automatic/tests/test_nfo_queue.py
+git commit -m "NFO: a single-writer queue and an index in the store"
+```
+
+### Task 7: Paths, roots and Plex reading
+
+**Files:**
+- Create: `app/automatic/nfo/paths.py`, `app/automatic/nfo/plexinfo.py`
+- Test: `tests/test_nfo_plex.py`
+
+**Interfaces:**
+- Consumes:
+  - `seasons.Plex` (`get`, `refresh`) and `seasons.LibraryMap`;
+  - the sorter's `relay_map` (relay prefix -> host) and `plex_map` (host -> Plex);
+  - `Sorter.categories()` (kinds TV and Movies with their `folders`, as relay paths).
+- Produces:
+  - **`Paths(relay_map: dict, plex_map: dict, library: LibraryMap | None)`**, with `to_host(relay)`, `to_relay(host)`, `to_plex(relay)`, `from_plex(plex)` and `from_sonarr(path)`. Each returns `str | None`.
+  - **`Roots(movies: list[str], tv: list[str])`**, with `target(file_relay: str) -> tuple[str, str] | None` giving `(folder, "movie" | "show")`. A movie file directly in a Movies root returns None (loose: its .nfo waits, design section 7). It also has `roots_from(categories: list[dict]) -> Roots`.
+  - **`PlexStreams`** (frozen dataclass): `rating_key, title, year, edition, guids, width, video_resolution, video_codec, video_profile, bitrate, audio_codec, audio_channels, dovi, display_title, color_trc, ready`.
+  - **`PlexLibrary(plex: Plex, paths: Paths, clock=time.time)`:**
+    - `section_for(plex_path) -> str | None` (cached an hour, like `Sorter._tell_plex`);
+    - `refresh(relay_path) -> None` (only that path);
+    - `find(relay_file: str, kind: str) -> PlexStreams | None`.
+      - It lists `/library/sections/{k}/all?type=1|4&sort=addedAt:desc` in pages of 50 and finds the Part whose `file` equals the Plex path.
+      - It then reads `/library/metadata/{ratingKey}` for streams.
+      - The stream fields come from that Part's Media. `ready` is True once the Part carries `Stream` entries.
+      - It looks at most 4 pages, then gives None.
+
+- [ ] **Step 1: Write the failing tests** against a `StubPlex` in the test module (dict-backed `get`, in the style of `test_seasons.StubPlex`)
+
+```python
+def test_loose_movie_has_no_target_and_a_film_folder_does(self):
+def test_tv_target_is_the_show_folder_even_inside_a_release_subfolder(self):
+def test_find_returns_the_part_with_this_file_among_two_versions(self):
+def test_an_item_without_streams_is_not_ready(self):
+def test_find_gives_up_after_four_pages(self):
+def test_paths_round_trip_relay_host_plex(self):     # made-up /queue/Disk2 <-> /vol/Disk2 <-> /data/disk2
+```
+
+- [ ] **Step 2: Run them.** Expected: ERROR (modules missing).
+- [ ] **Step 3: Implement** both modules. Every Plex call uses the `Plex` client's own timeout. Build the client with `timeout=10` for the `nfo` thread.
+- [ ] **Step 4: Run them.** Expected: all OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/paths.py nas/automatic/app/automatic/nfo/plexinfo.py nas/automatic/tests/test_nfo_plex.py
+git commit -m "NFO: where a file's .nfo lives, and what Plex knows about it"
+```
+
+### Task 8: Step 1, ported
+
+**Files:**
+- Create: `app/automatic/nfo/step1.py`
+- Test: `tests/test_nfo_step1.py`
+
+**Interfaces:**
+- Consumes: `PlexStreams`, `Release`, `parse_release`, `format_movie_name`, `is_visionary_master`, `leave_alone`.
+- Produces:
+  - `Described` (frozen dataclass): `release: Release`, `width: int | None`, `source_from: str`, `release_name: str`, `made_from: tuple[str, str] | None`, `keep_name: str | None` (why the name must stay, or None), `planned_name: str | None`.
+  - `describe(file_name: str, folder_name: str | None, plex: PlexStreams | None, kind: str, sonarr_quality: str | None = None, release_name: str | None = None) -> Described`.
+  - `promote_edition(r: Release, title_year: str) -> Release`.
+  - `strip_group(group: str | None) -> str | None`.
+
+The port, in today's order (rename_via_mediainfo, then rename_movies, strip_groups, promote_editions):
+- **From Plex:**
+  - resolution from `video_resolution` (`4k`/`2160` -> 2160p, `1080`, `720`, `480`; `sd` -> 720p when width >= 1280, else 480p);
+  - codec from `VIDEO_CODECS`, with 10-bit from the profile;
+  - HDR from `display_title` (HDR10+ > HDR10 > HDR), else from `color_trc` `smpte2084` / `arib-std-b67` -> `HDR`;
+  - `DV` from `dovi`;
+  - audio from `AUDIO_CODECS`, and channels 8/6/2/1 -> 7.1/5.1/2.0/1.0.
+- **Source.**
+  - The name's claim (`infer_source`'s order) sets `source_from="name"`. A `UHD ` prefix is dropped when the file is not 4K.
+  - Else the bitrate thresholds set `source_from="plex"`:
+    - 4K: >= 60 Mbps REMUX, >= 35 UHD BluRay, >= 18 WEB-DL, else WEBRip;
+    - other resolutions: >= 30 BluRay REMUX, >= 12 BluRay, >= 5 WEB-DL, else WEBRip.
+  - TV: the name, else `sonarr_quality` mapped to a source (`source_from="sonarr"`), else `None` and `"unknown"`.
+- **From the old name, after the year only:** specials, Atmos (moved after the channels), and the group. The group is stripped when it is in the ported `STRIP_GROUPS` set.
+- **Edition.** Plex's `editionTitle`, else the name's `{edition-X}`, else `promote_edition`: the first of the ported `EDITION_TAGS` order found in the specials and not in the title. `60fps` becomes `60 FPS`.
+- **Title.**
+  - A `Title (Year)` folder whose normalized title equals Plex's supplies the casing; Plex's title otherwise.
+  - A substantively different embedded title (fan cuts) is kept.
+  - It is sanitized: `/` -> space, `:` -> ` -`, illegal characters dropped, spaces collapsed (the same as `sorter.film_folder`).
+- **`keep_name`.** `"visionary-master"`, `"stack"`, `"extra"`, `"year-mismatch"` (folder year != Plex year), `"tv"`, or `"no-plex"`. When it is set, `planned_name` is None.
+- **`made_from`.** `("", "visionary")` for a master and `("", "ai")` for AI-Enhanced / 60fps / RIFE specials (design 10.6; the source release is filled later by W4 from Visionary's pairing state).
+
+- [ ] **Step 1: Write the failing tests.** Synthetic cases, each modelled on a golden pattern:
+
+```python
+def test_plex_streams_and_name_tokens_give_todays_name(self):
+    d = describe("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.TrueHD.Atmos-GRP.mkv", "Quiet Bay (2015)",
+                 streams(res="4k", codec="hevc", profile="main 10", title="4K DoVi/HDR10", dovi=True,
+                         audio="truehd", ch=8), "movie")
+    self.assertEqual(d.planned_name, "Quiet Bay (2015) [2160p UHD BluRay REMUX HDR10 DV HEVC 10bit TrueHD 7.1 Atmos]-GRP.mkv")
+def test_an_already_canonical_name_plans_itself(self):              # the converged library: no rename
+def test_folder_title_supplies_casing(self):
+def test_a_fan_cut_title_is_kept(self):
+def test_year_mismatch_keeps_the_name(self):
+def test_specials_and_group_only_after_the_year(self):
+def test_edition_promotion_skips_a_title_word(self):                # "Extended Stay (2004)" never gets {edition-Extended}
+def test_junk_group_is_stripped(self):
+def test_uhd_claim_on_a_1080p_file_is_bluray(self):
+def test_bitrate_decides_the_source_when_the_name_says_nothing(self):
+def test_visionary_master_stack_extra_and_tv_keep_their_names(self):
+def test_tv_source_from_sonarr_then_unknown(self):
+```
+
+- [ ] **Step 2: Run them.** Expected: ERROR (module missing).
+- [ ] **Step 3: Implement** `step1.py`. Port the old functions' logic; the vocabularies are copied once into `step1.py` and `release.py`, not re-typed elsewhere.
+- [ ] **Step 4: Run them.** Expected: all OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/step1.py nas/automatic/tests/test_nfo_step1.py
+git commit -m "NFO: step 1 of the collection pipeline, ported into the service"
+```
+
+### Task 9: The writer (`nfo` thread) and the readiness poll
+
+**Files:**
+- Create: `app/automatic/nfo/writer.py`
+- Test: `tests/test_nfo_writer.py`
+
+**Interfaces:**
+- Consumes: Tasks 5-8; `Store`; `QBit` (`torrents/info` by hash, for `magnet_uri` and size).
+- Produces:
+  - `NfoWriter(store, roots: Callable[[], Roots], plex: PlexLibrary | None, qbit, log, clock=time.time, batch_folders: int = 20, plex_calls: int = 40, rename=None)`;
+  - `tick() -> int` (folders written);
+  - `run(interval: int = 60) -> None`;
+  - `READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)`.
+
+Rules:
+- **Each tick:**
+  - It takes `nfo_due` rows grouped by `target`, oldest first, for at most `batch_folders` folders and at most `plex_calls` Plex lookups. It idles while kv `paused` is true.
+- **Per folder:**
+  1. `read_doc` the existing .nfo. On `NfoUnreadable`: mark the rows `failed`, store event `nfo_unreadable`, post attention `nfo-unreadable-<sha1(folder)[:8]>`, and never write.
+  2. Apply the rows in id order:
+     - **`arrival` / `process`:** describe the file via `PlexLibrary.find` + `describe`, then add or replace its `Version` / `Episode`.
+       - With an infohash: add a `Link` with `found how="original-download"`. The magnet comes from the body, else qB by hash. The link's quality is parsed from the torrent name, and its kind and covers come from that parse (`movie` with `""`; `season-pack` with `S0N`; `episode` with the key). Links dedupe by infohash.
+       - Not ready: the row goes `waiting`, with `due = now + READY_WAITS_MIN[tries]*60`, and the tick moves on.
+       - After the last wait: describe from the name alone and store event `nfo_no_plex`.
+     - **`moved`:**
+       - Same parent (a rename): re-parse the new name into the entry. Every field the name carries overrides; `source_from="name"`. This is the owner's correction path.
+       - Another folder: remove the entry from the source doc and add it to the destination's. Links that covered only that entry move with it; shared ones are copied.
+       - `is_dir`: index paths only.
+     - **`removed`:** drop a movie version. TV: `on_nas="false"`, and `file`, `size`, `mtime` emptied.
+     - **`expect`:** kv `nfo.expect[dest] = infohash`, pruned after 7 days. A later arrival at that dest picks it up.
+     - **`reread`:** index only (the hand edit is the new truth).
+     - **W4 kinds:** apply to `links`, `checks` (newest first, `CHECKS_KEPT`), `history` and `search`.
+  3. `derive(doc)`.
+  4. Render the doc. When it equals the file on disk, ignoring the `written` attribute, write nothing. This keeps Magnet's own .nfo write, seen by the nas-watcher and sent back through `/v1/nfo/process`, from looping. Otherwise write `<folder>/<name>.magnet-tmp`, fsync, `os.replace` to `movie.nfo` / `tvshow.nfo`, then `nfo_index`.
+  5. Mark the rows `written`.
+- **Phase b** hooks `rename` in between steps 3 and 4 (Task 15). In phase a `rename` is None.
+- **A loose movie** (no target) stays `waiting` with daily `due`. It lands after the weekly loose-movies sweep folders it (W2).
+
+- [ ] **Step 1: Write the failing tests.** A temp dir stands for the relay mounts; `StubPlex` and `FakeQB` stand for Plex and qB.
+
+```python
+def test_a_new_movie_gets_its_movie_nfo_with_the_link_from_qb(self):
+def test_two_versions_in_one_folder_are_two_version_sections(self):
+def test_readiness_poll_requeues_without_blocking(self):
+    # Plex has no streams for file A (and times out for B); C is ready.
+    # One tick writes C's folder, leaves A and B waiting with due = now + 2 min, and returns in < 1 s.
+def test_after_the_last_wait_the_name_alone_describes_the_file(self):
+def test_unreadable_nfo_is_left_alone_and_reported(self):
+    # bytes on disk unchanged; rows failed; event nfo_unreadable; attention item posted
+def test_replaced_file_rebuilds_only_its_entry(self):
+    # S01E02 replaced by a 720p file: its covered_by loses the 1080p pack; S01E01 untouched
+def test_folder_move_rewrites_nothing(self):          # the .nfo mtime is unchanged; the index path follows
+def test_mac_rename_in_place_reparses_the_new_name(self):
+def test_episode_moved_into_a_season_folder_keeps_its_links(self):
+def test_removed_episode_stays_as_not_on_nas(self):
+def test_paused_writer_writes_nothing(self):
+def test_writes_are_atomic(self):                      # a crash between write and replace leaves the old file intact
+def test_an_unchanged_doc_is_not_rewritten(self):      # a process row for an unchanged file: the .nfo bytes and mtime unchanged
+```
+
+- [ ] **Step 2: Run them.** Expected: ERROR (module missing).
+- [ ] **Step 3: Implement** `writer.py`.
+- [ ] **Step 4: Run** `test_nfo_writer`, then the full suite. Expected: OK.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/writer.py nas/automatic/tests/test_nfo_writer.py
+git commit -m "NFO: the single writer, with Plex's analysis awaited and never blocking"
+```
+
+### Task 10: Hooks, the relay watcher and the sweep
+
+**Files:**
+- Modify:
+  - `app/automatic/sorter.py`: `_advance`, the copying-to-done branch; before `_tell_plex` (1261) and `qbit.delete` (1266) as of 6d7ab24;
+  - `app/automatic/api.py`: `check_transfers`, the three `update_transfer(..., "done", ...)` calls (729/748/779);
+  - `app/automatic/mover.py`: `_finish` on `state == "done"` (259);
+  - `app/automatic/seasons.py`: `_move` / `_after_move` (387/414).
+- Create: `app/automatic/nfo/watch.py`
+- Test: `tests/test_nfo_hooks.py`
+
+**Interfaces:**
+- Consumes: `queue.py` builders; `Store.nfo_enqueue`; `Relay.call("GET", "v1/jobs")`; the sorter's `finder` (`api.torrents.find`, which resolves a torrent from a seedbox `src` as `copy_when_done` does).
+- Produces:
+  - each hook gets an optional `nfo` attribute (`None` = off), so existing tests run unchanged;
+  - `RelayWatch(store, relay, roots, finder, log)` with `tick()`;
+  - `Sweep(store, roots, streaming: Callable[[], bool], log, every_hours=6)` with `tick()`;
+  - `watch_run(ctx)` runs both.
+
+The hooks only queue:
+- **Sorter done.** One `arrival` per copied video file. Its infohash is the torrent's, and its magnet is `t["magnet_uri"]`, read from the torrent row BEFORE the delete. `release` is `t["name"]`, `via` is `"sorter"`, and `replaced` is true for a Replace.
+- **Sonarr done.** One `arrival` per imported path, made a relay path with `Paths.from_sonarr`. The torrent is still in qB, so the writer reads `magnet_uri` itself; `via` is `"sonarr"`.
+- **Mover done.** `moved(src, dest, is_dir)`. A loose file moves alone; its folder's .nfo is fixed by the moved row.
+- **Season tidy.** One `moved` per file it moved (inside the show folder; paths only).
+- **`RelayWatch`** (every 60 s):
+  - It takes done relay jobs not yet seen (kv `nfo.relay_seen`: job ids, the last 2000) whose destination is under a Movies or TV root. Each video file under `dest_dir/dest_name` becomes an `arrival` with `via="relay"`, `replaced` from the job's `replace`, and the infohash from `finder(src)` when the source is on the seedbox.
+  - Sorter copies are caught twice; the queue key makes that harmless.
+- **`Sweep`** (every 6 h, deferred while `streaming()`; it lists folders with `os.scandir`, never reads file contents):
+  1. a video file with no entry gets `process(reason="sweep")`;
+  2. an entry whose file is gone gets `removed`;
+  3. a .nfo whose size or mtime differs from `nfo_items` gets `reread`;
+  4. a movie file whose name disagrees with its .nfo entry gets event `nfo_mismatch` (for the hub report), and is never renamed from here.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_sorter_records_the_magnet_before_deleting_the_torrent(self):
+    # FakeQB records call order: the nfo_queue row exists (with magnet_uri) before torrents/delete is called
+def test_sonarr_import_queues_each_imported_file(self):
+def test_mover_done_queues_a_move_and_a_failed_move_queues_nothing(self):
+def test_season_tidy_queues_one_move_per_file(self):
+def test_relay_watch_queues_finished_jobs_once_and_resolves_the_hash(self):
+def test_one_arrival_seen_three_ways_lands_once(self):
+    # sorter hook + relay job + Mac "arrived" note for one file -> one Version, one Link after a writer tick
+def test_sweep_finds_strays_gone_files_hand_edits_and_mismatches(self):
+def test_sweep_waits_while_someone_streams(self):
+def test_hooks_are_inert_without_nfo(self):            # nfo=None: existing behaviour, no rows
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL (hooks don't queue yet).
+- [ ] **Step 3: Implement** the hook lines (one queue call each, guarded by `if self.nfo`) and `watch.py`.
+- [ ] **Step 4: Run** `test_nfo_hooks`, then the full suite. Expected: OK, with `test_sorter`, `test_mover`, `test_seasons` and `test_autocopy` unchanged and green.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/sorter.py nas/automatic/app/automatic/api.py nas/automatic/app/automatic/mover.py nas/automatic/app/automatic/seasons.py nas/automatic/app/automatic/nfo/watch.py nas/automatic/tests/test_nfo_hooks.py
+git commit -m "NFO: every arrival and move is queued, magnet links recorded before the seedbox copy goes"
+```
+
+### Task 11: Endpoints, settings and startup
+
+**Files:**
+- Create: `app/automatic/nfo/service.py`
+- Modify: `app/automatic/api.py` (routes, `do_PUT`, attention), `app/automatic/__main__.py`, `site.env.example`, `deploy.sh`
+- Test: `tests/test_nfo_api.py`
+
+**Interfaces:**
+- Consumes: everything above; the router in `api.make_handler`.
+- Produces:
+  - **`NfoContext`** (dataclass): `store, relay, qbit, paths, roots, plex, log, streaming`. W4's runners get it (question 4).
+  - **`Nfo(ctx, env_rename: bool)`:**
+    - `settings() -> dict` and `set_settings(body) -> dict`. kv `nfo.rename`, defaulting to `env_rename`. Setting `rename` to true also clears kv `nfo.rename.halted` (Task 15).
+    - `notes(body) -> dict`, `process(body) -> dict`, `known(body) -> dict`, `weak(below: int) -> list`.
+    - `live_next(site, limit)` and `live_result(body)`: they delegate to `automatic.nfo.search`, and raise `NotBuilt` when it is absent. The route then answers 404.
+  - **`API.post_attention(body) -> dict`:** question 3's body. `API.attention()` lists the posted items after the computed ones.
+
+| Route | Answer |
+|---|---|
+| `GET /v1/nfo/settings` | `{"rename": bool}` |
+| `PUT /v1/nfo/settings` | the same after setting it; 400 unless `rename` is a bool |
+| `POST /v1/nfo/notes` | `{"queued": N}`. Each note maps to a queue builder. `arrived` with `is_dir` queues every video file inside. Unknown `op`: 400, and nothing is queued. |
+| `POST /v1/nfo/process` | `{"queued": N}`. `reason` must be `watcher`, `backfill` or `manual`. At most 500 paths per call (W2 batches). |
+| `POST /v1/nfo/known` | `{"attached": N, "unmatched": N}`. A row is attached when its `nas_path` has an entry and `match(entry, parse_release(row.name), entry.size, None)` passes; it then queues a `link` with `found how="known-record"`. Otherwise it counts as unmatched. |
+| `GET /v1/nfo/live/next`, `POST /v1/nfo/live/result` | W4's functions, or 404 `{"error": "live search is not built on this NAS yet"}` |
+| `GET /v1/nfo/weak?below=60` | scored `nfo_items` below `below`: `[{path, kind, redownload, reason}]`; unscored items are left out |
+| `POST /v1/attention` | `{"ok": true}` |
+
+- Every `/v1/nfo/*` route answers 404 when `NFO_WRITE` is false or the volumes are not mounted. The Mac reads a 404 as "older NAS".
+- **`__main__.py`:**
+  - It builds `Paths` and `Roots` from the sorter, and `PlexLibrary` with `Plex(*px, timeout=10)`.
+  - It passes `nfo=ctx` into the sorter, the API, the mover and the seasons.
+  - It starts the `nfo` thread (`NfoWriter.run`) and the `nfo-watch` thread (`watch_run`). Both start only when `NFO_WRITE` is true, the sorter exists, and the mover's volumes are mounted.
+- **`site.env.example`:** `NFO_WRITE=true` and `NFO_RENAME=0`, with a comment naming what renaming does and that a fresh install leaves it off. `deploy.sh` passes both through like `SEASON_FOLDERS`.
+
+- [ ] **Step 1: Write the failing tests.** They use the real handler on a free port, as the existing API tests do.
+
+```python
+def test_settings_default_from_env_and_put_persists(self):
+def test_settings_put_rejects_a_non_bool(self):
+def test_notes_queue_each_kind_and_reject_an_unknown_op_whole(self):
+def test_process_rejects_an_unknown_reason_and_more_than_500_paths(self):
+def test_known_attaches_matching_rows_and_counts_the_rest(self):
+def test_live_endpoints_say_not_built_until_w4(self):
+def test_weak_lists_scored_items_below_the_threshold(self):
+def test_posted_attention_items_show_and_clear(self):
+def test_nfo_routes_are_404_when_the_writer_is_off(self):
+def test_put_needs_the_token_like_every_v1_route(self):
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL (404 on every new route).
+- [ ] **Step 3: Implement** `service.py`, the routes, `do_PUT` (reading the body as POST does), attention, startup and env.
+- [ ] **Step 4: Run** `test_nfo_api`, then the full suite. Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/service.py nas/automatic/app/automatic/api.py nas/automatic/app/automatic/__main__.py nas/automatic/site.env.example nas/automatic/deploy.sh nas/automatic/tests/test_nfo_api.py
+git commit -m "NFO: settings, notes, process, known and weak endpoints; posted attention items"
+```
+
+### Task 12: G1. Dry run on the real library, golden set, deploy with renaming off
+
+**Files:**
+- Create: `app/automatic/nfo/dryrun.py`, `nfo_golden.py`
+- Test: `tests/test_nfo_dryrun.py`
+
+**Interfaces:**
+- Produces:
+  - **`python3 -m automatic.nfo.dryrun movies [--capture PATH]`**, run inside the container.
+    - It walks every movie file under the Movies roots and describes each with `describe`. It writes nothing to the library.
+    - It prints one JSON line: `{"files", "would_rename", "keep_name": {reason: n}, "no_plex"}`.
+    - It writes its plan to `/data/nfo-dryrun-<YYYYMMDD>.json`.
+    - `--capture` also writes the `PlexStreams` of each file (basename-keyed) for the golden runner. That file is private: it is copied only into `~/magnet-hub/projects/nfo/`.
+    - Pacing: 4 Plex calls a second, and it stops while `streaming()` is true.
+  - **`python3 nfo_golden.py --tsv PATH --capture PATH`**, run on the Mac.
+    - For each golden row it checks `format_movie_name(parse_release(new)) == new`, then `describe(old, folder, capture[new]).planned_name == new` for rows whose file still exists.
+    - It prints only the counts unless `--show`, and exits 1 on any failure.
+
+- [ ] **Step 1: Write the failing tests:** `test_dryrun_counts_and_writes_nothing` (a temp library, a `StubPlex`); `test_golden_runner_exits_nonzero_on_a_mismatch` (a 2-row made-up TSV).
+- [ ] **Step 2: Run them.** Expected: ERROR (modules missing).
+- [ ] **Step 3: Implement** both.
+- [ ] **Step 4: Run them, then the full suite.** Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/dryrun.py nas/automatic/nfo_golden.py nas/automatic/tests/test_nfo_dryrun.py
+git commit -m "NFO: a dry run over the real library and a private golden-set runner"
+```
+
+- [ ] **Step 6: Deploy with renaming off.**
+  - Pull, run the full suite and push.
+  - Check Plex sessions (the stream-guard ACTIVE flag absent), then `bash nas/automatic/deploy.sh`.
+  - Expected: the container is `Up (healthy)`, the log line lists the nfo thread, and `GET /v1/nfo/settings` answers `{"rename": false}`.
+- [ ] **Step 7: The G1 checks** (under stream-gate and `~/nas-lock`):
+  - `docker exec magnet-automatic python3 -m automatic.nfo.dryrun movies --capture /data/nfo-capture.json`. Expected: `"would_rename": 0`.
+  - Copy the capture into `~/magnet-hub/projects/nfo/`, then run `python3 nas/automatic/nfo_golden.py --tsv ~/magnet-hub/projects/nfo/golden-renames.tsv --capture ~/magnet-hub/projects/nfo/nfo-capture.json`. Expected: exit 0.
+  - Any `would_rename` above 0, or any golden failure, is a parser bug. Fix it with a failing synthetic test first, then rerun.
+- [ ] **Step 8: Watch the first new arrival.** Expected: its folder gets `movie.nfo` (or its show `tvshow.nfo`) with a `link` whose `found how="original-download"`, written before the seedbox copy was removed.
+- [ ] **Step 9: Report G1 to the hub** in 3-5 lines: the suite, the round trip, the golden result as counts only, the dry-run count, the first arrival.
+
+---
+
+## After G1
+
+### Task 13: Wire W4's modules (after W4 merges `score.py`, `check.py`, `search.py`)
+
+**Files:**
+- Modify: `app/automatic/nfo/doc.py` (`derive`), `app/automatic/nfo/writer.py`, `app/automatic/__main__.py`
+- Test: `tests/test_nfo_wiring.py`
+
+**Interfaces:**
+- Consumes:
+  - I2 `score.link_odds(checks, trackers_answering, page_alive) -> float`;
+  - I2 `score.redownload(units, links: list[ScoredLink], seed) -> int`;
+  - W4's runner modules' `run(ctx: NfoContext)`.
+- Produces:
+  - `derive(doc, match_fn=match, score=None)`. With `score` given:
+    - each link's `odds` comes from `link_odds` over its `checks`;
+    - movies: each version's `redownload` is `score.redownload(units=[version.file], links=[ScoredLink(id, frozenset({version.file}) if id in version.covered_by else frozenset(), odds, dep_key)], seed=nfo_path)`;
+    - the movie summary is the lowest version number;
+    - TV: units are every counted episode file plus every confirmed missing episode (W6), with season numbers over each season's units;
+    - `dep_key` is the link's quality `group`, else its `size`;
+    - `nfo_index` stores the summary number and a reason (`"uncovered: <keys>"`, `"no links"`, or `"low odds"`).
+  - `__main__` starts each W4 runner as a thread named after its module, only when the module imports.
+
+- [ ] **Step 1: Write the failing tests:** `test_scores_fill_redownload_and_the_index`; `test_uncovered_unit_scores_zero_and_says_why`; `test_missing_w4_modules_change_nothing`.
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full suite.** Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit** (`git add` those three files and the test by path). Message: `NFO: re-download scores from W4's checks fill the .nfo and the weak list`.
+
+### Task 14: Magnet's own sorting reads the .nfo (after G2, when every item has one)
+
+**Files:**
+- Modify: `app/automatic/sorter.py` (`_film_folder`, the lookalike / Keep Both "same movie already here" test), `app/automatic/seasons.py` (`_plex_files` / `_plan`)
+- Test: `tests/test_sorter.py`, `tests/test_seasons.py` (new cases)
+
+**Interfaces:**
+- Consumes: `read_doc`, `parse_release`, `units.key_parts`.
+- Produces: no new names. Design section 9 says the existing decisions read the .nfo first and the name second:
+  - the sorter's match against an existing film folder compares the incoming torrent's `parse_release(name)` with that folder's `movie.nfo` title, year and edition. With no or an unreadable .nfo, it falls back to today's folder-name test;
+  - Keep Both pools a version only when the folder's `movie.nfo` names the same film;
+  - the season tidy takes an episode's season and episode from the file's `tvshow.nfo` entry (`key`), else from the name as today.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_a_film_folder_is_joined_by_its_nfo_even_when_its_name_differs` (folder "Quiet Bay Redux (2015)", movie.nfo title "Quiet Bay", year 2015);
+  - `test_without_an_nfo_the_folder_name_decides_as_before`;
+  - `test_keep_both_refuses_a_folder_whose_nfo_is_another_film`;
+  - `test_season_tidy_reads_the_key_from_tvshow_nfo`.
+- [ ] **Step 2: Run them.** `PYTHONPATH=app:tests python3 -m unittest test_sorter test_seasons -v`. Expected: the 4 new tests FAIL; the rest pass.
+- [ ] **Step 3: Implement.** One `read_doc` per candidate folder, cached for the tick.
+- [ ] **Step 4: Run them, then the full suite.** Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit** (`git add` `sorter.py`, `seasons.py` and both test files by path). Message: `Sorter, season tidy: read the .nfo first, the name second`.
+
+## Phase b (after G3; gate G4)
+
+### Task 15: The guarded rename runner
+
+**Files:**
+- Create: `app/automatic/nfo/rename.py`, `rollback_nfo_renames.py`
+- Modify: `app/automatic/nfo/writer.py` (call the runner between `derive` and the write)
+- Test: `tests/test_nfo_rename.py`
+
+**Interfaces:**
+- Consumes: `Described.planned_name`, `keep_name`; `PlexLibrary.find` / `refresh`; the posted attention items (`API.attention()`), and kv `nfo.rename`.
+- Produces:
+  - `Renamer(store, plex: PlexLibrary, attention: Callable[[], list[dict]], log, clock=time.time, rollback_dir="/data/nfo-rollback")`;
+  - `plan(rows, doc) -> list[tuple[str, str]]`;
+  - `apply(folder, pairs) -> dict` (`{"renamed": n, "halted": reason | None}`);
+  - `verify_pending() -> None`.
+
+Rules:
+- **Eligible only when all hold:**
+  - kv `nfo.rename` is true and kv `nfo.rename.halted` is unset;
+  - the row is an `arrival` (new, or `replaced`), never `process`, `reread`, `moved` or a sweep;
+  - the doc is a movie;
+  - `keep_name` is None, and the planned name differs from the current one;
+  - no file of that name exists in the folder.
+- **Guard.** More than `RENAME_GUARD_MAX` eligible in one tick renames none. It stores event `nfo_rename_guard` and posts attention `nfo-rename-guard`.
+- **Each rename:**
+  - before it, record `{old, new, rating_key, at}` and fsync it to `rollback_dir/<YYYYMMDD-HHMMSS>.jsonl`;
+  - then `os.rename`, set the entry's `file`, and `PlexLibrary.refresh(new path)` (only that path).
+- **`verify_pending`** runs on the next tick for each renamed file. A different or missing ratingKey, or any attention item whose key starts `poster-guard`, sets kv `nfo.rename.halted = {reason, at}` and posts attention `nfo-rename-halted`. Every later batch is then refused until the owner sets `rename` true again (Task 11).
+- **`rollback_nfo_renames.py FILE`** undoes the lines newest-first. It never overwrites, and exits 1 if any file can't be put back.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_rename_batch_stops_on_guard_failure(self):
+    # batch 1 renamed; Plex shows a new ratingKey for one file -> halted, attention posted, batch 2 renames nothing
+def test_poster_guard_attention_halts_the_next_batch(self):
+def test_a_recheck_never_renames(self):                 # process / reread / sweep rows with a different planned name
+def test_masters_stacks_extras_and_tv_are_never_renamed(self):
+def test_more_than_fifty_renames_none(self):
+def test_rollback_line_is_on_disk_before_the_rename(self):
+def test_a_name_clash_skips_that_file(self):
+def test_renaming_off_writes_the_nfo_and_keeps_the_name(self):
+def test_rollback_script_undoes_newest_first_and_never_overwrites(self):
+```
+
+- [ ] **Step 2: Run them.** Expected: ERROR (module missing).
+- [ ] **Step 3: Implement** `rename.py`, the writer call, and the rollback script.
+- [ ] **Step 4: Run them, then the full suite.** Expected: `ALL SUITES PASS`.
+- [ ] **Step 5: Commit**
+
+```bash
+git add nas/automatic/app/automatic/nfo/rename.py nas/automatic/rollback_nfo_renames.py nas/automatic/app/automatic/nfo/writer.py nas/automatic/tests/test_nfo_rename.py
+git commit -m "NFO: new movie files renamed from their .nfo, behind the setting and the guard"
+```
+
+- [ ] **Step 6: Go live, after G3 only.**
+  - Deploy under the same checks as Task 12 Step 6.
+  - Set the owner's `site.env` `NFO_RENAME=1` and `PUT /v1/nfo/settings {"rename": true}`.
+  - Confirm with Magnet: Update collection that the old renamers have left the nas-watcher path (their change).
+  - Expected: `GET /v1/nfo/settings` answers `{"rename": true}`.
+- [ ] **Step 7: G4, a week later.**
+  - Expected:
+    - every arrival's rollback line pairs with a correct new name;
+    - 0 renames of unchanged files (no rollback line without an `arrival` row);
+    - no `nfo-rename-halted`.
+  - Report to the hub in 3-5 lines.

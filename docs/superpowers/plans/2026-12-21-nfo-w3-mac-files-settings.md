@@ -483,7 +483,7 @@ async def _send_notes(notes: list[dict]) -> None
   - `is_dir` for rename and move comes from one `v1/stat` of the new path; when that stat fails, no note.
   - Before Step 3, App reads the relay's rename reply in `~/shuttle-app` (read only) to confirm it carries `deferred` and `name`.
 
-- [ ] **Step 1: Write the failing tests.** Before loading the module, point `HOME` at the test's empty temp folder and drop every `MAGNET_*` variable, so no call can reach a real service. Then load it from `SERVER` with `importlib.util`; the tool list comes from the running server, as today.
+- [ ] **Step 1: Write the failing tests.** Before loading the module, point `HOME` at the test's empty temp folder, set `MAGNET_BUNDLE_ID=example.magnet.test` (as `check.py:23` does for the server), and drop the other `MAGNET_*` variables, so no call can reach a real service. Do not drop the bundle id as well: `_bundle_id()` would then read the repo's `local.env`, and `defaults read` (keyed by uid, not `HOME`) would return the real NAS address. Then load it from `SERVER` with `importlib.util`; the tool list comes from the running server, as today.
 ```python
 d = "/queue/Media/Movies"
 check("test_nfo_weak_is_read_only", "magnet_nfo_weak" in names
@@ -531,10 +531,9 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
 - `site.env.example`'s `NFO_RENAME=0` is W1's (`nas/automatic`). `VERSION="1.4.0"` is already in Task 6.
 
 - [ ] **Step 1: README.** The four edits above, in the README's own voice. Commit and push: `git add README.md`, message "README: the .nfo files, the rename checkbox and magnet_nfo_weak".
-- [ ] **Step 2: Check that commit in a clean worktree** (`git worktree add` at its full sha), not the shared tree, which carries other chats' uncommitted work. Run there: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
-- [ ] **Step 3: Build there with no `local.env`** (bundle id `com.example.magnet`), re-sign ad hoc, and zip it as `Magnet-1.4.0.zip`. Write the release notes: every commit since v1.3.0, plus "Upgrading the NAS side" (`NFO_RENAME`).
-- [ ] **Step 4: Scan the zip's files and the notes with the hygiene patterns.** Expected: no hit.
-- [ ] **Step 5: Publish, only on the owner's own yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --target <full sha> --title "Magnet 1.4.0 – <headline>" --notes-file <notes>`. Expected: the release page lists the zip and is marked Latest.
+- [ ] **Step 2: Check that pushed commit in a clean worktree** (`git worktree add` at its full sha), not the shared tree, which carries other chats' uncommitted work. Run there: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
+- [ ] **Step 3: Build there with no `local.env`** (bundle id `com.example.magnet`), then `codesign --force --deep --sign -`, `xattr -cr`, and `ditto -c -k --keepParent` to `Magnet-1.4.0.zip`. Write the notes: every commit since v1.3.0, plus "Upgrading the NAS side" (`NFO_RENAME`). Scan the zip's files and the notes with the hygiene patterns. Expected: 0 hits.
+- [ ] **Step 4: Publish, only on the owner's own yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --target <full sha> --title "Magnet 1.4.0 – <headline>" --notes-file <notes>`. Expected: the release page lists the zip and is marked Latest.
 
 ---
 
