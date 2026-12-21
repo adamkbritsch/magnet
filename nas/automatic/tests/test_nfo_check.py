@@ -3,7 +3,7 @@ import unittest
 import datetime
 import itertools
 
-from automatic.nfo.check import (SCRAPE_JOB_MAX, abandon, add_check, due, interpret, interpret_qb, is_alive,
+from automatic.nfo.check import (SCRAPE_JOB_MAX, abandon, add_check, apply_result, due, interpret, interpret_qb, is_alive,
                                  is_zero, metadata_verdict, needs_metadata_check, revived, scrape_jobs, status,
                                  zero_streak)
 from automatic.nfo.constants import CHECKS_KEPT
@@ -182,6 +182,44 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(metadata_verdict(files, 1_200, []), "wrong")
         self.assertEqual(metadata_verdict(files, None, []), "ok")      # nothing on the NAS to compare with
         self.assertEqual(metadata_verdict([("readme.txt", 5)], 1_000, []), "wrong")
+
+
+def at_day(d):
+    return (NOW - datetime.timedelta(days=100 - d)).isoformat(timespec="seconds")
+
+
+class ApplyResultTest(unittest.TestCase):
+    def link(self, checks, status="no-seeders", abandoned=None):
+        return {"checks": checks, "status": status, "last_check": checks[0].at if checks else "", "abandoned": abandoned}
+
+    def test_apply_result_appends_and_restatuses(self):
+        out = apply_result(self.link([ck(0, at=at_day(1))]), ck(5, at=at_day(8)), NOW)
+        self.assertEqual([c.at for c in out["checks"]], [at_day(8), at_day(1)])
+        self.assertEqual((out["status"], out["needs_metadata"], out["revive"]), ("alive", False, False))
+        quiet = apply_result(self.link([ck(5, at=at_day(1))], "alive"), Check(at_day(8), 0, 0, 0, 0, "scrape", 0), NOW)
+        self.assertEqual(quiet["status"], "alive")                         # nobody answered: the old answer stands
+
+    def test_apply_result_flags_metadata_on_fourth_zero(self):
+        three = [ck(0, at=at_day(d)) for d in (15, 8, 1)]
+        self.assertFalse(apply_result(self.link(three[1:]), ck(0, at=at_day(22)), NOW)["needs_metadata"])
+        fourth = apply_result(self.link(three), ck(0, at=at_day(22)), NOW)
+        self.assertEqual((fourth["needs_metadata"], fourth["status"]), (True, "no-seeders"))
+        four = [ck(0, at=at_day(d)) for d in (22, 15, 8, 1)]
+        nok = Check(at_day(29), 0, 0, 0, 0, "scrape", 0)
+        self.assertFalse(apply_result(self.link(four), nok, NOW)["needs_metadata"])      # no fresh zero, no new ask
+        gone = {"reason": "dead-a-month", "since": at_day(23), "recheck_until": (NOW + datetime.timedelta(days=60)).isoformat()}
+        self.assertFalse(apply_result(self.link(four, "abandoned", gone), ck(0, at=at_day(53)), NOW)["needs_metadata"])
+
+    def test_apply_result_revives_abandoned_dead_link(self):
+        gone = {"reason": "dead-a-month", "since": at_day(30), "recheck_until": (NOW + datetime.timedelta(days=60)).isoformat()}
+        before = [ck(9, at=at_day(20)), ck(9, at=at_day(10))]             # seeders from before it was abandoned don't count
+        first = apply_result(self.link(before, "abandoned", gone), ck(2, at=at_day(60)), NOW)
+        self.assertEqual((first["revive"], first["status"]), (False, "abandoned"))
+        second = apply_result(self.link(first["checks"], "abandoned", gone), ck(3, at=at_day(90)), NOW)
+        self.assertEqual((second["revive"], second["status"]), (True, "alive"))
+        wrong = dict(gone, reason="wrong", recheck_until="")
+        twice = [ck(5, at=at_day(60)), ck(5, at=at_day(45))]
+        self.assertFalse(apply_result(self.link(twice, "abandoned", wrong), ck(5, at=at_day(90)), NOW)["revive"])
 
 
 if __name__ == "__main__":

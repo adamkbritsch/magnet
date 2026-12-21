@@ -239,3 +239,21 @@ def revived(checks_since: list[Check]) -> bool:
     """The REVIVE_CHECKS newest answered checks all saw REVIVE_SEEDERS or more seeders."""
     answered = [c for c in checks_since if c.trackers >= 1][:REVIVE_CHECKS]
     return len(answered) == REVIVE_CHECKS and all(c.seeders >= REVIVE_SEEDERS for c in answered)
+
+
+def apply_result(link: dict, c: Check, now: datetime.datetime) -> dict:
+    """One scrape (or qB) result applied to a link {"checks", "status", "abandoned", ...}. Returns the
+    updated {"checks", "status", "needs_metadata", "revive"}; Task 16 saves it through W1.
+    - needs_metadata: an active link's fresh zero brings its zero streak to DEAD_CHECKS or more. Each
+      later zero week asks again, since a metadata check that found the torrent leaves the link active.
+    - revive: a "dead-a-month" link whose checks since it was abandoned meet `revived`."""
+    checks = add_check(link.get("checks") or [], c)
+    gone = link.get("abandoned")
+    if not gone:
+        return {"checks": checks, "status": status(checks),
+                "needs_metadata": is_zero(c) and needs_metadata_check(checks), "revive": False}
+    since = _when(gone.get("since") or "")
+    after = [x for x in checks if since is None or (_when(x.at) or since) > since]
+    back = gone.get("reason") == "dead-a-month" and revived(after)
+    return {"checks": checks, "status": status(checks) if back else link.get("status", "abandoned"),
+            "needs_metadata": False, "revive": back}
