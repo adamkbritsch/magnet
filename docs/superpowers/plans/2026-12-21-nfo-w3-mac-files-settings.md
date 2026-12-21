@@ -1,0 +1,537 @@
+# .nfo W3: Files notes, the rename switch, the MCP tool and release 1.4.0: implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Each task names its owner chat; a chat executes only its own tasks.
+
+**Goal:** Magnet's NAS service learns about every NAS change the relay cannot see (Files renames, moves, deletes and Mac uploads), Files carries a movie folder's `movie.nfo` when it gives the folder the Movies category, and the owner gets the "Rename files to match the .nfo" switch, the read-only MCP tool `magnet_nfo_weak` and release 1.4.0.
+
+**Architecture:** The NAS service is the only .nfo writer, and it already watches the relay's finished jobs, so the Mac app sends notes only for what happens outside a job. Notes are built by pure functions in a new `macapp/shuttle/NfoNotes.swift`, at three chokepoints (`RelayBackend` rename/move/delete, the Mac upload's finish, `Store.send`) plus one bypass (`ShuttleView.swift:1532`). A batching queue sends them to `POST /v1/nfo/notes` through a `FilesHooks` closure, so Files never depends on Automatic. The Settings switch and the MCP tool are thin clients of `GET/PUT /v1/nfo/settings` and `GET /v1/nfo/weak`.
+
+**Tech Stack:** Swift 6 toolchain, SwiftUI + AppKit, macOS 14 target; tests are plain `swiftc` executables run by `tools/tests/run.sh`. The MCP server is Python 3 with the `mcp` 2.x package.
+
+**Spec:** the approved design (`design.md`, sections 6 and 13) and the master plan (`2026-12-21-nfo-master-plan.md`: I3, Workstreams W3, Order and gates). Both are in the owner's private project notes, outside this repo; the hub has them. This plan uses I3's names exactly.
+
+## Owners
+
+| Tasks | Owner chat | Files it touches |
+|---|---|---|
+| 1-5 | Magnet: Files | `macapp/shuttle/*`, `tools/tests/files/main.swift` |
+| 6-9 | Magnet: App & releases | `macapp/Automatic.swift`, `macapp/RootView.swift`, `mcp/magnet_mcp.py`, `tools/tests/automatic/main.swift`, `tools/tests/mcp/check.py`, `macapp/build.sh`, `README.md` |
+
+The split was proposed to App & releases on 2026-12-21. Its confirmation, or any change, goes to the hub, and this table follows it.
+
+Order: 1, then 2-5 in any order (Files), and 6 after 1 (it fills the hook Task 1 declares). 7 and 8 need only the NAS endpoints. 9 is last. W3 starts once W1's endpoints are merged; it can build against I3 before W1 deploys.
+
+## Global Constraints
+
+- Public repo: no usernames or names that identify the owner, no tailnet IPs, no `*.ts.net` hosts, no NAS volume names, no real library titles. Tests use made-up volumes (Media / Disk2 / Disk3) and made-up titles. `tools/tests/run.sh` (hygiene included) passes before every push.
+- Git: stage your own files by explicit path (never `git add -A`); `git pull --rebase --autostash` before push; commit trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- No emojis anywhere (code, README, UI, commits). Icons are SF Symbols or SVG.
+- `.nfo` file names: `movie.nfo` (one per movie folder) and `tvshow.nfo` (one per show folder). Release scene .nfo files are never touched.
+- UI is only what the owner named: the Settings switch "Rename files to match the .nfo" (Settings > Automatic; hidden on an older NAS). No left accent bars; tint plus type colour only. Notes themselves have no UI: no toast, badge or log line.
+- Installs only via the hub's install tool, never `/Applications`. Never edit `~/qbittorrent-app` or `~/shuttle-app` (the relay). Only the Automatic chat deploys `nas/automatic`.
+- `macapp/Automatic.swift` is the Automatic area's Mac file: tell Magnet: Automatic before committing an edit to it.
+- A needed change to an interface (an I3 name, a JSON key) goes to the hub first.
+- Notes are fire-and-forget: a note never delays, fails or changes the file operation it describes, and goes only for NAS paths (`/queue/...`), never the seedbox or the Mac.
+- A new file in `macapp/shuttle/` needs no build.sh or run.sh change: both glob `shuttle/*.swift`.
+- Suite commands, used below:
+  - Files: `tools/tests/run.sh 2>&1 | sed -n '/= files =/,/= proxy discipline =/p'`
+  - Automatic (Swift): `tools/tests/run.sh 2>&1 | sed -n '/= automatic =/,/= tailnet =/p'`
+  - MCP: `python3 tools/tests/mcp/check.py`
+  - App build: `macapp/build.sh` (exit 0)
+
+## Review Focus
+
+The master plan's Review Focus names no W3 test. These five are W3's:
+
+1. A Mac upload of a folder carrying an old `movie.nfo` overwriting the service's newer one on the NAS: the existing file is kept. Test: Task 3 `an existing movie.nfo is not uploaded over`.
+2. A bulk rename of hundreds of items turning into hundreds of service calls: one call per debounce window, at most 500 notes a call. Test: Task 1 `twenty adds inside the debounce make one call`, `1,200 notes go as three calls`.
+3. An older NAS (404) answering every note: one call, then nothing for the rest of the launch, and nothing shown. Test: Task 1 `a 404 turns notes off for the launch`; Task 6 `a 404 keeps its status`.
+4. A rename while the copy is still running (relay answers 202, deferred) sending `moved` for a file that is not there yet: nothing is sent, the service sees the job end under its new name. Test: Task 2 `a deferred rename notes nothing`; Task 8 `a deferred MCP rename notes nothing`.
+5. Names with `& < > " '`, unicode and slashes reaching the service intact. Test: Task 1 `names with & < > " ' and unicode round-trip`.
+
+## How each spec fix is covered
+
+| The spec's fix | Where |
+|---|---|
+| A loose file's move | Task 2: `moved` from `RelayBackend.move`; the service updates both folders' .nfo. Across volumes the mover's own hook covers it (W1). |
+| The category tag | Task 4: a folder holding `movie.nfo` moves whole. TV: Automatic's `place` decides; Files never moves a `tvshow.nfo`. |
+| Keep Both | NAS-side: Files sends `NASReplacement(mode: "beside")` and the sorter pools the film (W1). No Files change. |
+| Drag between panes | A copy, so a relay job, which the service watches. A drop inside one pane is a move: Task 2. |
+| Renames (one, bulk, the seedbox rename-copy) | Task 2, including the bypass at `ShuttleView.swift:1532`. |
+| Deletes | Task 2: `removed` from `RelayBackend.delete`. |
+| Mac uploads | Task 3: `arrived{via:"mac"}`. |
+| Which torrent a copy came from | Task 5: `expect` at enqueue. |
+| MCP file tools | Task 8. |
+
+---
+
+### Task 1: The note model and the batching queue
+
+**Owner:** Magnet: Files
+
+**Files:**
+- Create: `macapp/shuttle/NfoNotes.swift`
+- Modify: `macapp/shuttle/ShuttleView.swift:2012-2017` (`FilesHooks` gains `nfoNotes`)
+- Test: `tools/tests/files/main.swift` (a new section at the end)
+
+**Interfaces:**
+- Produces:
+```swift
+enum NfoNote: Equatable {
+    case moved(from: String, to: String, isDir: Bool, replaced: Bool)
+    case arrived(path: String, isDir: Bool)                  // always via "mac"
+    case removed(path: String)
+    case expect(src: String, destDir: String, destName: String, hash: String)
+}
+enum NfoSendOutcome: Equatable { case queued(Int), unsupported, failed(String) }
+
+enum NfoNotes {
+    static let names: Set<String> = ["movie.nfo", "tvshow.nfo"]
+    static func isMagnetNfo(_ name: String) -> Bool          // exact name, any case
+    static func body(_ notes: [NfoNote]) -> Data             // {"notes":[...]}
+}
+
+// FilesHooks, beside copyWhenDone. Set at launch by Task 6; nil = no Automatic.
+@MainActor static var nfoNotes: ((Data) async -> NfoSendOutcome)?
+
+@MainActor final class NfoNoteQueue {
+    static let shared = NfoNoteQueue()
+    init(debounce: TimeInterval = 1.0, retryAfter: TimeInterval = 5.0, chunk: Int = 500,
+         send: @escaping @MainActor (Data) async -> NfoSendOutcome? = { await FilesHooks.nfoNotes?($0) })
+    func add(_ notes: [NfoNote])
+    private(set) var off: Bool
+}
+```
+- JSON, one object per note. `"op"` is this plan's choice of tag; it is open point 1 for the hub:
+  - `{"op":"moved","from":F,"to":T,"is_dir":B}`, plus `"replaced":true` only when it replaced something
+  - `{"op":"arrived","path":P,"is_dir":B,"via":"mac"}`
+  - `{"op":"removed","path":P}`
+  - `{"op":"expect","src":S,"dest_dir":D,"dest_name":N,"hash":H}`
+- `body` uses `JSONSerialization` with `[.sortedKeys, .withoutEscapingSlashes]`.
+- Queue rules:
+  - `add` ignores an empty list, and everything once `off`.
+  - The first `add` into an empty queue starts one timer of `debounce`. When it fires, everything pending goes out in order, `chunk` notes per call.
+  - `send` returning nil (no hook) drops the notes silently.
+  - `.queued`: done. `.unsupported`: `off = true` for the launch, pending dropped. `.failed`: that chunk is sent once more after `retryAfter`; a second failure drops it, and `off` stays false.
+
+- [ ] **Step 1: Write the failing tests.** Decode `body` with `JSONSerialization` and compare dictionaries. The queue tests use a recording `send` closure, `debounce: 0.05`, `retryAfter: 0.05`, and the suite's async pattern (`MainActor.assumeIsolated { Task { @MainActor in ... } }` plus a `RunLoop` spin with a deadline, as at `main.swift:379-429`).
+
+```swift
+let p = "/queue/Media/Movies/Film (2020)"
+// "a note's JSON is the I3 shape"
+notes(body([.moved(from: p, to: p + " x", isDir: true, replaced: false)]))
+    == [["op": "moved", "from": p, "to": p + " x", "is_dir": true]]
+notes(body([.arrived(path: p, isDir: false)])) == [["op": "arrived", "path": p, "is_dir": false, "via": "mac"]]
+notes(body([.removed(path: p)])) == [["op": "removed", "path": p]]
+notes(body([.expect(src: "/seedbox/downloads/Movies/F", destDir: "/queue/Media/Movies", destName: "F",
+                    hash: String(repeating: "a", count: 40))]))
+    == [["op": "expect", "src": "/seedbox/downloads/Movies/F", "dest_dir": "/queue/Media/Movies",
+         "dest_name": "F", "hash": String(repeating: "a", count: 40)]]
+// "moved says replaced only when it replaced something"
+notes(body([.moved(from: p, to: p, isDir: false, replaced: true)]))[0]["replaced"] as? Bool == true
+// "names with & < > \" ' and unicode round-trip"
+let odd = "/queue/Disk2/Movies/Tom & Jerry <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
+notes(body([.removed(path: odd)]))[0]["path"] as? String == odd
+// "isMagnetNfo is the exact name in any case"
+isMagnetNfo("Movie.NFO") && isMagnetNfo("tvshow.nfo")
+    && !isMagnetNfo("Film (2020).nfo") && !isMagnetNfo("movie.nfo.bak")
+// "twenty adds inside the debounce make one call": 20 x add([.removed(...)]) -> calls == 1, 20 notes in it
+// "1,200 notes go as three calls": one add of 1,200 -> note counts per call == [500, 500, 200]
+// "a 404 turns notes off for the launch": send -> .unsupported; add again -> calls == 1, off == true
+// "a failure is retried once, then dropped": send -> .failed("x") always -> calls == 2;
+//     a later add sends again (calls == 3), off == false
+// "no hook drops notes without a call": send returns nil -> no crash, off == false
+```
+(`notes(_:)` is a test helper: the `"notes"` array of the decoded body as `[NSDictionary]`; compare against `NSDictionary` literals.)
+
+- [ ] **Step 2: Run the Files suite.** Expected: BUILD FAILED, `cannot find 'NfoNote' in scope`.
+- [ ] **Step 3: Implement** the types above in `NfoNotes.swift` and the hook in `FilesHooks`. The timer is a `Task` sleeping `debounce`, held so a second `add` does not start another.
+- [ ] **Step 4: Run the Files suite.** Expected: every check PASS, including the existing ones.
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/shuttle/NfoNotes.swift macapp/shuttle/ShuttleView.swift tools/tests/files/main.swift
+git commit -m "Files: the .nfo note model and its batching queue"
+```
+
+---
+
+### Task 2: Notes from NAS renames, moves and deletes
+
+**Owner:** Magnet: Files
+
+**Files:**
+- Modify: `macapp/shuttle/Backend.swift:58,60` (protocol), `:150-158` (`RelayBackend` rename, delete, move)
+- Modify: `macapp/shuttle/LocalBackend.swift:175,210` (take `isDir`, ignore it)
+- Modify: `macapp/shuttle/BulkRename.swift:89-92` (`BulkRenameStep` gains `isDir`), `:154`
+- Modify: `macapp/shuttle/Store.swift:169-170` (`rename` gains `isDir`), `:202` (passes `step.isDir`)
+- Modify: `macapp/shuttle/ShuttleView.swift:310` (`entry.isDir`), `:1020` (`m.entry.isDir`), `relocate` at `:1430` (gains `isDir`, from `moveEach`'s `item` and `resolveMoveClash`'s `clash.item`), `:1532` (the bypass)
+- Modify: `macapp/shuttle/NfoNotes.swift` (the builders)
+- Test: `tools/tests/files/main.swift`
+
+**Interfaces:**
+- Consumes: `NfoNote`, `NfoNoteQueue.shared.add` (Task 1).
+- Produces:
+```swift
+// FileBackend (and both conformers)
+func rename(path: String, newName: String, isDir: Bool) async -> RenameResult
+func move(_ path: String, into destDir: String, newName: String?, overwrite: Bool, isDir: Bool) async -> MoveOutcome
+// Store
+func rename(on backend: FileBackend, path: String, newName: String, isDir: Bool) async -> Bool
+// BulkRename.swift
+struct BulkRenameStep: Equatable { let path: String; let newName: String; let isDir: Bool }
+// NfoNotes
+static func forRename(kind: BackendKind, path: String, isDir: Bool, result: RenameResult) -> [NfoNote]
+static func forMove(kind: BackendKind, path: String, into destDir: String, newName: String?,
+                    overwrite: Bool, isDir: Bool, result: MoveOutcome) -> [NfoNote]
+static func forDelete(kind: BackendKind, path: String, result: ActionResult) -> [NfoNote]
+```
+- Rules:
+  - Every builder returns `[]` unless `kind == .nas`.
+  - Rename: only `.renamed(n)` gives `moved(from: path, to: <parent of path>/n, isDir, replaced: false)`. `.deferred` gives nothing: the relay rewrites the running job's `dest_name`, and the service sees the job end under it.
+  - Move: only `.moved` gives `moved(from: path, to: destDir/(newName ?? last component of path), isDir, replaced: overwrite)`.
+  - Delete: only `.ok` gives `removed(path)`.
+  - `RelayBackend` calls the api, adds the builder's notes to `NfoNoteQueue.shared`, and returns the api's result unchanged.
+  - The bypass at `:1532` keeps `store.api.rename` (that pane may be any backend) and adds `NfoNotes.forRename(kind: dest.kind, path: landed, isDir: entry.isDir, result:)` after it.
+  - `store.moveAcross` and `store.copyAcross` send nothing: the NAS mover's hook covers them (W1).
+
+- [ ] **Step 1: Write the failing tests.**
+```swift
+let dir = "/queue/Media/Movies"
+// "a NAS rename notes the move"
+forRename(kind: .nas, path: dir + "/Old (2020)", isDir: true, result: .renamed("New (2020)"))
+    == [.moved(from: dir + "/Old (2020)", to: dir + "/New (2020)", isDir: true, replaced: false)]
+// "a deferred rename notes nothing"
+forRename(kind: .nas, path: dir + "/Old (2020)", isDir: true, result: .deferred("Will arrive as New")) == []
+// "seedbox and Mac renames note nothing"
+forRename(kind: .seedbox, path: "/seedbox/downloads/a", isDir: false, result: .renamed("b")) == []
+forRename(kind: .mac, path: "/tmp/a", isDir: false, result: .renamed("b")) == []
+// "a refused rename notes nothing"
+forRename(kind: .nas, path: dir + "/a", isDir: false, result: .refused("no")) == []
+// "a move notes from and to, with the new name when given"
+forMove(kind: .nas, path: "/queue/Media/In/Film.mkv", into: dir + "/Film (2020)", newName: nil,
+        overwrite: false, isDir: false, result: .moved(dir + "/Film (2020)"))
+    == [.moved(from: "/queue/Media/In/Film.mkv", to: dir + "/Film (2020)/Film.mkv", isDir: false, replaced: false)]
+forMove(kind: .nas, path: "/queue/Media/In/Film.mkv", into: dir, newName: "Film (2020).mkv",
+        overwrite: false, isDir: false, result: .moved(dir)).first
+    == .moved(from: "/queue/Media/In/Film.mkv", to: dir + "/Film (2020).mkv", isDir: false, replaced: false)
+// "a replacing move says so": overwrite: true -> replaced: true
+// "a clash notes nothing": result .clash(name: "x", existing: "y") -> []
+// "a NAS delete notes the removal"
+forDelete(kind: .nas, path: dir + "/x", result: .ok("Deleted")) == [.removed(path: dir + "/x")]
+forDelete(kind: .nas, path: dir + "/x", result: .refused("no")) == []
+// "bulk rename steps carry isDir": var s = BulkRenameSpec(); s.find = "Old"; s.replace = "New"
+BulkRenamePlan.make(items: [folder "Old A" (isDir), file "Old b.mkv"], spec: s, existingNames: [])
+    .steps.map(\.isDir) == [true, false]
+```
+- [ ] **Step 2: Run the Files suite.** Expected: BUILD FAILED (`forRename` and the `isDir` labels do not exist).
+- [ ] **Step 3: Implement** the signatures and rules above, and pass `isDir` at every call site listed in Files.
+- [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: every check PASS; the build exits 0 (it catches a call site the suite does not compile).
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/shuttle/Backend.swift macapp/shuttle/LocalBackend.swift macapp/shuttle/BulkRename.swift \
+        macapp/shuttle/Store.swift macapp/shuttle/ShuttleView.swift macapp/shuttle/NfoNotes.swift \
+        tools/tests/files/main.swift
+git commit -m "Files: tell the NAS service about renames, moves and deletes"
+```
+
+---
+
+### Task 3: Mac uploads: the arrival note, and the service's .nfo kept
+
+**Owner:** Magnet: Files
+
+**Files:**
+- Modify: `macapp/shuttle/LocalTransfers.swift:214-251` (`runUpload`)
+- Modify: `macapp/shuttle/NfoNotes.swift`
+- Test: `tools/tests/files/main.swift`
+
+**Interfaces:**
+- Consumes: `NfoNote.arrived`, `NfoNotes.isMagnetNfo`, `NfoNoteQueue.shared` (Task 1).
+- Produces:
+```swift
+static func forUpload(dest: String, isDir: Bool) -> [NfoNote]            // [] unless dest is under /queue/
+static func uploadSkips(name: String, dest: String, remoteExists: Bool?) -> Bool
+```
+- Rules:
+  - `uploadSkips` is true only when `isMagnetNfo(name)`, `dest` is under `/queue/`, and `remoteExists` is true or nil (nil = the stat was unreachable; keep the NAS copy when unsure).
+  - In `runUpload`'s loop, for a file whose name `isMagnetNfo` and whose remote is under `/queue/`, stat the remote first (`.stat` -> true, `.refused` -> false, `.unreachable` -> nil). When `uploadSkips`, count its bytes as done and go on to the next file without sending it.
+  - Just before `finish(id, .done, error: nil)` at `:250`, add `forUpload(dest: job.dest, isDir: isDir)`, using the `isDir` computed at `:222`.
+
+- [ ] **Step 1: Write the failing tests.**
+```swift
+// "a Mac upload to the NAS notes its arrival"
+forUpload(dest: "/queue/Media/Movies/Film (2020)", isDir: true)
+    == [.arrived(path: "/queue/Media/Movies/Film (2020)", isDir: true)]
+// "an upload to the seedbox notes nothing"
+forUpload(dest: "/seedbox/downloads/Movies/F", isDir: false) == []
+// "an existing movie.nfo is not uploaded over"
+uploadSkips(name: "movie.nfo", dest: "/queue/Media/Movies/Film (2020)/movie.nfo", remoteExists: true)
+uploadSkips(name: "TVSHOW.NFO", dest: "/queue/Media/TV/Show/tvshow.nfo", remoteExists: nil)
+// "a new movie.nfo, a scene .nfo and the seedbox are uploaded as usual"
+!uploadSkips(name: "movie.nfo", dest: "/queue/Media/Movies/Film (2020)/movie.nfo", remoteExists: false)
+!uploadSkips(name: "Film (2020).nfo", dest: "/queue/Media/Movies/Film (2020)/Film (2020).nfo", remoteExists: true)
+!uploadSkips(name: "movie.nfo", dest: "/seedbox/downloads/Movies/movie.nfo", remoteExists: true)
+```
+- [ ] **Step 2: Run the Files suite.** Expected: BUILD FAILED (`forUpload` not found).
+- [ ] **Step 3: Implement** the two functions and the two `runUpload` changes.
+- [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/shuttle/LocalTransfers.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
+git commit -m "Files: note Mac uploads to the NAS, and never upload over its .nfo"
+```
+
+---
+
+### Task 4: The Movies category carries a movie folder's movie.nfo
+
+**Owner:** Magnet: Files
+
+**Files:**
+- Modify: `macapp/shuttle/FileTags.swift:499-503` (the Movies branch of `payload`), and the doc comment at `:437-440`
+- Test: `tools/tests/files/main.swift`, in the real-folder `payload` harness at `:255-324`
+
+**Interfaces:**
+- Consumes: `NfoNotes.isMagnetNfo` (Task 1). `FileTags.movieFiles` is unchanged: it still never takes an .nfo (the check at `:248` stays).
+- Rule: when `e.isDir` and one of `e`'s own top-level files (parent path == `e.path`) `isMagnetNfo`, the plan is the folder itself: `Plan(moves: [.init(entry: e, dest: folder)])`. The folder is already a movie folder with its .nfo inside; taking only `movieFiles` would leave `movie.nfo` behind, and a `movie.nfo` loose in the Movies root would clash with the next one. Otherwise the plan is today's.
+
+- [ ] **Step 1: Write the failing test.** In the harness, beside `Film (2020) [1080p]`, make `Film (2021)/` holding `movie.nfo`, `Film (2021).mkv` (4096 bytes) and `Sample/sample.mkv`, and give it the harness's Movies category.
+```swift
+// "a movie folder with its movie.nfo moves whole"
+plan.moves == [.init(entry: film2021Entry, dest: moviesFolder)]
+// "a release folder still gives only the movie and its subtitles" (the existing check, unchanged)
+```
+- [ ] **Step 2: Run the Files suite.** Expected: FAIL `a movie folder with its movie.nfo moves whole` (today's plan has the .mkv only).
+- [ ] **Step 3: Implement** the rule in the Movies branch, before `movieFiles`.
+- [ ] **Step 4: Run the Files suite.** Expected: PASS.
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/shuttle/FileTags.swift tools/tests/files/main.swift
+git commit -m "Files: the Movies category moves a movie folder with its movie.nfo whole"
+```
+
+---
+
+### Task 5: The `expect` note: which torrent a copy came from
+
+**Owner:** Magnet: Files
+
+**Files:**
+- Modify: `macapp/shuttle/Store.swift:434-452` (`send` gains `hash`)
+- Modify: `macapp/shuttle/ShuttleView.swift:1190` (`queueOne`: `hash: owner?.hash`), `:1308` (`sendReplacement`: `hash: link.torrent(owning: pending.source.path)?.hash`), `:1524` (`downloadAndRename`: `hash: link.torrent(owning: entry.path)?.hash`)
+- Modify: `macapp/shuttle/NfoNotes.swift`
+- Test: `tools/tests/files/main.swift`
+
+**Interfaces:**
+- Consumes: `NfoNote.expect`, `NfoNoteQueue.shared` (Task 1).
+- Produces:
+```swift
+// Store
+func send(src: String, destDir: String, onConflict: ConflictAction? = nil, destName: String? = nil,
+          replace: String? = nil, hash: String? = nil) async -> ConflictReport?
+// NfoNotes
+static func forExpect(src: String, destDir: String, destName: String?, hash: String?) -> [NfoNote]
+```
+- Rules:
+  - `forExpect` gives one `expect(src, destDir, destName ?? last component of src, hash.lowercased())` only when `src` is under `/seedbox/`, `destDir` is under `/queue/`, and the lowercased hash is 40 hex digits; otherwise `[]`.
+  - `Store.send` adds it only on `.ok`, before its poll. No magnet link in the payload: the service reads `magnet_uri` from qBittorrent by hash.
+
+- [ ] **Step 1: Write the failing tests.**
+```swift
+let h = String(repeating: "ab", count: 20)
+// "a seedbox copy to the NAS names its torrent"
+forExpect(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies", destName: nil, hash: h)
+    == [.expect(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies", destName: "F.2020", hash: h)]
+// "the hash is sent lowercase"
+forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: "b", hash: h.uppercased()).first
+    == .expect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: "b", hash: h)
+// "no torrent, a bad hash, or not seedbox-to-NAS: nothing"
+forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: nil, hash: nil) == []
+forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: nil, hash: "abc") == []
+forExpect(src: "/queue/Media/a", destDir: "/queue/Disk2/x", destName: nil, hash: h) == []
+forExpect(src: "/seedbox/downloads/a", destDir: "/seedbox/downloads/b", destName: nil, hash: h) == []
+```
+- [ ] **Step 2: Run the Files suite.** Expected: BUILD FAILED (`forExpect` not found).
+- [ ] **Step 3: Implement** `forExpect`, the `hash` parameter and the three call sites.
+- [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/shuttle/Store.swift macapp/shuttle/ShuttleView.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
+git commit -m "Files: tell the NAS service which torrent a copy comes from"
+```
+
+---
+
+### Task 6: Send the notes to the NAS service
+
+**Owner:** Magnet: App & releases (tell Magnet: Automatic before committing `Automatic.swift`)
+
+**Files:**
+- Modify: `macapp/Automatic.swift:570-573` (`AutoClientError`), `:623-656` (`request`), and a new method beside `copyWhenDone` (`:771`)
+- Modify: `macapp/RootView.swift:77-84` (set `FilesHooks.nfoNotes` beside `copyWhenDone`)
+- Test: `tools/tests/automatic/main.swift`
+
+**Interfaces:**
+- Consumes: `FilesHooks.nfoNotes`, `NfoSendOutcome` (Task 1).
+- Produces:
+```swift
+struct AutoClientError: LocalizedError { let message: String; var status: Int = 0 }   // 0 = no HTTP answer
+extension AutoClient {
+    static func failure(status: Int, data: Data) -> AutoClientError   // today's non-2xx text, plus status
+    func nfoNotes(_ body: Data) async throws -> Int                   // POST v1/nfo/notes -> "queued"
+}
+```
+- `request` gains `rawBody: Data? = nil` (sent as is, `Content-Type: application/json`) and builds every non-2xx error with `failure(status:data:)`. Existing `AutoClientError(message:)` calls compile unchanged.
+- The hook, in RootView:
+  - no `AutoClient.current()` -> `.failed("Automatic is not set up")`;
+  - success -> `.queued(n)`;
+  - an `AutoClientError` with `status == 404` -> `.unsupported`;
+  - any other error -> `.failed(error.localizedDescription)`.
+
+- [ ] **Step 1: Write the failing tests.**
+```swift
+// "a 404 keeps its status"
+AutoClient.failure(status: 404, data: Data()).status == 404
+AutoClient.failure(status: 404, data: Data()).message == "The NAS answered 404."
+// "the service's error text wins, and the status stays"
+let e = AutoClient.failure(status: 404, data: Data(#"{"error":"no such route"}"#.utf8))
+e.message == "no such route" && e.status == 404
+// "401 still names the token"
+AutoClient.failure(status: 401, data: Data()).message == "The NAS refused the API token."
+```
+- [ ] **Step 2: Run the Automatic suite.** Expected: BUILD FAILED (`failure(status:data:)` not found).
+- [ ] **Step 3: Implement** the error status, `failure`, `rawBody`, `nfoNotes` and the hook.
+- [ ] **Step 4: Run the Automatic suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/Automatic.swift macapp/RootView.swift tools/tests/automatic/main.swift
+git commit -m "Automatic: send Files' .nfo notes to the NAS service"
+```
+
+---
+
+### Task 7: The Settings switch "Rename files to match the .nfo"
+
+**Owner:** Magnet: App & releases (tell Magnet: Automatic before committing `Automatic.swift`)
+
+**Files:**
+- Modify: `macapp/Automatic.swift` (two methods beside `setSeedboxPlan`, `:691`)
+- Modify: `macapp/RootView.swift` (`AutomaticTab`: state beside `planDraft` at `:949`, the row after "Seedbox plan" at `:995-1012`, its load in the `.task` at `:1048-1050`)
+- Test: `tools/tests/automatic/main.swift`
+
+**Interfaces:**
+- Produces:
+```swift
+struct AutoNfoSettings: Decodable, Equatable { let rename: Bool }
+extension AutoClient {
+    func nfoSettings() async throws -> AutoNfoSettings                       // GET v1/nfo/settings
+    func setNfoSettings(rename: Bool) async throws -> AutoNfoSettings        // PUT {"rename": Bool}, the reply
+}
+```
+- UI, inside the existing `if AutoClient.current() != nil` block:
+  - `@State private var nfoRename: Bool?` (nil = row hidden) and `@State private var nfoError: String?`.
+  - Load: `nfoRename = try? await client.nfoSettings().rename` after `loadPlan()`. Any failure (404 on an older NAS, unreachable) leaves it nil: hidden, not disabled.
+  - Row: `SettingRow(label: "Rename files to match the .nfo", hint: <help text>)` holding a switch-style `Toggle` with its label hidden, and `nfoError` below it in `Theme.red` at 10.5 pt, as `planError` is.
+  - Flipping it shows the new value at once and PUTs it. On an error it flips back and shows the message; on success it takes the reply's value.
+  - Help text. The spec fixes only what it must say (what turning it off loses: Plex editions and Visionary's tokens); this wording is proposed, and the hub confirms it with the owner: "New and replaced files are named from their .nfo: title, year, edition and quality tokens. Off, files keep the names they arrive with, so Plex shows no editions and Visionary misses the tokens it reads."
+  - The default is the NAS's (`NFO_RENAME`). The app never sets it on its own.
+
+- [ ] **Step 1: Write the failing test.**
+```swift
+// "nfo settings decode"
+try JSONDecoder().decode(AutoNfoSettings.self, from: Data(#"{"rename":true}"#.utf8)) == AutoNfoSettings(rename: true)
+```
+- [ ] **Step 2: Run the Automatic suite.** Expected: BUILD FAILED (`AutoNfoSettings` not found).
+- [ ] **Step 3: Implement** the client methods and the row.
+- [ ] **Step 4: Run the Automatic suite and `macapp/build.sh`, then install with the hub's install tool and check Settings > Automatic.** Expected: PASS; exit 0; against a NAS with W1 deployed the row shows the NAS's value and a flip survives reopening Settings; against one without, no row.
+- [ ] **Step 5: Commit.**
+```bash
+git add macapp/Automatic.swift macapp/RootView.swift tools/tests/automatic/main.swift
+git commit -m "Settings: the switch to rename files to match the .nfo"
+```
+
+---
+
+### Task 8: MCP: `magnet_nfo_weak`, and notes from the MCP file tools
+
+**Owner:** Magnet: App & releases
+
+**Files:**
+- Modify: `mcp/magnet_mcp.py` (the new tool beside the Automatic tools; notes in `magnet_files_rename` `:276`, `magnet_files_move` `:282` relay branch, `magnet_files_delete` `:309`, `magnet_files_upload_from_mac` `:370`)
+- Test: `tools/tests/mcp/check.py`
+
+**Interfaces:**
+- Produces:
+```python
+@mcp.tool(annotations=READ)
+async def magnet_nfo_weak(below: Annotated[int, Field(ge=0, le=100)] = 60) -> list:
+    """Movies and shows whose .nfo re-download score is below `below` (0-100):
+    path, kind (movie|show), redownload, reason."""
+    # call("automatic", "GET", "v1/nfo/weak", {"below": below})
+
+def nfo_notes_for(op: str, path: str, *, is_dir: bool = False, reply: dict | None = None,
+                  dest_dir: str | None = None, new_name: str | None = None) -> list[dict]
+    # op: "rename" | "move" | "delete" | "upload"; the same JSON as Task 1; [] unless path is under /queue/
+async def _send_notes(notes: list[dict]) -> None
+    # POST v1/nfo/notes {"notes": notes}; swallows every MagnetError (404 included); never fails the tool
+```
+- Rules:
+  - rename: `reply["deferred"]` true -> `[]`; else `moved` to `<parent of path>/reply["name"]`.
+  - move (relay branch only; the Automatic `v1/moves` branch is the mover's): `moved` to `dest_dir/(new_name or last component)`, `"replaced": True` when `overwrite`.
+  - delete: `removed`. upload: `arrived`, `is_dir` False, `via` `"mac"`.
+  - `is_dir` for rename and move comes from one `v1/stat` of the new path; when that stat fails, no note.
+
+- [ ] **Step 1: Write the failing tests.** Load the module from `SERVER` with `importlib.util` and call `nfo_notes_for` directly; the tool list comes from the running server, as today.
+```python
+m = load(SERVER)
+d = "/queue/Media/Movies"
+check("magnet_nfo_weak is listed and read-only", "magnet_nfo_weak" in names
+      and next(t for t in tools if t.name == "magnet_nfo_weak").annotations.read_only_hint)
+check("a NAS rename notes a move", m.nfo_notes_for("rename", d + "/A (2020)", is_dir=True,
+      reply={"deferred": False, "path": d + "/B (2020)", "name": "B (2020)"})
+      == [{"op": "moved", "from": d + "/A (2020)", "to": d + "/B (2020)", "is_dir": True}])
+check("a deferred MCP rename notes nothing",
+      m.nfo_notes_for("rename", d + "/A", reply={"deferred": True, "path": d + "/A", "name": "B"}) == [])
+check("seedbox paths note nothing", m.nfo_notes_for("delete", "/seedbox/downloads/x") == [])
+check("a NAS delete notes a removal", m.nfo_notes_for("delete", d + "/x") == [{"op": "removed", "path": d + "/x"}])
+check("an upload notes an arrival from the Mac", m.nfo_notes_for("upload", d + "/f.mkv")
+      == [{"op": "arrived", "path": d + "/f.mkv", "is_dir": False, "via": "mac"}])
+```
+- [ ] **Step 2: Run the MCP check.** Expected: FAIL (`nfo_notes_for` missing; the tool not listed).
+- [ ] **Step 3: Implement** the tool, the builder, the sender and the four call sites.
+- [ ] **Step 4: Run the MCP check.** Expected: `mcp: all passed`.
+- [ ] **Step 5: Commit.**
+```bash
+git add mcp/magnet_mcp.py tools/tests/mcp/check.py
+git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
+```
+
+---
+
+### Task 9: Release 1.4.0
+
+**Owner:** Magnet: App & releases
+
+**Gate:** Tasks 1-8 merged, W5 finished, and the owner's yes to publish, relayed by the hub. Whether 1.3.0 is published first is App & releases' open question for the hub.
+
+**Files:**
+- Modify: `macapp/build.sh:28` (`VERSION="1.4.0"`)
+- Modify: `README.md` (the Settings table row for Automatic; one line each for the .nfo notes, the switch and `magnet_nfo_weak`)
+
+- [ ] **Step 1: Bump and document.** `VERSION="1.4.0"`; README lines as above, in the README's own voice.
+- [ ] **Step 2: Run the whole suite.** Run: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
+- [ ] **Step 3: Build the release in a clean worktree** with no `local.env` (bundle id `com.example.magnet`, ad hoc signing), giving `Magnet-1.4.0.zip`, by App & releases' usual release steps.
+- [ ] **Step 4: Commit and push.**
+```bash
+git add macapp/build.sh README.md
+git commit -m "Release 1.4.0"
+```
+- [ ] **Step 5: Publish, only on the owner's yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --title "Magnet 1.4.0" --notes-file <notes>`. Expected: the release page lists the zip.
+
+---
+
+## Open points for the hub
+
+1. The note tag. I3 writes `moved{...} | arrived{...} | ...` but names no key. This plan sends `"op"`. W1's parser must take the same key, or the hub picks another before Task 1.
+2. Paths in notes are relay paths (`/queue/<Volume>/...`), the form `v1/moves` already takes. W1 maps them to disk paths.
+3. Files' Movies category still puts a release's movie files loose in the Movies root, while the sorter now gives every new movie a `Title (Year)/` folder. Matching it needs a Movies `place` from the service, which is an I3 change. Not in W3 unless the hub adds it.
