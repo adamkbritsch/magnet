@@ -102,7 +102,7 @@ enum NfoNotes {
     private(set) var off: Bool
 }
 ```
-- JSON, one object per note. `"op"` is this plan's choice of tag; it is open point 1 for the hub:
+- JSON, one object per note, tagged by `"op"` (W1 reads the same key):
   - `{"op":"moved","from":F,"to":T,"is_dir":B}`, plus `"replaced":true` only when it replaced something
   - `{"op":"arrived","path":P,"is_dir":B,"via":"mac"}`
   - `{"op":"removed","path":P}`
@@ -532,6 +532,6 @@ git commit -m "Release 1.4.0"
 
 ## Open points for the hub
 
-1. The note tag. I3 writes `moved{...} | arrived{...} | ...` but names no key. This plan sends `"op"`. W1's parser must take the same key, or the hub picks another before Task 1.
-2. Paths in notes are relay paths (`/queue/<Volume>/...`), the form `v1/moves` already takes. W1 maps them to disk paths.
-3. Files' Movies category still puts a release's movie files loose in the Movies root, while the sorter now gives every new movie a `Title (Year)/` folder. Matching it needs a Movies `place` from the service, which is an I3 change. Not in W3 unless the hub adds it.
+1. Settled: the note tag is `"op"`, and W1's draft plan reads the same key (an unknown `op` is a 400 for the whole call, so Task 1 retries it once and drops it).
+2. Settled: paths in notes are relay paths (`/queue/<Volume>/...`), the form W1's draft plan keys everything by.
+3. Open: Files' Movies category still puts a release's movie files loose in the Movies root, while the sorter now gives every new movie a `Title (Year)/` folder. Matching it needs a Movies `place` from the service, which is an I3 change. Not in W3 unless the hub adds it.
