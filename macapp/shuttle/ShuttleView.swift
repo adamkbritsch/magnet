@@ -1190,7 +1190,7 @@ struct ShuttleView: View {
         }
         // Both ends are the relay's, so it moves the bytes itself.
         return await store.send(src: path, destDir: destDir,
-                                onConflict: onConflict, destName: destName)
+                                onConflict: onConflict, destName: destName, hash: owner?.hash)
     }
 
     /// Applies the sheet's answer to the item that tripped it, then continues with
@@ -1308,7 +1308,8 @@ struct ShuttleView: View {
         cancelReplace()
         Task {
             _ = await store.send(src: pending.source.path, destDir: destDir,
-                                 onConflict: .overwrite, replace: oldPath)
+                                 onConflict: .overwrite, replace: oldPath,
+                                 hash: link.torrent(owning: pending.source.path)?.hash)
             tab = .queued
             await dest.reload()
         }
@@ -1525,7 +1526,8 @@ struct ShuttleView: View {
         let destDir = dest.path
         let landed = destDir + "/" + entry.name
         Task {
-            let report = await store.send(src: entry.path, destDir: destDir)
+            let report = await store.send(src: entry.path, destDir: destDir,
+                                          hash: link.torrent(owning: entry.path)?.hash)
             if let report {
                 // Let the ordinary conflict flow handle it; the rename would be
                 // meaningless until the copy is settled.

@@ -69,6 +69,16 @@ enum NfoNotes {
         dest.hasPrefix("/queue/") ? [.arrived(path: dest, isDir: isDir)] : []
     }
 
+    /// Which torrent a copy from the seedbox to the NAS comes from, said when it is queued,
+    /// so the service can link the .nfo to its magnet even if the torrent is gone by the
+    /// time the copy lands. No magnet here: the service reads it from qBittorrent by hash.
+    static func forExpect(src: String, destDir: String, destName: String?, hash: String?) -> [NfoNote] {
+        guard src.hasPrefix("/seedbox/"), destDir.hasPrefix("/queue/"), let hash = hash?.lowercased(),
+              hash.count == 40, hash.allSatisfy({ $0.isHexDigit }) else { return [] }
+        return [.expect(src: src, destDir: destDir, destName: destName ?? (src as NSString).lastPathComponent,
+                        hash: hash)]
+    }
+
     /// True when an upload must leave the NAS's own .nfo in place: a folder sent back up
     /// from this Mac may carry an older copy of the one the service has since rewritten.
     /// `remoteExists` nil means the NAS could not be asked; keep its copy then too.

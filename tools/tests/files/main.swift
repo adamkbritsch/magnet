@@ -554,5 +554,22 @@ do {
           && !NfoNotes.uploadSkips(name: "movie.nfo", dest: "/seedbox/downloads/Movies/movie.nfo", remoteExists: true))
 }
 
+do {
+    let h = String(repeating: "ab", count: 20)
+    check("a seedbox copy to the NAS names its torrent",
+          NfoNotes.forExpect(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies", destName: nil, hash: h)
+          == [.expect(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies", destName: "F.2020", hash: h)])
+    check("the hash is sent lowercase",
+          NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: "b", hash: h.uppercased())
+          == [.expect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: "b", hash: h)])
+    check("no torrent, a bad hash, or not seedbox-to-NAS: nothing",
+          NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: nil, hash: nil) == []
+          && NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: nil, hash: "abc") == []
+          && NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", destName: nil,
+                                hash: String(repeating: "g", count: 40)) == []
+          && NfoNotes.forExpect(src: "/queue/Media/a", destDir: "/queue/Disk2/x", destName: nil, hash: h) == []
+          && NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/seedbox/downloads/b", destName: nil, hash: h) == [])
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

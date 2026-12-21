@@ -430,16 +430,21 @@ final class RelayStore: ObservableObject {
 
     /// Returns the relay's conflict report when it refused, so the caller can ask.
     /// Nil means the job was queued (or failed for some other reason, already shown).
+    /// `hash` is the seedbox torrent the copy comes from, when Files knows it: the NAS
+    /// service hears of it once the job is queued (NfoNotes.forExpect).
     @discardableResult
     func send(src: String, destDir: String,
               onConflict: ConflictAction? = nil,
               destName: String? = nil,
-              replace: String? = nil) async -> ConflictReport? {
+              replace: String? = nil,
+              hash: String? = nil) async -> ConflictReport? {
         var pending: ConflictReport?
         switch await api.enqueue(src: src, destDir: destDir,
                                  onConflict: onConflict, destName: destName,
                                  replace: replace) {
-        case .ok(let msg): show(msg, isError: false)
+        case .ok(let msg):
+            show(msg, isError: false)
+            NfoNoteQueue.shared.add(NfoNotes.forExpect(src: src, destDir: destDir, destName: destName, hash: hash))
         case .conflict(let report): pending = report
         case .refused(let why): show(why, isError: true)
         case .unauthorized: status = .offline(.unauthorized); show("Token rejected", isError: true)
