@@ -17,9 +17,9 @@
 | 1-5 | Magnet: Files | `macapp/shuttle/*`, `tools/tests/files/main.swift` |
 | 6-9 | Magnet: App & releases | `macapp/Automatic.swift`, `macapp/RootView.swift`, `mcp/magnet_mcp.py`, `tools/tests/automatic/main.swift`, `tools/tests/mcp/check.py`, `macapp/build.sh`, `README.md` |
 
-The split was proposed to App & releases on 2026-12-21. Its confirmation, or any change, goes to the hub, and this table follows it.
+App & releases agreed this split, and gave its own tasks' details, on 2026-12-21.
 
-Order: 1, then 2-5 in any order (Files), and 6 after 1 (it fills the hook Task 1 declares). 7 and 8 need only the NAS endpoints. 9 is last. W3 starts once W1's endpoints are merged; it can build against I3 before W1 deploys.
+Order: 1, then 2-5 in any order (Files). 6 after 1 (it fills the hook Task 1 declares). App builds 6-8 against I3 once W1's endpoints are merged; W3 can build before W1 deploys. One install for all of W3, Files' and App's together, after Tasks 1-8, via the hub's install tool. 9 is last.
 
 ## Global Constraints
 
@@ -45,8 +45,8 @@ The master plan's Review Focus names no W3 test. These five are W3's:
 
 1. A Mac upload of a folder carrying an old `movie.nfo` overwriting the service's newer one on the NAS: the existing file is kept. Test: Task 3 `an existing movie.nfo is not uploaded over`.
 2. A bulk rename of hundreds of items turning into hundreds of service calls: one call per debounce window, at most 500 notes a call. Test: Task 1 `twenty adds inside the debounce make one call`, `1,200 notes go as three calls`.
-3. An older NAS (404) answering every note: one call, then nothing for the rest of the launch, and nothing shown. Test: Task 1 `a 404 turns notes off for the launch`; Task 6 `a 404 keeps its status`.
-4. A rename while the copy is still running (relay answers 202, deferred) sending `moved` for a file that is not there yet: nothing is sent, the service sees the job end under its new name. Test: Task 2 `a deferred rename notes nothing`; Task 8 `a deferred MCP rename notes nothing`.
+3. An older NAS (404) answering every note: one call, then nothing for the rest of the launch, and nothing shown. Test: Task 1 `an older NAS turns notes off for the launch`.
+4. A rename while the copy is still running (relay answers 202, deferred) sending `moved` for a file that is not there yet: nothing is sent, the service sees the job end under its new name. Test: Task 2 `a deferred rename notes nothing`; Task 8 `test_bypass_note_shapes` (its deferred case).
 5. Names with `& < > " '`, unicode and slashes reaching the service intact. Test: Task 1 `names with & < > " ' and unicode round-trip`.
 
 ## How each spec fix is covered
@@ -82,67 +82,68 @@ enum NfoNote: Equatable {
     case arrived(path: String, isDir: Bool)                  // always via "mac"
     case removed(path: String)
     case expect(src: String, destDir: String, destName: String, hash: String)
+    var json: [String: Any] { get }                          // the I3 object, below
 }
-enum NfoSendOutcome: Equatable { case queued(Int), unsupported, failed(String) }
 
 enum NfoNotes {
     static let names: Set<String> = ["movie.nfo", "tvshow.nfo"]
     static func isMagnetNfo(_ name: String) -> Bool          // exact name, any case
-    static func body(_ notes: [NfoNote]) -> Data             // {"notes":[...]}
+    static let olderNAS = "no such endpoint"                 // a service without the route answers this, with 404
 }
 
-// FilesHooks, beside copyWhenDone. Set at launch by Task 6; nil = no Automatic.
-@MainActor static var nfoNotes: ((Data) async -> NfoSendOutcome)?
+// FilesHooks, beside copyWhenDone. Set at launch by Task 6; nil = no Automatic. Returns "queued".
+@MainActor static var nfoNotes: (([NfoNote]) async throws -> Int)?
 
 @MainActor final class NfoNoteQueue {
     static let shared = NfoNoteQueue()
     init(debounce: TimeInterval = 1.0, retryAfter: TimeInterval = 5.0, chunk: Int = 500,
-         send: @escaping @MainActor (Data) async -> NfoSendOutcome? = { await FilesHooks.nfoNotes?($0) })
+         send: @escaping @MainActor ([NfoNote]) async throws -> Int? = { try await FilesHooks.nfoNotes?($0) })
     func add(_ notes: [NfoNote])
     private(set) var off: Bool
 }
 ```
-- JSON, one object per note, tagged by `"op"` (W1 reads the same key):
+- `json`, one object per note, tagged by `"op"` (W1 reads the same key). Task 6 posts `{"notes": [json...]}`:
   - `{"op":"moved","from":F,"to":T,"is_dir":B}`, plus `"replaced":true` only when it replaced something
   - `{"op":"arrived","path":P,"is_dir":B,"via":"mac"}`
   - `{"op":"removed","path":P}`
   - `{"op":"expect","src":S,"dest_dir":D,"dest_name":N,"hash":H}`
-- `body` uses `JSONSerialization` with `[.sortedKeys, .withoutEscapingSlashes]`.
 - Queue rules:
   - `add` ignores an empty list, and everything once `off`.
   - The first `add` into an empty queue starts one timer of `debounce`. When it fires, everything pending goes out in order, `chunk` notes per call.
-  - `send` returning nil (no hook) drops the notes silently.
-  - `.queued`: done. `.unsupported`: `off = true` for the launch, pending dropped. `.failed`: that chunk is sent once more after `retryAfter`; a second failure drops it, and `off` stays false.
+  - `send` returning nil (no hook) drops the notes silently. A number: done.
+  - An error whose `localizedDescription` is `NfoNotes.olderNAS`: `off = true` for the launch, pending dropped. Every service deployed before W1 answers an unknown route with 404 `{"error": "no such endpoint"}` (since its first version), and AutoClient surfaces that text as the error's message, so no status code is needed.
+  - Any other error: that chunk is sent once more after `retryAfter`; a second failure drops it, and `off` stays false.
 
-- [ ] **Step 1: Write the failing tests.** Decode `body` with `JSONSerialization` and compare dictionaries. The queue tests use a recording `send` closure, `debounce: 0.05`, `retryAfter: 0.05`, and the suite's async pattern (`MainActor.assumeIsolated { Task { @MainActor in ... } }` plus a `RunLoop` spin with a deadline, as at `main.swift:379-429`).
+- [ ] **Step 1: Write the failing tests.** Compare `json` as `NSDictionary`. The queue tests use a recording `send` closure, `debounce: 0.05`, `retryAfter: 0.05`, and the suite's async pattern (`MainActor.assumeIsolated { Task { @MainActor in ... } }` plus a `RunLoop` spin with a deadline, as at `main.swift:379-429`).
 
 ```swift
 let p = "/queue/Media/Movies/Film (2020)"
 // "a note's JSON is the I3 shape"
-notes(body([.moved(from: p, to: p + " x", isDir: true, replaced: false)]))
-    == [["op": "moved", "from": p, "to": p + " x", "is_dir": true]]
-notes(body([.arrived(path: p, isDir: false)])) == [["op": "arrived", "path": p, "is_dir": false, "via": "mac"]]
-notes(body([.removed(path: p)])) == [["op": "removed", "path": p]]
-notes(body([.expect(src: "/seedbox/downloads/Movies/F", destDir: "/queue/Media/Movies", destName: "F",
-                    hash: String(repeating: "a", count: 40))]))
-    == [["op": "expect", "src": "/seedbox/downloads/Movies/F", "dest_dir": "/queue/Media/Movies",
-         "dest_name": "F", "hash": String(repeating: "a", count: 40)]]
+NfoNote.moved(from: p, to: p + " x", isDir: true, replaced: false).json as NSDictionary
+    == ["op": "moved", "from": p, "to": p + " x", "is_dir": true] as NSDictionary
+NfoNote.arrived(path: p, isDir: false).json as NSDictionary
+    == ["op": "arrived", "path": p, "is_dir": false, "via": "mac"] as NSDictionary
+NfoNote.removed(path: p).json as NSDictionary == ["op": "removed", "path": p] as NSDictionary
+NfoNote.expect(src: "/seedbox/downloads/Movies/F", destDir: "/queue/Media/Movies", destName: "F",
+               hash: String(repeating: "a", count: 40)).json as NSDictionary
+    == ["op": "expect", "src": "/seedbox/downloads/Movies/F", "dest_dir": "/queue/Media/Movies",
+        "dest_name": "F", "hash": String(repeating: "a", count: 40)] as NSDictionary
 // "moved says replaced only when it replaced something"
-notes(body([.moved(from: p, to: p, isDir: false, replaced: true)]))[0]["replaced"] as? Bool == true
-// "names with & < > \" ' and unicode round-trip"
+NfoNote.moved(from: p, to: p, isDir: false, replaced: true).json["replaced"] as? Bool == true
+// "names with & < > \" ' and unicode round-trip": JSONSerialization of ["notes": [json]], decoded again
 let odd = "/queue/Disk2/Movies/Tom & Jerry <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
-notes(body([.removed(path: odd)]))[0]["path"] as? String == odd
+roundTrip(NfoNote.removed(path: odd))["path"] as? String == odd
 // "isMagnetNfo is the exact name in any case"
 isMagnetNfo("Movie.NFO") && isMagnetNfo("tvshow.nfo")
     && !isMagnetNfo("Film (2020).nfo") && !isMagnetNfo("movie.nfo.bak")
 // "twenty adds inside the debounce make one call": 20 x add([.removed(...)]) -> calls == 1, 20 notes in it
 // "1,200 notes go as three calls": one add of 1,200 -> note counts per call == [500, 500, 200]
-// "a 404 turns notes off for the launch": send -> .unsupported; add again -> calls == 1, off == true
-// "a failure is retried once, then dropped": send -> .failed("x") always -> calls == 2;
-//     a later add sends again (calls == 3), off == false
+// "an older NAS turns notes off for the launch": send throws a LocalizedError "no such endpoint";
+//     add again -> calls == 1, off == true
+// "a failure is retried once, then dropped": send throws "The NAS did not answer in time." always
+//     -> calls == 2; a later add sends again (calls == 3), off == false
 // "no hook drops notes without a call": send returns nil -> no crash, off == false
 ```
-(`notes(_:)` is a test helper: the `"notes"` array of the decoded body as `[NSDictionary]`; compare against `NSDictionary` literals.)
 
 - [ ] **Step 2: Run the Files suite.** Expected: BUILD FAILED, `cannot find 'NfoNote' in scope`.
 - [ ] **Step 3: Implement** the types above in `NfoNotes.swift` and the hook in `FilesHooks`. The timer is a `Task` sleeping `debounce`, held so a second `add` does not start another.
@@ -364,90 +365,88 @@ git commit -m "Files: tell the NAS service which torrent a copy comes from"
 
 ### Task 6: Send the notes to the NAS service
 
-**Owner:** Magnet: App & releases (tell Magnet: Automatic before committing `Automatic.swift`)
+**Owner:** Magnet: App & releases (it has asked Magnet: Automatic about `Automatic.swift`)
 
 **Files:**
-- Modify: `macapp/Automatic.swift:570-573` (`AutoClientError`), `:623-656` (`request`), and a new method beside `copyWhenDone` (`:771`)
+- Modify: `macapp/Automatic.swift` (a method beside `copyWhenDone`, `:771`)
 - Modify: `macapp/RootView.swift:77-84` (set `FilesHooks.nfoNotes` beside `copyWhenDone`)
+- Modify: `macapp/build.sh:28` (`VERSION="1.4.0"`, in this first App commit of W3)
 - Test: `tools/tests/automatic/main.swift`
 
 **Interfaces:**
-- Consumes: `FilesHooks.nfoNotes`, `NfoSendOutcome` (Task 1).
+- Consumes: `FilesHooks.nfoNotes`, `NfoNote.json` (Task 1).
 - Produces:
 ```swift
-struct AutoClientError: LocalizedError { let message: String; var status: Int = 0 }   // 0 = no HTTP answer
+struct AutoNfoQueued: Decodable { let queued: Int }
 extension AutoClient {
-    static func failure(status: Int, data: Data) -> AutoClientError   // today's non-2xx text, plus status
-    func nfoNotes(_ body: Data) async throws -> Int                   // POST v1/nfo/notes -> "queued"
+    func nfoNotes(_ notes: [[String: Any]]) async throws -> Int   // POST v1/nfo/notes {"notes": notes} -> queued
+}
+// RootView, beside copyWhenDone:
+FilesHooks.nfoNotes = { notes in
+    guard let client = AutoClient.current() else {
+        throw AutoClientError(message: "Set up Automatic first (Settings \u{2192} Automatic)")
+    }
+    return try await client.nfoNotes(notes.map(\.json))
 }
 ```
-- `request` gains `rawBody: Data? = nil` (sent as is, `Content-Type: application/json`) and builds every non-2xx error with `failure(status:data:)`. Existing `AutoClientError(message:)` calls compile unchanged.
-- The hook, in RootView:
-  - no `AutoClient.current()` -> `.failed("Automatic is not set up")`;
-  - success -> `.queued(n)`;
-  - an `AutoClientError` with `status == 404` -> `.unsupported`;
-  - any other error -> `.failed(error.localizedDescription)`.
+- `AutoClientError` is unchanged. An older NAS's 404 reaches Files as the message "no such endpoint", which Task 1's queue turns into "off for the launch".
 
-- [ ] **Step 1: Write the failing tests.**
+- [ ] **Step 1: Write the failing test.**
 ```swift
-// "a 404 keeps its status"
-AutoClient.failure(status: 404, data: Data()).status == 404
-AutoClient.failure(status: 404, data: Data()).message == "The NAS answered 404."
-// "the service's error text wins, and the status stays"
-let e = AutoClient.failure(status: 404, data: Data(#"{"error":"no such route"}"#.utf8))
-e.message == "no such route" && e.status == 404
-// "401 still names the token"
-AutoClient.failure(status: 401, data: Data()).message == "The NAS refused the API token."
+// "nfo notes reply decodes"
+try JSONDecoder().decode(AutoNfoQueued.self, from: Data(#"{"queued":3}"#.utf8)).queued == 3
 ```
-- [ ] **Step 2: Run the Automatic suite.** Expected: BUILD FAILED (`failure(status:data:)` not found).
-- [ ] **Step 3: Implement** the error status, `failure`, `rawBody`, `nfoNotes` and the hook.
+- [ ] **Step 2: Run the Automatic suite.** Expected: BUILD FAILED (`AutoNfoQueued` not found).
+- [ ] **Step 3: Implement** `nfoNotes`, the hook and the version bump.
 - [ ] **Step 4: Run the Automatic suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/Automatic.swift macapp/RootView.swift tools/tests/automatic/main.swift
-git commit -m "Automatic: send Files' .nfo notes to the NAS service"
+git add macapp/Automatic.swift macapp/RootView.swift macapp/build.sh tools/tests/automatic/main.swift
+git commit -m "Automatic: send Files' .nfo notes to the NAS service; version 1.4.0"
 ```
 
 ---
 
-### Task 7: The Settings switch "Rename files to match the .nfo"
+### Task 7: The Settings checkbox "Rename files to match the .nfo"
 
-**Owner:** Magnet: App & releases (tell Magnet: Automatic before committing `Automatic.swift`)
+**Owner:** Magnet: App & releases (it has asked Magnet: Automatic about `Automatic.swift`)
 
 **Files:**
 - Modify: `macapp/Automatic.swift` (two methods beside `setSeedboxPlan`, `:691`)
-- Modify: `macapp/RootView.swift` (`AutomaticTab`: state beside `planDraft` at `:949`, the row after "Seedbox plan" at `:995-1012`, its load in the `.task` at `:1048-1050`)
+- Modify: `macapp/RootView.swift` (`AutomaticTab`: state beside `planDraft` at `:949`, the row below "Seedbox plan" at `:995-1012`, its load in the `.task` at `:1048-1050`)
 - Test: `tools/tests/automatic/main.swift`
 
 **Interfaces:**
 - Produces:
 ```swift
-struct AutoNfoSettings: Decodable, Equatable { let rename: Bool }
+struct NfoSettings: Codable, Equatable { var rename: Bool }
 extension AutoClient {
-    func nfoSettings() async throws -> AutoNfoSettings                       // GET v1/nfo/settings
-    func setNfoSettings(rename: Bool) async throws -> AutoNfoSettings        // PUT {"rename": Bool}, the reply
+    func nfoSettings() async throws -> NfoSettings                  // GET v1/nfo/settings
+    func setNfoRename(_ rename: Bool) async throws -> NfoSettings   // PUT v1/nfo/settings {"rename": Bool}; the reply
 }
 ```
 - UI, inside the existing `if AutoClient.current() != nil` block:
-  - `@State private var nfoRename: Bool?` (nil = row hidden) and `@State private var nfoError: String?`.
-  - Load: `nfoRename = try? await client.nfoSettings().rename` after `loadPlan()`. Any failure (404 on an older NAS, unreachable) leaves it nil: hidden, not disabled.
-  - Row: `SettingRow(label: "Rename files to match the .nfo", hint: <help text>)` holding a switch-style `Toggle` with its label hidden, and `nfoError` below it in `Theme.red` at 10.5 pt, as `planError` is.
-  - Flipping it shows the new value at once and PUTs it. On an error it flips back and shows the message; on success it takes the reply's value.
-  - Help text. The spec fixes only what it must say (what turning it off loses: Plex editions and Visionary's tokens); this wording is proposed, and the hub confirms it with the owner: "New and replaced files are named from their .nfo: title, year, edition and quality tokens. Off, files keep the names they arrive with, so Plex shows no editions and Visionary misses the tokens it reads."
+  - `@State private var nfo: NfoSettings?` (nil = row hidden) and `@State private var nfoError: String?`.
+  - It loads in the tab's `.task` with the plan, and is set only after a successful GET. So the row is hidden with no NAS service, on an older NAS (404) and on an unreachable one. That needs no status code on `AutoClientError`.
+  - Row: `SettingRow(label: "Rename files to match the .nfo", hint: <hint>)` holding a checkbox, below Seedbox plan; `nfoError` under it in `Theme.red` at 10.5 pt, as `planError` is.
+  - A click PUTs the new value. On failure it flips back and shows the NAS's message; on success it takes the reply.
+  - The hint says: the .nfo is written either way; with the box off, names stay as downloaded, so Plex shows an edition only when the name has `{edition-...}`, and Visionary reads the bracketed tokens. App words it; the hub confirms it with the owner.
   - The default is the NAS's (`NFO_RENAME`). The app never sets it on its own.
 
 - [ ] **Step 1: Write the failing test.**
 ```swift
-// "nfo settings decode"
-try JSONDecoder().decode(AutoNfoSettings.self, from: Data(#"{"rename":true}"#.utf8)) == AutoNfoSettings(rename: true)
+// "test_nfo_settings_decodes"
+try JSONDecoder().decode(NfoSettings.self, from: Data(#"{"rename":true}"#.utf8)) == NfoSettings(rename: true)
+try JSONDecoder().decode(NfoSettings.self, from: Data(#"{"rename":false}"#.utf8)) == NfoSettings(rename: false)
+(try? JSONDecoder().decode(NfoSettings.self, from: Data("{}".utf8))) == nil
 ```
-- [ ] **Step 2: Run the Automatic suite.** Expected: BUILD FAILED (`AutoNfoSettings` not found).
+- [ ] **Step 2: Run the Automatic suite.** Expected: BUILD FAILED (`NfoSettings` not found).
 - [ ] **Step 3: Implement** the client methods and the row.
-- [ ] **Step 4: Run the Automatic suite and `macapp/build.sh`, then install with the hub's install tool and check Settings > Automatic.** Expected: PASS; exit 0; against a NAS with W1 deployed the row shows the NAS's value and a flip survives reopening Settings; against one without, no row.
+- [ ] **Step 4: Run the Automatic suite and `macapp/build.sh`.** Expected: PASS; exit 0. The look is checked in W3's one install (see Order): a screenshot of Magnet's window only. With W1 deployed the row shows the NAS's value and a click survives reopening Settings; on an older NAS there is no row.
 - [ ] **Step 5: Commit.**
 ```bash
 git add macapp/Automatic.swift macapp/RootView.swift tools/tests/automatic/main.swift
-git commit -m "Settings: the switch to rename files to match the .nfo"
+git commit -m "Settings: rename files to match the .nfo"
 ```
 
 ---
@@ -470,32 +469,40 @@ async def magnet_nfo_weak(below: Annotated[int, Field(ge=0, le=100)] = 60) -> li
     # call("automatic", "GET", "v1/nfo/weak", {"below": below})
 
 def nfo_notes_for(op: str, path: str, *, is_dir: bool = False, reply: dict | None = None,
-                  dest_dir: str | None = None, new_name: str | None = None) -> list[dict]
-    # op: "rename" | "move" | "delete" | "upload"; the same JSON as Task 1; [] unless path is under /queue/
+                  dest_dir: str | None = None, new_name: str | None = None,
+                  overwrite: bool = False) -> list[dict]
+    # op: "rename" | "move" | "delete" | "upload"; Task 1's JSON; [] unless path is under /queue/
 async def _send_notes(notes: list[dict]) -> None
-    # POST v1/nfo/notes {"notes": notes}; swallows every MagnetError (404 included); never fails the tool
+    # POST v1/nfo/notes {"notes": notes}; with no Automatic set up, or on any error (404 included),
+    # it returns without a word, and the tool's own result is unchanged
 ```
-- Rules:
+- Rules, applied after the relay call succeeds:
   - rename: `reply["deferred"]` true -> `[]`; else `moved` to `<parent of path>/reply["name"]`.
   - move (relay branch only; the Automatic `v1/moves` branch is the mover's): `moved` to `dest_dir/(new_name or last component)`, `"replaced": True` when `overwrite`.
   - delete: `removed`. upload: `arrived`, `is_dir` False, `via` `"mac"`.
   - `is_dir` for rename and move comes from one `v1/stat` of the new path; when that stat fails, no note.
 
-- [ ] **Step 1: Write the failing tests.** Load the module from `SERVER` with `importlib.util` and call `nfo_notes_for` directly; the tool list comes from the running server, as today.
+- [ ] **Step 1: Write the failing tests.** Before loading the module, point `HOME` at the test's empty temp folder and drop every `MAGNET_*` variable, so no call can reach a real service. Then load it from `SERVER` with `importlib.util`; the tool list comes from the running server, as today.
 ```python
-m = load(SERVER)
 d = "/queue/Media/Movies"
-check("magnet_nfo_weak is listed and read-only", "magnet_nfo_weak" in names
+check("test_nfo_weak_is_read_only", "magnet_nfo_weak" in names
       and next(t for t in tools if t.name == "magnet_nfo_weak").annotations.read_only_hint)
-check("a NAS rename notes a move", m.nfo_notes_for("rename", d + "/A (2020)", is_dir=True,
-      reply={"deferred": False, "path": d + "/B (2020)", "name": "B (2020)"})
-      == [{"op": "moved", "from": d + "/A (2020)", "to": d + "/B (2020)", "is_dir": True}])
-check("a deferred MCP rename notes nothing",
-      m.nfo_notes_for("rename", d + "/A", reply={"deferred": True, "path": d + "/A", "name": "B"}) == [])
-check("seedbox paths note nothing", m.nfo_notes_for("delete", "/seedbox/downloads/x") == [])
-check("a NAS delete notes a removal", m.nfo_notes_for("delete", d + "/x") == [{"op": "removed", "path": d + "/x"}])
-check("an upload notes an arrival from the Mac", m.nfo_notes_for("upload", d + "/f.mkv")
-      == [{"op": "arrived", "path": d + "/f.mkv", "is_dir": False, "via": "mac"}])
+check("test_bypass_note_shapes",
+      m.nfo_notes_for("rename", d + "/A (2020)", is_dir=True,
+                      reply={"deferred": False, "path": d + "/B (2020)", "name": "B (2020)"})
+      == [{"op": "moved", "from": d + "/A (2020)", "to": d + "/B (2020)", "is_dir": True}]
+      and m.nfo_notes_for("rename", d + "/A", reply={"deferred": True, "path": d + "/A", "name": "B"}) == []
+      and m.nfo_notes_for("move", d + "/In/f.mkv", dest_dir=d + "/F (2020)", overwrite=True)
+          == [{"op": "moved", "from": d + "/In/f.mkv", "to": d + "/F (2020)/f.mkv", "is_dir": False, "replaced": True}]
+      and m.nfo_notes_for("delete", "/seedbox/downloads/x") == []
+      and m.nfo_notes_for("delete", d + "/x") == [{"op": "removed", "path": d + "/x"}]
+      and m.nfo_notes_for("upload", d + "/f.mkv")
+          == [{"op": "arrived", "path": d + "/f.mkv", "is_dir": False, "via": "mac"}])
+try:
+    await m._send_notes([{"op": "removed", "path": d + "/x"}]); quiet = True
+except Exception:
+    quiet = False
+check("test_note_failure_never_fails_the_tool", quiet)
 ```
 - [ ] **Step 2: Run the MCP check.** Expected: FAIL (`nfo_notes_for` missing; the tool not listed).
 - [ ] **Step 3: Implement** the tool, the builder, the sender and the four call sites.
@@ -508,25 +515,24 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
 
 ---
 
-### Task 9: Release 1.4.0
+### Task 9: README and release 1.4.0
 
 **Owner:** Magnet: App & releases
 
-**Gate:** Tasks 1-8 merged, W5 finished, and the owner's yes to publish, relayed by the hub. Whether 1.3.0 is published first is App & releases' open question for the hub.
+**Gate:** the README any time after Tasks 6-8. The release once W3 and W5 are merged and the NAS is deployed. Publishing needs the owner's yes, relayed by the hub. Whether 1.3.0 is published first is App & releases' open question for the hub.
 
 **Files:**
-- Modify: `macapp/build.sh:28` (`VERSION="1.4.0"`)
-- Modify: `README.md` (the Settings table row for Automatic; one line each for the .nfo notes, the switch and `magnet_nfo_weak`)
+- Modify: `README.md`:
+  - the Settings table's Automatic row;
+  - a short .nfo paragraph in the Automatic / Categories text: what Magnet writes, the checkbox, what is lost with it off;
+  - `NFO_RENAME` in "Set it up";
+  - `magnet_nfo_weak` in the MCP list.
+- `site.env.example`'s `NFO_RENAME=0` is W1's (`nas/automatic`).
 
-- [ ] **Step 1: Bump and document.** `VERSION="1.4.0"`; README lines as above, in the README's own voice.
-- [ ] **Step 2: Run the whole suite.** Run: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
-- [ ] **Step 3: Build the release in a clean worktree** with no `local.env` (bundle id `com.example.magnet`, ad hoc signing), giving `Magnet-1.4.0.zip`, by App & releases' usual release steps.
-- [ ] **Step 4: Commit and push.**
-```bash
-git add macapp/build.sh README.md
-git commit -m "Release 1.4.0"
-```
-- [ ] **Step 5: Publish, only on the owner's yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --title "Magnet 1.4.0" --notes-file <notes>`. Expected: the release page lists the zip.
+- [ ] **Step 1: README.** The four edits above, in the README's own voice. Commit `git add README.md`, message "README: the .nfo files, the rename checkbox and magnet_nfo_weak".
+- [ ] **Step 2: Check the release commit in a clean worktree.** Run: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
+- [ ] **Step 3: Build there with no `local.env`** (bundle id `com.example.magnet`, ad hoc signing), giving `Magnet-1.4.0.zip`, and write the release notes.
+- [ ] **Step 4: Publish, only on the owner's yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --title "Magnet 1.4.0" --notes-file <notes>`. Expected: the release page lists the zip.
 
 ---
 
