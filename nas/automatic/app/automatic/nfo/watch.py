@@ -218,8 +218,9 @@ class NfoHooks:
         for f, size, mtime in self.videos(relay_path):
             where = self._where(f)
             if where:
-                n += int(bool(self.store.nfo_enqueue(*queue.process(where[0], f, reason, size, mtime,
-                                                                       loose=where[1]))))
+                row = (queue.again(where[0], f, size, mtime, loose=where[1]) if reason == "again"
+                       else queue.process(where[0], f, reason, size, mtime, loose=where[1]))
+                n += int(bool(self.store.nfo_enqueue(*row)))
         return n
 
 

@@ -644,7 +644,7 @@ class Writer(unittest.TestCase):
         self.arrive(f"{again}/{HD_FILE}")
         self.w.tick()
         self.assertFalse(os.path.exists(self.nfo(again)))
-        (a,) = self.attention("nfo-second-")
+        (a,) = self.attention("nfo-split-")
         self.assertIn("Quiet Bay (2015)", a["detail"])
         self.store.put("nfo.split_ok", [again])
         self.now += 86400
@@ -660,7 +660,7 @@ class Writer(unittest.TestCase):
         self.arrive(f"{first}/{UHD_FILE}")
         self.w.tick()
         self.assertEqual(len(read_doc(self.nfo(first)).versions), 2)
-        self.assertEqual(self.attention("nfo-second-"), [])
+        self.assertEqual(self.attention("nfo-split-"), [])
 
     # -- evidence (W1 Task 18) -----------------------------------------------------------
     CUT = "Quiet.Bay.2015.1080p.BluRay.x264-OTHER"

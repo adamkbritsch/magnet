@@ -43,6 +43,11 @@ class PlexStreams:
     audio_language: str = ""           # the default audio stream's language (ISO 639-1 where known), "" unknown
     folders: tuple = ()                # where Plex keeps the item (relay paths where they map): a film's
                                        # part folders, an episode's show locations; two or more = a split item
+    show_title: str = ""               # an episode's show, as Plex matched it: its title, year and ids
+    show_year: int | None = None
+    show_guids: tuple = ()
+    audio_languages: tuple = ()        # every audio track's language, once each: "en", "en:commentary", "und"
+    subtitles: tuple = ()              # every subtitle track's: "en", "en:forced", "en:external"; ("none",) when it has none
 
 
 _ISO2 = {"eng": "en", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita": "it", "spa": "es", "por": "pt",
@@ -58,13 +63,33 @@ def _whole(v):
         return None
 
 
-def _audio_language(streams):
-    """The selected audio stream's language, else the first audio stream's: two letters where known."""
-    audio = [s for s in streams if s.get("streamType") == 2]
-    s = next((s for s in audio if s.get("selected")), audio[0] if audio else {})
-    tag = str(s.get("languageTag") or "").split("-")[0].lower()
-    code = str(s.get("languageCode") or "").lower()
+def _language(stream):
+    """A stream's language, two letters where known, "" when it says none."""
+    tag = str(stream.get("languageTag") or "").split("-")[0].lower()
+    code = str(stream.get("languageCode") or "").lower()
     return tag or _ISO2.get(code, code)
+
+
+def _audio_language(streams):
+    """The selected audio stream's language, else the first audio stream's."""
+    audio = [s for s in streams if s.get("streamType") == 2]
+    return _language(next((s for s in audio if s.get("selected")), audio[0] if audio else {}))
+
+
+def _languages(streams, kind):
+    """Every language of the audio (2) or subtitle (3) streams, once each, in track order. A commentary and a
+    forced track are marked, for neither stands in for the full one; so is a subtitle that is a file beside the
+    video (external), for no release of the video brings it back."""
+    out = []
+    for s in streams:
+        if s.get("streamType") != kind:
+            continue
+        title = str(s.get("title") or "").lower()
+        marks = [m for m, yes in (("commentary", "commentary" in title),
+                                  ("forced", kind == 3 and (s.get("forced") or "forced" in title)),
+                                  ("external", kind == 3 and s.get("key"))) if yes]
+        out.append(":".join([_language(s) or "und", *marks]))
+    return tuple(dict.fromkeys(out)) or ("none",)
 
 
 def _parts(meta):
@@ -82,7 +107,7 @@ class PlexLibrary:
         self.clock = clock
         self._sections = (float("-inf"), [])
         self._index = {}              # (section, kind) -> (built at, {Plex part file: ratingKey})
-        self._locations = {}          # show ratingKey -> (read at, its Location paths)
+        self._shows = {}              # show ratingKey -> (read at, its metadata)
 
     def section_for(self, plex_path):
         """The section whose folders hold this Plex path. The section list is cached an hour."""
@@ -160,16 +185,22 @@ class PlexLibrary:
     def _relay_dir(self, plex_dir):
         return self.paths.from_plex(plex_dir.rstrip("/")) or plex_dir.rstrip("/")
 
-    def _folders(self, meta):
+    def _show(self, meta):
+        """An episode's show, as Plex has it now (read at most once an hour), {} for a film."""
+        key = str(meta.get("grandparentRatingKey") or "")
+        if not key:
+            return {}
+        when, show = self._shows.get(key, (float("-inf"), None))
+        if show is None or self.clock() - when > INDEX_TTL_S:
+            found = (self.plex.get(f"/library/metadata/{key}") or {}).get("Metadata") or []
+            show = found[0] if found else {}
+            self._shows[key] = (self.clock(), show)
+        return show
+
+    def _folders(self, meta, show):
         """A film's folders are where its parts sit; an episode's, its show's locations."""
-        show = meta.get("grandparentRatingKey")
-        if show:
-            when, locs = self._locations.get(str(show), (float("-inf"), None))
-            if locs is None or self.clock() - when > INDEX_TTL_S:
-                found = (self.plex.get(f"/library/metadata/{show}") or {}).get("Metadata") or []
-                locs = [loc.get("path", "") for loc in (found[0].get("Location") or [] if found else [])]
-                self._locations[str(show)] = (self.clock(), locs)
-            dirs = locs
+        if meta.get("grandparentRatingKey"):
+            dirs = [loc.get("path", "") for loc in show.get("Location") or []]
         else:
             dirs = [p["file"].rsplit("/", 1)[0] for _, p in _parts(meta) if p.get("file") and "/" in p["file"]]
         return tuple(sorted({self._relay_dir(d) for d in dirs if d}))
@@ -182,6 +213,7 @@ class PlexLibrary:
                 continue
             streams = part.get("Stream") or []
             video = next((s for s in streams if s.get("streamType") == 1), {})
+            show = self._show(meta)
             return PlexStreams(
                 rating_key=str(meta.get("ratingKey", rating_key)), title=meta.get("title", ""),
                 year=meta.get("year"), edition=meta.get("editionTitle", "") or "",
@@ -194,5 +226,9 @@ class PlexLibrary:
                 ready=bool(streams), extended_display_title=video.get("extendedDisplayTitle", "") or "",
                 frame_rate=_text(video.get("frameRate")), scan_type=_text(video.get("scanType")),
                 dovi_profile=_whole(video.get("DOVIProfile")), dovi_compat=_whole(video.get("DOVIBLCompatID")),
-                audio_language=_audio_language(streams), folders=self._folders(meta))
+                audio_language=_audio_language(streams), folders=self._folders(meta, show),
+                show_title=show.get("title") or "", show_year=show.get("year"),
+                show_guids=tuple(g.get("id", "") for g in show.get("Guid") or []),
+                audio_languages=_languages(streams, 2) if streams else (),
+                subtitles=_languages(streams, 3) if streams else ())
         return None

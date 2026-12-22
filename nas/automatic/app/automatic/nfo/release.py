@@ -33,6 +33,7 @@ class Release:
     scan: str = ""                # measured: progressive | interlaced | ""
     shared_title: bool | None = False   # a NAS show's: TVDB knows another show by its title; None not looked up
     show_ids: tuple = ()                # a NAS show's own ids ("imdb:tt...", "tvdb:..."), from its .nfo
+    version: str = ""                   # a NAS show's special version ("Superfan Episodes"), from its .nfo; "" the usual one
 
 
 # Vocabulary of canonical bracket tokens, as the renamers write them.

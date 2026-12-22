@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .magnets import PUBLIC_TRACKERS, public_magnet
-from .match import SeasonFloor, alive, match, match_detail, rank
+from .match import SeasonFloor, alive, match, match_detail, rank, version_words
 from .release import is_visionary_master, parse_release
 from .types import Candidate
 from .units import covers as unit_held, episode_key
@@ -48,6 +48,7 @@ def query_for(target: dict) -> str:
     if kind == "movie":
         parts = [title, str(target["year"]) if target.get("year") else "", target.get("resolution") or ""]
         return " ".join(p for p in parts if p)
+    title = " ".join([title, *version_words(target.get("version"))])
     if target.get("air_date"):
         return f"{title} {target['air_date'].replace('-', ' ')}"
     season = int(target.get("season") or 0)
@@ -528,7 +529,8 @@ def _unit(doc, unit, kind, file, *, target="", store=None, listed=None):
         return got
     ids = tuple(f"{i.type}:{i.value}" for i in getattr(doc, "ids", []) if i.type in ("imdb", "tvdb") and i.value)
     nas = replace(got[0], title=getattr(doc, "title", "") or got[0].title, year=_show_year(doc, target),
-                  shared_title=_shared_title(store, doc.title), show_ids=ids)
+                  shared_title=_shared_title(store, doc.title), show_ids=ids,
+                  version=getattr(doc, "edition", ""))
     return (nas,) + tuple(got[1:])
 
 
@@ -803,7 +805,7 @@ def _items(target, doc):
         states = [e.search for e in eps]
         state = None if any(x is None or not x.last for x in states) else min(states, key=lambda x: x.last)
         alive = sum(1 for l in doc.links if l.status == "alive" and _covers(l, unit))
-        out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None,
+        out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
                     "release": next((e.release for e in eps if e.release), ""), "made_from": None,
                     "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
                     "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""]})
@@ -813,7 +815,7 @@ def _items(target, doc):
             if not m and not date:
                 continue
             nums = (int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3))) if m else ()
-            out.append({"id": f"{target}|{e.key}", "kind": "episode", "title": doc.title, "year": None,
+            out.append({"id": f"{target}|{e.key}", "kind": "episode", "title": doc.title, "year": None, "version": doc.edition,
                         "release": e.release or e.file, "made_from": _asdict(e.made_from), "search": _asdict(e.search),
                         "score": season.redownload, "alive_links": 0, "season": int(m.group(1)) if m else None,
                         "episodes": nums, "air_date": date, "imdb": imdb, "covered": bool(e.covered_by),

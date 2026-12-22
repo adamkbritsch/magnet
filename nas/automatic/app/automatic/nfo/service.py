@@ -3,7 +3,7 @@ and searches), and what the /v1/nfo endpoints do."""
 import importlib
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from . import queue
@@ -18,7 +18,7 @@ from .writer import _all_entries, _link_units, attention_clear, attention_post
 
 NOTE_FIELDS = {"moved": ("from", "to"), "arrived": ("path",), "removed": ("path",),
                "expect": ("src", "dest_dir", "hash")}
-PROCESS_REASONS = ("watcher", "backfill", "manual")
+PROCESS_REASONS = ("watcher", "backfill", "manual", "again")
 PROCESS_MAX = 500                 # paths per /v1/nfo/process call (W2 sends batches)
 WEAK_BELOW = 60
 FIRST_MAX = 500                   # targets in nfo.meta.first (PUT /v1/nfo/first)
@@ -197,6 +197,7 @@ class Nfo:
         else:
             mine = entry.quality.to_release(title=doc.title, year=None if is_show else doc.year,
                                             edition=getattr(entry, "edition", ""))
+            mine = replace(mine, version=getattr(doc, "edition", ""))
         how = match(mine, parse_release(name), entry.size, None, cand_name=name)
         if how is None:
             return False
@@ -258,8 +259,14 @@ def live_held() -> bool:
 
 
 def sonarr_imdb(sonarr, paths, clock=time.time, ttl=600):
-    """show folder (relay path) -> Sonarr's imdbId for it, "" when it has none; the series list
-    is read at most once every `ttl` seconds."""
+    """show folder (relay path) -> Sonarr's imdbId for it, "" when it has none."""
+    look = sonarr_series(sonarr, paths, clock, ttl)
+    return lambda target: (look(target) or {}).get("imdbId") or ""
+
+
+def sonarr_series(sonarr, paths, clock=time.time, ttl=600):
+    """show folder (relay path) -> Sonarr's series record for it, or None; the series list is read
+    at most once every `ttl` seconds."""
     cache = {"at": None, "by": {}}
 
     def look(target):
@@ -268,7 +275,7 @@ def sonarr_imdb(sonarr, paths, clock=time.time, ttl=600):
             for s in sonarr.get("series") or []:
                 relay = paths.from_sonarr(s.get("path") or "") if s.get("path") else None
                 if relay:
-                    by[relay.rstrip("/")] = s.get("imdbId") or ""
+                    by[relay.rstrip("/")] = s
             cache.update(at=clock(), by=by)
-        return cache["by"].get(target.rstrip("/"), "")
+        return cache["by"].get(target.rstrip("/"))
     return look

@@ -58,6 +58,15 @@ def process(target, path, reason, size=0, mtime=0, loose=False):
                                                                                size=size, mtime=mtime)
 
 
+DESCRIBED = 2       # raise it when a file's description gains something: again() then brings every file once more
+
+
+def again(target, path, size=0, mtime=0, loose=False):
+    """A file already written, described once more under this version of the description."""
+    return target, "process", f"v{DESCRIBED}:" + file_key(_rel(target, path), size, mtime), \
+        _body(loose, path=path, reason="again", size=size, mtime=mtime)
+
+
 def refresh(target, path, size=0, mtime=0):
     """A file written from its name alone that Plex's index now lists: once more, with its streams.
     Its own key, so the file's first row (written) does not swallow it, and it comes once."""

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from dataclasses import fields
 from datetime import datetime, timezone
 
@@ -41,7 +42,10 @@ KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
 WRITER_AT = "nfo.writer_at"      # when the writer last finished a tick
 PLEX_KINDS = ("arrival", "process")
-BACKLOG_REASONS = ("sweep", "backfill", "plex-listed")    # process rows that wait while someone watches on Plex
+SPLIT_SINCE_KEY = "nfo.split_since"     # {target: when its hold began}
+SPLIT_HOLD_S = 24 * 3600
+YEARS_APART = 1              # Plex's, Sonarr's and a folder's year for one show may differ by this much
+BACKLOG_REASONS = ("sweep", "backfill", "plex-listed", "again")    # process rows that wait while someone watches on Plex
 NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind}}: entries written from the name alone
 NAME_ONLY_EVERY_S = 3600            # how often Plex's index is asked about them (it is cached an hour)
 
@@ -94,14 +98,49 @@ def _base(path):
 
 
 SHOW_FOLDER = re.compile(r'^(?P<t>.+) \((?P<y>(?:19|20)\d{2})\)$')
+# Words in a show's folder that say how the copy looks or which seasons it holds, not which version it is.
+PLAIN_WORD = re.compile(r"\d{3,4}[pi]|[48]k|uhd|f?hd|sdr|hdr(?:10)?\+?|dv|dovi|dolby|vision|(?:ai|enhanced|ai-enhanced)|upscaled?|"
+                        r"remux|blu-?ray|bd|dvd(?:rip)?|web(?:-?(?:dl|rip))?|hdtv|[xh]\.?26[45]|hevc|avc|av1|\d+-?bit|"
+                        r"\d+(?:\.\d+)?fps|s\d+(?:-s?\d+)?|seasons?|series|\d+(?:-\d+)?|complete|and|the|(?:19|20)\d{2}", re.I)
 SEASON_DIR = re.compile(r'^season[\s._-]*0*(\d{1,3})$', re.I)
 SEASON_NUMBER = re.compile(r'^E?(\d{1,3})(?=[\s._-])', re.I)
 
 
 def _show_name(target):
     """A show's title and year from its folder: "Example Show (2016)" is ("Example Show", 2016)."""
-    m = SHOW_FOLDER.match(_base(target))
-    return (m.group("t"), int(m.group("y"))) if m else (_base(target), None)
+    title, year = _base(target), None
+    while (m := SHOW_FOLDER.match(title)):              # a year written twice is one year
+        title, year = m.group("t"), year or int(m.group("y"))
+    return title, year
+
+
+def _words(name):
+    """A title's words, for comparing: no accents, no punctuation, "&" as "and"."""
+    text = unicodedata.normalize("NFKD", (name or "").replace("&", " and "))
+    text = "".join(c for c in text if not unicodedata.combining(c)).replace("'", "").replace("\u2019", "")
+    return re.findall(r"[^\W_]+", text.lower())
+
+
+def show_mark(folder, title):
+    """The words a show's folder has beyond its title, its quality words and seasons left out: "Superfan
+    Episodes". They say which version of the show it is. "" when the folder does not begin with the title."""
+    folder, title = _show_name(folder)[0], _show_name(title)[0]
+    country = re.search(r"\(([^()]*)\)\s*$", title)
+    name = _words(title[:country.start()] if country else title)
+    spoken = [w for w in re.split(r"[\s._]+", folder) if _words(w)]
+    n = 0
+    while spoken and n < len(name) and _words(spoken[0]) == name[n:n + len(_words(spoken[0]))]:
+        n += len(_words(spoken.pop(0)))
+    if n < len(name):
+        return ""
+    skip = set(_words(country.group(1))) if country else set()
+    return " ".join(w for w in spoken if not PLAIN_WORD.fullmatch(w.strip("()[],-")) and not set(_words(w)) <= skip)
+
+
+def _same_name(folder, title):
+    """Whether a folder's name and Plex's title can be one item: either holds all words of the other."""
+    a, b = set(_words(folder)), set(_words(re.sub(r"\s*\([^()]*\)\s*$", "", title or "")))
+    return not a or not b or a <= b or b <= a
 
 
 def _old_show_name(target):
@@ -117,6 +156,16 @@ def _season_folder_key(rel):
     em = SEASON_NUMBER.match(parts[-1])
     return (int(sm.group(1)), (int(em.group(1)),)) if sm and em else None
 
+
+
+def _near(a, b):
+    """Two years that can be one show's; an unknown one can."""
+    return not a or not b or abs(a - b) <= YEARS_APART
+
+
+def _unique_ids(guids):
+    pairs = [g.split("://", 1) for g in guids if "://" in g]
+    return [UniqueId(t, v, "true" if i == 0 else "") for i, (t, v) in enumerate(pairs)]
 
 
 def _link_num(ln):
@@ -158,14 +207,18 @@ def _quality_from(d, plex_used, streams=None):
             # A plain frame rate; whether it is interlaced is its own attribute.
             q.fps = streams.frame_rate or ""
             q.scan = streams.scan_type if streams.scan_type in ("progressive", "interlaced") else ""
+            q.audio_languages, q.subtitles = ", ".join(streams.audio_languages), ", ".join(streams.subtitles)
     return q
+
+
+OWN_ATTRS = ("source_from", "width", "fps", "states", "language", "audio_languages", "subtitles")    # the file's, not its name's
 
 
 def _fill_unknown(q, known):
     """A link's quality is what its name says; what the name leaves unknown is the file's, since
     the file came from that torrent."""
     for f in fields(Quality):
-        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in ("source_from", "width", "fps", "states", "language"):
+        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in OWN_ATTRS:
             setattr(q, f.name, getattr(known, f.name))
     if q.source_from == "unknown" and q.source:
         q.source_from = known.source_from
@@ -203,6 +256,7 @@ class _Open:
         self.target, self.kind, self.disk, self.doc, self.on_disk = target, kind, disk, doc, on_disk
         self.touched = False
         self.split = ()             # Plex keeps the item in these folders, some of them not this one
+        self.unlike = ""            # Plex's name for the item, when its folder is called something else
 
     @property
     def nfo(self):
@@ -267,7 +321,7 @@ def _ts(iso):
 
 class NfoWriter:
     def __init__(self, store, roots, plex, qbit, log, clock=time.time, batch_folders=20, plex_calls=40, rename=None,
-                 paths=None, streaming=None, created_log=None):
+                 paths=None, streaming=None, created_log=None, series=None, moving=None):
         self.store, self.roots, self.plex, self.qbit, self.log = store, roots, plex, qbit, log
         # G1's rollback list: every .nfo this writer creates, as JSON lines {"at", "path"} (the
         # relay path), each written before its file is made. Never pruned. None: no list.
@@ -275,6 +329,8 @@ class NfoWriter:
         self.streaming = streaming      # someone is watching on Plex: the backlog's writes wait
         self.clock, self.batch_folders, self.plex_calls, self.rename = clock, batch_folders, plex_calls, rename
         self.paths = paths              # relay path -> the container's path; None: they are the same
+        self.series = series or (lambda target: None)       # a show's folder -> Sonarr's series record
+        self.moving = moving or (lambda paths: "")          # why a move has a hand in one of these folders, or ""
         self._gone = set()
         self._name_only_at = float("-inf")
 
@@ -488,31 +544,40 @@ class NfoWriter:
             os.close(fd)
 
     def _hold_split(self, o):
-        """One item, one .nfo: a new .nfo waits when Plex keeps its item in another folder too, or
-        when another folder's .nfo already has its ids, until the hub clears it (SPLIT_OK_KEY)."""
+        """One item in two folders (Plex keeps it in both, or another folder's .nfo has its ids): each folder
+        gets its own .nfo for its own files. A new one waits while a move of either is open, for its first 24
+        hours, and while Plex calls this folder's item something else, unless the hub cleared it (SPLIT_OK_KEY)."""
         ids = _ids(o.doc)
         cleared = set(self.store.get(SPLIT_OK_KEY) or [])
-        ok = o.target in cleared or any(i in cleared for i in ids)
-        name, tag = _base(o.target), hashlib.sha1(o.target.encode()).hexdigest()[:8]
-        held = False
-        if o.split and not ok:
-            attention_post(self.store, "nfo-split-" + tag, f"{name} sits in more than one folder",
-                           f"Plex keeps it in: {', '.join(o.split)}. Magnet writes no .nfo for it until the "
-                           f"hub or the NAS hub clears it.", self.clock)
-            held = True
-        else:
-            attention_clear(self.store, "nfo-split-" + tag)
-        others = [t for t in self.store.nfo_ids_elsewhere(ids, o.target) if self._has_nfo(t)] if not ok else []
-        if others:
-            attention_post(self.store, "nfo-second-" + tag, f"{name} would be a second .nfo",
-                           f"{', '.join(others)} already has an .nfo with its ids ({', '.join(ids)}). Magnet "
-                           f"writes none in {o.target} until the hub or the NAS hub clears it.", self.clock)
-            held = True
-        else:
-            attention_clear(self.store, "nfo-second-" + tag)
-        if held:
-            self.store.event("nfo_held_split", "", o.target)
-            raise _Hold(o.target)
+        name, key = _base(o.target), "nfo-split-" + hashlib.sha1(o.target.encode()).hexdigest()[:8]
+        attention_clear(self.store, key.replace("-split-", "-second-"))         # its name before 12-22's rule
+        others = sorted({f for f in o.split if f != o.target}
+                        | {t for t in self.store.nfo_ids_elsewhere(ids, o.target) if self._has_nfo(t)})
+        ok = not others or o.target in cleared or any(i in cleared for i in ids)
+        since = self.store.get(SPLIT_SINCE_KEY) or {}
+        why = "" if ok else self._why_hold(o, others, since.get(o.target))
+        if not why:
+            attention_clear(self.store, key)
+            if o.target in since:
+                self.store.update(SPLIT_SINCE_KEY, lambda v: {k: t for k, t in (v or {}).items() if k != o.target})
+            return
+        if o.target not in since:
+            self.store.update(SPLIT_SINCE_KEY, lambda v: {**(v or {}), o.target: self.clock()})
+        attention_post(self.store, key, f"{name} is in more than one folder",
+                       f"It is also in {', '.join(others)}. Magnet writes no .nfo in {o.target} yet: {why}.", self.clock)
+        self.store.event("nfo_held_split", "", o.target)
+        raise _Hold(o.target)
+
+    def _why_hold(self, o, others, since):
+        if o.unlike:
+            return f"Plex calls it {o.unlike}. The hub or the NAS hub clears it"
+        if since is None or self.clock() - since < SPLIT_HOLD_S:
+            return "it waits 24 hours, in case a move is not finished"
+        try:
+            return self.moving([o.target, *others])
+        except Exception as e:
+            self.log(f"nfo: cannot tell whether {o.target} is being moved: {e}")
+            return "Magnet cannot tell whether a move is still open"
 
     def _has_nfo(self, target):
         disk = self._disk(target)
@@ -827,8 +892,7 @@ class NfoWriter:
                 self._seat(doc, key[0], _dir(rel), entry)
             else:
                 doc.extras = [e for e in doc.extras if e.file != rel] + [entry]
-            if not doc.title:
-                doc.title, doc.year = _show_name(o.target)
+            self._identify(o, streams if plex_used else None)
         else:
             entry = Version(file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime), quality=quality,
                             release=d.release_name, made_from=made, edition=d.release.edition or "")
@@ -842,12 +906,44 @@ class NfoWriter:
                 doc.title = (streams.title if streams else "") or d.release.title or ""
                 doc.year = (streams.year if streams else None) or d.release.year
             if streams and not doc.ids:
-                for i, g in enumerate(gd for gd in streams.guids if "://" in gd):
-                    t, v = g.split("://", 1)
-                    doc.ids.append(UniqueId(t, v, "true" if i == 0 else ""))
+                doc.ids = _unique_ids(streams.guids)
+            if streams and streams.title:
+                folder_title, year = _show_name(folder)
+                if not (_same_name(folder_title, streams.title) and _near(year, streams.year)):
+                    o.unlike = f"{streams.title} ({streams.year})"
         o.touched = True
         if infohash:
             self._original_link(o, infohash, body, entry, now)
+
+    def _identify(self, o, streams):
+        """A show's title, year and ids: Plex's match, then Sonarr's series, then its folder's name."""
+        doc, (name, year) = o.doc, _show_name(o.target)
+        key = "nfo-show-year-" + hashlib.sha1(o.target.encode()).hexdigest()[:8]
+        if streams is not None and streams.show_title:
+            called = f"{_show_name(streams.show_title)[0]} ({streams.show_year})"
+            if not _near(year, streams.show_year):
+                o.unlike = called
+                attention_post(self.store, key, f"Plex may have matched {_base(o.target)} wrongly",
+                               f"Plex calls it {called}. Magnet takes nothing from that match until the years "
+                               "agree: fix the match in Plex, or the folder's name.", self.clock)
+            else:
+                attention_clear(self.store, key)
+                o.unlike = "" if _same_name(name, streams.show_title) else called
+                doc.title, doc.year = _show_name(streams.show_title)[0], streams.show_year or year
+                doc.ids = _unique_ids(streams.show_guids) or doc.ids
+        if not doc.ids:
+            try:
+                s = self.series(o.target) or {}
+            except Exception as e:                      # Sonarr may be paused: the folder's name for now
+                self.log(f"nfo: Sonarr does not say what {o.target} is: {e}")
+                s = {}
+            if s.get("title") and _near(year, s.get("year")):
+                doc.title, doc.year = _show_name(s["title"])[0], s.get("year") or year
+                doc.ids = _unique_ids(f"{t}://{s[k]}" for t, k in (("imdb", "imdbId"), ("tmdb", "tmdbId"),
+                                                                    ("tvdb", "tvdbId")) if s.get(k))
+        if not doc.title:
+            doc.title, doc.year = name, year
+        doc.edition = show_mark(name, doc.title)
 
     def _seat(self, doc, number, folder, entry):
         season = next((s for s in doc.seasons if s.number == number), None)

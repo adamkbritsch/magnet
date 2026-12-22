@@ -1,6 +1,7 @@
 """The equal-or-better rule (design 10.5, 10.7): may a candidate release stand in for the NAS
 file, and in what order are the candidates that may."""
 import re
+from dataclasses import replace
 from typing import NamedTuple
 
 from .constants import ALIVE_MIN_SEEDERS, VIDEO_EXTS
@@ -146,6 +147,33 @@ def show_title(title):
             year, t = int(m.group(1)), t[:m.start()]
             continue
         return _key(t), year
+
+
+def _spoken(s):
+    return [w.replace("colour", "color") for w in re.findall(r"[a-z0-9]+", (s or "").lower())]
+
+
+ANY_VERSION = {"episodes", "episode", "edition", "version", "cut", "series", "the"}   # words that single no version out
+
+
+def version_words(version):
+    """The words of a show's special version that a release of it must say: "Superfan Episodes" is ["superfan"]."""
+    words = _spoken(version)
+    return [w for w in words if w not in ANY_VERSION] or words
+
+
+def _version(nas, cand, cand_name):
+    """A show whose folder names a special version (plan check B5) takes only releases that say its words, in any
+    ending (Color, Colorized). The release with those words off its title, or None when it does not say them."""
+    need = version_words(nas.version)
+    said = _spoken(cand_name or cand.title)
+    if not all(any(s.startswith(w) for s in said) for w in need):
+        return None
+    title, need = (cand.title or "").split(), tuple(need)
+    says = [any(w.startswith(need) for w in _spoken(t)) for t in title]
+    plain = [says[i] or set(_spoken(t)) <= ANY_VERSION for i, t in enumerate(title)]
+    at = next((i for i in range(1, len(title)) if says[i] and all(plain[i:])), len(title))
+    return replace(cand, title=" ".join(title[:at]))
 
 
 def _is_tv(r):
@@ -443,6 +471,10 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     cand_name, the candidate's full name, is where a frame-rate word or a DV profile the parse
     keeps no field for is read (rank passes it)."""
     states = {}
+    if nas.version:
+        cand = _version(nas, cand, cand_name)
+        if cand is None:
+            return _refused(states, "version")
     if _is_tv(nas):
         if not _same_show(nas, cand, evidence, states):
             return _refused(states, "title")

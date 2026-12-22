@@ -70,7 +70,7 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     Returns the context W4's runners share."""
     from .nfo.paths import Paths, Roots
     from .nfo.plexinfo import PlexLibrary
-    from .nfo.service import Nfo, NfoContext, sonarr_imdb
+    from .nfo.service import Nfo, NfoContext, sonarr_imdb, sonarr_series
     from .nfo.watch import NfoHooks, watch_run
     from .nfo.writer import NfoWriter
     from .sorter import MOVIES, TV
@@ -91,8 +91,14 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
         seasons.nfo = hooks
     rename = os.environ.get("NFO_RENAME", "0").strip().lower() in ("1", "true", "yes")
     api.nfo_api = Nfo(ctx, env_rename=rename, hooks=hooks, series_imdb=sonarr_imdb(sonarr, paths))
+
+    def moving(folders):
+        from .library_move import in_flight
+        lib = getattr(api, "library_move", None)
+        return in_flight(sorter.relay, api.mover)(folders) or (lib.busy(folders) if lib else "")
     writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming,
-                       created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"))
+                       created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"),
+                       series=sonarr_series(sonarr, paths), moving=moving)
     threading.Thread(target=writer.run, name="nfo", daemon=True).start()
     threading.Thread(target=watch_run, args=(ctx,), name="nfo-watch", daemon=True, kwargs={
         "finder": sorter.torrent_for, "archive_dir": os.path.join(env("DATA_DIR", "/data"), "nfo-archive")}).start()

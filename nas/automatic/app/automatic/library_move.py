@@ -119,6 +119,12 @@ class LibraryMove:
         self._wake.set()
         return {"id": jid}
 
+    def busy(self, paths):
+        """Why a move not yet ended has a hand in one of these folders, or "" (the .nfo writer asks)."""
+        with self._lock:
+            mine = {p for j in self._jobs if j["state"] in ("queued", "running") for p in (j["src"], j["dest"])}
+        return "a library move of it is not finished" if mine & set(paths) else ""
+
     def view(self, jid):
         with self._lock:
             job = next((j for j in self._jobs if j["id"] == int(jid)), None)

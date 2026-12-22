@@ -17,6 +17,7 @@ from .units import covers
 HEADER = b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 QUALITY_ATTRS = ("resolution", "width", "source", "source_from", "hdr", "dv", "codec", "bitdepth", "fps", "scan",
                  "audio", "channels", "atmos", "group", "specials")
+SET_ATTRS = ("language", "audio_languages", "subtitles", "states")     # written only when set
 CHECK_ATTRS = ("at", "seeders", "leechers", "completed", "trackers", "confirmed", "method")
 
 
@@ -53,6 +54,8 @@ class Quality:
     group: str = ""
     specials: str = ""              # ", "-separated
     language: str = ""              # a version: its default audio stream's (Plex); a link: its tracks' (evidence), default first; written only when set
+    audio_languages: str = ""       # a version's or episode's: every audio track's (Plex), "en, en:commentary"
+    subtitles: str = ""             # and every subtitle track's, "en:forced, fr"; "none" when it has none
     states: str = ""                # ", "-separated attr:state (evidenced: Plex's streams proved it); written only when set
 
     @classmethod
@@ -212,6 +215,7 @@ class ShowDoc:
     ids: list = field(default_factory=list)
     written: str = ""
     episode_list: str = ""          # sonarr | tvmaze | none
+    edition: str = ""               # a special version of the whole show ("Superfan Episodes"); written only when set
     seasons: list = field(default_factory=list)
     extras: list = field(default_factory=list)
     links: list = field(default_factory=list)
@@ -241,7 +245,7 @@ def _el(parent, tag, attrs=(), text=None):
 
 def _quality(parent, q):
     _el(parent, "quality", [(a, getattr(q, a)) for a in QUALITY_ATTRS]
-        + [(a, getattr(q, a)) for a in ("language", "states") if getattr(q, a)])
+        + [(a, getattr(q, a)) for a in SET_ATTRS if getattr(q, a)])
 
 
 def _optional(parent, made_from, search):
@@ -317,6 +321,8 @@ def render(doc):
     mattrs = [("version", SCHEMA_VERSION), ("written", doc.written)]
     if is_show:
         mattrs.append(("episode_list", doc.episode_list))
+        if doc.edition:
+            mattrs.append(("edition", doc.edition))
     mag = _el(root, "magnet", mattrs)
     s = doc.summary
     if is_show:
@@ -387,7 +393,7 @@ def _text(e, tag):
 
 def _read_quality(e):
     q = e.find("quality")
-    return Quality(**{a: q.get(a, "") for a in QUALITY_ATTRS + ("language", "states")}) if q is not None else Quality()
+    return Quality(**{a: q.get(a, "") for a in QUALITY_ATTRS + SET_ATTRS}) if q is not None else Quality()
 
 
 def _read_optional(e):
@@ -461,7 +467,7 @@ def read_doc(path):
 def _read_magnet(doc, mag, is_show):
     doc.written = mag.get("written", "")
     if is_show:
-        doc.episode_list = mag.get("episode_list", "")
+        doc.episode_list, doc.edition = mag.get("episode_list", ""), mag.get("edition", "")
     for e in mag:
         if e.tag == "summary":
             doc.summary = Summary(redownload=_int(e.get("redownload")), versions=_int(e.get("versions")),
