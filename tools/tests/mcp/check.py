@@ -1,7 +1,9 @@
 """The MCP server starts over stdio, lists every tool with annotations, and says what is
 wrong (rather than crashing) when Magnet is not set up. Offline: no service is reached."""
 import asyncio
+import contextlib
 import importlib.util
+import io
 import os
 import sys
 import tempfile
@@ -98,8 +100,11 @@ async def main():
             return {"path": params["path"], "is_dir": True}
         if path == "v1/browse":
             await gate.wait()
-            if listing.get(params["path"]):
-                raise m.MagnetError("the Files relay: " + listing[params["path"]])
+            says = listing.get(params["path"])
+            if isinstance(says, list):      # one answer per try, then it lists
+                says = says.pop(0) if says else None
+            if says:
+                raise m.MagnetError("the Files relay: " + says)
             return {"path": params["path"], "entries": [], "total": 0}
         if path == "v1/nfo/notes":
             raise m.MagnetError("the NAS service: no such endpoint")
@@ -114,6 +119,7 @@ async def main():
             await asyncio.wait_for(m._notes.join(), 5)
 
     m.call = fake_call
+    m.DIR_WAITS = (0, 0)       # no real waiting between tries
     try:
         reply = await asyncio.wait_for(m.magnet_files_rename(d + "/A (2020)", "B (2020)"), 2)
     except Exception as e:
@@ -135,12 +141,34 @@ async def main():
           notes_sent() == [[{"op": "moved", "from": d + "/In/f.mkv", "to": d + "/F (2020)/f.mkv", "is_dir": False}]],
           f"{sent!r}")
 
-    sent.clear()
-    gate.clear()
-    listing[d + "/G (2020)/g.mkv"] = "busy: too many directory listings in flight"
-    await m.magnet_files_move(d + "/In/g.mkv", d + "/G (2020)")
-    await drained()
-    check("a relay too busy to list sends no note", notes_sent() == [], f"{sent!r}")
+    async def move_and_log(name):
+        """Move a file, wait for its note, and return what the server logged."""
+        sent.clear()
+        gate.clear()
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            await m.magnet_files_move(d + "/In/" + name, d + "/G (2020)")
+            await drained()
+        return log.getvalue()
+
+    busy, there = "busy: too many directory listings in flight", "no such folder: "
+    listing[d + "/G (2020)/g.mkv"] = [busy, there]
+    await move_and_log("g.mkv")
+    check("a relay too busy at first is asked again, and the note goes",
+          notes_sent() == [[{"op": "moved", "from": d + "/In/g.mkv", "to": d + "/G (2020)/g.mkv", "is_dir": False}]],
+          f"{sent!r}")
+
+    listing[d + "/G (2020)/h.mkv"] = busy
+    said = await move_and_log("h.mkv")
+    check("one that stays busy sends no note, after three tries",
+          notes_sent() == [] and sum(p_ == "v1/browse" for _, p_, _, _ in sent) == 3, f"{sent!r}")
+    check("and the log names the move whose note was skipped",
+          said.count("\n") == 1 and "not sent" in said and d + "/G (2020)/h.mkv" in said, repr(said))
+
+    listing[d + "/G (2020)/i.mkv"] = there
+    said = await move_and_log("i.mkv")
+    check("a note the NAS refused is logged too, with why",
+          said.count("\n") == 1 and "not sent" in said and d + "/G (2020)/i.mkv" in said
+          and "no such endpoint" in said, repr(said))
 
 asyncio.run(main())
 print("\nmcp: all passed" if not failures else f"\nmcp: {failures} FAILED")

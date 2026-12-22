@@ -28,6 +28,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -664,15 +665,23 @@ def nfo_notes_for(op: str, path: str, *, is_dir: bool = False, reply: dict | Non
 
 async def _send_notes(notes: list[dict]) -> None:
     """Hand the notes to the NAS service. A failure here (an older NAS's 404, the writer off,
-    no Automatic set up, no answer) never fails the file tool that already did its work."""
+    no Automatic set up, no answer) is only logged: it never fails the file tool that already
+    did its work."""
     if not notes:
         return
     try:
         await call("automatic", "POST", "v1/nfo/notes", body={"notes": notes}, timeout=15)
-    except Exception:
-        pass
+    except Exception as e:
+        _not_sent(notes, str(e) or type(e).__name__)
 
 
+def _not_sent(notes: list[dict], why: str) -> None:
+    """One line on stderr (stdout is the protocol), which the client keeps in its log."""
+    what = ", ".join(f"{n['op']} {n.get('to') or n['path']}" for n in notes)
+    print(f"magnet: .nfo note not sent ({what}): {why}", file=sys.stderr, flush=True)
+
+
+DIR_WAITS = (5, 30)      # seconds before each new try at telling a file from a folder
 _notes: asyncio.Queue | None = None      # (op, path, kw), drained in order by one worker
 _notes_worker: asyncio.Task | None = None
 
@@ -700,7 +709,13 @@ async def _send_queued_notes() -> None:
             notes = nfo_notes_for(op, path, **kw)
             if op in ("rename", "move"):
                 is_dir = await _is_dir(notes[0]["to"])
+                for wait in DIR_WAITS:
+                    if is_dir is not None:
+                        break
+                    await asyncio.sleep(wait)
+                    is_dir = await _is_dir(notes[0]["to"])
                 if is_dir is None:
+                    _not_sent(notes, "the relay would not say whether it is a file or a folder")
                     continue
                 notes = nfo_notes_for(op, path, is_dir=is_dir, **kw)
             await _send_notes(notes)
