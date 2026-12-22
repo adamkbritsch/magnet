@@ -275,7 +275,9 @@ async def magnet_files_mkdir(parent: Path_, name: str) -> dict:
 @mcp.tool(annotations=WRITE)
 async def magnet_files_rename(path: Path_, new_name: Annotated[str, Field(description="New name, no slashes")]) -> dict:
     """Rename on the NAS. On the seedbox this makes a renamed copy, so the original keeps seeding."""
-    return await call("relay", "POST", "v1/rename", body={"path": path, "new_name": new_name})
+    reply = await call("relay", "POST", "v1/rename", body={"path": path, "new_name": new_name})
+    await _note("rename", path, reply=reply)
+    return reply
 
 
 @mcp.tool(annotations=WRITE)
@@ -302,13 +304,17 @@ async def magnet_files_move(
         body["new_name"] = new_name
     if overwrite:
         body["overwrite"] = "1"
-    return await call("relay", "POST", "v1/move", body=body)
+    reply = await call("relay", "POST", "v1/move", body=body)
+    await _note("move", path, dest_dir=dest_dir, new_name=new_name, overwrite=overwrite)
+    return reply
 
 
 @mcp.tool(annotations=DESTROY)
 async def magnet_files_delete(path: Path_) -> dict:
     """Delete a file or folder on the NAS or seedbox. Permanent: there is no trash."""
-    return await call("relay", "POST", "v1/delete", body={"path": path}, timeout=300)
+    reply = await call("relay", "POST", "v1/delete", body={"path": path}, timeout=300)
+    await _note("delete", path)
+    return reply
 
 
 @mcp.tool(annotations=WRITE)
@@ -390,7 +396,9 @@ async def magnet_files_upload_from_mac(
             except urllib.error.HTTPError as e:
                 raise MagnetError(f"the Files relay: {e.read()[:300].decode('utf-8', 'replace') or e.code}") from None
 
-    return await asyncio.to_thread(push)
+    reply = await asyncio.to_thread(push)
+    await _note("upload", dest)
+    return reply
 
 
 # -- moves between NAS volumes (done by the NAS service; the relay cannot) -----------------
@@ -618,6 +626,64 @@ async def magnet_review_action(
 async def magnet_sources() -> dict:
     """Which torrent sites Sonarr searches (through Prowlarr) and their health."""
     return await call("automatic", "GET", "v1/sources")
+
+
+# -- .nfo (the NAS service writes movie.nfo and tvshow.nfo) --------------------------------
+@mcp.tool(annotations=READ)
+async def magnet_nfo_weak(below: Annotated[int, Field(ge=0, le=100)] = 60) -> list:
+    """Movies and shows whose .nfo re-download score is below `below` (0-100):
+    path, kind (movie|show), redownload, reason."""
+    return await call("automatic", "GET", "v1/nfo/weak", {"below": below})
+
+
+def nfo_notes_for(op: str, path: str, *, is_dir: bool = False, reply: dict | None = None,
+                  dest_dir: str | None = None, new_name: str | None = None,
+                  overwrite: bool = False) -> list[dict]:
+    """The notes for `POST /v1/nfo/notes` after a file tool changed `path` outside a relay
+    job, in the shapes Files sends. Only NAS paths (/queue/...) have a .nfo to keep right,
+    and a seedbox rename the relay deferred has not happened yet."""
+    if not path.startswith("/queue/"):
+        return []
+    parent, _, last = path.rstrip("/").rpartition("/")
+    if op == "rename":
+        if not reply or reply.get("deferred") or not reply.get("name"):
+            return []
+        return [{"op": "moved", "from": path, "to": f"{parent}/{reply['name']}", "is_dir": is_dir}]
+    if op == "move":
+        note = {"op": "moved", "from": path, "to": f"{(dest_dir or '').rstrip('/')}/{new_name or last}",
+                "is_dir": is_dir}
+        if overwrite:
+            note["replaced"] = True
+        return [note]
+    if op == "delete":
+        return [{"op": "removed", "path": path}]
+    if op == "upload":
+        return [{"op": "arrived", "path": path, "is_dir": False, "via": "mac"}]
+    return []
+
+
+async def _send_notes(notes: list[dict]) -> None:
+    """Hand the notes to the NAS service. A failure here (an older NAS's 404, the writer off,
+    no Automatic set up, no answer) never fails the file tool that already did its work."""
+    if not notes:
+        return
+    try:
+        await call("automatic", "POST", "v1/nfo/notes", body={"notes": notes}, timeout=15)
+    except Exception:
+        pass
+
+
+async def _note(op: str, path: str, **kw: Any) -> None:
+    """After a file tool succeeded: its notes, with is_dir for a rename or move from one stat
+    of where it now is (no note if that stat fails), sent. Never raises."""
+    try:
+        notes = nfo_notes_for(op, path, **kw)
+        if notes and op in ("rename", "move"):
+            st = await call("relay", "GET", "v1/stat", {"path": notes[0]["to"]}, timeout=120)
+            notes = nfo_notes_for(op, path, is_dir=bool(st.get("is_dir")), **kw)
+        await _send_notes(notes)
+    except Exception:
+        pass
 
 
 def main():
