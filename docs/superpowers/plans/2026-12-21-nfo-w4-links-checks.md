@@ -109,7 +109,8 @@ Open with Automatic (PENDING, asked 2026-12-21; Tasks 8, 10, 12 and 16 assume th
   `dead-a-month`, `since`/`recheck_until` set), so the monthly recheck needs no `ctx.read` of every .nfo.
 - P2: raw job files on the seedbox: `Relay.upload(path, data: bytes)` (POST `v1/upload?path=`), `Relay.fetch(path,
   limit=4 MiB) -> bytes` (GET `v1/fetch?path=`); `WORKER_ROOT = "/seedbox/downloads/.magnet-worker"` in constants.
-- P3: `NfoContext.torrents` (the existing `Torrents`) for the metadata check's add.
+- P3: `NfoContext.torrents` (the existing `Torrents`) for the metadata check's add, and `NfoContext.qbit` (the
+  existing `QBit`) for its `torrents/info`, `torrents/files` and delete.
 - P4: `search.py` also enqueues `abandon(target, infohash, "displaced", since, "")` when `pick` displaces a link.
 - P5: `live_next` returns `{"items": [...], "remaining": N}` rather than a bare list, so the reply can carry
   `remaining`.
@@ -117,6 +118,10 @@ Open with Automatic (PENDING, asked 2026-12-21; Tasks 8, 10, 12 and 16 assume th
   links on a `check` row whose status is alive. If W1 wants a separate builder for this, name it.
 - P7: the format of `covers` in `nfo_links`. W4 assumes comma-joined unit keys.
 - P8: the attention key `nfo-worker-stale` (the hub's ruling), posted and cleared by W4's runners.
+- P9 (hub ruling): a `made_from` row on `/v1/nfo/known` with `infohash` "" sets the version's `made_from` and adds
+  no link row. The item counts as having no link, so the search backfill treats it like any other.
+- P10: `nfo_links` rows also carry `trackers` (a list): most known rows have no magnet, so `uri` alone would
+  lose their own trackers.
 
 ## Review Focus
 
@@ -698,31 +703,28 @@ def test_low_score_target_researched_after_seven_days(self):
 
 **Files:** Create `tools/nfo/import_visionary.py`, `tools/nfo/tests/test_import_visionary.py`.
 
-- [ ] **Step 1: Ask the Visionary chat** (id in the hub README) which file records
-  master -> source, read-only, and its format. Masters reuse the source's stem and end " HDR10 DV upscaled" or
-  " SDR upscaled". Write the answer in `~/magnet-hub/projects/nfo/w4-visionary.md`.
+- [x] **Step 1: Ask the Visionary chat** which file records master -> source, read-only, and its format. Answer
+  (private, `~/magnet-hub/projects/nfo/w4-visionary.md`): only its history file, capped at 200 rows. A movie
+  row keeps the source's stem; an episode row keeps only the SxxExx key. A master's own name can't give its
+  source: Visionary rewrites the codec, resolution and bit depth in it (x264 -> x265, 1080p -> 2160p).
 
 **Interfaces:**
 - Produces:
-  - `MASTER_MARKERS = (" HDR10 DV upscaled", " SDR upscaled")`;
-  - `source_stem(master_name: str) -> str | None`: the extension and marker removed, or None when there is no
-    marker;
-  - `pairs(state_path: str | None, masters: list[str]) -> list[tuple[str, str]]` gives (master file name,
-    source release name), from Visionary's state when given, else from `source_stem`;
-  - `rows(pairs) -> list[dict]` gives N2 rows `{"infohash": "", "name": source, "nas_path": master_name,
-    "made_from": {"release": source, "by": "visionary"}, ...}`;
-  - `main(argv, post=None) -> int`: `import_visionary.py --masters <list file> [--state <path>] [--dry-run]`.
-    It never writes to Visionary's files.
+  - `is_master(name) -> bool`: W1's `is_visionary_master` pattern;
+  - `pairs(history_path) -> list[tuple[str, str]]` gives (master basename, source stem) from `kind` "movie"
+    rows only, the newest row winning for one master. Episode and other rows give none;
+  - `rows(pairs) -> list[dict]` gives N2 rows `{"infohash": "", "name": source, "nas_path": master basename,
+    "made_from": {"release": source, "by": "visionary"}, "sources": ["visionary"], ...}` (P9);
+  - `main(argv, post=None) -> int`: `import_visionary.py --history <path> [--masters <list file>] [--dry-run]`.
+    `--masters` only counts the masters with no pair. It never writes to Visionary's files, and prints counts only.
 
-- [ ] **Step 2: Failing tests:** `test_source_stem_strips_each_marker`, `test_non_master_gives_none`,
-  `test_state_pairs_win_over_stem`, `test_rows_carry_made_from` (made-up names).
-- [ ] **Step 3: Run** `cd tools/nfo && PYTHONPATH=. python3 -m unittest tests.test_import_visionary -v`.
-  Expected: FAIL. **Step 4: Implement.** **Step 5: Run.** Expected: 4 tests OK.
-- [ ] **Step 6: Commit**, message "nfo: Visionary masters' source links".
-- [ ] **Step 7 (live, with the owner's go through the hub):** get the master list from the NAS through Magnet's
-  file search (names ending in a
-  marker). Dry run first, then post. Masters whose source can't be found stay "source unknown" and get no
-  link. Report counts.
+- [x] **Step 2: Failing tests:** `test_is_master_matches_w1s_markers`, `test_movie_rows_pair_master_with_source_stem`,
+  `test_episode_and_youtube_rows_give_no_pair`, `test_newest_row_wins_for_the_same_master`,
+  `test_rows_carry_made_from`, `test_master_name_alone_never_gives_a_source`,
+  `test_dry_run_posts_nothing_and_prints_counts_only` (made-up names).
+- [x] **Steps 3-6:** red, implement, 7 tests OK, commit "nfo: Visionary masters' source links".
+- [ ] **Step 7 (live, with the owner's go through the hub):** dry run on the history file, then post. Masters
+  with no pair stay "source unknown" and get no link (design rule 6, until the owner rules otherwise). Report counts.
 
 ### Task 15: First weekly check and score pass, live (after Task 13, with W1 wiring deployed)
 
@@ -760,7 +762,10 @@ dict; and lists recording `enqueue`, `attention` and `log` calls.
     "min_seeders", "page"?}], "remaining": int}` (P5). It takes the oldest unleased items for that site and
     leases each for `LIVE_LEASE_S`. `page` appears only when an item carries one; nothing fills it yet.
   - `search.live_result(store, body: dict) -> dict`: stores the I3 result under `nfo.search.live_results` for
-    the next `search.tick`, and returns `{"queued": 1}`. An unknown id gets `{"error": "unknown id"}`.
+    the next `search.tick`, and returns `{"queued": 1}`. A late result (its lease ran out, but the item was not
+    leased again) is accepted, since those pages may have cost the owner a bot check (hub ruling). The reply is
+    `{"error": "unknown id"}` only when the item is gone or leased to another batch; W5 treats that as
+    acknowledged and drops it.
   - `delete_result(ctx, key: str, job_id: str) -> bool` (in `check.py`; `search.py` uses it too). The guard
     (the owner's yes, Task 5):
     - it deletes `WORKER_ROOT + "/results/" + job_id + ".json"` only when `job_id` matches
@@ -846,6 +851,8 @@ def test_displaced_link_is_abandoned_as_displaced(self):         # P4
 def test_no_box_match_queues_a_live_item_per_live_site(self):
 def test_live_next_leases_and_counts_remaining(self):            # second call within LIVE_LEASE_S gets other items; remaining counts pending
 def test_live_result_is_picked_on_the_next_tick(self):
+def test_live_result_after_its_lease_ran_out_is_accepted(self):   # not leased again: queued, picked on the next tick
+def test_live_result_for_an_item_leased_to_another_batch_is_unknown(self):
 def test_live_result_with_unknown_id_is_refused(self):
 def test_run_logs_an_exception_and_keeps_going(self):            # tick raises once: ctx.log has it, sleep(TICK_S), next tick runs
 ```
