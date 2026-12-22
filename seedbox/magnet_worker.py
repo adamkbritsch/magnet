@@ -12,6 +12,7 @@ Nothing is installed on the box: this file is the whole worker.
 """
 import base64
 import contextlib
+import email.utils
 import datetime
 import fcntl
 import glob
@@ -55,6 +56,10 @@ CONN_TTL_S = 55             # a BEP 15 connection id lasts a minute
 USER_AGENT = "magnet-worker/1"
 
 QUERY_GAP_S = 3             # one query every 3 s per site
+LOOP_TIMEOUT_S = 285        # the screen loop's `timeout` on each run (w4-seedbox.md); a run must end before it
+COOLDOWN_S = 3600           # a site that rate-limits or challenges rests this long, across runs ...
+COOLDOWN_MAX_S = 86400      # ... doubling on each repeat, up to a day
+RETRY_AFTER_MAX_S = 7 * 86400   # a site's own Retry-After is honoured, up to a week
 SEARCH_TIMEOUT_S = 15       # per read
 SEARCH_TOTAL_S = 30         # one whole site request
 SEARCH_MAX_BYTES = 2 << 20
@@ -104,7 +109,7 @@ def _clock():
 
 
 def _log(msg):
-    print(msg, flush=True)      # cron appends stdout to worker.log
+    print(msg, flush=True)      # the screen loop appends stdout to worker.log
 
 
 def _load_state(root):
@@ -622,6 +627,28 @@ def _search_row(item, error, results=()):
     return {"query": item.get("query"), "site": item.get("site"), "error": error, "results": list(results)}
 
 
+def _retry_after(value, now):
+    """Seconds a Retry-After header asks for (a number, or an HTTP date), or None when unreadable."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return min(int(value), RETRY_AFTER_MAX_S)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None:
+        return None
+    return min(max(when.timestamp() - now, 0), RETRY_AFTER_MAX_S)
+
+
+def _cooldown_s(strikes, retry_after):
+    if retry_after is not None:
+        return retry_after
+    return min(COOLDOWN_S * 2 ** max(strikes - 1, 0), COOLDOWN_MAX_S)
+
+
 def _per_site(items):
     """I4 items {"query", "sites": [...], "imdb"?} -> one {"query", "site", "imdb"} per site."""
     rows = []
@@ -633,11 +660,12 @@ def _per_site(items):
     return rows
 
 
-def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
+def search(items, deadline, sleep=time.sleep, now=time.time, run=None, state=None):
     """I4 search: each item {"query", "sites": [...]} (or one "site") gives one
     {"query", "site", "error", "results"} per site, in item order.
     Sites are taken round-robin, one query every QUERY_GAP_S per site. A challenge page or a
-    429 stops that site for the rest of the run (run: main()'s, across jobs); a reply whose
+    429 stops that site for the rest of the run (run: main()'s, across jobs) and rests it across
+    runs (state["site_cooldown"]: Retry-After, else COOLDOWN_S doubling per repeat); a reply whose
     shape the parser doesn't recognise is an error, never an empty result. error "" means
     the site really answered."""
     items = _per_site(items)
@@ -654,6 +682,12 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
         first_seen.setdefault(site, len(first_seen))
         queues.setdefault(site, []).append(i)
     next_ok, stopped = run["next_ok"], run["stopped"]
+    cool = state.setdefault("site_cooldown", {}) if state is not None else {}
+    for site, c in list(cool.items()):
+        if not isinstance(c, dict):
+            del cool[site]
+        elif site not in stopped and float(c.get("until") or 0) > now():
+            stopped[site] = c.get("why") or "rate-limited"     # still resting from an earlier run
     while any(queues.values()):
         site = min((s for s in queues if queues[s]), key=lambda s: (next_ok.get(s, 0.0), first_seen[s]))
         i = queues[site].pop(0)
@@ -677,11 +711,15 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None):
             continue
         finally:
             next_ok[site] = now() + QUERY_GAP_S
-        if _is_challenge(hdrs, data):
-            stopped[site] = out_err = "challenge"
-        elif status == 429:
-            stopped[site] = out_err = "rate-limited"
-        elif status >= 500:
+        if _is_challenge(hdrs, data) or status == 429:
+            stopped[site] = out_err = "challenge" if status != 429 else "rate-limited"
+            strikes = int((cool.get(site) or {}).get("strikes") or 0) + 1
+            rest = _cooldown_s(strikes, _retry_after(hdrs.get("retry-after"), now()))
+            cool[site] = {"until": now() + rest, "strikes": strikes, "why": out_err}
+            out[i] = _search_row(it, out_err)
+            continue
+        cool.pop(site, None)            # the site answered: no rest owed
+        if status >= 500:
             out_err = "network"
         elif status != 200:
             out_err = "unrecognised"
@@ -709,7 +747,7 @@ def run_job(job, state, deadline, run=None):
         if kind == "scrape":
             out["items"] = scrape(job.get("items") or [], state, deadline, run)
         elif kind == "search":
-            out["items"] = search(job.get("items") or [], deadline, run=run)
+            out["items"] = search(job.get("items") or [], deadline, run=run, state=state)
         else:
             out["error"] = "unknown kind"
     except Exception as e:      # a bug in one job must not wedge the queue

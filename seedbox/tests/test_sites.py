@@ -4,6 +4,7 @@ A localhost HTTP server stands in for every site (SITES' base URLs are pointed a
 no test reaches the internet. Fixture names and hashes are made up; only the shapes are real.
 """
 import http.server
+import email.utils
 import json
 import os
 import tempfile
@@ -280,23 +281,104 @@ class SitesTest(unittest.TestCase):
         # interleaved: the two sites' first queries don't wait on each other
         self.assertEqual(stamps[0][1], stamps[1][1])
 
-    def run_main(self, jobs):
-        """Jobs through the worker's own loop, as the box runs them; returns {id: result}."""
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        os.makedirs(os.path.join(tmp.name, "jobs"))
+    def run_main(self, jobs, root=None):
+        """Jobs through the worker's own loop, as the box runs them; returns {id: result}.
+        root: a folder from an earlier run_main, to run again with its state."""
+        if root is None:
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            root = self.root = tmp.name
+        os.makedirs(os.path.join(root, "jobs"), exist_ok=True)
         for n, job in enumerate(jobs):
-            path = os.path.join(tmp.name, "jobs", job["id"] + ".json")
+            path = os.path.join(root, "jobs", job["id"] + ".json")
             with open(path, "w") as f:
                 json.dump(job, f)
             os.utime(path, (1000 + n, 1000 + n))        # oldest first = list order
         with mock.patch.object(magnet_worker, "_log"):
-            magnet_worker.main(tmp.name)
+            magnet_worker.main(root)
         out = {}
         for job in jobs:
-            with open(os.path.join(tmp.name, "results", job["id"] + ".json")) as f:
+            with open(os.path.join(root, "results", job["id"] + ".json")) as f:
                 out[job["id"]] = json.load(f)
         return out
+
+    def cooldown(self):
+        with open(os.path.join(self.root, "state.json")) as f:
+            return json.load(f).get("site_cooldown", {})
+
+    def set_cooldown(self, **changes):
+        path = os.path.join(self.root, "state.json")
+        with open(path) as f:
+            state = json.load(f)
+        for site, c in changes.items():
+            state["site_cooldown"][site].update(c)
+        with open(path, "w") as f:
+            json.dump(state, f)
+
+    def two_sites(self, job_id):
+        return [{"id": job_id, "kind": "search", "items": [{"query": "Film " + job_id, "sites": ["apibay", "knaben"]}]}]
+
+    def test_a_rate_limited_site_cools_down_across_runs(self):
+        self.fake.replies["apibay"] = (429, JSON, b"{}")                 # no Retry-After
+        self.fake.replies["knaben"] = (200, JSON, fixture("knaben-none.json"))
+        t0 = time.time()
+        self.run_main(self.two_sites("a"))
+        c = self.cooldown()["apibay"]
+        self.assertEqual((c["strikes"], c["why"]), (1, "rate-limited"))
+        self.assertAlmostEqual(c["until"] - t0, magnet_worker.COOLDOWN_S, delta=5)
+        res = self.run_main(self.two_sites("b"), root=self.root)["b"]   # the next run, 5 minutes on
+        self.assertEqual([r["error"] for r in res["items"]], ["rate-limited", ""])
+        self.assertEqual([h[0] for h in self.fake.hits].count("apibay"), 1)   # not asked again
+        self.set_cooldown(apibay={"until": time.time() - 1})            # the hour is over; still limited
+        self.run_main(self.two_sites("c"), root=self.root)
+        c = self.cooldown()["apibay"]
+        self.assertEqual(c["strikes"], 2)
+        self.assertAlmostEqual(c["until"] - time.time(), 2 * magnet_worker.COOLDOWN_S, delta=5)
+        self.set_cooldown(apibay={"until": time.time() - 1})
+        self.fake.replies["apibay"] = (200, JSON, fixture("apibay-none.json"))
+        res = self.run_main(self.two_sites("d"), root=self.root)["d"]
+        self.assertEqual([r["error"] for r in res["items"]], ["", ""])
+        self.assertNotIn("apibay", self.cooldown())                     # a real answer clears it
+
+    def test_cooldown_doubling_stops_at_a_day(self):
+        self.assertEqual(magnet_worker._cooldown_s(1, None), magnet_worker.COOLDOWN_S)
+        self.assertEqual(magnet_worker._cooldown_s(30, None), magnet_worker.COOLDOWN_MAX_S)
+
+    def test_retry_after_is_honoured_in_seconds_or_as_a_date(self):
+        self.fake.replies["apibay"] = (429, dict(JSON, **{"Retry-After": "120"}), b"{}")
+        self.run_main(self.two_sites("a"))
+        self.assertAlmostEqual(self.cooldown()["apibay"]["until"] - time.time(), 120, delta=5)
+        when = email.utils.formatdate(time.time() + 600, usegmt=True)
+        self.assertAlmostEqual(magnet_worker._retry_after(when, time.time()), 600, delta=5)
+        self.assertIsNone(magnet_worker._retry_after("soon", time.time()))
+        self.assertEqual(magnet_worker._retry_after("99999999", time.time()), magnet_worker.RETRY_AFTER_MAX_S)
+
+    def test_a_challenge_cools_down_too(self):
+        self.fake.replies["apibay"] = (200, HTML, fixture("challenge.html"))
+        self.run_main(self.two_sites("a"))
+        self.assertEqual(self.cooldown()["apibay"]["why"], "challenge")
+        res = self.run_main(self.two_sites("b"), root=self.root)["b"]
+        self.assertEqual(res["items"][0]["error"], "challenge")
+        self.assertEqual([h[0] for h in self.fake.hits].count("apibay"), 1)
+
+    def test_25_queries_on_5_sites_take_about_75_seconds_not_375(self):
+        self.serve("none")
+        self.fake.replies["eztv"] = (200, JSON, fixture("eztv-none.json"))
+        items = [{"query": f"Example Show S01E{e:02d}", "imdb": "1234567", "sites": list(magnet_worker.SITES)}
+                 for e in range(1, 26)]
+        t0 = self.clock.now()
+        out = self.run_search(items)
+        self.assertEqual(len(out), 125)
+        self.assertEqual({o["error"] for o in out}, {""})
+        self.assertLess(self.clock.now() - t0, 25 * magnet_worker.QUERY_GAP_S + 5)     # sites interleave
+
+    def test_a_run_fits_inside_the_loop_timeout(self):
+        # No request starts after RUN_BUDGET_S, and one request is cut off at its total limit,
+        # so the slowest run ends well before the screen loop's `timeout 285` kills it.
+        w = magnet_worker
+        tail = max(w.SEARCH_TOTAL_S, w.HTTP_TOTAL_S, w.TIMEOUT_S * w.TRIES) + w.QUERY_GAP_S
+        self.assertLessEqual(w.RUN_BUDGET_S + tail + 10, w.LOOP_TIMEOUT_S)
+        self.assertEqual(w.LOOP_TIMEOUT_S, 285)
 
     def test_i4_job_with_a_sites_list_searches_each_site(self):
         self.serve("results")
