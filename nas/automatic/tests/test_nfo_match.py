@@ -434,6 +434,35 @@ class Detail(unittest.TestCase):
                          {"unconfirmed-exact", "better"})
 
 
+class Refused(unittest.TestCase):
+    """What a refusal names, for the search job's log line: never read by a decision."""
+    NAS = "Example.Film.2017.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-GRP"
+
+    def why(self, name, nas=NAS, **kw):
+        kind, states = detail(nas, name, **kw)
+        self.assertIsNone(kind, name)
+        return states["refused"]
+
+    def test_each_refusal_names_the_first_thing_that_was_worse(self):
+        for name, want in (("Other.Film.2017.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "title"),
+                           ("Example.Film.1999.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "year"),
+                           ("Example.Film.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "year"),
+                           ("Example.Film.2017.Extended.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "edition"),
+                           ("Example.Film.2017.HFR.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "fps"),
+                           ("Example.Film.2017.720p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "resolution"),
+                           ("Example.Film.2017.1080p.WEB-DL.HDR.HEVC.DTS-HD.MA.5.1-AAA", "source"),
+                           ("Example.Film.2017.1080p.BluRay.REMUX.SDR.HEVC.DTS-HD.MA.5.1-AAA", "hdr"),
+                           ("Example.Film.2017.1080p.BluRay.REMUX.HDR.HEVC.AC3.2.0-AAA", "audio")):
+            self.assertEqual(self.why(name), want, name)
+
+    def test_a_file_under_half_the_size_names_its_size(self):
+        self.assertEqual(self.why(self.NAS, nas_size=1000, cand_size=499), "size")
+
+    def test_a_match_names_no_refusal(self):
+        kind, states = detail(self.NAS, self.NAS)
+        self.assertEqual((kind, "refused" in states), ("exact", False))
+
+
 class Rank(unittest.TestCase):
     def test_rank_orders_size_then_group_then_exact_then_seeders_and_hides_better_when_exact_exists(self):
         cands = [cand(SAME.format("BBB"), "exact", 50, 3000),

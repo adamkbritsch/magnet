@@ -717,6 +717,10 @@ class SearchRunnerTest(unittest.TestCase):
             for name in names:
                 self.assertEqual(self.tv_search(unit, name), [name], f"{name} for {unit}")
 
+    def test_a_result_for_other_episodes_is_counted_as_coverage_in_the_job_line(self):
+        self.tv_search("S01", "S02", "S01E04")
+        self.assertEqual([ln.split("refused: ")[1] for ln in self.job_lines()], ["coverage 2"])
+
     def test_a_name_that_says_no_season_is_kept(self):
         # an unknown is never a no: its file list, read when it becomes a primary link, settles it
         self.assertEqual(self.tv_search("S01", "COMPLETE"), ["COMPLETE"])
@@ -736,6 +740,28 @@ class SearchRunnerTest(unittest.TestCase):
         self.assertEqual((sr[0], sr[3]["unit"], sr[3]["result"], sr[3]["next"]), (MOVIE, "", "matched", ""))
         self.assertIn(("v1/delete", f"{WORKER_ROOT}/results/srch-1.json"), self.ctx.relay.calls)
         self.assertEqual(search._live_items(self.ctx.store), {})
+
+    def job_lines(self):
+        return [m for m in self.ctx.logs if "search job" in m]
+
+    def test_a_search_job_logs_its_counts_by_site_and_by_refusal(self):
+        # the result file is deleted once saved, so this line is all that is left of the sites and the refusals
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        rows = self.site_rows([res(6, "Example.Film.2017.720p.WEB-DL.x264-BBB"), res(7, web_name("AAA"), seeders=0),
+                               res(8, "Other.Film.2017.1080p.WEB-DL.x264-CCC"), res(9, "Another.Film.2017.1080p.WEB-DL.x264-DDD")])
+        rows[1]["error"], rows[2]["error"] = "rate-limited", "skipped"
+        self.put_result("srch-1", rows)
+        search.tick(self.ctx)
+        self.assertEqual(self.job_lines(), ["nfo: search job srch-1: apibay 1 answered; eztv 1 skipped; knaben 1 rate-limited; "
+                                            "units: 0 matched, 1 not; refused: title 2, resolution 1, seeders 1"])
+
+    def test_a_matched_unit_logs_no_refusals_and_the_line_names_no_title(self):
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(5, web_name("AAA")), res(6, "Example.Film.2017.720p.WEB-DL.x264-BBB")]))
+        search.tick(self.ctx)
+        self.assertEqual(self.job_lines(), ["nfo: search job srch-1: apibay 1 answered; eztv 1 answered; knaben 1 answered; "
+                                            "units: 1 matched, 0 not"])
+        self.assertNotIn("Example", self.job_lines()[0])
 
     def test_all_sites_failed_records_nothing(self):
         self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})

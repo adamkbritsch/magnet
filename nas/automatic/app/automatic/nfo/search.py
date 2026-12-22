@@ -10,12 +10,13 @@ import re
 import threading
 import unicodedata
 import urllib.parse
+from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .magnets import PUBLIC_TRACKERS, public_magnet
-from .match import SeasonFloor, alive, match, rank
+from .match import SeasonFloor, alive, match, match_detail, rank
 from .release import is_visionary_master, parse_release
 from .types import Candidate
 from .units import covers as unit_held, episode_key
@@ -683,9 +684,34 @@ def _names_unit(name, unit):
     return unit_held(covers, unit)
 
 
-def _handle(ctx, query, rows, units, now, live, acc):
+def _why_not(nas, c, size, stand_in, season) -> str:
+    """The first thing that ruled a candidate out: the match rule's word, "seeders", or "excluded"."""
+    states = match_detail(nas, parse_release(c.name), stand_in=stand_in, cand_name=c.name, nas_size=size,
+                          cand_size=c.size, season=season)[1]
+    return states.get("refused") or ("excluded" if alive(c) else "seeders")
+
+
+def _job_line(job_id, items, tally) -> str:
+    """A saved search job in counts, for the log: its result file is deleted next, and nothing else keeps what
+    each site said or why candidates were refused. No titles."""
+    sites = {}
+    for it in items:
+        if isinstance(it, dict):
+            sites.setdefault(str(it.get("site")), Counter())[it.get("error") or "answered"] += 1
+    said = [f"{site} " + ", ".join(f"{n} {what}" for what, n in sorted(c.items())) for site, c in sorted(sites.items())]
+    units, refused = tally["units"], tally["refused"]
+    said.append(f"units: {units['matched']} matched, {units['not']} not")
+    if refused:
+        said.append("refused: " + ", ".join(f"{what} {n}" for what, n in
+                                            sorted(refused.items(), key=lambda kv: (-kv[1], kv[0]))))
+    return f"nfo: search job {job_id}: " + "; ".join(said)
+
+
+def _handle(ctx, query, rows, units, now, live, acc, tally=None):
     """One query's rows (every site) for the targets that asked it. Search rows gather in `acc`
-    ({(target, unit): {"matched", "next"}}), written once per tick by _flush: W1 keys them by unit and time."""
+    ({(target, unit): {"matched", "next"}}), written once per tick by _flush: W1 keys them by unit and time.
+    tally ({"units", "refused"}, Counters) counts units matched or not, and what refused an unmatched one's:
+    "coverage" is a result whose name holds other episodes."""
     from . import queue as nfoqueue
     if not searched(rows):
         return
@@ -712,6 +738,11 @@ def _handle(ctx, query, rows, units, now, live, acc):
                       and match(nas, parse_release(c.name), size, c.size, stand_in, cand_name=c.name,
                                 season=season) is not None
                       for c in cands)
+        if tally is not None:
+            tally["units"]["matched" if matched else "not"] += 1
+            if not matched:
+                tally["refused"].update(["coverage"] * (len(found) - len(cands)))
+                tally["refused"].update(_why_not(nas, c, size, stand_in, season) for c in cands)
         for c, kind_match in p.adds:
             ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso, "mac" if live else "seedbox")))
         by_id = {e["id"]: e["infohash"] for e in existing}
@@ -866,15 +897,17 @@ def _targets(ctx, now):
 def _save_search(ctx, job, result, now, acc):
     if result.get("error"):
         ctx.log(f"nfo: the worker could not run search job {result.get('id')}: {result['error']}")
-    by_query = {}
+    by_query, tally = {}, {"units": Counter(), "refused": Counter()}
     for it in result.get("items") or []:
         if isinstance(it, dict):
             by_query.setdefault(it.get("query"), []).append(it)
     for query, units in (job.get("queries") or {}).items():
         try:
-            _handle(ctx, query, by_query.get(query, []), units, now, False, acc)
+            _handle(ctx, query, by_query.get(query, []), units, now, False, acc, tally)
         except Exception as e:
             ctx.log(f"nfo: search results for {query!r} skipped: {e}")
+    if by_query:
+        ctx.log(_job_line(result.get("id"), result["items"], tally))
 
 
 def _live(ctx, now, acc):

@@ -408,6 +408,13 @@ def _audio(nas, vals, states):
     return True
 
 
+def _refused(states, why):
+    """No match, naming the first thing that ruled it out in states["refused"]: for the search job's log line
+    only. It is no attribute, so nothing that decides (unconfirmed, tier) reads it."""
+    states["refused"] = why
+    return None, states
+
+
 def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, learned=None, nas_size=None,
                  cand_size=None, nas_runtime=None, cand_runtime=None, source_size=None, season=None,
                  cand_files=None):
@@ -438,18 +445,20 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     states = {}
     if _is_tv(nas):
         if not _same_show(nas, cand, evidence, states):
-            return None, states
+            return _refused(states, "title")
     elif _key(nas.title) != _key(cand.title):
-        return None, states
+        return _refused(states, "title")
     elif nas.year is not None and cand.year is not None and nas.year != cand.year:
-        return None, states
+        return _refused(states, "year")
     elif nas.year is not None and cand.year is None:
-        return None, states
+        return _refused(states, "year")
     drop = (_LOCAL_KEYS if stand_in else set()) | _FPS_KEYS       # frame rate is its class, below
-    if not _edition(nas, cand, drop, states) or not _language(nas, cand, states, evidence):
-        return None, states
+    if not _edition(nas, cand, drop, states):
+        return _refused(states, "edition")
+    if not _language(nas, cand, states, evidence):
+        return _refused(states, "language")
     if not _frame_rate(nas, cand, cand_name, evidence, states):
-        return None, states
+        return _refused(states, "fps")
     vals = _values(cand, cand_name, evidence, learned)
     if vals["hdr"][1] == "unknown":
         got = _header_hdr(evidence)             # a header can't show HDR10+: no verdict against one
@@ -461,10 +470,11 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
         if nas.source is not None:
             v, states["source"] = vals["source"]
             if v is not None and not _source_ok(nas.source, v)[0]:
-                return None, states
-        if not _audio(nas, vals, states) or _stand_in_worse(nas, cand, nas_size, cand_size, nas_runtime,
-                                                            cand_runtime, source_size):
-            return None, states
+                return _refused(states, "source")
+        if not _audio(nas, vals, states):
+            return _refused(states, "audio")
+        if _stand_in_worse(nas, cand, nas_size, cand_size, nas_runtime, cand_runtime, source_size):
+            return _refused(states, "size")
         return "stand-in", states
 
     equal = True
@@ -472,20 +482,20 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
         v, states["resolution"] = vals["resolution"]
         if v is not None:
             if RESOLUTION_RANK.get(v, 0) < RESOLUTION_RANK[nas.resolution]:
-                return None, states
+                return _refused(states, "resolution")
             equal &= v == nas.resolution
     if nas.source is not None:
         v, states["source"] = vals["source"]
         if v is not None:
             ok, same = _source_ok(nas.source, v)
             if not ok:
-                return None, states
+                return _refused(states, "source")
             equal &= same
     dv = vals["dv"][0]
     if nas.dv:
         states["dv"] = vals["dv"][1]
         if dv is False:
-            return None, states
+            return _refused(states, "dv")
     elif dv:
         equal = False                                   # DV the NAS file lacks: better
     hdr = vals["hdr"][0]
@@ -494,23 +504,23 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
         states["hdr"] = vals["hdr"][1]
         if hdr is not None:
             if nas.hdr == "HDR10+" and offered != "HDR10+":
-                return None, states
+                return _refused(states, "hdr")
             if not offered:
-                return None, states
+                return _refused(states, "hdr")
             equal &= _hdr(nas) == offered
     elif offered:
         equal = False
     if not _audio(nas, vals, states):
-        return None, states
+        return _refused(states, "audio")
     audio, channels, atmos = vals["audio"][0], vals["channels"][0], vals["atmos"][0]
     equal &= nas.audio is None or audio is None or nas.audio == audio
     equal &= nas.channels is None or channels is None or channels == nas.channels
     equal &= bool(nas.atmos) == bool(atmos) or (bool(nas.atmos) and atmos is None)
 
     if (nas_size and cand_size and _same_cover(nas, cand) and cand_size < BITRATE_FLOOR * nas_size):
-        return None, states
+        return _refused(states, "size")
     if season is not None and not _season_floor(nas, cand, season, cand_size, cand_runtime, cand_files, states):
-        return None, states
+        return _refused(states, "bitrate")
     if nas.source is None:
         return "source-unverified", states
     return ("exact" if equal else "better"), states

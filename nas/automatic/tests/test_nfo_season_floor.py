@@ -95,7 +95,8 @@ class CutFloor(unittest.TestCase):
     def test_the_listed_total_refuses_an_unprobed_set_but_never_clears_it(self):
         # the hub (12-22): a set of the cut's season holds the same episodes, so under half the cut's size it is
         # under the floor; from half to 0.75x its rate waits on its own runtime, which may run to 1.5x the total
-        self.assertIsNone(detail(12 * GB)[0])
+        kind, states = detail(12 * GB)
+        self.assertEqual((kind, states["refused"]), (None, "bitrate"))
         kind, states = detail(18 * GB)
         self.assertIsNotNone(kind)
         self.assertEqual((states["bitrate"], tier(states)), ("unknown", 2))
