@@ -39,6 +39,7 @@ LOG_MAX = 1 << 20           # past 1 MiB ...
 LOG_KEEP = 256 << 10        # ... keep the last 256 KiB, from a line start
 JOB_GLOB = "jobs/*.json"
 HEAD_BYTES = 4 << 20        # a head job copies this much of a file's start: the relay's fetch limit
+HEAD_RESULTS_MAX = 256 << 20    # uncollected heads in results/: no new copy past this (Seedbox, 12-22)
 CHECK_DIR = "magnet-check"  # the NAS checker's torrents, each in its own magnet-check/<hash>, beside the root
 
 DEFAULT_TRACKERS = (        # asked for every hash; in the 2026-12 spike these five answered for all of them
@@ -874,11 +875,20 @@ def head(job, root):
     path = os.path.realpath(name)
     if not path.startswith(own + os.sep):
         return {"error": "not in its own folder"}
+    if path != os.path.normpath(name):
+        return {"error": "not a plain file"}        # a link, even one that stays inside
     if not os.path.isfile(path):
         return {"error": "not found"}
+    res = os.path.join(root, "results")
+    held = sum(os.path.getsize(os.path.join(res, n)) for n in os.listdir(res) if n.endswith(".head"))
+    if held >= HEAD_RESULTS_MAX:
+        _log(f"head job {jid} refused: results full ({held} bytes of heads not yet collected)")
+        return {"error": "results full"}
     with open(path, "rb") as f:
         data = f.read(HEAD_BYTES)
-    out = os.path.join(root, "results", jid + ".head")
+    if not data[:4096].strip(b"\0"):
+        return {"error": "not downloaded yet"}      # qB sizes a file before its first piece is in
+    out = os.path.join(res, jid + ".head")
     with open(out + ".tmp", "wb") as f:
         f.write(data)
         f.flush()

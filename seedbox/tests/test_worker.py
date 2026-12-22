@@ -248,6 +248,30 @@ class HeadJobTest(unittest.TestCase):
         self.put(os.path.join(self.own, "Show.S01", "E01.mkv.!qB"), b"y" * 100)
         self.assertEqual(self.run_head("Show.S01/E01.mkv")["bytes"], 100)
 
+    def test_a_link_is_refused_even_when_it_points_inside_its_own_folder(self):
+        self.put(os.path.join(self.own, "Show.S01", "E01.mkv"), b"x" * 100)
+        os.symlink(os.path.join(self.own, "Show.S01", "E01.mkv"), os.path.join(self.own, "Show.S01", "alias.mkv"))
+        self.assertEqual(self.run_head("Show.S01/alias.mkv")["error"], "not a plain file")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "results", "h1.head")))
+
+    def test_a_file_whose_start_has_not_come_yet_says_so(self):
+        # qB gives a file its full size before its first piece is in
+        self.put(os.path.join(self.own, "Show.S01", "E01.mkv"), bytes(5 << 20))
+        self.assertEqual(self.run_head("Show.S01/E01.mkv")["error"], "not downloaded yet")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "results", "h1.head")))
+
+    def test_no_head_is_copied_while_uncollected_heads_fill_their_cap(self):
+        self.assertEqual(magnet_worker.HEAD_RESULTS_MAX, 256 << 20)
+        self.put(os.path.join(self.own, "Show.S01", "E01.mkv"), b"x" * 100)
+        self.put(os.path.join(self.root, "results", "old.head"), b"y" * 1000)
+        with mock.patch.object(magnet_worker, "HEAD_RESULTS_MAX", 1000):
+            res = self.run_head("Show.S01/E01.mkv")
+        self.assertEqual(res["error"], "results full")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "results", "h1.head")))
+        self.assertTrue(any("results full" in str(c) for c in magnet_worker._log.call_args_list))
+        with mock.patch.object(magnet_worker, "HEAD_RESULTS_MAX", 1001):
+            self.assertEqual(self.run_head("Show.S01/E01.mkv", job_id="h2")["bytes"], 100)
+
     def test_a_missing_file_says_so(self):
         self.assertEqual(self.run_head("Show.S01/E02.mkv")["error"], "not found")
 
