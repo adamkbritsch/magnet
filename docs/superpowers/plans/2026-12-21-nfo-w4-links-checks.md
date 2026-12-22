@@ -55,6 +55,10 @@ both. This plan names private files by their hub path only and never copies thei
   another way: not the MCP module's `_call`, not curl, not another chat.
 - Matching: equal or better on every feature, never worse; exact preferred; "better" marked. `match`/`rank`
   come from W1's `nfo/match.py` and are never re-implemented here.
+- Frame rate, in every search (backfill, stand-ins, one-off replacements): the original's class must match. A
+  60fps, HFR or interpolated release is never better (the owner, 2026-12-21: "60 fps is a unique feature that
+  isn't necessarily better than regular fps"). Stand-in sources are regular frame rate unless the name says the
+  original was 60fps. W1 adds the rule to I2's match; W4 relies on it.
 - Links: up to 5 per version or season. Alive = 2+ seeders, or 1 confirmed on a second tracker. Low-score
   threshold 60.
 - Constants come from `nfo/constants.py` (I5): `MAX_LINKS`, `LOW_SCORE`, `CHECK_EVERY_DAYS`, `DEAD_CHECKS`,
@@ -971,5 +975,13 @@ The owner's ruling (2026-12-21, "sounds good do what's best"): every Visionary m
 6. Task 14 after G2 and N2.
 7. Task 16 once W1's `NfoContext` and `queue.py` are merged and P1-P5 are agreed.
 8. Task 15 last.
+9. Tasks 17 and 18 after Task 16 (done 2026-12-22).
 
 W5 starts after Task 12's results flow through `pick`.
+
+**Merging (hub ruling, 2026-12-22).** main must never carry `e73f888`, a W1 plan commit with a personal name in
+a quote. nfo-w4 holds it through its merges of nfo-w1. When nfo-w4 merges, after W1's squash-merge:
+- replay only W4's own commits onto main, e.g. `git rebase --onto origin/main <the nfo-w1 commit last merged>
+  <a local copy of nfo-w4>`;
+- push the result to main, never over nfo-w4, and with no force-push; then delete nfo-w4;
+- `git merge-base --is-ancestor e73f888 origin/main` is false before and after the push.
