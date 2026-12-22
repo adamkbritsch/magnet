@@ -96,6 +96,23 @@ class ReadTextTest(unittest.TestCase):
         self.assertEqual(read_text("VIDEO.......: HEVC | 1920x1080 | 23.976 fps | 10 bit\n")["fps"], "23.976")
         self.assertEqual(read_text("Frame rate....: 25.000 FPS\nVIDEO......: AVC 1080p\n")["fps"], "25.000")
 
+    def test_a_year_and_the_ids_a_text_lists_are_read(self):
+        # Automatic's A35: the year (four digits) and IMDb / TVDB ids confirm a TV link's identity
+        text = ("TITLE.......: Example Show (2016)\n"
+                "IMDB........: https://www.imdb.com/title/tt0000001/\n"
+                "TVDB........: https://thetvdb.com/?tab=series&id=100001\n")
+        self.assertEqual({a: read_text(text).get(a) for a in ("year", "imdb", "tvdb")},
+                         {"year": "2016", "imdb": "tt0000001", "tvdb": "100001"})
+        self.assertEqual(read_text("YEAR........: 2016\nIMDb........: tt0000001\nTVDB ID.....: 100001\n"),
+                         {"year": "2016", "imdb": "tt0000001", "tvdb": "100001"})
+        self.assertEqual(read_text("General\nMovie name : Example Show (2016)\n")["year"], "2016")
+
+    def test_a_date_is_never_read_as_the_shows_year(self):
+        text = ("General\nEncoded date : 2021-12-29 08:00:00 UTC\nTagged date : 2021-12-29\n\n"
+                "RELEASE DATE: 2022-01-02\nRIP DATE....: 2022\n")
+        self.assertNotIn("year", read_text(text))
+        self.assertNotIn("year", read_text("TITLE.......: Example Show 1080p\nYEAR........: 3016\n"))
+
     def test_hdr10_plus_is_read(self):
         text = "Video\nHDR format : SMPTE ST 2094 App 4, Version 1, HDR10+ Profile A compatible\nWidth : 3 840 pixels\n"
         self.assertEqual(read_text(text)["hdr"], "HDR10+")

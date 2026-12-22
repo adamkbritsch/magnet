@@ -22,6 +22,13 @@ _BY_COUNT = {"8": "7.1", "6": "5.1", "2": "2.0", "1": "1.0"}
 _DV_PROFILE = re.compile(r"dvhe\.0?([578])\b|profile\s*([578])\b", re.I)    # W1's profiles: 5 (no HDR10 base), 7, 8
 _FPS = re.compile(r"\s*(\d+(?:\.\d+)?)")
 _FPS_WORD = re.compile(r"(?<![\d.])(\d{2,3}(?:\.\d{1,3})?)\s*fps\b", re.I)
+_YEAR_ONLY = re.compile(r"\s*((?:19|20)\d{2})\s*$")
+_YEAR_IN = re.compile(r"\(((?:19|20)\d{2})\)")
+_TITLE_KEYS = ("title", "movie name", "name", "show", "series")
+_IMDB = re.compile(r"(?<![a-z0-9])(tt\d{7,8})(?!\d)", re.I)
+_IMDB_URL = re.compile(r"imdb\.com/title/(tt\d{7,8})(?!\d)", re.I)
+_TVDB_URL = re.compile(r"thetvdb\.com/\S*?(?:[?&]id=|/series/)(\d+)(?!\d)", re.I)
+_TVDB_ID = re.compile(r"\s*(\d{3,9})\s*$")
 _SCAN = {"progressive": "progressive", "interlaced": "interlaced", "paff": "interlaced", "mbaff": "mbaff"}
 _TWO_LETTER = {c for c in LANGUAGE_WORDS.values() if c != "multi"}
 _SHOWN_SIZE = re.compile(r"\s*(\d+(?:\.(\d+))?)\s*(B|bytes?|KiB|MiB|GiB|TiB|KB|MB|GB|TB)\s*$", re.I)
@@ -137,10 +144,10 @@ def _languages(codes):
 def read_text(text) -> dict:
     """{attr: value} for what the text states: resolution, hdr, dv and atmos ("true" only: the
     .nfo's flags), audio and channels (the first audio track's), fps (a plain number, as the
-    .nfo's fps), scan (progressive, interlaced or mbaff), dv_profile (5, 7 or 8, as W1's matcher names
-    them) and language (every audio track's ISO 639-1 code, the default track's first, joined by
-    ","). The names and forms are Automatic's (the writer's). What the text doesn't say is left
-    out: never read as "no" or as English."""
+    .nfo's fps), scan (progressive, interlaced or mbaff), dv_profile (5, 7 or 8, as W1's matcher
+    names them), language (every audio track's ISO 639-1 code, the default track's first, joined
+    by ","), and the show's year, imdb and tvdb ids (A35). The names and forms are Automatic's.
+    What the text doesn't say is left out: never read as "no" or as English."""
     top, sections = _parse(text)
     out = {}
     video, audio = _first(sections, "video"), _first(sections, "audio")
@@ -173,7 +180,28 @@ def read_text(text) -> dict:
         langs = [_code(w, names_only=True) for v in tracks for w in re.findall(r"[A-Za-z]+", v)]
     if _languages(langs):
         out["language"] = _languages(langs)
+    _identity(out, str(text or ""), top, sections)
     return out
+
+
+def _identity(out, text, top, sections):
+    """Automatic's A35: the show's year (an explicit year line, or "(2016)" in a title line; never a
+    date) and its IMDb / TVDB ids (their links, or lines labelled with them)."""
+    keys = {**(_first(sections, "general") or {}), **top}
+    m = _YEAR_ONLY.match(keys.get("year", "") or keys.get("release year", ""))
+    for k in _TITLE_KEYS if m is None else ():
+        m = _YEAR_IN.search(keys.get(k, ""))
+        if m:
+            break
+    if m:
+        out["year"] = m.group(1)
+    labelled = lambda word: " / ".join(v for k, v in keys.items() if word in k)
+    m = _IMDB_URL.search(text) or _IMDB.search(labelled("imdb"))
+    if m:
+        out["imdb"] = m.group(1).lower()
+    m = _TVDB_URL.search(text) or _TVDB_ID.match(labelled("tvdb"))
+    if m:
+        out["tvdb"] = m.group(1)
 
 
 def mediainfo_dumps(text) -> list:
