@@ -156,7 +156,8 @@ def main():
               int(env("SUGGEST_WATCHED_DAYS", "30")), log, sources, scout,
               auto_copy=env("AUTO_COPY", "true").lower() == "true", seasons=seasons,
               remove_after_copy=env("REMOVE_AFTER_COPY", "true").lower() == "true", match=match,
-              sorter=sorter, torrents=Torrents(qbit, prowlarr, log))
+              sorter=sorter, torrents=Torrents(qbit, prowlarr, log),
+              stream_guard_status=env("STREAM_GUARD_STATUS", ""))
     if sorter:
         sorter.finder = api.torrents.find
         # Whether Plex will match a Movies or TV download, asked before it is copied.

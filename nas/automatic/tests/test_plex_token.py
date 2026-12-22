@@ -55,7 +55,10 @@ class TokenOnlyInTheHeader(unittest.TestCase):
         self.assert_header_only()
 
     def test_the_stream_check_sends_the_token_as_a_header(self):
-        self.assertFalse(API.streaming(types.SimpleNamespace(plex=(self.url, TOKEN))))
+        api = types.SimpleNamespace(plex=(self.url, TOKEN), stream_guard_status="", _paused_since={})
+        api._plex_sessions = lambda: API._plex_sessions(api)
+        self.assertFalse(API.streaming(api))
+        self.assertEqual(len(_Recorder.seen), 1, "with no stream-guard file, Plex itself is asked")
         self.assert_header_only()
 
     def test_the_watched_shows_lookup_sends_the_token_as_a_header(self):

@@ -60,6 +60,60 @@ def _iso(ts):
     return dt.datetime.fromtimestamp(ts, dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if ts and ts > 0 else None
 
 
+STREAM_GUARD_FRESH_S = 180     # stream-guard writes its status every poll: older than this, it says nothing
+PAUSED_COUNTS_S = 20 * 60      # stream_guard.py's paused_counts_minutes
+
+
+def stream_guard_state(path, now):
+    """stream-guard's own word from its status file (the hub, 12-22: one source of truth, its grace period
+    after the last stream included): True or False when the file is fresh, None when stale or missing."""
+    if not path:
+        return None
+    try:
+        with open(path) as f:
+            st = json.load(f)
+        updated = float(st.get("updated") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if now - updated > STREAM_GUARD_FRESH_S:
+        return None
+    return st.get("mode") == "stream"
+
+
+def counts_as_streaming(sessions, paused_since, now):
+    """stream_guard.py's rule for Plex's /status/sessions, for when its file says nothing: any video counts,
+    a paused one for 20 minutes; music only while Plex transcodes it. paused_since: {session: first seen
+    paused}, kept by the caller between calls."""
+    seen, counted = set(), False
+    for m in (sessions.get("MediaContainer") or {}).get("Metadata") or []:
+        kind = m.get("type")
+        if kind == "photo" or kind == "track" and not m.get("TranscodeSession"):
+            continue
+        key = str(m.get("sessionKey") or m.get("key") or m.get("title"))
+        seen.add(key)
+        if (m.get("Player") or {}).get("state") == "paused":
+            if now - paused_since.setdefault(key, now) > PAUSED_COUNTS_S:
+                continue                    # left paused too long: it no longer holds the NAS
+        else:
+            paused_since.pop(key, None)
+        counted = True
+    for key in [k for k in paused_since if k not in seen]:
+        paused_since.pop(key)
+    return counted
+
+
+def is_streaming(status_path, fetch_sessions, paused_since, now):
+    """stream-guard's status file when it is fresh, else its rule over Plex's sessions (False when Plex
+    cannot be asked)."""
+    said = stream_guard_state(status_path, now)
+    if said is not None:
+        return said
+    try:
+        return counts_as_streaming(fetch_sessions(), paused_since, now)
+    except Exception:
+        return False
+
+
 class API:
     # How long the automatic copy waits after each failed try; after the last, the
     # episode is left to the Bring to NAS button. About two days in all, because
@@ -71,8 +125,10 @@ class API:
 
     def __init__(self, gate, sonarr, store, token, path_map, plex=None, watched_days=30, log=print, sources=None,
                  scout=None, auto_copy=True, seasons=None, remove_after_copy=True, match=None, sorter=None,
-                 torrents=None):
+                 torrents=None, stream_guard_status=""):
         self.auto_copy = auto_copy
+        self.stream_guard_status = stream_guard_status   # stream-guard's status file; "" asks Plex alone
+        self._paused_since = {}   # Plex session -> when it was first seen paused (stream_guard.py's rule)
         self.torrents = torrents  # Torrents: the seedbox's torrents and search, for Magnet's MCP server
         self.space = None         # SeedboxSpace: the room the seedbox plan really has
         self.mover = None         # Mover: moves between the NAS's volumes
@@ -270,17 +326,18 @@ class API:
                 for d in self.store.rejections(50)]
 
     def streaming(self):
-        """Whether Plex is playing something now (stream-guard freezes Sonarr when it is)."""
+        """Whether someone is watching, as stream-guard counts it (it freezes Sonarr then): its status file
+        when fresh, else its rule over Plex's sessions. Direct-play music is not a stream (the hub, 12-22)."""
+        return is_streaming(self.stream_guard_status, self._plex_sessions, self._paused_since, time.time())
+
+    def _plex_sessions(self):
         if not self.plex:
-            return False
+            return {}
         url, token = self.plex
-        try:
-            req = urllib.request.Request(f"{url}/status/sessions",
-                                         headers={"Accept": "application/json", "X-Plex-Token": token})
-            with urllib.request.urlopen(req, timeout=5) as r:
-                return int(json.load(r)["MediaContainer"].get("size", 0)) > 0
-        except Exception:
-            return False
+        req = urllib.request.Request(f"{url}/status/sessions",
+                                     headers={"Accept": "application/json", "X-Plex-Token": token})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)
 
     def health(self, sonarr_error=None):
         if sonarr_error is None:
