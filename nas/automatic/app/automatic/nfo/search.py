@@ -562,14 +562,20 @@ def _master(e) -> bool:
     return getattr(e, "made_from", None) is not None or is_visionary_master(getattr(e, "file", "") or "")
 
 
+def _names_episode(file) -> bool:
+    """Does a file's own name name its episodes (a key or an air date)? A merged cut's names only its season or
+    none, though the writer seats it at one key (Plex's scanner numbers it by its start)."""
+    r = parse_release(_base(file))
+    return bool(r.episodes or r.air_date)
+
+
 def _season_cut(season):
     """The one file a season holds on the NAS when it is a merged cut: a single file (masters left out) whose own
     name names no episode, only its season or none. None otherwise."""
     held = [e for e in getattr(season, "episodes", []) if e.on_nas and e.file and not _master(e)]
     if len({e.file for e in held}) != 1:
         return None
-    r = parse_release(_base(held[0].file))
-    return None if r.episodes or r.air_date else held[0]
+    return None if _names_episode(held[0].file) else held[0]
 
 
 def _keys(key):
@@ -590,8 +596,10 @@ def _season_floor_of(season, listed):
     """A season's SeasonFloor (the hub, 12-22): a merged cut's size against the listed total of every regular
     episode of its season; otherwise its episode files' summed size on the NAS, masters left out (an upscale's
     size says nothing of its source: Automatic, 12-22), against those episodes' listed total. The total is None
-    while W6 lists none, or any lacks a runtime; the size, when any file's is unknown. None with no file. The
-    files are a per-episode season's own, each with the key of the one entry it holds. A movie version merged
+    while W6 lists none, or any lacks a runtime, or a file's own name names no episode (an arc cut, several a
+    season, seated at one key yet holding several: Automatic, 12-22); the size, when any file's is unknown. None
+    with no file. The files are a per-episode season's own whose names name their episodes, each with the key
+    of the one entry it holds. A movie version merged
     from episodes isn't covered: it can't match a TV set today, and no gate needs it (the hub, 12-22)."""
     rows: list = list(getattr(listed, "episodes", None) or ())
     cut = _season_cut(season)
@@ -604,9 +612,11 @@ def _season_floor_of(season, listed):
     sizes = {e.file: e.size for e in held}
     by_key = {r.key: r for r in rows}
     keys = list(dict.fromkeys(k for e in held for k in _keys(e.key)))
-    alone = [e for e in held if sum(1 for x in held if x.file == e.file) == 1 and e.size]
+    named = [e for e in held if _names_episode(e.file)]
+    alone = [e for e in named if sum(1 for x in held if x.file == e.file) == 1 and e.size]
     return SeasonFloor(sum(sizes.values()) if all(sizes.values()) else None,
-                       _seconds([by_key.get(k) for k in keys]), False, tuple((e.key, e.size) for e in alone))
+                       _seconds([by_key.get(k) for k in keys]) if len(named) == len(held) else None, False,
+                       tuple((e.key, e.size) for e in alone))
 
 
 def _unit_of(doc, unit, kind, file, listed=None):

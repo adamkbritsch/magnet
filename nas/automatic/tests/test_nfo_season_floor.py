@@ -183,6 +183,15 @@ class SeasonUnit(unittest.TestCase):
         self.assertEqual(search._unit(doc, "S01", "season", None, listed=EIGHT)[6],
                          SeasonFloor(3 * GB, HOUR, False, (("S01E01", 3 * GB),)))
 
+    def test_arc_cuts_in_a_per_episode_season_leave_its_listed_total_unknown(self):
+        # Automatic (12-22): arc cuts, several a season, are seated at one key each by their folder number, yet
+        # each holds several episodes; one episode's runtime against an arc's bytes would refuse good sets
+        doc = show(Episode(key="S01E01", file="Season 1/01 The Long Arc Film Cut 2160p.mkv", size=12 * GB),
+                   Episode(key="S01E02", file="Season 1/02 The Far Shore Film Cut 2160p.mkv", size=9 * GB),
+                   Episode(key="S01E03", file=EP_FILE.format(3), size=3 * GB))
+        self.assertEqual(search._unit(doc, "S01", "season", None, listed=EIGHT)[6],
+                         SeasonFloor(24 * GB, None, False, (("S01E03", 3 * GB),)), "only E03 compares file by file")
+
     def test_an_episode_unit_has_no_season_floor(self):
         doc = show(Episode(key="S01E01", file=EP_FILE.format(1), size=3 * GB))
         self.assertIsNone(search._unit(doc, "S01E01", "episode", None, listed=EIGHT)[6])
