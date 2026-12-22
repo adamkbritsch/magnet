@@ -284,33 +284,42 @@ git commit -m "Files: note Mac uploads to the NAS, and never upload over its .nf
 
 ---
 
-### Task 4: The Movies category carries a movie folder's movie.nfo
+### Task 4: The Movies category matches the sorter: a movie's own folder, its movie.nfo with it
 
-**Owner:** Magnet: Files
+**Owner:** Magnet: Files. Grown by the hub's call on open point 3 ("match the sorter"); the place reply is W1 Task 10a's, agreed with Automatic.
 
 **Files:**
-- Modify: `macapp/shuttle/FileTags.swift:499-503` (the Movies branch of `payload`), and the doc comment at `:437-440`
-- Test: `tools/tests/files/main.swift`, in the real-folder `payload` harness at `:255-324`
+- Modify: `macapp/shuttle/FileTags.swift` (the Movies branch of `payload`; `Placement.show` optional; `Plan.show` and the doc comments)
+- Modify: `macapp/shuttle/ShuttleView.swift` (the Move question's text moves, unchanged for TV, into `RecategoryText`; `deliver` asks again for real when a movie was placed)
+- Modify: `macapp/FilesLibrary.swift` (the place hook maps the Movies reply)
+- Modify: `macapp/Automatic.swift` (only `AutoPlacement`: `show: String?`, `folder: String?`, `loose: Bool?`; Automatic's OK, the rest of the file untouched)
+- Test: `tools/tests/files/main.swift`, the real-folder `payload` harness and a Movies place block after it
 
 **Interfaces:**
-- Consumes: `NfoNotes.isMagnetNfo` (Task 1). `FileTags.movieFiles` is unchanged: it still never takes an .nfo (the check at `:248` stays).
-- Rule: when `e.isDir` and one of `e`'s own top-level files (parent path == `e.path`) `isMagnetNfo`, the plan is the folder itself: `Plan(moves: [.init(entry: e, dest: folder)])`. The folder is already a movie folder with its .nfo inside; taking only `movieFiles` would leave `movie.nfo` behind, and a `movie.nfo` loose in the Movies root would clash with the next one. Otherwise the plan is today's.
+- Consumes: `NfoNotes.isMagnetNfo` (Task 1). `POST /v1/place` with a Movies category (W1 Task 10a): body as TV's; reply `{"folder", "loose", "places":[{path,dest}]}`, every listed file going to `folder`. An older NAS answers 400 "<name> is not placed episode by episode".
+- `FileTags.movieFiles` is unchanged: it still never takes an .nfo (the check at `:248` stays).
+- Rules, in order:
+  1. When `e.isDir` and one of `e`'s own top-level files `isMagnetNfo`, the plan is the folder itself, `Plan(moves: [.init(entry: e, dest: folder)])`, and the NAS is not asked.
+  2. Otherwise Files offers `place` only `movieFiles` (the movie and its subtitles), with `volume` and `dry` as for TV, and moves each into the `dest` it names; `Plan.show` is the film's folder (nil when `loose`).
+  3. With no place hook, or a refusal ending `FileTags.moviesNotPlaced` ("is not placed episode by episode"), the plan is today's: the movie files loose in `folder`. Any other refusal is shown as `"<item>: <reason>"`.
+- `RecategoryText.whatMoves(entry:plan:category:)` and `.after(plan:category:folder:)`: a placed movie is said to go "into Movies › Film (2020)", copied when that folder is on another volume; TV and loose-movie text unchanged.
 
-- [ ] **Step 1: Write the failing test.** In the harness, beside `Film (2020) [1080p]`, make `Film (2021)/` holding `movie.nfo`, `Film (2021).mkv` (4096 bytes) and `Sample/sample.mkv`, and give it the harness's Movies category.
-```swift
-// "a movie folder with its movie.nfo moves whole"
-plan.moves == [.init(entry: film2021Entry, dest: moviesFolder)]
-// "a release folder still gives only the movie and its subtitles" (the existing check, unchanged)
-```
-- [ ] **Step 2: Run the Files suite.** Expected: FAIL `a movie folder with its movie.nfo moves whole` (today's plan has the .mkv only).
-- [ ] **Step 3: Implement** the rule in the Movies branch, before `movieFiles`.
-- [ ] **Step 4: Run the Files suite.** Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [ ] **Step 1: Write the failing tests.** The harness's TV stand-in answers Movies as an older NAS, so the existing Movies check pins rule 3. A new block (a real temp folder, by `realpath`) with `Film (2020) [1080p]/` and `Film (2021)/` (movie.nfo, Film (2021).mkv 4096, Sample/sample.mkv):
+  - `a movie folder with its movie.nfo moves whole`
+  - `Movies offers the NAS only the movie and its subtitles, on this volume, only asking`
+  - `Movies puts them in the Title (Year) folder the NAS names`
+  - `an older NAS keeps Movies loose in the Movies folder`
+  - `without the NAS service Movies stays loose, as before`
+  - `a NAS refusal for Movies is shown with the item's name`
+  - `the Move question names the movie's own folder`, `a movie folder on another volume is said to be copied there`, `a movie file on its own goes into its folder`, `a loose movie is said as before`
+- [ ] **Step 2: Run the Files suite.** Expected: BUILD FAILED `cannot find 'RecategoryText'`; after moving the text unchanged, 7 FAIL (the new behaviour), the loose ones PASS.
+- [ ] **Step 3: Implement** the rules, the text, `deliver`'s re-ask, `AutoPlacement` and the hook's mapping (`show ?? (loose ? nil : folder)`).
+- [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: PASS, build OK.
+- [ ] **Step 5: Commit** with explicit paths:
 ```bash
-git add macapp/shuttle/FileTags.swift tools/tests/files/main.swift
-git commit -m "Files: the Movies category moves a movie folder with its movie.nfo whole"
+git commit -m "Files: Movies goes into the film's own folder, as the sorter's do" -- macapp/shuttle/FileTags.swift macapp/shuttle/ShuttleView.swift macapp/FilesLibrary.swift macapp/Automatic.swift tools/tests/files/main.swift docs/superpowers/plans/2026-12-21-nfo-w3-mac-files-settings.md
 ```
-
+- Checks against a real NAS wait for W1 Task 10a on main.
 ---
 
 ### Task 5: The `expect` note: which torrent a copy came from
@@ -541,4 +550,4 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
 
 1. Settled: the note tag is `"op"`, and W1's draft plan reads the same key (an unknown `op` is a 400 for the whole call, so Task 1 retries it once and drops it).
 2. Settled: paths in notes are relay paths (`/queue/<Volume>/...`), the form W1's draft plan keys everything by.
-3. Open: Files' Movies category still puts a release's movie files loose in the Movies root, while the sorter now gives every new movie a `Title (Year)/` folder. Matching it needs a Movies `place` from the service, which is an I3 change. Not in W3 unless the hub adds it.
+3. Settled (hub, 2026-12-21: "match the sorter"): Files' Movies category asks the service's `place` for the film's own `Title (Year)/` folder (W1 Task 10a, reply shape agreed with Automatic); an older NAS keeps today's loose behaviour. Task 4.

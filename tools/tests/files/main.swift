@@ -270,7 +270,9 @@ MainActor.assumeIsolated {
     // TV asks the NAS; this stands in for it, putting every video it is offered in Season 01.
     tags.actions = FileTags.Actions(lookup: { _ in [] }, follow: { _, _ in "" }, unfollow: { _ in },
                                     openShow: { _ in }, refresh: {},
-                                    place: { _, _, files, _, dry in
+                                    place: { category, _, files, _, dry in
+        // Movies here is an older NAS's answer, so Movies keeps today's loose behaviour.
+        guard category == "TV" else { throw FileTags.Refusal(message: "\(category) is not placed episode by episode") }
         seen.tvAsked = files.map(\.name).sorted()
         seen.tvDry = dry
         return .init(show: "/queue/Disk2/TV-Shows/Film (2020)", places: files.filter { $0.name.hasSuffix(".mkv") && $0.size ?? 0 > 1000 }
@@ -324,6 +326,121 @@ MainActor.assumeIsolated {
           "\(String(describing: seen.tvAsked)) \(String(describing: seen.tv))")
     tags.actions = nil
     try? FileManager.default.removeItem(at: dir)
+
+    // Movies through the NAS's place, as its sorter does: the movie and its subtitles go
+    // into the film's own Title (Year) folder. The real path, /private/var/..., so the
+    // entries match what the Mac lists.
+    let mdir = URL(fileURLWithPath: String(cString: realpath(FileManager.default.temporaryDirectory.path, nil)))
+        .appendingPathComponent("movies-place-\(getpid())")
+    try? FileManager.default.removeItem(at: mdir)
+    let release = mdir.appendingPathComponent("Film (2020) [1080p]")
+    let own = mdir.appendingPathComponent("Film (2021)")
+    for d in [release, own] {
+        try! FileManager.default.createDirectory(at: d.appendingPathComponent("Sample"), withIntermediateDirectories: true)
+    }
+    for (d, name, size) in [(release, "Film (2020).mkv", 4096), (release, "Film (2020).srt", 10),
+                            (release, "README.txt", 10), (release, "Sample/sample.mkv", 100),
+                            (own, "movie.nfo", 10), (own, "Film (2021).mkv", 4096), (own, "Sample/sample.mkv", 100)] {
+        FileManager.default.createFile(atPath: d.appendingPathComponent(name).path, contents: Data(count: size))
+    }
+    let releaseEntry = Entry(name: release.lastPathComponent, path: release.path, isDir: true, size: nil, mtime: nil)
+    let ownEntry = Entry(name: own.lastPathComponent, path: own.path, isDir: true, size: nil, mtime: nil)
+    struct Ask: Equatable { let category: String, name: String, files: [String], volume: String?, dry: Bool }
+    final class Placed {
+        var asks: [Ask] = [], answer = "placed", done = false, refused: String?
+        var whole: FileTags.Plan?, placed: FileTags.Plan?, older: FileTags.Plan?, none: FileTags.Plan?
+    }
+    let pl = Placed()
+    let filmFolder = "/queue/Disk2/Movies/Film (2020)"
+    tags.actions = FileTags.Actions(lookup: { _ in [] }, follow: { _, _ in "" }, unfollow: { _ in },
+                                    openShow: { _ in }, refresh: {},
+                                    place: { category, name, files, volume, dry in
+        pl.asks.append(Ask(category: category, name: name, files: files.map(\.name).sorted(), volume: volume, dry: dry))
+        switch pl.answer {
+        case "older": throw FileTags.Refusal(message: "\(category) is not placed episode by episode")
+        case "full": throw FileTags.Refusal(message: "There is no room on Disk2")
+        default: return .init(show: filmFolder, places: files.map { .init(path: $0.path, dest: filmFolder) })
+        }
+    })
+    Task { @MainActor in
+        let backend = LocalBackend()
+        func ask(_ e: Entry) async -> FileTags.Plan? {
+            guard case .success(let plan) = await tags.payload(e, for: movies, into: "/queue/Disk3/Movies",
+                                                               volume: "/queue/Disk3", on: backend, dry: true)
+            else { return nil }
+            return plan
+        }
+        pl.whole = await ask(ownEntry)
+        pl.placed = await ask(releaseEntry)
+        pl.answer = "older"
+        pl.older = await ask(releaseEntry)
+        pl.answer = "full"
+        if case .failure(let r) = await tags.payload(releaseEntry, for: movies, into: "/queue/Disk3/Movies",
+                                                     on: backend) {
+            pl.refused = r.message
+        }
+        let kept = tags.actions
+        tags.actions = nil
+        pl.none = await ask(releaseEntry)
+        tags.actions = kept
+        pl.done = true
+    }
+    let mdeadline = Date().addingTimeInterval(10)
+    while !pl.done && Date() < mdeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("a movie folder with its movie.nfo moves whole",
+          pl.whole == FileTags.Plan(moves: [.init(entry: ownEntry, dest: "/queue/Disk3/Movies")])
+              && !pl.asks.contains { $0.name == ownEntry.name },
+          "\(String(describing: pl.whole))")
+    check("Movies offers the NAS only the movie and its subtitles, on this volume, only asking",
+          pl.asks.first == Ask(category: "Movies", name: releaseEntry.name, files: ["Film (2020).mkv", "Film (2020).srt"],
+                               volume: "/queue/Disk3", dry: true),
+          "\(pl.asks)")
+    check("Movies puts them in the Title (Year) folder the NAS names",
+          pl.placed?.show == filmFolder && pl.placed?.moves.map(\.entry.name) == ["Film (2020).mkv", "Film (2020).srt"]
+              && pl.placed?.moves.allSatisfy { $0.dest == filmFolder } == true,
+          "\(String(describing: pl.placed))")
+    let loose: (FileTags.Plan?) -> Bool = { p in
+        p?.show == nil && p?.moves.map(\.entry.name) == ["Film (2020).mkv", "Film (2020).srt"]
+            && p?.moves.allSatisfy { $0.dest == "/queue/Disk3/Movies" } == true
+    }
+    check("an older NAS keeps Movies loose in the Movies folder", loose(pl.older), "\(String(describing: pl.older))")
+    check("without the NAS service Movies stays loose, as before", loose(pl.none), "\(String(describing: pl.none))")
+    check("a NAS refusal for Movies is shown with the item's name",
+          pl.refused == "Film (2020) [1080p]: There is no room on Disk2", pl.refused ?? "nil")
+    tags.actions = nil
+    try? FileManager.default.removeItem(at: mdir)
+
+    // What the Move question says of a movie's own folder.
+    let rel = Entry(name: "Film (2020) [1080p]", path: "/queue/Disk2/In/Film (2020) [1080p]", isDir: true, size: nil, mtime: nil)
+    let mkv = Entry(name: "Film (2020).mkv", path: rel.path + "/Film (2020).mkv", isDir: false, size: 4096, mtime: nil)
+    let srt = Entry(name: "Film (2020).srt", path: rel.path + "/Film (2020).srt", isDir: false, size: 10, mtime: nil)
+    let into = FileTags.Plan(moves: [.init(entry: mkv, dest: filmFolder), .init(entry: srt, dest: filmFolder)], show: filmFolder)
+    @MainActor func said(_ e: Entry, _ p: FileTags.Plan, _ folder: String) -> String {
+        RecategoryText.whatMoves(entry: e, plan: p, category: movies) + RecategoryText.after(plan: p, category: movies, folder: folder)
+    }
+    check("the Move question names the movie's own folder",
+          said(rel, into, "/queue/Disk2/Movies")
+              == "Only \u{201C}Film (2020).mkv\u{201D}, \u{201C}Film (2020).srt\u{201D} move, into Movies \u{203A} Film (2020). "
+              + "The folder and everything else in it stay where they are. Plex finds them there on its next scan.",
+          said(rel, into, "/queue/Disk2/Movies"))
+    let far = Entry(name: rel.name, path: "/queue/Disk3/In/Film (2020) [1080p]", isDir: true, size: nil, mtime: nil)
+    let farMkv = Entry(name: mkv.name, path: far.path + "/Film (2020).mkv", isDir: false, size: 4096, mtime: nil)
+    let farPlan = FileTags.Plan(moves: [.init(entry: farMkv, dest: filmFolder)], show: filmFolder)
+    check("a movie folder on another volume is said to be copied there",
+          said(far, farPlan, "/queue/Disk3/Movies")
+              == "Only \u{201C}Film (2020).mkv\u{201D} moves, into Movies \u{203A} Film (2020). Film (2020) is on Disk2, "
+              + "so it is copied there and the original stays here. The folder and everything else in it stay where "
+              + "they are. Plex finds it there on its next scan.",
+          said(far, farPlan, "/queue/Disk3/Movies"))
+    let file = Entry(name: mkv.name, path: "/queue/Disk2/In/Film (2020).mkv", isDir: false, size: 4096, mtime: nil)
+    check("a movie file on its own goes into its folder",
+          said(file, FileTags.Plan(moves: [.init(entry: file, dest: filmFolder)], show: filmFolder), "/queue/Disk2/Movies")
+              == "It goes into Movies \u{203A} Film (2020). Plex finds it there on its next scan.")
+    check("a loose movie is said as before",
+          said(rel, FileTags.Plan(moves: [.init(entry: mkv, dest: "/queue/Disk2/Movies")]), "/queue/Disk2/Movies")
+              == "Only \u{201C}Film (2020).mkv\u{201D} moves. The folder and everything else in it stay where they are. "
+              + "It moves to Disk2\u{2019}s Movies folder, on the same volume, so nothing is copied. Plex finds it there "
+              + "on its next scan.")
 
     tags.setLibrary(nil)
     check("without the NAS service nothing is tagged or followable",

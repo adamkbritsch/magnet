@@ -560,10 +560,13 @@ struct AutoUnmatchedItem: Codable, Identifiable, Hashable {
     var id: String { key }
 }
 
-/// The NAS's answer to `place`: the show's folder and each file's season folder.
+/// The NAS's answer to `place`. TV: the show's folder and each file's season folder.
+/// Movies: the film's own folder (`loose` when the name has no year) and each file's.
 struct AutoPlacement: Decodable {
     struct Place: Decodable { let path: String; let dest: String }
-    let show: String
+    let show: String?
+    let folder: String?
+    let loose: Bool?
     let places: [Place]
 }
 

@@ -1002,10 +1002,10 @@ struct ShuttleView: View {
 
     /// A NAS item's category, once confirmed: each piece moves into its folder on the same
     /// volume, or is copied across when the show lives on another (the original stays).
-    /// TV's folders are made now, by asking the NAS again for real.
+    /// TV's folders, and a movie's own folder, are made now, by asking the NAS again for real.
     private func deliver(_ p: PendingRecategory) async {
         var plan = p.plan
-        if (p.category.kind == "tv" && p.category.checkFiles) {
+        if (p.category.kind == "tv" && p.category.checkFiles) || (p.category.kind == "movies" && p.plan.show != nil) {
             switch await FileTags.shared.payload(p.entry, for: p.category, into: p.folder,
                                                  volume: FileTags.volume(p.entry.path), on: p.pane.backend) {
             case .failure(let r):
@@ -2072,6 +2072,69 @@ struct ModeSwitch: View {
 }
 
 /// A NAS item waiting on "Move into <category>?".
+/// What the question before a Movies or TV move says: what goes, where, and whether it
+/// is copied to another volume.
+@MainActor
+enum RecategoryText {
+    static func whatMoves(entry: Entry, plan: FileTags.Plan, category: FileTags.Category) -> String {
+        let moves = plan.moves
+        let whole = moves.map(\.entry) == [entry]
+        if category.kind == "movies", let film = plan.show {
+            let named = "\(((film as NSString).deletingLastPathComponent as NSString).lastPathComponent) \u{203A} "
+                + (film as NSString).lastPathComponent
+            let away = FileTags.volume(film) != FileTags.volume(entry.path)
+            if whole {
+                return "It goes into \(named)"
+                    + (away ? " on \(FileTags.volumeName(film)), copied there; the original stays here. " : ". ")
+            }
+            let one = moves.count == 1
+            let names = moves.map { "\u{201C}\($0.entry.name)\u{201D}" }.joined(separator: ", ")
+            return "Only \(names) \(one ? "moves" : "move"), into \(named). "
+                + (away ? "\((film as NSString).lastPathComponent) is on \(FileTags.volumeName(film)), so "
+                    + (one ? "it is copied there and the original stays here. "
+                        : "they are copied there and the originals stay here. ") : "")
+                + "The folder and everything else in it stay where they are. "
+        }
+        if whole, (category.kind == "tv" && category.checkFiles), let m = moves.first {
+            let show = plan.show.map { ($0 as NSString).lastPathComponent } ?? category.name
+            let away = FileTags.volume(m.dest) != FileTags.volume(entry.path)
+            return "It goes into \(show) \u{203A} \((m.dest as NSString).lastPathComponent)"
+                + (away ? " on \(FileTags.volumeName(m.dest)), copied there; the original stays here. " : ". ")
+        }
+        guard !whole else { return "" }
+        let videos = moves.filter { FileTags.videoExtensions.contains(($0.entry.name as NSString).pathExtension.lowercased()) }
+        let subs = moves.count - videos.count
+        var text: String
+        if (category.kind == "tv" && category.checkFiles) {
+            let seasons = Set(moves.map { ($0.dest as NSString).lastPathComponent }).sorted()
+            let show = plan.show.map { ($0 as NSString).lastPathComponent } ?? category.name
+            text = "Only the \(videos.count) episode \(videos.count == 1 ? "file" : "files")"
+                + (subs > 0 ? " and \(subs) \(subs == 1 ? "subtitle" : "subtitles")" : "")
+                + " go, into \(show) \u{203A} \(seasons.joined(separator: ", ")). "
+            if let away = moves.first(where: { FileTags.volume($0.dest) != FileTags.volume(entry.path) }) {
+                text += "\(show) is on \(FileTags.volumeName(away.dest)), so they are copied there and the originals "
+                    + "stay here. "
+            }
+        } else {
+            let names = moves.map { "\u{201C}\($0.entry.name)\u{201D}" }.joined(separator: ", ")
+            text = "Only \(names) \(moves.count == 1 ? "moves" : "move"). "
+        }
+        return text + "The folder and everything else in it stay where they are. "
+    }
+
+    /// The line after: where Plex finds it.
+    static func after(plan: FileTags.Plan, category: FileTags.Category, folder: String) -> String {
+        if category.kind == "movies", plan.show != nil {
+            return "Plex finds \(plan.moves.count == 1 ? "it" : "them") there on its next scan."
+        }
+        return (category.kind == "tv" && category.checkFiles)
+            ? "Plex finds them there on its next scan."
+            : "It moves to \(FileTags.volumeName(folder))\u{2019}s "
+                + "\((folder as NSString).lastPathComponent) folder, on the same volume, so nothing is "
+                + "copied. Plex finds it there on its next scan."
+    }
+}
+
 struct PendingRecategory: Identifiable {
     let id = UUID()
     let entry: Entry
@@ -2093,36 +2156,6 @@ private struct FileTagsPrompts: ViewModifier {
     @ObservedObject private var tags = FileTags.shared
 
     /// For a folder given Movies or TV: which files go, where, and that the rest stays put.
-    static func whatMoves(_ p: PendingRecategory) -> String {
-        let moves = p.plan.moves
-        let whole = moves.map(\.entry) == [p.entry]
-        if whole, (p.category.kind == "tv" && p.category.checkFiles), let m = moves.first {
-            let show = p.plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
-            let away = FileTags.volume(m.dest) != FileTags.volume(p.entry.path)
-            return "It goes into \(show) \u{203A} \((m.dest as NSString).lastPathComponent)"
-                + (away ? " on \(FileTags.volumeName(m.dest)), copied there; the original stays here. " : ". ")
-        }
-        guard !whole else { return "" }
-        let videos = moves.filter { FileTags.videoExtensions.contains(($0.entry.name as NSString).pathExtension.lowercased()) }
-        let subs = moves.count - videos.count
-        var text: String
-        if (p.category.kind == "tv" && p.category.checkFiles) {
-            let seasons = Set(moves.map { ($0.dest as NSString).lastPathComponent }).sorted()
-            let show = p.plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
-            text = "Only the \(videos.count) episode \(videos.count == 1 ? "file" : "files")"
-                + (subs > 0 ? " and \(subs) \(subs == 1 ? "subtitle" : "subtitles")" : "")
-                + " go, into \(show) \u{203A} \(seasons.joined(separator: ", ")). "
-            if let away = moves.first(where: { FileTags.volume($0.dest) != FileTags.volume(p.entry.path) }) {
-                text += "\(show) is on \(FileTags.volumeName(away.dest)), so they are copied there and the originals "
-                    + "stay here. "
-            }
-        } else {
-            let names = moves.map { "\u{201C}\($0.entry.name)\u{201D}" }.joined(separator: ", ")
-            text = "Only \(names) \(moves.count == 1 ? "moves" : "move"). "
-        }
-        return text + "The folder and everything else in it stay where they are. "
-    }
-
     func body(content: Content) -> some View {
         content
             .sheet(item: $tags.picking) { p in
@@ -2145,11 +2178,8 @@ private struct FileTagsPrompts: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { recategorizing = nil }
             } message: { p in
-                Text(Self.whatMoves(p) + ((p.category.kind == "tv" && p.category.checkFiles)
-                    ? "Plex finds them there on its next scan."
-                    : "It moves to \(FileTags.volumeName(p.folder))\u{2019}s "
-                        + "\((p.folder as NSString).lastPathComponent) folder, on the same volume, so nothing is "
-                        + "copied. Plex finds it there on its next scan."))
+                Text(RecategoryText.whatMoves(entry: p.entry, plan: p.plan, category: p.category)
+                    + RecategoryText.after(plan: p.plan, category: p.category, folder: p.folder))
             }
     }
 }

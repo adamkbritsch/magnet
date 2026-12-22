@@ -139,7 +139,9 @@ final class FileTags: ObservableObject {
     /// The NAS's answer to `place`: the show's folder and each file's season folder.
     struct Placement: Decodable, Equatable {
         struct Place: Decodable, Equatable { let path: String; let dest: String }
-        let show: String
+        /// TV: the show's folder. Movies: the film's own Title (Year) folder; nil when the NAS
+        /// leaves it loose in the Movies folder (a name with no year).
+        let show: String?
         let places: [Place]
     }
 
@@ -437,8 +439,8 @@ final class FileTags: ObservableObject {
     /// What Movies takes from a download, by the same rule as the NAS sorter: the movie
     /// itself (every video at least 40% the size of the biggest, so a film in two parts
     /// keeps both, and samples and extras stay behind) plus subtitles named after it.
-    /// Never the folder, and never readmes, .nfo files, pictures or samples. Empty when
-    /// there is no movie in it.
+    /// Never the folder, and never readmes, .nfo files, pictures or samples (`payload` moves
+    /// a movie folder holding its movie.nfo whole). Empty when there is no movie in it.
     static func movieFiles(_ files: [Entry]) -> [Entry] {
         func ext(_ e: Entry) -> String { (e.name as NSString).pathExtension.lowercased() }
         let videos = files.filter {
@@ -474,14 +476,18 @@ final class FileTags: ObservableObject {
     struct Plan: Equatable {
         struct Move: Equatable { let entry: Entry; let dest: String }
         var moves: [Move]
-        /// TV: the show's folder they go into.
+        /// TV: the show's folder they go into. Movies: the film's own Title (Year) folder,
+        /// when the NAS placed it.
         var show: String?
     }
 
     /// What giving `e` category `c` puts on the NAS. Movies: only the movie file(s) in it,
-    /// into `folder`. TV: only the episode files and their subtitles, each into its
-    /// show's season folder, as the NAS works it out (on `volume` for a new show, when
-    /// given); `dry` only asks where. Any other category: `e` itself, into `folder`.
+    /// into the film's own Title (Year) folder as the NAS sorter makes them (on `volume` for
+    /// a new one, when given); loose in `folder` when the NAS does not place movies. A movie
+    /// folder that holds its movie.nfo goes whole. TV: only the episode files and their
+    /// subtitles, each into its show's season folder, as the NAS works it out (on `volume`
+    /// for a new show, when given). `dry` only asks where. Any other category: `e` itself,
+    /// into `folder`.
     func payload(_ e: Entry, for c: Category, into folder: String, volume: String? = nil,
                  on backend: FileBackend, dry: Bool = false) async -> Result<Plan, Refusal> {
         // A category of its own, or one with its check off, takes the item as it is.
@@ -498,9 +504,30 @@ final class FileTags: ObservableObject {
             all = [e]
         }
         if c.kind == "movies" {
+            // Already a movie's folder, its movie.nfo inside: taking only the movie would
+            // leave the .nfo behind, and loose in the Movies folder it clashes with the next.
+            if e.isDir, all.contains(where: {
+                !$0.isDir && NfoNotes.isMagnetNfo($0.name) && ($0.path as NSString).deletingLastPathComponent == e.path
+            }) {
+                return .success(Plan(moves: [.init(entry: e, dest: folder)]))
+            }
             let picked = Self.movieFiles(all)
-            return picked.isEmpty ? .failure(Refusal(message: "There is no movie file in \(e.name)"))
-                : .success(Plan(moves: picked.map { .init(entry: $0, dest: folder) }))
+            guard !picked.isEmpty else { return .failure(Refusal(message: "There is no movie file in \(e.name)")) }
+            let loose = Plan(moves: picked.map { .init(entry: $0, dest: folder) })
+            // The NAS names the film's own folder, as its sorter does: the library's own on
+            // any volume, else a new one. Without the NAS service, or on one from before
+            // this, the movie goes loose into the Movies folder as it always has.
+            guard let place = actions?.place else { return .success(loose) }
+            do {
+                let got = try await place(c.name, e.name, picked, volume, dry)
+                let byPath = Dictionary(picked.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+                let moves = got.places.compactMap { p in byPath[p.path].map { Plan.Move(entry: $0, dest: p.dest) } }
+                return .success(moves.isEmpty ? loose : Plan(moves: moves, show: got.show))
+            } catch let error where error.localizedDescription.hasSuffix(Self.moviesNotPlaced) {
+                return .success(loose)
+            } catch {
+                return .failure(Refusal(message: "\(e.name): \(error.localizedDescription)"))
+            }
         }
         guard let place = actions?.place else {
             return .failure(Refusal(message: "Placing episodes needs the NAS service (Settings \u{2192} Automatic)"))
@@ -515,6 +542,9 @@ final class FileTags: ObservableObject {
             return .failure(Refusal(message: "\(e.name): \(error.localizedDescription)"))
         }
     }
+
+    /// How a NAS service from before movie folders refuses to place a movie.
+    static let moviesNotPlaced = "is not placed episode by episode"
 
     struct Refusal: LocalizedError {
         let message: String
