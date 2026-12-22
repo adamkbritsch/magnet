@@ -79,6 +79,15 @@ enum NfoNotes {
                         hash: hash)]
     }
 
+    /// Copy-and-rename from the seedbox: the copy was expected under its own name when it
+    /// was queued, but a rename while it still runs (deferred) makes the relay land it
+    /// under `newName`, so the service is told to expect that name too.
+    static func forRenameCopy(src: String, destDir: String, newName: String, hash: String?,
+                              result: RenameResult) -> [NfoNote] {
+        guard case .deferred = result else { return [] }
+        return forExpect(src: src, destDir: destDir, destName: newName, hash: hash)
+    }
+
     /// True when an upload must leave the NAS's own .nfo in place: a folder sent back up
     /// from this Mac may carry an older copy of the one the service has since rewritten.
     /// `remoteExists` nil means the NAS could not be asked; keep its copy then too.

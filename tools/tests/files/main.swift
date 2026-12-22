@@ -827,5 +827,54 @@ MainActor.assumeIsolated {
     check("Approve pressed twice sends once", seen.twice == 1, "\(seen.twice)")
 }
 
+// The seedbox worker's own folder (I4) is hidden from Files, and nothing else is.
+do {
+    func row(_ p: String, _ dir: Bool = true) -> Entry {
+        Entry(name: (p as NSString).lastPathComponent, path: p, isDir: dir, size: nil, mtime: nil)
+    }
+    let root = "/seedbox/downloads"
+    let listed = Listing(path: root, parent: nil, entries: [row(root + "/.magnet-worker"), row(root + "/.other"),
+                                                            row(root + "/Movies")],
+                         total: 3, limit: 5000, truncated: false)
+    if case .listing(let l) = RelayBackend.hidingWorker(.listing(listed)) {
+        check("the seedbox worker's folder is hidden from Files", l.entries.map(\.name) == [".other", "Movies"] && l.total == 2,
+              "\(l.entries.map(\.name)) \(l.total)")
+    } else { check("the seedbox worker's folder is hidden from Files", false) }
+    let nas = Listing(path: "/queue/Disk2", parent: "/queue", entries: [row("/queue/Disk2/.magnet-worker")],
+                      total: 1, limit: 5000, truncated: false)
+    if case .listing(let l) = RelayBackend.hidingWorker(.listing(nas)) {
+        check("other dot-files and the NAS stay as they are", l == nas)
+    } else { check("other dot-files and the NAS stay as they are", false) }
+    let found = SearchResults(query: "job", entries: [row(root + "/.magnet-worker/jobs/job1.json", false),
+                                                      row(root + "/.magnet-worker", true), row(root + "/Movies/job.mkv", false)],
+                              total: 3, limit: 500, truncated: false, timedOut: false, elapsedMs: 4)
+    if case .results(let r) = RelayBackend.hidingWorker(.results(found)) {
+        check("search never shows the worker's folder or what is in it", r.entries.map(\.name) == ["job.mkv"] && r.total == 1,
+              "\(r.entries.map(\.name))")
+    } else { check("search never shows the worker's folder or what is in it", false) }
+}
+
+// The review's Important 2: a seedbox copy renamed while it runs lands under the new
+// name, so the service must expect that name too, or the .nfo loses its magnet.
+do {
+    let h = String(repeating: "c", count: 40)
+    check("a seedbox copy renamed while it runs expects its new name",
+          NfoNotes.forRenameCopy(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies",
+                                 newName: "F (2020)", hash: h, result: .deferred("Will arrive as F (2020)"))
+          == [.expect(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies", destName: "F (2020)", hash: h)])
+    check("a rename-copy that renamed at once, or failed, expects nothing more",
+          NfoNotes.forRenameCopy(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", newName: "b", hash: h,
+                                 result: .renamed("b")) == []
+          && NfoNotes.forRenameCopy(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", newName: "b", hash: h,
+                                    result: .refused("no")) == [])
+}
+
+// The review's Important 1: a stat query must carry the whole name, & and + included,
+// or the movie.nfo guard asks about a path cut short and uploads over the NAS's copy.
+check("a stat asks about the whole path, & + = ; # included",
+      RelayAPI.statPath("/queue/Disk2/Movies/Cat & Mouse + Co = 1; #2 (2020)/movie.nfo")
+          == "v1/stat?path=/queue/Disk2/Movies/Cat%20%26%20Mouse%20%2B%20Co%20%3D%201%3B%20%232%20%282020%29/movie.nfo",
+      RelayAPI.statPath("/queue/Disk2/Movies/Cat & Mouse + Co = 1; #2 (2020)/movie.nfo"))
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

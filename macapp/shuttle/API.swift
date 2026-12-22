@@ -283,7 +283,11 @@ actor RelayAPI {
         }
     }
 
-    private func escape(_ s: String) -> String {
+    private func escape(_ s: String) -> String { Self.escaped(s) }
+
+    /// Strict: `.urlQueryAllowed` keeps & + = ; as they are, which the relay's query
+    /// parser reads as separators, so "Cat & Mouse" would arrive as "Cat ".
+    static func escaped(_ s: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~/")
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
@@ -498,9 +502,10 @@ actor RelayAPI {
         } catch { return .unreachable(RelayAPI.describe(error)) }
     }
 
+    static func statPath(_ path: String) -> String { "v1/stat?path=" + escaped(path) }
+
     func stat(_ path: String) async -> StatResultOutcome {
-        guard let r = request("v1/stat?path=" + (path.addingPercentEncoding(
-                withAllowedCharacters: .urlQueryAllowed) ?? path)) else {
+        guard let r = request(Self.statPath(path)) else {
             return .unreachable("Bad base URL")
         }
         do {

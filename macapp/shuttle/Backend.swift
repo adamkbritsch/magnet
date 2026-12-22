@@ -130,11 +130,34 @@ final class RelayBackend: FileBackend {
     }
 
     func browse(_ path: String, limit: Int?) async -> BrowseResult {
-        await api.browse(path, limit: limit)
+        Self.hidingWorker(await api.browse(path, limit: limit))
     }
 
     func search(_ query: String, limit: Int?) async -> SearchOutcome {
-        await api.search(query, side: kind == .seedbox ? "seedbox" : "nas", limit: limit)
+        Self.hidingWorker(await api.search(query, side: kind == .seedbox ? "seedbox" : "nas", limit: limit))
+    }
+
+    /// The seedbox worker keeps its jobs and results here (I4). Files never shows it, so
+    /// nobody drags or deletes it by accident; every other dot-file shows as usual. The
+    /// MCP's browse tool asks the relay itself, so it still sees it.
+    nonisolated static let workerFolder = "/seedbox/downloads/.magnet-worker"
+
+    nonisolated static func hidingWorker(_ result: BrowseResult) -> BrowseResult {
+        guard case .listing(let l) = result else { return result }
+        let kept = l.entries.filter { $0.path != workerFolder }
+        guard kept.count != l.entries.count else { return result }
+        return .listing(Listing(path: l.path, parent: l.parent, entries: kept,
+                                total: max(0, l.total - (l.entries.count - kept.count)),
+                                offset: l.offset, limit: l.limit, truncated: l.truncated))
+    }
+
+    nonisolated static func hidingWorker(_ outcome: SearchOutcome) -> SearchOutcome {
+        guard case .results(let r) = outcome else { return outcome }
+        let kept = r.entries.filter { $0.path != workerFolder && !$0.path.hasPrefix(workerFolder + "/") }
+        guard kept.count != r.entries.count else { return outcome }
+        return .results(SearchResults(query: r.query, entries: kept,
+                                      total: max(0, r.total - (r.entries.count - kept.count)), limit: r.limit,
+                                      truncated: r.truncated, timedOut: r.timedOut, elapsedMs: r.elapsedMs))
     }
 
     func stat(_ path: String) async -> StatResultOutcome { await api.stat(path) }

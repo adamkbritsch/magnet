@@ -1525,9 +1525,9 @@ struct ShuttleView: View {
         }
         let destDir = dest.path
         let landed = destDir + "/" + entry.name
+        let hash = link.torrent(owning: entry.path)?.hash
         Task {
-            let report = await store.send(src: entry.path, destDir: destDir,
-                                          hash: link.torrent(owning: entry.path)?.hash)
+            let report = await store.send(src: entry.path, destDir: destDir, hash: hash)
             if let report {
                 // Let the ordinary conflict flow handle it; the rename would be
                 // meaningless until the copy is settled.
@@ -1539,7 +1539,9 @@ struct ShuttleView: View {
             // NAS. It is a rename the relay's jobs do not show, so the service hears of it.
             let renamed = await store.api.rename(path: landed, newName: newName)
             NfoNoteQueue.shared.add(NfoNotes.forRename(kind: dest.kind, path: landed, isDir: entry.isDir,
-                                                       result: renamed))
+                                                       result: renamed)
+                                    + NfoNotes.forRenameCopy(src: entry.path, destDir: destDir, newName: newName,
+                                                             hash: hash, result: renamed))
             switch renamed {
             case .deferred:
                 store.show("Will arrive as “\(newName)”", isError: false)
