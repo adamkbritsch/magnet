@@ -1,0 +1,1047 @@
+"""The library move: a whole show or film folder between a library folder and its "-automated" twin
+(made-up titles only). FakePlex scans a real temporary folder the way Plex does."""
+import json
+import os
+import shutil
+import tempfile
+import types
+import unittest
+import urllib.parse
+
+from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, in_flight
+from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.watch import NfoHooks
+from automatic.nfo.writer import SKIP_KEY
+from automatic.seasons import LibraryMap
+from automatic.sonarr import SonarrError
+from automatic.store import Store
+
+Q = "/queue/Disk2"
+SHOW, FILM = "Example Show (2016)", "Example Film (2001)"
+VIDEO = (".mkv", ".mp4")
+
+
+class FakePlex:
+    """Section 4 is TV, section 2 is Movies. Items are known by their file's name."""
+
+    def __init__(self, paths):
+        self.paths, self.items, self.auto, self.next_rk = paths, {}, True, 900
+        self.calls, self.activity, self.history, self.trashed = [], [], {}, []
+        self.scans = True               # False: a scan finds nothing (Plex is stuck)
+        self.on_scan = None             # called as (self, plex path) after each scan
+        self.on_refresh = None          # called as (self, rk) by an item refresh
+        self.new_film_items = False     # a moved film is recreated under a new key
+        self.watching = lambda: None    # called at the first scan after a rename
+
+    # -- building ----------------------------------------------------------------
+    def add(self, rk, kind, title, files=(), **more):
+        self.items[str(rk)] = {"rk": str(rk), "type": kind, "title": title, "guid": f"plex://{kind}/{rk}",
+                               "files": list(files), "labels": [], "collections": [], "locks": [], "views": 0,
+                               "offset": 0, "images": {"posters": f"metadata://posters/{rk}",
+                                                       "arts": f"metadata://art/{rk}"},
+                               "offered": {}, "extras": [], "index": None, "parent": None, "show": None,
+                               "edition": "", "subs": {}, **more}
+        return self.items[str(rk)]
+
+    def disk(self, plex_path):
+        return self.paths.to_disk(self.paths.from_plex(plex_path))
+
+    # -- the scanner -------------------------------------------------------------
+    def refresh(self, section, path):
+        self.calls.append(("scan", path))
+        self.watching()
+        if self.scans:
+            here = self.disk(path)
+            found = {}
+            for d, _, names in os.walk(here):
+                for n in names:
+                    if n.endswith(VIDEO) and "Featurettes" not in d:
+                        found[n] = path + os.path.join(d, n)[len(here):]
+            listed = {f for i in self.items.values() for f in i["files"]}    # a path belongs to one item
+            for it in list(self.items.values()):
+                for f in list(it["files"]):
+                    new = found.get(f.rsplit("/", 1)[1])
+                    if not new or new in listed:
+                        continue
+                    if self.new_film_items and it["type"] == "movie":
+                        self.next_rk += 1
+                        self.items[str(self.next_rk)] = {**json.loads(json.dumps(it)), "rk": str(self.next_rk),
+                                                         "files": [new], "images": {**it["images"], "arts": ""}}
+                    else:
+                        it["files"].append(new)
+                        it["subs"][new] = it["subs"].get(f, [])
+            if self.auto:
+                self.empty()
+        if self.on_scan:
+            self.on_scan(self, path)
+
+    def empty(self):
+        for rk, it in list(self.items.items()):
+            gone = [f for f in it["files"] if not os.path.exists(self.disk(f))]
+            it["files"] = [f for f in it["files"] if f not in gone]
+            if gone and not it["files"]:
+                del self.items[rk]
+
+    # -- the web API -------------------------------------------------------------
+    def _meta(self, it, extras=False):
+        m = {"ratingKey": it["rk"], "type": it["type"], "title": it["title"], "guid": it["guid"],
+             "viewCount": it["views"] or None, "viewOffset": it["offset"] or None, "index": it["index"],
+             "addedAt": 1000, "Label": [{"tag": t} for t in it["labels"]],
+             "Collection": [{"tag": t} for t in it["collections"]],
+             "Field": [{"name": n, "locked": True} for n in it["locks"]]}
+        if it["edition"]:
+            m["editionTitle"] = it["edition"]
+        if it["show"]:
+            m["grandparentRatingKey"] = it["show"]
+        if it["parent"] is not None:
+            m["parentIndex"] = it["parent"]
+        m["Media"] = [{"Part": [{"file": f, "exists": os.path.exists(self.disk(f)),
+                                 "accessible": os.path.exists(self.disk(f)),
+                                 "Stream": [{"streamType": 3, "languageCode": x[0], "codec": x[1],
+                                             **({"key": "/library/streams/1"} if x[2] else {})}
+                                            for x in it["subs"].get(f, [])]}]} for f in it["files"]]
+        if extras:
+            m["Extras"] = {"Metadata": [{"ratingKey": x["rk"], "title": x["title"], "viewCount": x["views"] or None,
+                                         "viewOffset": x["offset"] or None,
+                                         "Media": [{"Part": [{"file": x["file"]}]}]} for x in it["extras"]]}
+        return m
+
+    def get(self, path):
+        self.calls.append(("get", path))
+        p = urllib.parse.urlsplit(path)
+        q, bits = dict(urllib.parse.parse_qsl(p.query)), p.path.strip("/").split("/")
+        if p.path == "/library/sections":
+            return {"Directory": [{"key": "4", "type": "show", "Location": [{"path": "/media/tv"},
+                                                                            {"path": "/media/tv-automated"}]},
+                                  {"key": "2", "type": "movie", "Location": [{"path": "/media/movies"},
+                                                                             {"path": "/media/movies-automated"}]}]}
+        if p.path == "/activities":
+            return {"Activity": [{"type": t} for t in self.activity]}
+        if p.path == "/:/prefs":
+            return {"Setting": [{"id": "Other", "value": 1}, {"id": "autoEmptyTrash", "value": self.auto}]}
+        if p.path == "/accounts":
+            return {"Account": [{"id": 1, "name": "owner"}, {"id": 7, "name": "guest"}]}
+        if p.path == "/status/sessions/history/all":
+            return {"Metadata": [{"accountID": a} for a in self.history.get(q["metadataItemID"], [])]}
+        if bits[:2] == ["library", "sections"]:
+            kind = {"4": "episode", "1": "movie", "2": "show"}[q["type"]]
+            if q.get("trash"):
+                return {"Metadata": [{"ratingKey": rk} for rk in self.trashed]}
+            found = [self._meta(i) for i in self.items.values() if i["type"] == kind]
+            start, size = int(q["X-Plex-Container-Start"]), int(q["X-Plex-Container-Size"])
+            return {"Metadata": found[start:start + size]}
+        rks = bits[2].split(",")
+        if len(bits) == 3:
+            return {"Metadata": [self._meta(self.items[r], "includeExtras" in q) for r in rks if r in self.items]}
+        it = self.items[rks[0]]
+        if bits[3] == "children":
+            return {"Metadata": [self._meta(i) for i in self.items.values()
+                                 if i["type"] == "season" and i["show"] == it["rk"]]}
+        if bits[3] == "allLeaves":
+            return {"Metadata": [self._meta(i) for i in self.items.values()
+                                 if i["type"] == "episode" and i["show"] == it["rk"]]}
+        now = it["images"].get(bits[3], "")
+        offered = it["offered"].get(bits[3], [now] if now else [])
+        return {"Metadata": [{"ratingKey": r, "selected": r == now} for r in offered]}
+
+    def put(self, path):
+        self.calls.append(("put", path))
+        p = urllib.parse.urlsplit(path)
+        q, bits = dict(urllib.parse.parse_qsl(p.query)), p.path.strip("/").split("/")
+        if p.path == "/:/prefs":
+            self.auto = q["autoEmptyTrash"] == "1"
+        elif bits[:2] == ["library", "sections"]:
+            for rk in q["id"].split(","):
+                self.items[rk]["locks"] = sorted(set(self.items[rk]["locks"]) |
+                                                 {k.split(".")[0] for k, v in q.items() if k.endswith(".locked")})
+        elif bits[3] == "refresh":
+            for it in self.items.values():
+                for x in it["extras"]:
+                    new = self.paths.to_plex(self.paths.from_plex(x["file"]))
+                    moved = new.replace("/media/tv-automated/", "/media/tv/")
+                    if not os.path.exists(self.disk(new)) and os.path.exists(self.disk(moved)):
+                        self.next_rk += 1
+                        x.update(file=moved, rk=str(self.next_rk), views=0, offset=0)
+            if self.on_refresh:
+                self.on_refresh(self, bits[2])
+        else:
+            self.items[bits[2]]["images"][{"poster": "posters", "art": "arts"}[bits[3]]] = q["url"]
+
+    def _extra(self, rk):
+        return next(x for i in self.items.values() for x in i["extras"] if x["rk"] == rk)
+
+    def scrobble(self, rk):
+        self._extra(rk)["views"] += 1
+
+    def progress(self, rk, ms):
+        self._extra(rk)["offset"] = ms
+
+
+class FakeSonarr:
+    def __init__(self):
+        self.series = {"id": 5, "title": "Example Show", "path": f"/tv1-automated/{SHOW}", "monitored": True,
+                       "statistics": {"episodeFileCount": 2}}
+        self.queue, self.calls, self.after_rescan = [], [], 2
+
+    def call(self, method, path, params=None, body=None, timeout=None):
+        self.calls.append((method, path, params))
+        if method == "GET" and path == "series":
+            return [json.loads(json.dumps(self.series))]
+        if method == "GET" and path == "series/5":
+            return json.loads(json.dumps(self.series))
+        if method == "GET" and path == "queue/details":
+            return self.queue
+        if method == "PUT":
+            self.series = {**body, "statistics": self.series["statistics"]}
+            return self.series
+        if method == "POST":
+            self.series["statistics"] = {"episodeFileCount": self.after_rescan}
+            return {"id": 77}
+        return {"id": 77, "status": "completed"}
+
+    def get(self, path, **params):
+        return self.call("GET", path, params or None)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.disk = os.path.join(self.tmp, "Disk2")
+        d = self.disk
+        for n in ("Movies", "movies-automated", "TV-Shows", "tv-automated"):
+            os.makedirs(os.path.join(d, n))
+        self.holds = os.path.join(self.tmp, "holds")
+        self.journal = os.path.join(self.tmp, "journal")
+        self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.paths = Paths({Q: d}, {f"{d}/Movies": "/media/movies", f"{d}/movies-automated": "/media/movies-automated"},
+                           LibraryMap(f"{d}/TV-Shows>/tv1>/media/tv|{d}/tv-automated>/tv1-automated>/media/tv-automated"))
+        self.roots = lambda: Roots([f"{Q}/Movies", f"{Q}/movies-automated"], [f"{Q}/TV-Shows", f"{Q}/tv-automated"])
+        self.plex, self.sonarr = FakePlex(self.paths), FakeSonarr()
+        self.now, self.watching, self.copying = 1_800_000_000.0, False, ""
+        self.make()
+        for n in ("S01E01", "S01E02"):
+            self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - {n}.mkv")
+        a = f"/media/tv-automated/{SHOW}/Season 1/{SHOW}"
+        self.plex.add(10, "show", "Example Show", labels=["Keep"], collections=["Picks"])
+        self.plex.add(11, "season", "Season 1", show="10", index=1)
+        self.plex.add(12, "episode", "One", [f"{a} - S01E01.mkv"], show="10", index=1, parent=1, views=2)
+        self.plex.add(13, "episode", "Two", [f"{a} - S01E02.mkv"], show="10", index=2, parent=1, offset=5000)
+        self.src, self.dest = f"{Q}/tv-automated/{SHOW}", f"{Q}/TV-Shows/{SHOW}"
+
+    def make(self):
+        def sleep(s):
+            self.now += s
+        self.mover = LibraryMove(self.store, self.paths, self.roots, self.plex,
+                                 NfoHooks(self.store, self.roots, self.paths, lambda m: None), sonarr=self.sonarr,
+                                 streaming=lambda: self.watching, copying=lambda paths: self.copying,
+                                 holds_dir=self.holds, journal_dir=self.journal, log=lambda m: None,
+                                 clock=lambda: self.now, sleep=sleep)
+        return self.mover
+
+    def put(self, rel, data=b"x" * 10):
+        p = os.path.join(self.disk, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def there(self, relay):
+        return os.path.isdir(self.paths.to_disk(relay))
+
+    def move(self, path=None, **kw):
+        jid = self.mover.enqueue(self.src if path is None else path, "test", **kw)["id"]
+        self.mover.tick()
+        return self.mover.view(jid)
+
+    def go_on(self, jid, ticks=600):
+        """The worker's minutes, until the move is no longer running or queued."""
+        for _ in range(ticks):
+            if self.mover.view(jid)["state"] not in ("queued", "running"):
+                break
+            self.now += 60
+            self.mover.tick()
+        return self.mover.view(jid)
+
+    def held(self):
+        return sorted(os.listdir(self.holds)) if os.path.isdir(self.holds) else []
+
+    def attention(self):
+        return list((self.store.get("attention.posted") or {}).values())
+
+    def assertUntouched(self):
+        self.assertTrue(self.there(self.src))
+        self.assertFalse(self.there(self.dest))
+        self.assertClean()
+
+    def assertClean(self):
+        self.assertEqual(self.held(), [])
+        self.assertTrue(self.plex.auto)
+        self.assertEqual(self.store.get(SKIP_KEY) or [], [])
+        self.assertTrue(self.sonarr.series["monitored"])
+
+
+class Refusals(Base):
+    def test_only_a_folder_directly_inside_an_automated_folder_goes_to_the_library(self):
+        self.put("TV-Shows/Quiet Bay (2015)/Season 1/Quiet Bay (2015) - S01E01.mkv")
+        for path in (f"{Q}/TV-Shows/Quiet Bay (2015)", f"{self.src}/Season 1", f"{Q}/tv-automated", "/etc", ""):
+            got = self.move(path)
+            self.assertEqual(got["state"], "refused", path)
+            self.assertTrue(got["error"], path)
+        self.assertUntouched()
+        self.assertEqual(self.plex.calls, [], "refused before Plex is asked anything")
+
+    def test_a_name_already_there_is_refused(self):
+        self.put(f"TV-Shows/{SHOW}/note.txt")
+        got = self.move()
+        self.assertEqual(got["state"], "refused")
+        self.assertIn("already", got["error"])
+        self.assertTrue(self.there(self.src))
+        self.assertClean()
+
+    def test_a_folder_that_is_gone_is_refused(self):
+        self.assertEqual(self.move(f"{Q}/tv-automated/Nowhere (1999)")["state"], "refused")
+
+    def test_a_folder_plex_does_not_list_is_refused_and_nothing_is_touched(self):
+        self.plex.items.clear()
+        got = self.move()
+        self.assertEqual(got["state"], "refused")
+        self.assertIn("Plex", got["error"])
+        self.assertUntouched()
+
+    def test_a_folder_plex_files_as_two_shows_is_refused(self):
+        self.plex.items["13"]["show"] = "99"
+        self.assertEqual(self.move()["state"], "refused")
+        self.assertUntouched()
+
+    def test_the_same_folder_asked_twice_is_one_move(self):
+        self.watching = True
+        first = self.mover.enqueue(self.src, "test")
+        self.assertEqual(self.mover.enqueue(self.src + "/", "test"), first)
+
+
+class ShowMoves(Base):
+    def test_a_show_moves_and_everything_is_put_back_as_it_was(self):
+        got = self.move()
+        self.assertEqual((got["state"], got["src"], got["dest"], got["error"]), ("moved", self.src, self.dest, None))
+        self.assertTrue(self.there(self.dest))
+        self.assertFalse(self.there(self.src))
+        self.assertEqual(self.plex.items["12"]["files"][-1], f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E01.mkv")
+        self.assertClean()
+        self.assertEqual(self.sonarr.series["path"], f"/tv1/{SHOW}")
+        self.assertEqual(self.attention(), [])
+
+    def test_while_the_folder_moves_everything_that_could_act_on_it_is_quiet(self):
+        seen = {}
+
+        def look():
+            if not seen:
+                seen.update(auto=self.plex.auto, held=self.held(), skip=self.store.get(SKIP_KEY),
+                            monitored=self.sonarr.series["monitored"], moved=self.there(self.dest))
+        self.plex.watching = look
+        self.move()
+        self.assertEqual(seen, {"auto": False, "held": [HOLDER + ".hold"], "skip": [self.src, self.dest],
+                                "monitored": False, "moved": True})
+
+    def test_sonarr_is_told_the_path_without_moving_files_and_is_rescanned(self):
+        self.move()
+        puts = [c for c in self.sonarr.calls if c[0] == "PUT"]
+        self.assertTrue(puts and all(c[2] == {"moveFiles": "false"} for c in puts), puts)
+        self.assertIn(("POST", "command", None), self.sonarr.calls)
+
+    def test_a_show_sonarr_does_not_follow_needs_no_sonarr(self):
+        self.sonarr.series["path"] = "/tv1/Quiet Bay (2015)"
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertFalse([c for c in self.sonarr.calls if c[0] != "GET"])
+
+    def test_a_show_sonarr_had_unmonitored_stays_unmonitored(self):
+        self.sonarr.series["monitored"] = False
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertFalse(self.sonarr.series["monitored"])
+
+    def test_the_old_folder_is_scanned_only_after_the_new_one_is_verified(self):
+        self.move()
+        self.assertEqual([c[1] for c in self.plex.calls if c[0] == "scan"],
+                         [f"/media/tv/{SHOW}", f"/media/tv-automated/{SHOW}", "/media/tv-automated"])
+
+    def test_no_item_is_refreshed_or_analyzed_without_local_extras(self):
+        self.move()
+        self.assertFalse([c for c in self.plex.calls if c[1].endswith(("/refresh", "/analyze"))])
+
+    def test_the_writer_gets_a_whole_folder_note_ahead_of_the_folders_other_rows(self):
+        self.mover.hooks.process(self.src, "sweep")
+        self.move()
+        rows = self.store.nfo_due(self.now + 1e9, 10)
+        self.assertEqual((rows[0]["kind"], rows[0]["target"], len(rows)), ("moved", self.src, 3))
+
+    def test_a_folder_already_on_the_skip_list_stays_on_it(self):
+        self.store.put(SKIP_KEY, [self.src, "/queue/Disk2/TV-Shows/Other (2001)"])
+        self.move()
+        self.assertEqual(self.store.get(SKIP_KEY), [self.src, "/queue/Disk2/TV-Shows/Other (2001)"])
+
+    def test_the_journal_holds_every_file_and_item_before_the_rename(self):
+        got = self.move()
+        with open(os.path.join(self.journal, f"library-move-{got['id']}.json")) as f:
+            j = json.load(f)
+        self.assertEqual((j["src"], j["dest"], len(j["files"])), (self.src, self.dest, 2))
+        self.assertEqual({i["rk"] for i in j["plex"]["items"]}, {"10", "11", "12", "13"})
+
+    def test_two_episodes_in_one_file_are_two_items_of_one_file(self):
+        both = f"/media/tv-automated/{SHOW}/Season 1/{SHOW} - S01E01.mkv"
+        self.plex.items["13"]["files"] = [both]
+        got = self.move()
+        self.assertEqual(got["state"], "moved", got)
+
+    def test_the_other_way_moves_a_library_folder_into_its_automated_folder(self):
+        self.assertEqual(self.move()["state"], "moved")
+        got = self.move(self.dest, to="automated")
+        self.assertEqual((got["state"], got["dest"]), ("moved", self.src), got)
+        self.assertEqual(self.sonarr.series["path"], f"/tv1-automated/{SHOW}")
+        self.assertEqual(self.move(self.src, to="automated")["state"], "refused")
+
+
+class Waits(Base):
+    def waits(self, word):
+        got = self.move()
+        self.assertEqual(got["state"], "queued", got)
+        self.assertIn(word, got["note"])
+        self.assertUntouched()
+        return got["id"]
+
+    def goes(self, jid):
+        self.mover.tick()
+        self.assertEqual(self.mover.view(jid)["state"], "moved")
+
+    def test_while_someone_watches(self):
+        self.watching = True
+        jid = self.waits("watching")
+        self.watching = False
+        self.goes(jid)
+
+    def test_while_a_copy_into_the_folder_is_on_its_way(self):
+        self.copying = "a copy into it is on its way"
+        jid = self.waits("copy")
+        self.copying = ""
+        self.goes(jid)
+
+    def test_while_sonarr_has_an_episode_of_it_queued(self):
+        self.sonarr.queue = [{"id": 1}]
+        jid = self.waits("Sonarr")
+        self.sonarr.queue = []
+        self.goes(jid)
+
+    def test_while_its_season_folders_are_being_tidied(self):
+        busy = {5}
+        self.mover.tidying = lambda: busy
+        jid = self.waits("tidied")
+        busy.clear()
+        self.goes(jid)
+
+    def test_one_that_waits_does_not_hold_up_the_next(self):
+        self.put("movies-automated/Example Film (2001)/Example Film (2001).mkv")
+        self.plex.add(20, "movie", "Example Film",
+                      ["/media/movies-automated/Example Film (2001)/Example Film (2001).mkv"])
+        self.sonarr.queue = [{"id": 1}]
+        jid = self.waits("Sonarr")
+        self.assertEqual(self.move(f"{Q}/movies-automated/{FILM}")["state"], "moved")
+        self.assertEqual(self.mover.view(jid)["state"], "queued")
+
+    def test_while_plex_scans_but_not_for_its_other_work(self):
+        self.plex.activity = ["library.update.section"]
+        jid = self.waits("Plex")
+        self.plex.activity = ["media.generate.chapter.thumbs"]
+        self.goes(jid)
+
+    def test_a_stream_that_starts_before_the_rename_puts_everything_back_and_waits(self):
+        real, calls = self.mover._snapshot, []
+
+        def late(job):
+            real(job)
+            calls.append(1)
+            self.watching = len(calls) == 1
+        self.mover._snapshot = late
+        jid = self.waits("watching")
+        self.watching = False
+        self.goes(jid)
+
+    def test_a_plex_that_does_not_answer_is_waited_for(self):
+        def down(path):
+            raise OSError("refused")
+        real, self.plex.get = self.plex.get, down
+        jid = self.waits("not answering")
+        self.plex.get = real
+        self.goes(jid)
+
+
+class Rollbacks(Base):
+    def rolled_back(self):
+        got = self.move()
+        self.assertEqual(got["state"], "rolled_back", got)
+        self.assertUntouched()
+        self.assertEqual(self.sonarr.series["path"], f"/tv1-automated/{SHOW}")
+        self.assertEqual(len(self.attention()), 1)
+        self.assertEqual([r for r in self.store.nfo_due(self.now + 1e9, 10) if r["kind"] == "moved"], [])
+        self.assertNotIn(("scan", "/media/tv-automated"), self.plex.calls)
+        return got
+
+    def test_a_second_item_for_a_file(self):
+        def second(plex, path):
+            if path == f"/media/tv/{SHOW}" and "99" not in plex.items:
+                f = plex.items["12"]["files"].pop()
+                plex.add(99, "episode", "One", [f], show="98", index=1, parent=1)
+        self.plex.on_scan = second
+        self.assertIn("second item", self.rolled_back()["error"])
+
+    def test_an_old_folder_that_is_back_cannot_be_undone_and_says_so(self):
+        def second(plex, path):
+            if path == f"/media/tv/{SHOW}":
+                plex.items["12"]["labels"] = plex.items["10"]["labels"] = []
+                self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E03.mkv")
+        self.plex.on_scan = second
+        got = self.move()
+        self.assertEqual(got["state"], "failed", got)
+        self.assertTrue(self.there(self.src) and self.there(self.dest))
+        self.assertIn("could not be put back", got["error"])
+        self.assertNotIn("renamed back", got["error"])
+        self.assertEqual(self.held(), [HOLDER + ".hold"])
+        self.assertEqual(len(self.attention()), 1)
+
+    def test_a_second_item_beside_the_right_one(self):
+        def second(plex, path):
+            if path == f"/media/tv/{SHOW}" and "99" not in plex.items:
+                plex.add(99, "episode", "One", [plex.items["12"]["files"][-1]], show="98", index=1, parent=1)
+        self.plex.on_scan = second
+        self.assertIn("second item", self.rolled_back()["error"])
+
+    def test_a_label_that_did_not_come_across(self):
+        def lose(plex, path):
+            plex.items["10"]["labels"] = [] if path == f"/media/tv/{SHOW}" and self.there(self.dest) else ["Keep"]
+        self.plex.on_scan = lose
+        self.assertIn("label", self.rolled_back()["error"])
+
+    def test_an_image_that_changed(self):
+        def change(plex, path):
+            plex.items["12"]["images"]["posters"] = "metadata://posters/" + ("x" if self.there(self.dest) else "12")
+        self.plex.on_scan = change
+        self.rolled_back()
+
+    def test_a_watched_mark_that_was_lost(self):
+        def lose(plex, path):
+            plex.items["12"]["views"] = 0 if self.there(self.dest) else 2
+        self.plex.on_scan = lose
+        self.rolled_back()
+
+    def test_a_scan_that_never_lists_the_new_folder(self):
+        self.plex.scans = False
+        self.rolled_back()
+
+    def test_a_sidecar_subtitle_that_was_lost(self):
+        old = self.plex.items["12"]["files"][0]
+        self.plex.items["12"]["subs"][old] = [["eng", "srt", True], ["eng", "pgs", False]]
+
+        def lose(plex, path):
+            for f in plex.items["12"]["subs"]:
+                if f.startswith("/media/tv/"):
+                    plex.items["12"]["subs"][f] = [["eng", "pgs", False]]
+        self.plex.on_scan = lose
+        self.assertIn("subtitle", self.rolled_back()["error"])
+
+    def test_when_plex_does_not_list_it_again_the_hold_stays_and_says_so(self):
+        def broken(plex, path):
+            plex.items["12"]["files"] = []
+        self.plex.on_scan = broken
+        got = self.move()
+        self.assertEqual(got["state"], "failed", got)
+        self.assertTrue(self.there(self.src), "the folder itself is back")
+        self.assertEqual((self.held(), self.plex.auto), ([HOLDER + ".hold"], False))
+        self.assertEqual(len(self.attention()), 1)
+
+
+class Sidecars(Base):
+    def test_each_video_with_a_sidecar_gets_one_details_call_that_checks_its_files(self):
+        self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.en.srt")
+        self.move()
+        one = [c[1] for c in self.plex.calls if c[0] == "get" and c[1].startswith("/library/metadata/13?")]
+        self.assertTrue(one and all("checkFiles=1" in c for c in one), one)
+        self.assertFalse([c for c in self.plex.calls if c[1].startswith("/library/metadata/12?")])
+
+
+class Extras(Base):
+    def setUp(self):
+        super().setUp()
+        rel = "Season 1/Featurettes/Making It.mkv"
+        self.put(f"tv-automated/{SHOW}/{rel}")
+        self.plex.items["11"]["extras"] = [{"rk": "50", "title": "Making It", "views": 1, "offset": 0,
+                                            "file": f"/media/tv-automated/{SHOW}/{rel}"}]
+
+    def test_a_seasons_extras_come_back_at_the_new_path_with_the_owners_watch_state(self):
+        self.plex.items["11"]["extras"][0]["offset"] = 9000
+        got = self.move()
+        self.assertEqual(got["state"], "moved", got)
+        x = self.plex.items["11"]["extras"][0]
+        self.assertEqual((x["file"], x["views"], x["offset"]),
+                         (f"/media/tv/{SHOW}/Season 1/Featurettes/Making It.mkv", 1, 9000))
+        self.assertNotEqual(x["rk"], "50", "Plex gives a moved extra a new key: expected, not a failure")
+        self.assertEqual(self.attention(), [])
+        self.assertClean()
+
+    def test_images_are_locked_before_the_refresh_that_could_change_them(self):
+        self.move()
+        puts = [c[1] for c in self.plex.calls if c[0] == "put" and "autoEmptyTrash" not in c[1]]
+        refresh = puts.index("/library/metadata/10/refresh")
+        self.assertTrue(all("thumb.locked=1" in p and "art.locked=1" in p for p in puts[:refresh]) and refresh, puts)
+        self.assertEqual({rk: i["locks"] for rk, i in self.plex.items.items()}, dict.fromkeys(
+            ("10", "11", "12", "13"), ["art", "thumb"]))
+
+    def test_an_image_the_refresh_changed_is_chosen_again(self):
+        def change(plex, rk):
+            plex.items["12"]["images"]["posters"] = "metadata://posters/new"
+            plex.items["12"]["offered"]["posters"] = ["metadata://posters/new", "metadata://posters/12"]
+        self.plex.on_refresh = change
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(self.plex.items["12"]["images"]["posters"], "metadata://posters/12")
+        self.assertEqual(self.attention(), [])
+
+    def test_an_image_no_longer_offered_is_reported(self):
+        def change(plex, rk):
+            plex.items["12"]["images"]["posters"] = "metadata://posters/new"
+        self.plex.on_refresh = change
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertIn("One", self.attention()[0]["detail"])
+
+    def test_views_on_other_accounts_are_reported_never_carried(self):
+        self.plex.history = {"50": [1, 7, 7]}
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertIn("Making It", self.attention()[0]["detail"])
+        self.assertIn("guest", self.attention()[0]["detail"])
+
+    def test_an_extra_that_does_not_come_back_is_reported_and_the_move_stands(self):
+        def lose(plex, rk):
+            plex.items["11"]["extras"] = []
+        self.plex.on_refresh = lose
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertIn("Making It", self.attention()[0]["detail"])
+        self.assertClean()
+
+
+class FilmMoves(Base):
+    def setUp(self):
+        super().setUp()
+        self.src, self.dest = f"{Q}/movies-automated/{FILM}", f"{Q}/Movies/{FILM}"
+        for rk, ed in ((20, ""), (21, "Fan Cut")):
+            name = f"{FILM}{' {edition-' + ed + '}' if ed else ''}.mkv"
+            self.put(f"movies-automated/{FILM}/{name}")
+            self.plex.add(rk, "movie", "Example Film", [f"/media/movies-automated/{FILM}/{name}"], edition=ed,
+                          guid="plex://movie/1", labels=["Keep"])
+
+    def test_every_edition_moves_and_sonarr_is_never_asked(self):
+        got = self.move()
+        self.assertEqual((got["state"], got["dest"]), ("moved", self.dest), got)
+        self.assertEqual([len(self.plex.items[k]["files"]) for k in ("20", "21")], [2, 2])
+        self.assertEqual(self.sonarr.calls, [])
+        self.assertClean()
+
+    def test_a_film_plex_recreates_is_the_same_film_and_its_empty_art_is_chosen_again(self):
+        self.plex.new_film_items = True
+        for rk in ("20", "21"):
+            self.plex.items[rk]["offered"]["arts"] = [f"metadata://art/{rk}"]
+        got = self.move()
+        self.assertEqual(got["state"], "moved", got)
+        new = [i for k, i in self.plex.items.items() if k not in ("20", "21") and i["type"] == "movie"]
+        self.assertEqual(sorted(i["images"]["arts"] for i in new), ["metadata://art/20", "metadata://art/21"])
+
+    def test_two_editions_that_became_one_are_rolled_back(self):
+        def one(plex, path):
+            if path == f"/media/movies/{FILM}" and "21" in plex.items:
+                plex.items["20"].update(edition="", files=plex.items["20"]["files"] + plex.items.pop("21")["files"])
+        for i in ("20", "21"):
+            self.plex.items[i].update(edition="", images={"posters": "metadata://posters/x", "arts": ""})
+        self.plex.on_scan = one
+        self.assertIn(self.move()["state"], ("rolled_back", "failed"))
+        self.assertTrue(self.there(self.src))
+
+    def test_a_film_recreated_as_another_film_is_rolled_back(self):
+        self.plex.new_film_items = True
+
+        def other(plex, path):
+            for k, i in plex.items.items():
+                if k not in ("20", "21") and i["type"] == "movie":
+                    i["guid"] = "plex://movie/2"
+        self.plex.on_scan = other
+        self.assertEqual(self.move()["state"], "rolled_back")
+        self.assertUntouched()
+
+
+class SonarrTrouble(Base):
+    def test_a_count_that_differs_leaves_the_show_unmonitored_and_says_so(self):
+        self.sonarr.after_rescan = 1
+        got = self.move()
+        self.assertEqual(got["state"], "moved")
+        self.assertIn("unmonitored", got["note"])
+        self.assertFalse(self.sonarr.series["monitored"])
+        self.assertEqual(len(self.attention()), 1)
+        self.assertEqual(self.held(), [])
+
+
+    def test_a_rescan_that_fails_is_not_taken_for_a_good_count(self):
+        real = self.sonarr.call
+        self.sonarr.call = lambda m, p, *a, **k: ({"id": 77, "status": "failed"} if p == "command/77"
+                                                  else real(m, p, *a, **k))
+        got = self.move()
+        self.assertEqual((got["state"], self.sonarr.series["monitored"]), ("moved", False))
+        self.assertIn("failed", self.attention()[0]["detail"])
+
+    def test_a_sonarr_without_the_other_folder_refuses_the_move(self):
+        d = self.disk
+        self.mover.paths = Paths({Q: d}, {f"{d}/TV-Shows": "/media/tv"},
+                                 LibraryMap(f"{d}/tv-automated>/tv1-automated>/media/tv-automated"))
+        got = self.move()
+        self.assertEqual(got["state"], "refused", got)
+        self.assertIn("Sonarr", got["error"])
+        self.assertUntouched()
+
+
+class Holds(Base):
+    def test_another_movers_hold_keeps_auto_empty_off(self):
+        os.makedirs(self.holds)
+        with open(os.path.join(self.holds, "other.hold"), "w") as f:
+            json.dump({"holder": "other", "since": "2027-01-15T08:00:00+00:00", "reason": ""}, f)
+        self.plex.auto = False
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.held(), self.plex.auto), (["other.hold"], False))
+
+    def test_something_else_gone_from_plex_keeps_the_hold_and_says_so(self):
+        def gone(plex, path):
+            if path == "/media/tv-automated":
+                plex.trashed = ["12", "777"]
+        self.plex.on_scan = gone
+        got = self.move()
+        self.assertEqual(got["state"], "moved")
+        self.assertEqual((self.held(), self.plex.auto), ([HOLDER + ".hold"], False))
+        self.assertEqual(len(self.attention()), 1)
+
+    def test_auto_empty_the_owner_had_switched_off_stays_off(self):
+        self.plex.auto = False
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.held(), self.plex.auto), ([], False))
+
+    def test_a_hold_another_tool_takes_as_this_one_is_released_is_kept(self):
+        real = self.plex.put
+
+        def put(path):
+            real(path)
+            if path.endswith("autoEmptyTrash=1"):
+                with open(os.path.join(self.holds, "other.hold"), "w") as f:
+                    f.write("{}")
+        self.plex.put = put
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.held(), self.plex.auto), (["other.hold"], False))
+
+    def test_what_was_already_gone_before_the_move_is_not_this_moves_news(self):
+        self.plex.trashed = ["777"]
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertClean()
+
+    def test_a_hold_that_plex_does_not_confirm_stops_the_move_before_anything_moves(self):
+        real = self.plex.put
+        self.plex.put = lambda path: None if "autoEmptyTrash=0" in path else real(path)
+        got = self.move()
+        self.assertEqual(got["state"], "failed", got)
+        self.assertUntouched()
+
+    def test_a_hold_left_open_for_hours_raises_one_alarm_and_is_never_cleared(self):
+        os.makedirs(self.holds)
+        p = os.path.join(self.holds, "other.hold")
+        with open(p, "w") as f:
+            f.write("{}")
+        os.utime(p, (self.now - HOLD_ALARM_S - 60,) * 2)
+        self.mover.tick()
+        self.mover.tick()
+        self.assertEqual(len(self.attention()), 1)
+        self.assertIn("other", self.attention()[0]["detail"])
+        self.assertEqual(self.held(), ["other.hold"])
+        os.remove(p)
+        self.mover.tick()
+        self.assertEqual(self.attention(), [])
+
+
+class Reviewed(Base):
+    def test_an_item_plex_leaves_out_of_its_answer_stops_the_move(self):
+        real = self.mover.items.details
+        self.mover.items.details = lambda rks, extras=False: {k: v for k, v in real(rks, extras).items() if k != "13"}
+        got = self.move()
+        self.assertEqual(got["state"], "failed", got)
+        self.assertUntouched()
+
+    def test_a_copy_that_starts_while_the_journal_is_written_stops_the_rename(self):
+        snap = self.mover._snapshot
+
+        def snapshot(job):
+            snap(job)
+            self.copying = "a copy into it or out of it is on its way"
+        self.mover._snapshot = snapshot
+        got = self.move()
+        self.assertEqual((got["state"], "copy" in got["note"]), ("queued", True), got)
+        self.assertUntouched()
+        self.mover._snapshot, self.copying = snap, ""
+        self.assertEqual(self.go_on(got["id"])["state"], "moved")
+
+    def test_an_answer_without_the_library_folders_leaves_nothing_in_the_queue(self):
+        real, self.mover.roots = self.mover.roots, lambda: {}["x"]
+        with self.assertRaises(KeyError):
+            self.mover.enqueue(self.src, "test")
+        self.mover.roots = real
+        self.assertEqual(self.move()["state"], "moved")
+
+    def test_an_old_folder_that_is_back_after_a_good_move_is_reported(self):
+        def back(plex, path):
+            if path == "/media/tv-automated":
+                self.put(f"tv-automated/{SHOW}/Season 2/{SHOW} - S02E01.mkv")
+        self.plex.on_scan = back
+        got = self.move()
+        self.assertEqual(got["state"], "moved")
+        self.assertIn("back", self.attention()[0]["detail"])
+
+
+class Retries(Base):
+    def test_a_service_away_after_the_move_is_tried_again_and_nothing_is_undone(self):
+        real, down = self.mover.hold.release, [1, 1]
+
+        def release():
+            if down:
+                down.pop()
+                raise OSError("refused")
+            real()
+        self.mover.hold.release = release
+        got = self.move()
+        self.assertEqual((got["state"], got["step"]), ("running", "finish"), got)
+        self.assertIn("trying again", got["note"])
+        self.mover.tick()
+        self.mover.tick()
+        self.assertEqual(self.mover.view(got["id"])["state"], "moved")
+        self.assertClean()
+
+    def test_an_error_nobody_expected_before_the_move_ends_it_untouched(self):
+        def broken(job):
+            raise KeyError("rks")
+        self.mover._snapshot = broken
+        got = self.move()
+        self.assertEqual(got["state"], "failed", got)
+        self.assertUntouched()
+        self.assertEqual(len(self.attention()), 1)
+
+    def test_an_error_nobody_expected_after_the_move_is_tried_a_while_then_reported(self):
+        def broken(job):
+            raise KeyError("now")
+        self.mover._old_scan = broken
+        got = self.move()
+        for _ in range(TRIES):
+            self.mover.tick()
+        got = self.mover.view(got["id"])
+        self.assertEqual((got["state"], got["step"]), ("failed", "old_scan"))
+        self.assertTrue(any("is left so" in a["detail"] for a in self.attention()), self.attention())
+        self.assertTrue(self.there(self.dest), "a verified move stands")
+        self.assertEqual(self.held(), [HOLDER + ".hold"])
+
+    def test_an_error_nobody_expected_while_it_verifies_undoes_the_move(self):
+        real = self.plex.get
+
+        def get(path):
+            if self.there(self.dest) and path.startswith("/library/metadata/"):
+                raise TypeError("a shape never seen")
+            return real(path)
+        self.plex.get = get
+        self.assertEqual(self.move()["state"], "rolled_back")
+        self.assertUntouched()
+
+    def test_an_error_nobody_expected_while_it_waits_does_not_hold_up_the_next(self):
+        self.mover.copying = lambda paths: {}["x"]
+        got = self.move()
+        self.assertEqual(got["state"], "queued")
+        self.assertTrue(got["note"])
+
+    def test_sonarr_is_left_until_a_stream_that_began_meanwhile_ends(self):
+        """stream-guard pauses Sonarr while someone watches: that is no reason to leave the show unmonitored."""
+        ends = self.now + 3 * 3600
+        self.mover.streaming = lambda: self.there(self.dest) and self.now < ends
+        real = self.sonarr.call
+
+        def call(m, p, *a, **k):
+            if self.mover.streaming():
+                raise SonarrError("Sonarr unreachable: timed out")
+            return real(m, p, *a, **k)
+        self.sonarr.call = call
+        got = self.move()
+        self.assertEqual((got["state"], got["step"]), ("running", "sonarr"), "it does not sit and wait")
+        self.assertEqual(self.go_on(got["id"])["state"], "moved")
+        self.assertEqual(self.sonarr.series["path"], f"/tv1/{SHOW}")
+        self.assertClean()
+
+    def test_a_stream_that_begins_during_the_rescan_does_not_leave_the_show_unmonitored(self):
+        real, ends = self.sonarr.call, []
+
+        def call(m, p, *a, **k):
+            if m == "POST" and not ends:
+                ends.append(self.now + 3 * 3600)
+            if ends and self.now < ends[0]:
+                raise SonarrError("Sonarr unreachable: timed out")
+            return real(m, p, *a, **k)
+        self.sonarr.call = call
+        self.mover.streaming = lambda: bool(ends) and self.now < ends[0]
+        self.assertEqual(self.go_on(self.move()["id"])["state"], "moved")
+        self.assertClean()
+
+    def test_putting_things_back_outlasts_a_stream_that_paused_sonarr(self):
+        """The stream that stops a move also pauses Sonarr: the show must still be monitored again after it."""
+        real, snap, ends = self.sonarr.call, self.mover._snapshot, []
+
+        def snapshot(job):
+            snap(job)
+            if not ends:
+                ends.append(self.now + 3 * 3600)
+
+        def call(m, p, *a, **k):
+            if self.mover.streaming():
+                raise SonarrError("Sonarr unreachable: timed out")
+            return real(m, p, *a, **k)
+        self.mover._snapshot, self.sonarr.call = snapshot, call
+        self.mover.streaming = lambda: bool(ends) and self.now < ends[0]
+        got = self.move()
+        self.assertTrue(self.there(self.src))
+        self.assertEqual(self.go_on(got["id"])["state"], "moved")
+        self.assertClean()
+
+    def test_a_plex_still_scanning_after_the_move_is_waited_for_before_its_trash_is_let_go(self):
+        ends = self.now + 5 * 3600
+        real = self.plex.get
+
+        def get(path):
+            self.plex.activity = ["library.update.section"] if self.there(self.dest) and self.now < ends else []
+            return real(path)
+        self.plex.get = get
+        got = self.move()
+        self.assertEqual((got["state"], got["step"]), ("running", "old_scan"))
+        self.assertEqual(self.held(), [HOLDER + ".hold"])
+        self.assertEqual(self.go_on(got["id"])["state"], "moved")
+        self.assertGreaterEqual(self.now, ends)
+        self.assertClean()
+
+    def test_a_plex_away_while_it_verifies_is_waited_for(self):
+        real, down = self.plex.get, []
+
+        def get(path):
+            if self.there(self.dest) and len(down) < 3:
+                down.append(path)
+                raise OSError("refused")
+            return real(path)
+        self.plex.get = get
+        self.assertEqual(self.move()["state"], "moved")
+
+    def test_a_sonarr_that_never_finishes_leaves_the_show_unmonitored_and_says_so(self):
+        real = self.sonarr.call
+        self.sonarr.call = lambda m, p, *a, **k: ({"id": 77, "status": "started"} if p == "command/77"
+                                                  else real(m, p, *a, **k))
+        got = self.move()
+        self.assertEqual((got["state"], self.sonarr.series["monitored"]), ("moved", False))
+        self.assertIn("rescan", self.attention()[0]["detail"])
+
+
+class InFlight(unittest.TestCase):
+    def look(self, active=(), moves=()):
+        relay = types.SimpleNamespace(call=lambda m, p: {"active": list(active), "recent": [
+            {"src": "/x", "dest_dir": f"{Q}/tv-automated", "dest_name": SHOW}]})
+        mover = types.SimpleNamespace(view=lambda: {"jobs": list(moves)})
+        return in_flight(relay, mover)([f"{Q}/tv-automated/{SHOW}", f"{Q}/TV-Shows/{SHOW}"])
+
+    def test_a_copy_into_the_folder_or_the_folder_itself_counts(self):
+        self.assertEqual(self.look(), "", "finished copies do not")
+        for d, n in ((f"{Q}/tv-automated/{SHOW}/Season 1", "a.mkv"), (f"{Q}/TV-Shows", SHOW)):
+            self.assertTrue(self.look([{"src": "/seedbox/downloads/x", "dest_dir": d, "dest_name": n}]), d)
+        self.assertTrue(self.look([{"src": "/seedbox/downloads/" + SHOW, "dest_dir": f"{Q}/tv-automated"}]))
+
+    def test_a_copy_beside_it_does_not(self):
+        self.assertEqual(self.look([{"src": "/seedbox/x", "dest_dir": f"{Q}/tv-automated", "dest_name": SHOW + " 2"}]), "")
+
+    def test_a_move_between_volumes_counts_until_it_is_done(self):
+        j = {"src": f"{Q}/tv-automated/{SHOW}", "dest_dir": "/queue/Disk3/TV-Shows", "dest_name": SHOW}
+        self.assertTrue(self.look(moves=[{**j, "state": "running"}]))
+        self.assertEqual(self.look(moves=[{**j, "state": "done"}]), "")
+
+
+class Restarts(Base):
+    def cut(self, step):
+        """The service stops as `step` begins."""
+        class Stop(BaseException):
+            pass
+
+        def stop(job):
+            raise Stop
+        setattr(self.mover, step, stop)
+        jid = self.mover.enqueue(self.src, "test")["id"]
+        with self.assertRaises(Stop):
+            self.mover.tick()
+        self.make().tick()
+        return self.mover.view(jid)
+
+    def test_every_step_carries_on_where_it_stopped(self):
+        for step in ("_snapshot", "_rename", "_verify", "_extras", "_old_scan", "_sonarr", "_finish"):
+            with self.subTest(step):
+                self.setUp()
+                self.assertEqual(self.cut(step)["state"], "moved")
+                self.assertTrue(self.there(self.dest))
+                self.assertClean()
+                self.assertEqual(self.sonarr.series["path"], f"/tv1/{SHOW}")
+
+    def test_a_rollback_cut_short_is_finished(self):
+        self.plex.scans = False
+        real = self.mover._rollback
+
+        class Stop(BaseException):
+            pass
+
+        def stop(job):
+            raise Stop
+        self.mover._rollback = stop
+        jid = self.mover.enqueue(self.src, "test")["id"]
+        with self.assertRaises(Stop):
+            self.mover.tick()
+        self.assertTrue(real)
+        self.make().tick()
+        self.assertEqual(self.mover.view(jid)["state"], "rolled_back")
+        self.assertUntouched()
+
+
+class Routes(Base):
+    def test_the_call_answers_202_and_the_move_can_be_followed(self):
+        from automatic.api import make_handler
+        api = types.SimpleNamespace(token="t", library_move=self.mover, log=lambda m: None)
+        sent = []
+        h = make_handler(api).__new__(make_handler(api))
+        h.headers = {"Authorization": "Bearer t"}
+        h._json = lambda status, obj: sent.append((status, obj))
+        h._body = lambda: {"path": self.src, "by": "a pipeline"}
+        h.path = "/v1/library/move"
+        h._route("POST")
+        jid = sent[-1][1]["id"]
+        self.assertEqual(sent[-1], (202, {"id": jid}))
+        h.path = f"/v1/library/move/{jid}"
+        h._route("GET")
+        self.assertEqual(set(sent[-1][1]), {"id", "state", "step", "src", "dest", "note", "error"})
+        self.assertEqual((sent[-1][0], sent[-1][1]["state"]), (200, "queued"))
+        h.path = "/v1/library/move/999"
+        h._route("GET")
+        self.assertEqual(sent[-1][0], 404)
+        h._body = lambda: {"by": "a pipeline"}
+        h.path = "/v1/library/move"
+        h._route("POST")
+        self.assertEqual(sent[-1][0], 400)
+        h._body = lambda: {"path": self.src, "to": "elsewhere"}
+        h._route("POST")
+        self.assertEqual(sent[-1][0], 400)
+        api.library_move = None
+        h._route("POST")
+        self.assertEqual(sent[-1][0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

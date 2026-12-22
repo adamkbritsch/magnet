@@ -417,7 +417,7 @@ class Startup(unittest.TestCase):
             with mock.patch.dict(os.environ, {"NFO_WRITE": write, "NFO_CHECK": check}):
                 self.assertEqual(main.nfo_check_enabled(), on, (write, check))
 
-    def _started(self, env):
+    def _started(self, env, plex=None):
         from unittest import mock
         import automatic.__main__ as main
         started = []
@@ -437,9 +437,21 @@ class Startup(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp)
         with mock.patch.object(main.threading, "Thread", Thread), \
                 mock.patch.dict(os.environ, dict(env, DATA_DIR=tmp)), \
-                mock.patch.object(main, "plex_access", lambda: None):
+                mock.patch.object(main, "plex_access", lambda: plex):
             ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, None, LibraryMap(""), None)
+        self.api, self.data = api, tmp
         return ctx, started
+
+    def test_the_library_move_is_off_unless_its_switch_is_on_and_plex_is_there(self):
+        px = ("http://127.0.0.1:9", "token")
+        for value, plex, on in (("", px, False), ("yes", px, False), ("true", None, False), ("true", px, True)):
+            _, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": "", "LIBRARY_MOVE": value,
+                                        "AUTOEMPTY_HOLDS_DIR": ""}, plex)
+            self.assertEqual("library-move" in [n for n, _, _ in started], on, (value, plex))
+            self.assertEqual(getattr(self.api, "library_move", None) is not None, on)
+        self.assertEqual(self.api.library_move.holds_dir, os.path.join(self.data, "autoempty-holds"))
+        self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "AUTOEMPTY_HOLDS_DIR": "/shared/holds"}, px)
+        self.assertEqual(self.api.library_move.holds_dir, "/shared/holds")
 
     def test_start_nfo_starts_the_checker_only_with_its_switch(self):
         from automatic.nfo import search

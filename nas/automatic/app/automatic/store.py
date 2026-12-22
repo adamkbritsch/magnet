@@ -216,6 +216,12 @@ class Store:
             self._db.commit()
             return cur.rowcount == 1
 
+    def nfo_ahead(self, target, kind, hash):
+        """Puts a row before every other row still to do for its folder."""
+        self._exec("UPDATE nfo_queue SET created = MIN(created, (SELECT MIN(created) FROM nfo_queue WHERE target=? "
+                   "AND state IN ('queued','waiting')) - 0.001) WHERE target=? AND kind=? AND hash=?",
+                   (target, target, kind, hash))
+
     def nfo_due(self, now, limit):
         rows = self._rows("SELECT * FROM nfo_queue WHERE state IN ('queued','waiting') AND due <= ? "
                           "ORDER BY created, id LIMIT ?", (now, limit))

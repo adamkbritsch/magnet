@@ -148,7 +148,7 @@ class NfoHooks:
             if src and dest:
                 self._moved(src, dest, False)
 
-    def _moved(self, src, dest, is_dir, replaced=False):
+    def _moved(self, src, dest, is_dir, replaced=False, at=0):
         src, dest = src.rstrip("/"), dest.rstrip("/")
         if not is_dir and os.path.isdir(self._host(dest) or ""):
             is_dir = True                        # a folder whose note doesn't say so (Magnet's MCP move tool)
@@ -161,7 +161,17 @@ class NfoHooks:
             if have is None:
                 return 0
             target = have[0]
-        return int(bool(self.store.nfo_enqueue(*queue.moved(target, src, dest, is_dir, replaced=replaced))))
+        row = queue.moved(target, src, dest, is_dir, replaced=replaced, mtime=int(at))
+        new = self.store.nfo_enqueue(*row)
+        if new and target == src:
+            self.store.nfo_ahead(*row[:3])       # else the rows before it look for their files in the old folder
+        return int(bool(new))
+
+    @_guarded(int)
+    def folder_moved(self, src, dest, at):
+        """The library move put a whole folder somewhere else, when asked at `at` (so the same move, made again
+        some day, is a new row)."""
+        return self._moved(src, dest, True, at=at)
 
     @_guarded(int)
     def moved(self, src, dest, is_dir, replaced=False):

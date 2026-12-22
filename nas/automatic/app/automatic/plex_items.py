@@ -1,0 +1,231 @@
+"""What the library move needs from Plex: every item of one folder as it is, and what differs later;
+and the hold on Plex's "empty trash automatically after every scan", shared with other tools that move files."""
+import datetime
+import json
+import os
+import urllib.parse
+from collections import Counter
+
+PAGE = 500                  # one page of a section walk
+BATCH = 50                  # items per details call
+TYPES = {"movie": 1, "show": 2, "season": 3, "episode": 4}
+IMAGES = {"posters": "poster", "arts": "art", "themes": "theme", "banners": "banner"}     # list -> how one is chosen
+LOCKS = {"posters": "thumb", "arts": "art"}
+SCANNING = ("library.update.section", "library.update.item.metadata")
+SUBTITLES = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi")
+
+
+class PlexItems:
+    def __init__(self, plex):
+        self.plex = plex
+
+    def _list(self, path):
+        return (self.plex.get(path) or {}).get("Metadata") or []
+
+    def section(self, plex_path):
+        """The library section whose folders hold this path, or None."""
+        for d in (self.plex.get("/library/sections") or {}).get("Directory") or []:
+            for loc in d.get("Location") or []:
+                root = (loc.get("path") or "").rstrip("/")
+                if root and plex_path.startswith(root + "/"):
+                    return d.get("key")
+        return None
+
+    def scanning(self):
+        """Whether Plex is scanning or refreshing something now. Its other work (thumbnails, loudness) can go
+        on for hours and changes no item, so it does not count."""
+        acts = (self.plex.get("/activities") or {}).get("Activity") or []
+        return any(a.get("type") in SCANNING for a in acts)
+
+    def walk(self, section, kind):
+        """{file: {(item, its show)}} for every file of a section, read fresh. Two episodes in one file are two
+        items of it."""
+        out, start = {}, 0
+        while True:
+            page = self._list(f"/library/sections/{section}/all?type={TYPES[kind]}&X-Plex-Container-Start={start}"
+                              f"&X-Plex-Container-Size={PAGE}")
+            for m in page:
+                for p in _parts(m):
+                    if p.get("file"):
+                        out.setdefault(p["file"], set()).add((str(m.get("ratingKey")),
+                                                              str(m.get("grandparentRatingKey") or "")))
+            if len(page) < PAGE:
+                return out
+            start += PAGE
+
+    def trashed(self, section, kind):
+        """The items Plex lists as gone from the disk."""
+        return {str(m.get("ratingKey")) for m in self._list(f"/library/sections/{section}/all?type={TYPES[kind]}"
+                                                            "&trash=1")}
+
+    def details(self, rks, extras=False):
+        """{item: its details}, each file looked for on the disk."""
+        out, rks = {}, list(rks)
+        for i in range(0, len(rks), BATCH):
+            for m in self._list(f"/library/metadata/{','.join(rks[i:i + BATCH])}?checkFiles=1"
+                                + ("&includeExtras=1" if extras else "")):
+                out[str(m.get("ratingKey"))] = m
+        return out
+
+    def family(self, show):
+        """A show's own key, its seasons' and its episodes'."""
+        return [show] + [str(m["ratingKey"]) for path in ("children", "allLeaves")
+                         for m in self._list(f"/library/metadata/{show}/{path}")]
+
+    def look_again(self, rk):
+        """Has Plex check one video's folder for sidecar subtitles: a scan alone does not attach them."""
+        self._list(f"/library/metadata/{rk}?checkFiles=1")
+
+    # -- one folder's items ----------------------------------------------------------------
+    def _images(self, rk, kind):
+        lists = IMAGES if kind in ("movie", "show") else LOCKS
+        return {n: next((str(x.get("ratingKey")) for x in self._list(f"/library/metadata/{rk}/{n}")
+                         if x.get("selected")), "") for n in lists}
+
+    def items(self, rks):
+        """[each item's record], in the order given; an item Plex does not have is left out."""
+        found = self.details(rks)
+        return [self._item(found[rk]) for rk in rks if rk in found]
+
+    def _item(self, m):
+        rk, kind = str(m.get("ratingKey")), m.get("type")
+        return {"rk": rk, "type": kind, "title": m.get("title") or "", "guid": m.get("guid") or "",
+                "index": m.get("index"), "parent": m.get("parentIndex"), "edition": m.get("editionTitle") or "",
+                "added": m.get("addedAt"), "labels": _tags(m, "Label"), "collections": _tags(m, "Collection"),
+                "locks": sorted(f.get("name") for f in m.get("Field") or [] if f.get("locked")),
+                "views": m.get("viewCount") or 0, "offset": m.get("viewOffset") or 0,
+                "images": self._images(rk, kind),
+                "parts": [{"file": p.get("file") or "", "there": bool(p.get("exists") and p.get("accessible")),
+                           "subs": sorted([s.get("languageCode") or "", s.get("codec") or "", bool(s.get("key"))]
+                                          for s in p.get("Stream") or [] if s.get("streamType") == 3)}
+                          for p in _parts(m)]}
+
+    def extras(self, rks, folder):
+        """The local extras under a folder: [{rk, rel, title, views, offset}]. They hang off films, shows, seasons
+        and episodes alike; a moved one gets a new key and guid, so rel and title are what name it."""
+        out = []
+        for m in self.details(rks, extras=True).values():
+            for x in (m.get("Extras") or {}).get("Metadata") or []:
+                f = next((p.get("file") for p in _parts(x) if p.get("file")), "")
+                if f.startswith(folder + "/"):
+                    out.append({"rk": str(x.get("ratingKey")), "of": str(m.get("ratingKey")),
+                                "rel": f[len(folder) + 1:], "title": x.get("title") or "",
+                                "views": x.get("viewCount") or 0, "offset": x.get("viewOffset") or 0})
+        return out
+
+    def others_views(self, rk):
+        """{account name: plays} of an item by everyone but the owner."""
+        rows = self._list(f"/status/sessions/history/all?metadataItemID={rk}")
+        n = Counter(r.get("accountID") for r in rows if r.get("accountID") not in (None, 1))
+        if not n:
+            return {}
+        names = {a.get("id"): a.get("name") for a in (self.plex.get("/accounts") or {}).get("Account") or []}
+        return {names.get(a) or f"account {a}": c for a, c in n.items()}
+
+    # -- changes ---------------------------------------------------------------------------
+    def lock_images(self, section, items):
+        """Locks each item's chosen poster and art, so a refresh cannot replace them. An image it lacks stays
+        unlocked, for Plex to fill in one day."""
+        groups = {}
+        for i in items:
+            names = tuple(LOCKS[n] for n in LOCKS if i["images"].get(n))
+            if names:
+                groups.setdefault((i["type"], names), []).append(i["rk"])
+        for (kind, names), rks in groups.items():
+            for n in range(0, len(rks), BATCH):
+                self.plex.put(f"/library/sections/{section}/all?type={TYPES[kind]}&id={','.join(rks[n:n + BATCH])}&"
+                              + "&".join(f"{name}.locked=1" for name in names))
+
+    def refresh_item(self, rk):
+        self.plex.put(f"/library/metadata/{rk}/refresh")
+
+    def choose(self, rk, image, ref):
+        """Chooses an image again. False when Plex no longer offers it."""
+        if ref not in {str(x.get("ratingKey")) for x in self._list(f"/library/metadata/{rk}/{image}")}:
+            return False
+        self.plex.put(f"/library/metadata/{rk}/{IMAGES[image]}?url={urllib.parse.quote(ref, safe='')}")
+        return True
+
+
+def _parts(meta):
+    for m in meta.get("Media") or []:
+        if not m.get("proxyType"):          # an optimized version is a Media of its own
+            yield from m.get("Part") or []
+
+
+def _tags(meta, name):
+    return sorted(t.get("tag") or "" for t in meta.get(name) or [])
+
+
+def differences(before, after):
+    """What an item lost or changed, in words. More of something (a lock, a subtitle, a play) is no loss."""
+    out = [f"its {f} changed" for f in ("guid", "title", "index", "parent", "edition") if before[f] != after[f]]
+    out += [f"its {f} changed" for f in ("labels", "collections") if before[f] != after[f]]
+    if not set(before["locks"]) <= set(after["locks"]):
+        out.append("a locked field came unlocked")
+    if after["views"] < before["views"]:
+        out.append("its watched mark was lost")
+    elif before["offset"] and not after["offset"] and after["views"] == before["views"]:
+        out.append("its resume point was lost")
+    return out
+
+
+def lost_subtitles(before, after):
+    count = lambda subs: Counter(tuple(s) for s in subs)
+    return bool(count(before) - count(after))
+
+
+class AutoEmptyHold:
+    """While a move is on, Plex must not empty its trash after a scan: the items would go before the scan of
+    the new folder finds them again. One file per holder in a shared folder; it goes back on only when no
+    hold is left."""
+
+    def __init__(self, plex, folder, holder, clock):
+        self.plex, self.folder, self.holder, self.clock = plex, folder, holder, clock
+        self.path = os.path.join(folder, holder + ".hold")
+
+    def _others(self):
+        return [n for n in open_holds(self.folder) if n != self.holder]
+
+    def _on(self):
+        for s in (self.plex.get("/:/prefs") or {}).get("Setting") or []:
+            if s.get("id") == "autoEmptyTrash":
+                return str(s.get("value")).lower() in ("1", "true")
+        raise OSError("Plex did not say whether it empties its trash automatically")
+
+    def _set(self, on):
+        self.plex.put(f"/:/prefs?autoEmptyTrash={int(on)}")
+        if self._on() != on:
+            raise OSError(f"Plex did not turn emptying its trash automatically {'on' if on else 'off'}")
+
+    def take(self, reason):
+        if not os.path.exists(self.path):
+            os.makedirs(self.folder, exist_ok=True)
+            # Off with nobody holding it is the owner's own choice: it is left off afterwards.
+            hold = {"holder": self.holder, "reason": reason, "restore": self._on() or bool(self._others()),
+                    "since": datetime.datetime.fromtimestamp(self.clock(), datetime.timezone.utc)
+                    .isoformat(timespec="seconds")}
+            with open(self.path + ".tmp", "w") as f:
+                json.dump(hold, f)
+            os.replace(self.path + ".tmp", self.path)
+        self._set(False)
+
+    def release(self):
+        if not os.path.exists(self.path):
+            return
+        try:
+            with open(self.path) as f:
+                restore = json.load(f).get("restore", True)
+        except ValueError:
+            restore = True
+        # On first, then the file: a stop in between leaves a hold to release again, never auto-empty
+        # off with nothing to say why.
+        if restore and not self._others():
+            self._set(True)
+            if self._others():              # another tool took a hold in that moment
+                self._set(False)
+        os.remove(self.path)
+
+
+def open_holds(folder):
+    return sorted(n[:-5] for n in os.listdir(folder) if n.endswith(".hold")) if os.path.isdir(folder) else []

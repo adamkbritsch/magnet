@@ -101,15 +101,18 @@ class Plex:
         self.timeout = timeout
         self._shows = (0.0, {})
 
-    def _open(self, path):
+    def _open(self, path, method="GET"):
         # The token goes in a header, never the URL: a URL ends up in error text and logs.
-        req = urllib.request.Request(f"{self.url}{path}",
+        req = urllib.request.Request(f"{self.url}{path}", method=method,
                                      headers={"Accept": "application/json", "X-Plex-Token": self.token})
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             return r.read()
 
     def get(self, path):
         return json.loads(self._open(path) or b"{}").get("MediaContainer", {})
+
+    def put(self, path):
+        self._open(path, "PUT")
 
     def shows(self, tvdb):
         """[(section key, show rating key)] for a TVDB id. Cached; looked up again on a miss."""

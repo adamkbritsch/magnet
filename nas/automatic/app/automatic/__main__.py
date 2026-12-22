@@ -59,6 +59,11 @@ def nfo_check_enabled():
     return nfo_enabled() and os.environ.get("NFO_CHECK", "").strip().lower() == "true"
 
 
+def library_move_enabled():
+    """Moving whole shows and films between a library folder and its "-automated" twin: LIBRARY_MOVE=true."""
+    return os.environ.get("LIBRARY_MOVE", "").strip().lower() == "true"
+
+
 def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     """The .nfo files beside every film and show: one writer thread, fed by the sorter, Sonarr's
     imports, the mover, the season tidy, Files' notes, the relay's finished jobs and a sweep.
@@ -94,6 +99,15 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     if nfo_check_enabled():
         from .nfo import search
         threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
+    if library_move_enabled() and px:
+        from .library_move import LibraryMove, in_flight
+        data = env("DATA_DIR", "/data")
+        api.library_move = LibraryMove(
+            store, paths, roots, Plex(*px, timeout=60), hooks, sonarr=sonarr, streaming=api.streaming,
+            copying=in_flight(sorter.relay, api.mover), tidying=seasons.busy if seasons else lambda: (), log=log,
+            holds_dir=os.environ.get("AUTOEMPTY_HOLDS_DIR") or os.path.join(data, "autoempty-holds"),
+            journal_dir=os.path.join(data, "library-moves"))
+        threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
     return ctx
 
 
