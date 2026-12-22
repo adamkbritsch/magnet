@@ -891,7 +891,8 @@ def test_run_logs_an_exception_and_keeps_going(self):            # tick raises o
 - Live items carry `nfo_target`, the .nfo folder of their first unit (W1's route fills `imdb` from it).
 - Stale jobs (the hub's ruling on job files): a job dropped as stale has its job file deleted, and a late result
   for a dropped id is deleted unread, under the guard in Global Constraints. Test:
-  `test_stale_job_file_and_late_result_are_deleted_and_nothing_else`.
+  `test_stale_job_file_and_late_result_are_deleted_and_nothing_else`. Done: `230e5d1` (`delete_worker_file`
+  is the one guard; a delete that keeps failing is given up after 3 tries).
 
 ### Task 17: The metadata check when a primary link is first recorded (hub ruling 2026-12-21; W9 needs it)
 
@@ -916,11 +917,12 @@ the seedbox, `magnet-check`, metadata only), so tracker and swarm contact stays 
   covers and its own recorded size. "wrong" abandons the link at once (design: "Wrong at once"); "dead" and
   "unknown" do nothing for a new link.
 
-- [ ] **Step 1: Failing tests:** `test_a_new_primary_link_gets_a_metadata_check`,
+- [x] **Step 1: Failing tests:** `test_a_new_primary_link_gets_a_metadata_check`,
   `test_a_link_that_becomes_primary_is_checked_then`, `test_a_link_with_a_stored_file_list_is_not_checked_again`,
-  `test_finished_checks_store_their_file_list`, `test_metadata_results_carry_the_file_list` (made-up names).
-- [ ] **Steps 2-4:** red, implement, the NAS suite green, commit "nfo: the metadata check when a primary link is
-  first recorded", push nfo-w4.
+  `test_finished_checks_store_their_file_list`, `test_metadata_results_carry_the_file_list`, plus
+  `test_each_season_gets_its_primary_checked` (an offloaded season ranks by .nfo order) (made-up names).
+- [x] **Steps 2-4:** red, implement, the NAS suite green, commit `cae1657`. Pacing is the checker's own: 3 at
+  once, on the hourly check tick.
 
 ### Task 18: Stand-in source search for masters with an unknown source (after Automatic's I1 shape)
 
@@ -931,13 +933,23 @@ The owner's ruling (2026-12-21, "sounds good do what's best"): every Visionary m
 - A master's video fields (resolution, codec, HDR, DV, bit depth, fps, scan) are its own, so they never constrain
   the search or the match.
 - The .nfo marks these links as a stand-in source (original unknown); the big number counts them, flagged.
-- W1 builds the match and the .nfo mark (its I1 shape, open: Automatic defines it). W4 builds the search:
-  `backfill_targets` stops skipping `made_from` with an empty release; the query leaves out the master's
-  resolution; `pick` uses W1's stand-in match; the link row carries W1's flag.
+- W1 builds the match and the .nfo mark. Automatic's I1 shape (2026-12-22): the link carries
+  `match="stand-in"` (KIND_ORDER after source-unverified); the version keeps `made_from` by "visionary" with
+  release "". W4 calls `match(..., stand_in=True)` and `rank(..., stand_in=True)` with the master's release from
+  `step1.describe(...).release`, never `parse_release` on the full master name (it reads no group).
+- Frame rate (hub ruling 2026-12-21): the 60fps class must match, never "better"; stand-ins are regular fps.
+  That is W1's match.
+- W4 builds the search: `backfill_targets` stops skipping `made_from` with an empty release; the query leaves
+  out the master's resolution; `pick` uses W1's stand-in match; the link row carries W1's flag. A season is
+  stand-in when every episode on the NAS is such a master; episode masters are also spotted by
+  `is_visionary_master`, since W1 sets no `made_from` for them.
 
-- [ ] **Step 1:** Automatic's match function name and the I1 flag shape (waiting).
-- [ ] **Steps 2-4:** failing tests (a master with no bracket gets the top-ranked release; the master's 2160p
-  never constrains; a bracket's source and audio do), implement, suite green, commit, push.
+- [x] **Step 1:** Automatic's match function name and the I1 flag shape (above).
+- [x] **Steps 2-4:** failing tests (`test_master_with_an_unknown_source_is_searched_without_its_resolution`,
+  `test_stand_in_pick_with_no_bracket_takes_the_top_ranked_release`,
+  `test_stand_in_pick_meets_the_bracket_but_never_the_masters_video`,
+  `test_a_master_with_an_unknown_source_gets_a_stand_in_link`, `test_a_season_of_masters_is_matched_as_stand_in`),
+  implement, suite green, commit `408eec8`.
 
 ## Related workstreams (2026-12-21)
 
