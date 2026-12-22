@@ -19,7 +19,8 @@ from automatic.store import Store
 from automatic.torrents import Torrents
 
 from test_nfo_metadata import QB, _Handler, form, h, magnet
-from test_nfo_runners import MOVIE, NOW, FakeChecker, FakeCtx, ago, hx, link_obj, movie_doc, row
+from test_nfo_runners import MOVIE, NOW, SHOW, FakeChecker, FakeCtx, ago, hx, link_obj, movie_doc, row
+from automatic.nfo.doc import Episode, Season, ShowDoc
 
 E01, E02 = "Example.Show.S01/Example.Show.S01E01.mkv", "Example.Show.S01/Example.Show.S01E02.mkv"
 FILES = [(E01, 3_000_000_000), (E02, 3_500_000_000), ("Example.Show.S01/Example.Show.S01.nfo", 6000),
@@ -237,6 +238,69 @@ class ProbeCheckTest(unittest.TestCase):
         self.checker.tick()
         self.assertEqual(self.head.submits, [(h(47), E02)])
 
+    def all_probed(self, n, *answers):
+        """Every episode file of a probe="all" check read in turn; each answer is a head job's result."""
+        self.checker.queue(h(n), magnet(n), ["S01"], None, probe="all")
+        self.checker.tick()
+        self.qb.torrents[h(n)]["downloaded"] = 0
+        self.qb.finish_metadata(h(n), FILES, name=NAME)
+        self.qb.torrents[h(n)].update(piece_size=PIECE, pieces=[0] * 420)
+        self.checker.tick()
+        out = []
+        for i, (pieces, answer) in enumerate(zip(((0,), E02_PIECES), answers)):
+            self.pieces_in(n, *pieces)
+            out += self.checker.tick()
+            self.head.answers[f"head-{i}"] = answer
+            out += self.checker.tick()
+        return out
+
+    def test_every_episode_file_is_probed_in_turn_and_never_the_sample(self):
+        self.checker.queue(h(50), magnet(50), ["S01"], None, probe="all")
+        self.checker.tick()
+        self.qb.torrents[h(50)]["downloaded"] = 0
+        self.qb.finish_metadata(h(50), FILES, name=NAME)
+        self.qb.torrents[h(50)].update(piece_size=PIECE, pieces=[0] * 420)
+        self.checker.tick()
+        [prio] = self.forms("/api/v2/torrents/filePrio")
+        self.assertEqual((sorted(prio["id"].split("|")), prio["priority"]), (["1", "2", "3"], "0"))
+        self.pieces_in(50, 0)
+        self.checker.tick()
+        self.assertEqual(self.head.submits, [(h(50), E01)])
+        started = len(self.qb.actions("/api/v2/torrents/start"))
+        self.head.answers["head-0"] = {"attrs": {"fps": "23.976", "duration": "1800"}}
+        self.assertEqual(self.checker.tick(), [])
+        self.assertEqual([(p["id"], p["priority"]) for p in self.forms("/api/v2/torrents/filePrio")[1:]],
+                         [("1", "1"), ("0", "0")])
+        self.assertEqual(len(self.qb.actions("/api/v2/torrents/start")), started + 1)
+        self.assertTrue(self.checker.probing())
+        self.pieces_in(50)
+        self.checker.tick()
+        self.assertEqual(self.head.submits, [(h(50), E01), (h(50), E02)])
+        self.assertEqual(self.forms("/api/v2/torrents/delete"), [])
+
+    def test_an_every_file_probe_sends_what_all_agree_on_and_their_runtime_summed(self):
+        [done] = self.all_probed(51, {"attrs": {"fps": "23.976", "transfer": "smpte2084", "language": "en",
+                                                "duration": "1800"}},
+                                 {"attrs": {"fps": "23.976", "transfer": "smpte2084", "language": "en,es",
+                                            "duration": "2400"}})
+        probe = done["probe"]
+        self.assertEqual((probe["source"], probe["attrs"]),
+                         ("stream-header", {"fps": "23.976", "transfer": "smpte2084", "runtime": "4200"}))
+        self.assertEqual([(f["file"], f["size"], f["attrs"]["duration"]) for f in probe["files"]],
+                         [(E01, 3_000_000_000, "1800"), (E02, 3_500_000_000, "2400")])
+        self.assertEqual(self.forms("/api/v2/torrents/delete")[0]["deleteFiles"], "true")
+
+    def test_a_file_that_could_not_be_read_leaves_the_runtime_unknown(self):
+        [done] = self.all_probed(52, {"error": "not found"},
+                                 {"attrs": {"fps": "23.976", "language": "en", "duration": "2400"}})
+        self.assertEqual(done["probe"]["attrs"], {"fps": "23.976", "language": "en"})
+        self.assertEqual(done["probe"]["files"][0], {"file": E01, "size": 3_000_000_000, "error": "not found"})
+
+    def test_an_every_file_probe_with_nothing_read_is_an_error(self):
+        [done] = self.all_probed(53, {"error": "not found"}, {"error": "head not readable"})
+        self.assertEqual(done["probe"]["error"], "no file read")
+        self.assertNotIn("attrs", done["probe"])
+
     def test_a_restart_mid_probe_carries_on(self):
         self.probing(42)
         self.checker = self.make()
@@ -346,6 +410,9 @@ class HeadJobsTest(unittest.TestCase):
 
 
 SHOW_LIKE = [["Example.Film.2017/Example.Film.2017.mkv", 2_000_000_000]]
+CUT = 30_000_000_000            # one merged cut of a season on the NAS
+EPISODES = [[f"Example.Show.S01/Example.Show.S01E0{n}.mkv", 2_000_000_000] for n in range(1, 8)] \
+    + [["Example.Show.S01/Sample/Example.Show.S01.sample.mkv", 60_000_000]]
 
 
 class ProbeRunnerTest(unittest.TestCase):
@@ -444,6 +511,74 @@ class ProbeRunnerTest(unittest.TestCase):
         self.tick(FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": SHOW_LIKE, "probe": probe}]))
         self.assertEqual(self.ctx.kinds("evidence"), [])
         self.assertEqual(check.link_files(self.ctx.store, hx(1))["probe"], probe)
+
+    def setup_cut(self, size=14_000_000_000, cut=CUT, nas_files=1, episode_list="", **stored):
+        """A show whose season 1 is one merged cut on the NAS (nas_files 1) and a gating season pack."""
+        eps = [Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n if nas_files > 1 else 1}.mkv",
+                       size=cut // nas_files, on_nas=n <= nas_files) for n in range(1, 8)]
+        ln = link_obj("L1", 1, "GRP", 9)
+        ln.kind, ln.covers, ln.size = "season-pack", "S01", size
+        ln.name = "Example.Show.S01.2160p.DSNP.WEB-DL.DDP5.1.HEVC-GRP"
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps)], links=[ln],
+                                      episode_list=episode_list)
+        self.ctx.store.links = [dict(row(SHOW, "L1", 1, covers="S01"), kind="season-pack", size=size, name=ln.name)]
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(1), dict({"at": ago(days=1), "verdict": "ok",
+                                                                  "files": EPISODES}, **stored))
+        self.ctx.store.put(detail.DETAIL_TRIED_KEY, {hx(1): {"at": ago(days=1), "error": "", "target": SHOW,
+                                                             "attrs": []}})
+        self.ctx.store.put(check.META_FIRST_KEY, [SHOW])
+
+    def test_an_episode_set_against_a_merged_cut_has_every_file_probed(self):
+        # the floor compares the set's size over the episodes' own summed runtime (the hub, A39: Boba Fett)
+        self.setup_cut()
+        self.assertEqual(self.tick().probe_modes, {hx(1): "all"})
+
+    def test_the_runtime_alone_gets_an_episode_set_probed(self):
+        self.setup_cut(text={"file": "x.nfo", "source": "nfo-file",
+                             "attrs": {"fps": "23.976", "language": "en", "hdr": "HDR10"}})
+        self.assertEqual(self.tick().probe_modes, {hx(1): "all"})
+
+    def test_a_set_that_clears_the_floor_on_any_runtime_is_probed_once(self):
+        # the hub: The Mandalorian's REMUXes clear it many times over, so one probe per season release
+        self.setup_cut(size=60_000_000_000)
+        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_per_episode_files_on_the_nas_need_no_summed_runtime(self):
+        self.setup_cut(nas_files=7, cut=7 * CUT)          # each file as big as a cut: only their number tells
+        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_sonarrs_runtimes_stand_in_for_the_headers(self):
+        self.setup_cut(episode_list="sonarr")
+        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_a_cut_of_unknown_size_is_probed_once(self):
+        self.setup_cut(cut=0)
+        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_a_film_against_a_film_is_probed_once(self):
+        self.setup_gate()
+        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_a_set_carrying_the_same_episode_files_as_one_probed_shares_every_header(self):
+        self.setup_cut()
+        self.ctx.store.links.append(dict(row(SHOW, "L2", 2, covers="S01"), kind="season-pack"))
+        files = [{"file": f"Other/E0{n}.mkv", "size": 2_000_000_000, "attrs": {"fps": "23.976", "duration": "2560"}}
+                 for n in range(1, 8)]
+        probed = {"files": files, "source": "stream-header", "attrs": {"fps": "23.976", "runtime": "17920"}}
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(2), {"at": ago(days=1), "verdict": "ok", "probe": probed,
+                                                             "files": [[f["file"], f["size"]] for f in files]})
+        self.assertEqual(self.tick().probe_modes, {})
+        [ev] = self.ctx.kinds("evidence")
+        self.assertEqual(ev[3]["attrs"]["runtime"], {"value": "17920", "source": "stream-header"})
+
+    def test_a_set_sharing_only_some_files_with_one_probed_is_probed_itself(self):
+        self.setup_cut()
+        self.ctx.store.links.append(dict(row(SHOW, "L2", 2, covers="S01"), kind="season-pack"))
+        files = [{"file": f"Other/E0{n}.mkv", "size": 2_000_000_000, "attrs": {"duration": "2560"}} for n in (1, 2)]
+        probed = {"files": files, "source": "stream-header", "attrs": {"runtime": "5120"}}
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(2), {"at": ago(days=1), "verdict": "ok", "probe": probed,
+                                                             "files": [[f["file"], f["size"]] for f in files]})
+        self.assertEqual(self.tick().probe_modes, {hx(1): "all"})
 
     def test_a_probe_downloading_while_someone_watches_is_still_stopped_in_time(self):
         # qB on the seedbox is all it asks: left alone, its torrent would fetch the whole file

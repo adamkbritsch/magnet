@@ -132,7 +132,7 @@ def zero(at, trackers=3):
 class FakeChecker:
     def __init__(self, done=()):
         self.queued, self.done, self.firsts, self.texts, self.wait = [], list(done), [], [], False
-        self.probes = []
+        self.probes, self.probe_modes = [], {}
 
     def queue(self, infohash, magnet, covers, nas_size, first=False, text=False, probe=False):
         self.queued.append((infohash, magnet, covers, nas_size))
@@ -142,6 +142,7 @@ class FakeChecker:
             self.texts.append(infohash)
         if probe:
             self.probes.append(infohash)
+            self.probe_modes[infohash] = probe
 
     def waiting(self):
         return self.wait

@@ -38,7 +38,21 @@ PROBE_POLL_S = 15           # while its pieces come (sequential, capped), the ru
 PROBE_LIMIT = 4 * 1024 * 1024       # its download cap, bytes a second (the hub: 4 MiB/s)
 PROBE_ATTRS = ("resolution", "hdr", "dv", "audio", "channels", "fps", "language")   # what a header can give
 PROBE_SHARE_MIN = 256 * 1024 * 1024  # a probed file whose exact size another torrent holds is the same encode
+RUNTIME_SPREAD = 1.5        # episodes' summed runtime, at most this times their merged cut's (recaps, credits)
 _MATROSKA = (".mkv", ".webm")
+_VIDEO = _MATROSKA + (".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".mov", ".wmv")
+_SAMPLE = re.compile(r"(^|[\\/._ -])sample([\\/._ -]|$)", re.I)
+
+
+def _episode_file(name) -> bool:
+    """A video file that is one of the release's own: not its sample."""
+    name = str(name or "")
+    return name.lower().endswith(_VIDEO) and not _SAMPLE.search(name)
+
+
+def _more_probe(a, b):
+    """Two probe requests as one: "all" (every episode file) over one file over none."""
+    return "all" if "all" in (a, b) else bool(a or b)
 _LOADING = {"downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "queuedDL", "checkingDL",
             "allocating"}      # qB states that hold a download slot or wait for one; stopped ones don't
 
@@ -311,7 +325,8 @@ class MetadataChecker:
         """first: a link that gates an action (a delete waiting on it), checked before the rest. text: read
         the torrent's own .nfo or mediainfo .txt too, for a link whose name leaves a floor attribute
         unknown (W4 Task 21). probe: read the header of one of its Matroska files (step 4), for a gating
-        link that still lacks a value after its name, its page and its text."""
+        link that still lacks a value after its name, its page and its text; "all": of every episode file,
+        one at a time, for the episodes' summed runtime."""
         h = str(infohash or "").lower()
         if not re.fullmatch(r"[0-9a-f]{40}", h):
             raise ValueError("an infohash is 40 hex digits")
@@ -320,15 +335,16 @@ class MetadataChecker:
             if running is not None and text and not running.get("text") and "text_at" not in running:
                 running["text"] = True      # its metadata isn't back yet: the text is read after it
                 self.store.put(METACHECK_KEY, st)
-            if running is not None and probe and not running.get("probe") and "probe_at" not in running:
-                running["probe"] = True
+            if running is not None and probe and _more_probe(running.get("probe"), probe) != running.get("probe") \
+                    and "probe_at" not in running:
+                running["probe"] = _more_probe(running.get("probe"), probe)
                 self.store.put(METACHECK_KEY, st)
         if h in st["active"] or h in st["adding"]:
             return
         old = next((q for q in st["queue"] if q["infohash"] == h), None)
-        if old is not None and ((text and not old.get("text")) or (probe and not old.get("probe"))):
+        if old is not None and ((text and not old.get("text")) or _more_probe(old.get("probe"), probe) != old.get("probe")):
             old["text"] = bool(old.get("text") or text)
-            old["probe"] = bool(old.get("probe") or probe)
+            old["probe"] = _more_probe(old.get("probe"), probe)
             self.store.put(METACHECK_KEY, st)
         if old is not None and (old.get("first") or not first):
             return
@@ -338,7 +354,7 @@ class MetadataChecker:
                        "covers": covers if isinstance(covers, str) else list(covers or []), "nas_size": nas_size}
         item["first"] = bool(first)
         item["text"] = bool(item.get("text") or text)
-        item["probe"] = bool(item.get("probe") or probe)
+        item["probe"] = _more_probe(item.get("probe"), probe)
         at = next((i for i, q in enumerate(st["queue"]) if not q.get("first")), len(st["queue"])) if first \
             else len(st["queue"])
         st["queue"].insert(at, item)
@@ -505,7 +521,12 @@ class MetadataChecker:
                if str(f.get("name", "")).lower().endswith(_MATROSKA)]
         if not mkv:
             return True, {"error": "no Matroska file"}
-        i = max(mkv)[1]
+        order = [max(mkv)[1]]
+        episodes = [n for n, f in enumerate(files) if _episode_file(f.get("name"))]
+        if job.get("probe") == "all" and all(str(files[n].get("name", "")).lower().endswith(_MATROSKA)
+                                             for n in episodes):
+            order = episodes            # in the torrent's order; a non-Matroska one leaves one file standing
+        i = order[0]
         others = [str(f.get("index", n)) for n, f in enumerate(files) if n != i]
         if others:
             self.qbit.post("/api/v2/torrents/filePrio", {"hash": h, "id": "|".join(others), "priority": "0"})
@@ -513,9 +534,40 @@ class MetadataChecker:
             self.qbit.post("/api/v2/torrents/toggleSequentialDownload", {"hashes": h})
         self.qbit.post("/api/v2/torrents/setDownloadLimit", {"hashes": h, "limit": str(PROBE_LIMIT)})
         self.qbit.start([h])
-        job.update(probe_at=now, probe_file=str(files[i].get("name", "")), probe_index=i,
-                   probe_size=files[i].get("size") or 0, verdict=verdict)
+        job.update(probe_order=order, probe_reads=[], verdict=verdict, all=len(order) > 1)
+        self._probe_file(job, files, i, now)
         return False, None
+
+    @staticmethod
+    def _probe_file(job, files, i, now):
+        job.pop("probe_job", None)
+        job.update(probe_at=now, probe_file=str(files[i].get("name", "")), probe_index=i,
+                   probe_size=files[i].get("size") or 0)
+
+    def _probe_read(self, h, job, files, read, now):
+        """One file's header read (or given up): the next file in turn, or (done, probe)."""
+        reads = job.setdefault("probe_reads", [])
+        reads.append(read)
+        order = job.get("probe_order") or [job["probe_index"]]
+        if len(reads) < len(order):
+            prev, i = order[len(reads) - 1], order[len(reads)]
+            self.qbit.post("/api/v2/torrents/filePrio", {"hash": h, "id": str(files[i].get("index", i)), "priority": "1"})
+            self.qbit.post("/api/v2/torrents/filePrio", {"hash": h, "id": str(files[prev].get("index", prev)),
+                                                         "priority": "0"})
+            self.qbit.start([h])
+            self._probe_file(job, files, i, now)
+            return False, None
+        if not job.get("all"):
+            return True, read
+        ok = [r for r in reads if isinstance(r.get("attrs"), dict)]
+        if not ok:
+            return True, {"files": reads, "error": "no file read"}
+        # What every file read says, for the whole release; each file's own runtime summed when all were read.
+        attrs = {k: v for k, v in ok[0]["attrs"].items() if k != "duration"
+                 and all(r["attrs"].get(k) == v for r in ok[1:])}
+        if len(ok) == len(order) and all(str(r["attrs"].get("duration", "")).isdigit() for r in ok):
+            attrs["runtime"] = str(sum(int(r["attrs"]["duration"]) for r in ok))
+        return True, {"files": reads, "source": "stream-header", "attrs": attrs}
 
     def _probe_wait(self, h, job, row, files, now):
         """A probe under way: (done, probe). Once the pieces holding its file's first HEAD_BYTES are in, the
@@ -529,12 +581,13 @@ class MetadataChecker:
         if "probe_job" in job:
             got = self.head.result(job["probe_job"])
             if got is not None:
-                return True, dict(said, **({"error": str(got["error"])} if got.get("error") else
-                                           {"source": "stream-header", "attrs": dict(got.get("attrs") or {})}))
+                return self._probe_read(h, job, files, dict(said, **(
+                    {"error": str(got["error"])} if got.get("error") else
+                    {"source": "stream-header", "attrs": dict(got.get("attrs") or {})})), now)
             if not late:
                 return False, None
             self.head.cancel(job["probe_job"])
-            return True, dict(said, error="not read in time")
+            return self._probe_read(h, job, files, dict(said, error="not read in time"), now)
         if self._head_in(h, job, files):
             self.qbit.stop([h])
             temp = str(row.get("download_path") or "").rstrip("/")
@@ -545,7 +598,7 @@ class MetadataChecker:
             return False, None
         if not late:
             return False, None
-        return True, dict(said, error="not downloaded in time")
+        return self._probe_read(h, job, files, dict(said, error="not downloaded in time"), now)
 
     def _head_in(self, h, job, files):
         """Are the pieces that hold the probed file's first HEAD_BYTES all downloaded?"""
@@ -1065,11 +1118,13 @@ def _first_record(ctx, checker) -> None:
     ctx.store.put(META_SEEN_KEY, seen)
 
 
-def _wants_probe(ctx, doc, ln, got, learned, target, rows) -> bool:
-    """Step 4 (the hub's A39) for a gating link read through step 3: does an attribute a header can give
-    stay unknown after its name, its page and its text? What the page and the text said counts before
-    W1's writer has it. A link of the target holding a probed file in exact bytes (the same encode) gives
-    its header instead, so one probe serves both."""
+def _wants_probe(ctx, doc, ln, got, learned, target, rows):
+    """Step 4 (the hub's A39) for a gating link read through step 3: False, True (one file stands for the
+    release) or "all" (every episode file, for their summed runtime). One file when an attribute a header
+    can give stays unknown after its name, its page and its text; what the page and the text said counts
+    before W1's writer has it. Every file when a merged cut compares against its episode files (_merged_cut).
+    A link of the target holding the probed files in exact bytes (the same encode) gives their header instead,
+    so one probe serves both."""
     h = ln.infohash.lower()
     if detail.pending(ctx, target, h, ln.found.page):
         return False
@@ -1077,20 +1132,58 @@ def _wants_probe(ctx, doc, ln, got, learned, target, rows) -> bool:
     text = got.get("text") if isinstance(got.get("text"), dict) else {}
     said |= set(text.get("attrs") or {})
     left = [a for a in link_unknowns(doc, ln, learned, gating=True) if a in PROBE_ATTRS and a not in said]
-    if not left:
+    mode = "all" if _merged_cut(doc, ln, got) else bool(left)
+    if not mode:
         return False
-    sizes = {s for _, s in got.get("files") or [] if isinstance(s, int) and s >= PROBE_SHARE_MIN}
+    files = [(n, s) for n, s in got.get("files") or [] if isinstance(s, int)]
+    sizes = {s for _, s in files if s >= PROBE_SHARE_MIN}
+    episodes = sorted(s for n, s in files if _episode_file(n))
     for r in rows:
         other = (r.get("infohash") or "").lower()
         theirs = link_files(ctx.store, other) if other and other != h else None
         probed = (theirs or {}).get("probe")
-        if isinstance(probed, dict) and probed.get("attrs") and probed.get("size") in sizes:
+        if _shares(probed, mode, sizes, episodes):
             now = now_of(ctx)
             ctx.enqueue(nfoqueue.evidence(target, h, {"name": "", "at": _iso(now), "attrs": {
                 a: {"value": v, "source": "stream-header"} for a, v in probed["attrs"].items()}}))
             ctx.store.put(META_FILES_PREFIX + h, dict(got, probe=dict(probed, via=other)))
             return False
-    return True
+    return mode
+
+
+def _shares(probed, mode, sizes, episodes) -> bool:
+    """Does another link's probe stand for this one: a file it read in exact bytes (PROBE_SHARE_MIN or more),
+    or, for every file, the same episode files, each in exact bytes, all read?"""
+    if not isinstance(probed, dict) or not probed.get("attrs"):
+        return False
+    read = [f.get("size") for f in probed.get("files") or [] if isinstance(f, dict) and "attrs" in f]
+    if mode == "all":
+        return ("runtime" in probed["attrs"] and sorted(read) == episodes
+                and all(isinstance(s, int) and s >= PROBE_SHARE_MIN for s in read))
+    return any(s in sizes for s in (read if "files" in probed else [probed.get("size")]))
+
+
+def _merged_cut(doc, ln, got) -> bool:
+    """A merged cut on the NAS against per-episode files compares whole against whole: the set's size over
+    its episodes' own summed runtime (the hub, A39 and section 10.5). With Sonarr's runtimes unknown (the
+    show isn't in it), every episode file is probed, unless the set clears the floor on any runtime: its
+    size at least BITRATE_FLOOR of the cut's at RUNTIME_SPREAD times the cut's runtime. A cut is a movie
+    version or a season whose episodes on the NAS are one file; one of unknown size can't be compared."""
+    from .match import BITRATE_FLOOR
+    from .search import _covers
+    if getattr(doc, "episode_list", "") == "sonarr" or not ln.size:
+        return False
+    if sum(1 for n, _ in got.get("files") or [] if _episode_file(n)) < 2:
+        return False
+    if isinstance(doc, MovieDoc):
+        cuts = [max((v.size or 0 for v in doc.versions), default=0)]
+    else:
+        cuts = []
+        for x in getattr(doc, "seasons", []):
+            held = {e.file: e.size for e in x.episodes if e.on_nas and e.file}
+            if _covers(ln, f"S{x.number:02d}") and len(held) == 1:
+                cuts.append(next(iter(held.values())) or 0)
+    return bool(cuts) and all(cuts) and ln.size < RUNTIME_SPREAD * BITRATE_FLOOR * sum(cuts)
 
 
 SEEDBOX_ROOT = WORKER_ROOT.rsplit("/", 1)[0]     # qB's default save path, as the relay sees it
