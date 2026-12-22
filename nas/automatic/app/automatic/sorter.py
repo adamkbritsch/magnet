@@ -13,6 +13,11 @@ seedbox once its copy is on the NAS. Two are built in and sort themselves:
   Movies  only the movie file (and subtitles named after it) goes, to whichever of
           its folders has the most free space.
 
+movies-automated and tv-automated are built in too, each with folders of its own (every
+volume's folder of that name, at first): what goes there is decided elsewhere, never by a
+torrent's name or Automatic's grabs, and a Visionary master never does. Until then they
+sort like Movies and TV, which never use their folders.
+
 Any other category copies the torrent as it is into whichever of its folders has the
 most free space. Every category gets the gate's program check as soon as qBittorrent knows a
 torrent's files: one carrying an executable is stopped and held on the seedbox for review
@@ -50,6 +55,7 @@ from . import qbstate, rules
 from .plexmatch import MatchUnavailable
 from .qbit import AuthRejected, UpstreamError
 from .nfo.constants import CHECK_CATEGORY, EXTRA_NAME, EXTRAS_DIRS, SAMPLE
+from .nfo.release import is_visionary_master
 from .seasons import PADDED, VIDEO, season_of_dir, standard_name
 from .sonarr import SonarrError
 
@@ -178,6 +184,12 @@ class Relay:
             if " 404 " in f" {e} " or ": 404" in str(e):
                 return False
             raise
+
+
+# Built in beside TV and Movies, with folders of their own: what goes there is decided
+# elsewhere (never by name, never by Automatic's grabs), and until then they are library
+# folders like any other.
+AUTOMATED = (("movies-automated", MOVIES), ("tv-automated", TV))
 
 
 def classify(name):
@@ -428,12 +440,41 @@ class Sorter:
 
     # -- the categories ------------------------------------------------------------
     def categories(self):
-        """[{name, kind, folders, remove_after}], TV and Movies first."""
+        """[{name, kind, folders, remove_after}], TV and Movies first, then the automated ones."""
         cats = self.store.get("sorter.categories")
         if cats is None:
             cats = self._defaults()
             self.store.put("sorter.categories", cats)
+        if self._with_automated(cats):
+            self.store.put("sorter.categories", cats)
         return cats
+
+    def _with_automated(self, cats):
+        """Adds movies-automated and tv-automated where they are missing (a store from
+        before them), and makes one made in qBittorrent under that name the automated one.
+        Each starts with every volume's folder of its own name that the relay can see.
+        True when `cats` changed."""
+        changed = False
+        for name, kind in AUTOMATED:
+            found = next((c for c in cats if c["name"] == name), None)
+            if found is not None and found.get("automated"):
+                continue
+            if found is None:
+                found = {"name": name, "kind": kind, "automated": True, "folders": [],
+                         "remove_after": True, "check_files": True}
+                after = max((i for i, c in enumerate(cats) if c["kind"] in (TV, MOVIES)), default=-1)
+                cats.insert(after + 1, found)
+            found.update(kind=kind, automated=True)
+            found["folders"] = found.get("folders") or self._volume_folders(name)
+            changed = True
+        return changed
+
+    def _volume_folders(self, sub):
+        try:
+            return [f"{t}/{sub}" for t in sorted(self.relay.free()) if self.relay.exists(f"{t}/{sub}")]
+        except RelayError as e:
+            self.log(f"sorter: no {sub} folders yet ({e})")
+            return []
 
     def _defaults(self):
         """TV and Movies, with every volume's TV-Shows and Movies folder the relay can see."""
@@ -940,7 +981,8 @@ class Sorter:
         seeds = self.store.get("sorter.superseed", {})
         replaces = self.store.get("sorter.replace", {})
         asking = self.store.get("sorter.asking", {})
-        by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES)}
+        # Never an automated category: what goes there is decided elsewhere.
+        by_kind = {c["kind"]: c["name"] for c in cats.values() if c["kind"] in (TV, MOVIES) and not c.get("automated")}
         for t in torrents:
             h = t["hash"].lower()
             cat = t.get("category") or ""
@@ -1695,6 +1737,8 @@ class Sorter:
         root = self._seedbox_path(t, files)
         if root is None:
             return f"cannot map {t.get('content_path')!r} to the seedbox folder Files sees"
+        if master := self._master_in(cat, [t.get("name") or ""] + [n for n, _ in files]):
+            return f"refused: {master}"
         check = cat.get("check_files", True)
         approved = t["hash"].lower() in set(self.store.get("sorter.approved", []))
         if check and cat["kind"] in (TV, MOVIES):
@@ -1870,6 +1914,8 @@ class Sorter:
             raise ValueError(f"no category called {body.get('category')}")
         name = str(body.get("name") or "")
         files = [(str(f["path"]), int(f.get("size") or 0)) for f in body.get("files") or []]
+        if master := self._master_in(cat, [name] + [n for n, _ in files]):
+            raise ValueError(master)
         if cat["kind"] == MOVIES:
             if not files:
                 raise ValueError("nothing in it to place")
@@ -1957,7 +2003,17 @@ class Sorter:
         room = [(b, f) for b, f in room if b - size >= self.floor]
         return max(room)[1] if room else None
 
+    @staticmethod
+    def _master_in(cat, names):
+        """Why not, when `cat` is automated and one of `names` is a Visionary master's."""
+        if not cat.get("automated"):
+            return None
+        master = next((os.path.basename(n) for n in names if n and is_visionary_master(os.path.basename(n))), None)
+        return f"{master} is a Visionary master; masters stay in the manual folders" if master else None
+
     def _no_room(self, cat, size):
+        if not cat["folders"]:
+            return f"the category {cat['name']} has no NAS folder yet"
         return (f"every {cat['name']} folder would drop below {self.floor // 1000 ** 3} GB free "
                 f"({size / 1024 ** 3:.1f} GB to copy)")
 

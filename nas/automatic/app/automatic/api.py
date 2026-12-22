@@ -326,6 +326,7 @@ class API:
             out["automatic"] = self.sorter.automatic_category()
             out["free"] = view["free"]
             out["categories"] = [{"name": c["name"], "kind": c["kind"], "folders": c["folders"],
+                                  "automated": bool(c.get("automated")),
                                   "remove_after": c.get("remove_after", True),
                                   "check_files": c.get("check_files", True),
                                   "superseed_seconds": c.get("superseed_seconds", 7 * 86400)}

@@ -380,7 +380,9 @@ class Startup(unittest.TestCase):
         sorter = types.SimpleNamespace(relay_map={"/queue/Disk2": "/vol/Disk2"}, plex_map={}, relay=object(), nfo=None,
                                        torrent_for=lambda src: None,
                                        categories=lambda: [{"kind": "tv", "folders": [TV]},
-                                                           {"kind": "movies", "folders": [MOVIES]}])
+                                                           {"kind": "movies", "folders": [MOVIES]},
+                                                           {"kind": "movies", "automated": True,
+                                                            "folders": ["/queue/Disk2/movies-automated"]}])
         api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None,
                                     mover=types.SimpleNamespace(nfo=None))
         seasons = types.SimpleNamespace(nfo=None)
@@ -394,7 +396,8 @@ class Startup(unittest.TestCase):
         self.assertIs(api.mover.nfo, api.nfo)
         self.assertIs(seasons.nfo, api.nfo)
         self.assertEqual(api.nfo_api.settings(), {"rename": True})
-        self.assertEqual(ctx.roots().movies, [MOVIES])
+        self.assertEqual(ctx.roots().movies, [MOVIES, "/queue/Disk2/movies-automated"],
+                         "automated folders get .nfo files like any library folder")
         self.assertEqual(ctx.paths.to_disk(f"{MOVIES}/x.mkv"), f"{MOVIES}/x.mkv")
         self.assertEqual([n for n, _ in started], ["nfo", "nfo-watch"])
         self.assertIs(started[1][1]["finder"], sorter.torrent_for)

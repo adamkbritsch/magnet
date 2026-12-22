@@ -459,6 +459,93 @@ class Sorting(unittest.TestCase):
         self.assertNotIn("tv-sonarr", cats, "Automatic's old category does not join as one of yours")
         self.assertNotIn("tv-sonarr", self.qb.cats, "it is removed: Automatic's downloads share TV now")
 
+    # -- the automated categories ----------------------------------------------------------
+    def older_store(self, *cats):
+        """A store from before the automated categories: TV and Movies (and `cats`) only."""
+        self.store.put("sorter.categories", [c for c in self.store.get("sorter.categories")
+                                             if not c.get("automated")] + list(cats))
+
+    def test_automated_categories_join_an_older_store_with_their_own_folders(self):
+        self.relay.dirs |= {"/queue/Disk2/movies-automated", "/queue/Media/tv-automated"}
+        self.older_store({"name": "Audiobooks", "kind": so.CUSTOM, "folders": [], "remove_after": True,
+                          "check_files": True})
+        cats = self.s.categories()
+        self.assertEqual([c["name"] for c in cats], ["TV", "Movies", "movies-automated", "tv-automated", "Audiobooks"])
+        by = {c["name"]: c for c in cats}
+        self.assertEqual(by["movies-automated"], {"name": "movies-automated", "kind": so.MOVIES, "automated": True,
+                                                  "folders": ["/queue/Disk2/movies-automated"],
+                                                  "remove_after": True, "check_files": True})
+        self.assertEqual((by["tv-automated"]["kind"], by["tv-automated"]["folders"]),
+                         (so.TV, ["/queue/Media/tv-automated"]))
+        self.assertFalse([f for c in ("TV", "Movies") for f in by[c]["folders"] if "automated" in f],
+                         "TV and Movies never list an automated folder")
+        self.assertIn("movies-automated", [c["name"] for c in self.store.get("sorter.categories")], "kept")
+        with self.assertRaisesRegex(ValueError, "built in"):
+            self.s.change({"action": "delete", "name": "movies-automated"})
+        self.s.tick()
+        self.assertIn("tv-automated", self.qb.cats, "an option on the seedbox too")
+
+    def test_a_movies_automated_category_made_in_qbittorrent_becomes_the_automated_one(self):
+        self.relay.dirs.add("/queue/Disk3/movies-automated")
+        self.older_store({"name": "movies-automated", "kind": so.CUSTOM, "folders": [], "remove_after": True,
+                          "check_files": True})
+        cats = [c for c in self.s.categories() if c["name"] == "movies-automated"]
+        self.assertEqual(len(cats), 1)
+        self.assertEqual((cats[0]["kind"], cats[0].get("automated"), cats[0]["folders"]),
+                         (so.MOVIES, True, ["/queue/Disk3/movies-automated"]))
+
+    def test_a_new_torrent_is_never_given_an_automated_category(self):
+        self.relay.dirs |= {"/queue/Disk2/movies-automated", "/queue/Disk2/tv-automated"}
+        self.older_store()
+        self.assertIn("movies-automated", {c["name"] for c in self.s.categories()})
+        for h, name in (("e" * 40, "Film 2011 1080p BluRay"), ("d" * 40, "Show.S01E02.1080p.WEB")):
+            self.qb.torrents.append({"hash": h, "name": name, "category": "", "added_on": T0 + 10, "progress": 1.0,
+                                     "state": "stoppedUP", "amount_left": 0, "content_path": "/downloads/" + name})
+            self.qb.file_lists[h] = [{"name": name + ".mkv", "size": GB}]
+        self.s.tick()
+        given = {p[1]["hashes"]: p[1]["category"] for p in self.qb.posts if p[0].endswith("setCategory")}
+        self.assertEqual(given, {"e" * 40: "Movies", "d" * 40: "TV"})
+
+    def place_in(self, category, name, files=None, **kw):
+        files = files or [("/queue/Media/Inbox/q.mkv", 5 * GB)]
+        return self.s.place(dict({"category": category, "name": name,
+                                  "files": [{"path": p, "size": z} for p, z in files]}, **kw))
+
+    def test_placing_in_an_automated_category_uses_only_its_own_folders(self):
+        self.relay.dirs.add("/queue/Disk3/movies-automated")
+        self.older_store()
+        self.relay.listing = {"/queue/Disk2/Movies": [{"name": "Quiet Bay (2015)", "is_dir": True,
+                                                       "path": "/queue/Disk2/Movies/Quiet Bay (2015)"}]}
+        got = self.place_in("movies-automated", "Quiet.Bay.2015.2160p.WEB-DL.x265-GRP")
+        self.assertEqual(got["folder"], "/queue/Disk3/movies-automated/Quiet Bay (2015)",
+                         "not the Movies folder the library has for it")
+        self.assertEqual(self.place_in("Movies", "Quiet.Bay.2015.2160p.WEB-DL.x265-GRP")["folder"],
+                         "/queue/Disk2/Movies/Quiet Bay (2015)", "and Movies never picks an automated one")
+
+    def test_an_automated_category_with_no_folder_refuses_with_a_reason(self):
+        self.older_store()
+        with self.assertRaisesRegex(ValueError, "^the category movies-automated has no NAS folder yet$"):
+            self.place_in("movies-automated", "Sky-Hook (2011) 1080p")
+        with self.assertRaisesRegex(ValueError, "^the category tv-automated has no NAS folder yet$"):
+            self.place_in("tv-automated", "Show.S01E02", [("/queue/Media/Inbox/Show.S01E02.mkv", GB)])
+
+    def test_a_visionary_master_never_goes_to_an_automated_category(self):
+        self.relay.dirs.add("/queue/Disk2/movies-automated")
+        self.older_store()
+        master = "Quiet Bay (2015) HDR10 DV upscaled"
+        with self.assertRaisesRegex(ValueError, r"^Quiet Bay \(2015\) HDR10 DV upscaled is a Visionary master; "
+                                                "masters stay in the manual folders$"):
+            self.place_in("movies-automated", master)
+        self.assertEqual(self.place_in("Movies", master)["folder"], "/queue/Disk2/Movies/Quiet Bay (2015)")
+        h = "c" * 40
+        self.torrent(h, "Quiet.Bay.2015.HDR10.DV.upscaled", [("Quiet.Bay.2015.HDR10.DV.upscaled.mkv", 5 * GB)],
+                     category="movies-automated")
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [], "the sorter never puts one there either")
+        self.assertIn("is a Visionary master; masters stay in the manual folders",
+                      self.store.get("sorter.torrents")[h].get("why") or "")
+
     def test_automatics_old_category_is_emptied_into_tv(self):
         self.qb.cats["tv-sonarr"] = {}
         self.qb.torrents.append({"hash": "f" * 40, "name": "Show.S01E01", "category": "tv-sonarr",
