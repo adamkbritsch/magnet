@@ -177,6 +177,10 @@ def _bracket(tokens):
                     f[kind] = True
                 elif kind == "bitdepth":
                     f["bitdepth"] = 10
+                elif kind == "hdr":
+                    # The most specific HDR word wins, whatever the order (HDRS: most specific first).
+                    if "hdr" not in f or HDRS.index(canon) < HDRS.index(f["hdr"]):
+                        f["hdr"] = canon
                 else:
                     f.setdefault(kind, canon)
                 i += len(ph)

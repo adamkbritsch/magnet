@@ -135,6 +135,13 @@ class RoundTrip(unittest.TestCase):
         r = parse_release("Quiet Bay (2015).mkv")
         self.assertEqual(format_movie_name(r, ".mkv"), "Quiet Bay (2015).mkv")
 
+    def test_a_bracket_with_two_hdr_words_keeps_the_most_specific(self):
+        self.assertEqual(P("Quiet Bay (2015) [2160p BluRay HDR HDR10 DV HEVC]-GRP.mkv").hdr, "HDR10")
+        self.assertEqual(P("Quiet Bay (2015) [2160p WEB-DL HDR10 HDR10+ DV HEVC]-GRP.mkv").hdr, "HDR10+")
+        r = P("Quiet Bay (2015) [2160p BluRay HDR HDR10 DV HEVC]-GRP.mkv")
+        self.assertEqual(format_movie_name(r, ".mkv"), "Quiet Bay (2015) [2160p BluRay HDR10 DV HEVC]-GRP.mkv",
+                         "one HDR word, the most specific, then DV: the old renamer's order")
+
     def test_eac3_spellings_and_ddpa(self):
         for spelling, atmos in (("E-AC-3.5.1", None), ("EAC3.5.1", None), ("DDPA5.1", True), ("DD+A.5.1", True)):
             r = parse_release(f"Quiet.Bay.2015.1080p.WEB-DL.{spelling}.H.264-GRP")
