@@ -362,6 +362,25 @@ final class WebController: NSObject, ObservableObject {
         if isLiveQueue { lastMainResponse = nil }
         webView.load(URLRequest(url: url))
     }
+
+    /// What the search queue reads from the page, in its own content world (page globals are not visible
+    /// there). Nil when the call fails or the web view was replaced while it ran.
+    func snapshot() async -> PageSnapshot? {
+        guard !isClosed, let view = webView else { return nil }
+        let value = try? await view.callAsyncJavaScript(PageSnapshot.script, arguments: [:], in: nil,
+                                                         contentWorld: .world(name: "magnet-queue"))
+        guard !isClosed, view === webView else { return nil }
+        return PageSnapshot.decode(value)
+    }
+
+    /// The page's source, read the same way, for the queue's pause captures.
+    func pageSource() async -> String? {
+        guard !isClosed, let view = webView else { return nil }
+        let value = try? await view.callAsyncJavaScript("return document.documentElement.outerHTML;", arguments: [:],
+                                                         in: nil, contentWorld: .world(name: "magnet-queue"))
+        guard view === webView else { return nil }
+        return value as? String
+    }
     /// The first page of a tab a page opened, judged as the click that opened it: its
     /// own site and redirects within it, nothing further (TabTrust).
     func loadAsClick(_ url: URL) {

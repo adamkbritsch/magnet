@@ -235,7 +235,7 @@ do {
         && e[0] == LiveResult.Entry(name: "Harbor.of.Glass.2031.Cut.412-FAKEGRP", magnet: m1, seeders: 412, leechers: 412 % 7,
                                     size: 65712999628, sizeTol: 53687091, page: detailURL(412).absoluteString)
         && e[1].name == "Harbor of Glass 2031 Cut 9-FAKEGRP" && e[1].seeders == 9 && e[1].magnet == m2
-        && m.done == 1 && m.total == 10 && d2.last == .fetch(limit: limit)
+        && m.done == 1 && m.total == 11 && d2.last == .fetch(limit: limit)
     check("test_machine_search_then_two_details_then_post", ok, "\(s) \(f) \(fin) \(list) \(d1) \(d2)")
 }
 do {
@@ -350,6 +350,21 @@ do {
 }
 check("test_notice_copy", PauseReason.check("x").notice?.title == "Search queue paused" && PauseReason.byOwner.notice == nil
       && PauseReason.stopped(until: t0, why: "the site answered 429").notice?.title == "Search queue stopped")
+
+// W4 (Torrents, 12-21): `remaining` is the free items left after this batch, so the batch counts too.
+do {
+    var m = LiveQueueMachine(mirror: mirror)
+    _ = m.start(now: t0)
+    _ = m.fetched(LiveNext(items: [item("a"), item("b")], remaining: 10), now: t0)
+    check("test_total_counts_the_batch", m.total == 12, "\(String(describing: m.total))")
+}
+do {
+    var m = started([item("m1")])
+    let first = m.expectedPage
+    _ = page(&m, .results([lrow(412, 412)]))
+    check("test_expected_page_follows_step", first == .search && m.expectedPage == .detail,
+          "\(String(describing: first)) \(String(describing: m.expectedPage))")
+}
 
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

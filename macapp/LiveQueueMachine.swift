@@ -69,6 +69,15 @@ struct LiveQueueMachine {
     private var pagesSinceRest = 0
     private var active = false
 
+    /// What the page now loading should be, for the classifier; nil between steps.
+    var expectedPage: ExpectedPage? {
+        switch step {
+        case .search?: return .search
+        case .detail?: return .detail
+        case nil: return nil
+        }
+    }
+
     init(mirror: URL, pacer: Pacer = Pacer(), batchPages: Int = LiveQueueConstants.batchSize) {
         self.mirror = mirror
         self.pacer = pacer
@@ -85,8 +94,9 @@ struct LiveQueueMachine {
 
     mutating func fetched(_ reply: LiveNext, now: Date) -> [LiveCommand] {
         guard phase == .fetching else { return [] }
-        if let r = reply.remaining { total = done + r }
         queue = reply.items.filter { !finished.contains($0.id) }
+        // W4's `remaining` is the free items left after this batch, so this batch counts on top.
+        if let r = reply.remaining { total = done + queue.count + r }
         guard !queue.isEmpty else {
             phase = .idle
             return end() + [.fetchAfter(LiveQueueConstants.idleRecheck)]
