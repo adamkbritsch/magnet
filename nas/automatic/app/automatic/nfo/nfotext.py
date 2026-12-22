@@ -22,7 +22,7 @@ _BY_COUNT = {"8": "7.1", "6": "5.1", "2": "2.0", "1": "1.0"}
 _DV_PROFILE = re.compile(r"dvhe\.0?([578])\b|profile\s*([578])\b", re.I)    # W1's profiles: 5 (no HDR10 base), 7, 8
 _FPS = re.compile(r"\s*(\d+(?:\.\d+)?)")
 _FPS_WORD = re.compile(r"(?<![\d.])(\d{2,3}(?:\.\d{1,3})?)\s*fps\b", re.I)
-_INTERLACED = ("interlaced", "mbaff", "paff")     # MBAFF/PAFF: interlaced coding; A38 reads them as interlaced
+_SCAN = {"progressive": "progressive", "interlaced": "interlaced", "paff": "interlaced", "mbaff": "mbaff"}
 _TWO_LETTER = {c for c in LANGUAGE_WORDS.values() if c != "multi"}
 _SHOWN_SIZE = re.compile(r"\s*(\d+(?:\.(\d+))?)\s*(B|bytes?|KiB|MiB|GiB|TiB|KB|MB|GB|TB)\s*$", re.I)
 _BINARY = {"kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40}
@@ -130,15 +130,17 @@ def _code(word, names_only=False):
 
 
 def _languages(codes):
-    return ", ".join(sorted({c for c in codes if c}))
+    """Automatic's form: the codes in track order, each once, joined by "," ("fr,en")."""
+    return ",".join(dict.fromkeys(c for c in codes if c))
 
 
 def read_text(text) -> dict:
     """{attr: value} for what the text states: resolution, hdr, dv and atmos ("true" only: the
     .nfo's flags), audio and channels (the first audio track's), fps (a plain number, as the
-    .nfo's fps), scan (progressive or interlaced), dv_profile (5, 7 or 8, as W1's matcher names
-    them) and language (every audio track's, sorted ISO 639-1 codes joined by ", ", as a name's
-    languages). What the text doesn't say is left out: never read as "no" or as English."""
+    .nfo's fps), scan (progressive, interlaced or mbaff), dv_profile (5, 7 or 8, as W1's matcher names
+    them) and language (every audio track's ISO 639-1 code, the default track's first, joined by
+    ","). The names and forms are Automatic's (the writer's). What the text doesn't say is left
+    out: never read as "no" or as English."""
     top, sections = _parse(text)
     out = {}
     video, audio = _first(sections, "video"), _first(sections, "audio")
@@ -149,9 +151,9 @@ def read_text(text) -> dict:
         m = _FPS.match(video.get("frame rate", ""))
         if m:
             out["fps"] = m.group(1)
-        scan = video.get("scan type", "").split(" ")[0].lower()
-        if scan == "progressive" or scan in _INTERLACED:
-            out["scan"] = "progressive" if scan == "progressive" else "interlaced"
+        scan = _SCAN.get(video.get("scan type", "").split(" ")[0].lower())
+        if scan:
+            out["scan"] = scan                  # MBAFF kept apart: A38 leaves its frame-rate class unknown
     else:
         lines = [v for k, v in top.items() if k.startswith("video") or "hdr" in k or k.startswith("resolution")]
         if lines:
@@ -161,8 +163,9 @@ def read_text(text) -> dict:
             out["fps"] = m.group(1)
     if audio is not None:
         _audio(out, " / ".join(v for k, v in audio.items() if k != "channel(s)"), audio.get("channel(s)"))
-        langs = [_code((re.match(r"\s*([A-Za-z]+)", d.get("language", "")) or [None, None])[1])
-                 for k, d in sections if k == "audio"]
+        tracks = [d for k, d in sections if k == "audio"]
+        tracks.sort(key=lambda d: not d.get("default", "").lower().startswith("yes"))   # the default's first
+        langs = [_code((re.match(r"\s*([A-Za-z]+)", d.get("language", "")) or [None, None])[1]) for d in tracks]
     else:
         tracks = [v for k, v in top.items() if k.startswith("audio")]
         if tracks:

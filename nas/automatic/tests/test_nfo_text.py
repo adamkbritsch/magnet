@@ -57,17 +57,24 @@ class ReadTextTest(unittest.TestCase):
         text = "Video\nFormat : HEVC\nHDR format : Dolby Vision, Version 1.0, dvhe.05.06, BL+RPU\nWidth : 3 840 pixels\n"
         self.assertEqual(read_text(text), {"resolution": "2160p", "dv": "true", "dv_profile": "5"})
 
-    def test_every_audio_tracks_language_is_read_as_sorted_codes(self):
+    def test_every_audio_tracks_language_is_read_in_track_order_default_first(self):
+        # Automatic's form: ISO 639-1 codes, comma-separated, the default track's first ("fr,en")
         text = MEDIAINFO.replace("Title                                    : Commentary",
                                  "Language                                 : Spanish")
-        self.assertEqual(read_text(text)["language"], "en, es")
+        self.assertEqual(read_text(text)["language"], "en,es")
         self.assertEqual(read_text(MEDIAINFO.replace("English", "eng"))["language"], "en")
+        two = "Audio #1\nFormat : AC-3\nLanguage : French\n\nAudio #2\nFormat : AC-3\nLanguage : English\n"
+        self.assertEqual(read_text(two)["language"], "fr,en")
+        default = two.replace("Language : English\n", "Language : English\nDefault : Yes\n")
+        self.assertEqual(read_text(default)["language"], "en,fr")
+        same = "Audio #1\nLanguage : English\n\nAudio #2\nLanguage : English\nTitle : Commentary\n"
+        self.assertEqual(read_text(same)["language"], "en")
 
     def test_a_track_with_no_language_says_nothing_of_it(self):
         self.assertNotIn("language", read_text("Audio\nFormat : AC-3\nChannel(s) : 6 channels\n"))
 
-    def test_the_scan_type_is_read_and_mbaff_counts_as_interlaced(self):
-        for shown, want in (("Progressive", "progressive"), ("Interlaced", "interlaced"), ("MBAFF", "interlaced"),
+    def test_the_scan_type_is_read_and_mbaff_kept_apart(self):
+        for shown, want in (("Progressive", "progressive"), ("Interlaced", "interlaced"), ("MBAFF", "mbaff"),
                             ("PAFF", "interlaced")):
             with self.subTest(shown=shown):
                 text = f"Video\nFormat : AVC\nScan type : {shown}\nWidth : 1 920 pixels\n"
@@ -83,7 +90,7 @@ class ReadTextTest(unittest.TestCase):
                 " | 6 CH @ 640 kb/s\n"
                 "Subtitle......: English / French / German\n")
         self.assertEqual(read_text(text), {"resolution": "2160p", "hdr": "HDR10", "dv": "true", "dv_profile": "7",
-                                           "audio": "TrueHD", "channels": "7.1", "atmos": "true", "language": "en, es"})
+                                           "audio": "TrueHD", "channels": "7.1", "atmos": "true", "language": "en,es"})
 
     def test_a_summarys_frame_rate_is_read(self):
         self.assertEqual(read_text("VIDEO.......: HEVC | 1920x1080 | 23.976 fps | 10 bit\n")["fps"], "23.976")
