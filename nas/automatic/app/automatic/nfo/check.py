@@ -769,6 +769,7 @@ def _metadata(ctx, checker, now):
             if text is not None:
                 got["text"] = text          # read or tried: not fetched again
             ctx.store.put(META_FILES_PREFIX + h, got)
+            detail.files_known(ctx, h, now)
         attrs = {}
         if text is not None and not text.get("error"):
             attrs = {a: {"value": v, "source": text.get("source")} for a, v in (text.get("attrs") or {}).items()}
@@ -892,7 +893,16 @@ def _first_record(ctx, checker) -> None:
             ctx.log(f"nfo: the primary links of {target} were not read: {e}")
             continue
         index = {(r.get("infohash") or "").lower(): r for r in rows}
-        for ln in primary_links(doc) if doc is not None else []:
+        links = primary_links(doc) if doc is not None else []
+        if target in firsts and doc is not None:
+            # A target a delete waits on: every live link is read, primaries first, so the gate can rest on
+            # whichever link carries the evidence (the hub: a season's second swarm may hold its .nfo).
+            have = {ln.infohash.lower() for ln in links}
+            for ln in getattr(doc, "links", []):
+                if ln.status in _LIVE and ln.infohash and ln.infohash.lower() not in have:
+                    have.add(ln.infohash.lower())
+                    links.append(ln)
+        for ln in links:
             h = ln.infohash.lower()
             r = index.get(h)
             if r is None:

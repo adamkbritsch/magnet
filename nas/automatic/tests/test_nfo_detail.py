@@ -12,6 +12,11 @@ PAGE = "https://pages.example.invalid/torrent/1/example-film-2017"
 NFO_FILES = [["Example.Film.2017/Example.Film.2017.mkv", 2000], ["Example.Film.2017/Example.Film.2017.nfo", 300]]
 
 
+def dump(name="Example.Film.2017.mkv", size="2 000 Bytes", audio="Format : E-AC-3\nChannel(s) : 6 channels\n"):
+    """A MediaInfo dump as a page shows it."""
+    return f"General\nComplete name : {name}\nFile size : {size}\n\nAudio\n{audio}"
+
+
 class DetailRunnerTest(unittest.TestCase):
     def setUp(self):
         self.ctx = FakeCtx()
@@ -54,7 +59,7 @@ class DetailRunnerTest(unittest.TestCase):
     def test_what_a_page_says_goes_to_w1_and_no_text_is_fetched_when_nothing_is_left(self):
         self.setup_movie()
         self.tick()
-        self.answer(text="AUDIO......: DD+ 5.1\n")
+        self.answer(text=dump())
         checker = self.tick()
         [ev] = self.ctx.kinds("evidence")
         self.assertEqual((ev[0], ev[3]["infohash"], ev[3]["name"]), (MOVIE, hx(1), ""))
@@ -68,8 +73,9 @@ class DetailRunnerTest(unittest.TestCase):
     def test_what_a_page_leaves_unknown_goes_to_the_text(self):
         self.setup_movie()
         self.tick()
-        self.answer(text="AUDIO......: DD+\n")
+        self.answer(text=dump(audio="Format : E-AC-3\n"))
         checker = self.tick()
+        self.assertEqual(self.ctx.kinds("evidence")[0][3]["attrs"], {"audio": {"value": "DDP", "source": "detail-page"}})
         self.assertEqual(checker.texts, [hx(1)])
 
     def test_a_page_that_says_nothing_leaves_it_to_the_text(self):
@@ -79,6 +85,40 @@ class DetailRunnerTest(unittest.TestCase):
         checker = self.tick()
         self.assertEqual(self.ctx.kinds("evidence"), [])
         self.assertEqual(checker.texts, [hx(1)])
+
+    def test_a_pages_summary_or_free_text_is_never_evidence(self):
+        # the hub's rule A33: an uploader's claim can't pass a delete gate
+        for text in ("AUDIO......: DD+ 5.1 Atmos\nVIDEO......: HEVC 2160p HDR10\n",
+                     "Video\nFormat : HEVC\nHDR format : HDR10\n\nAudio\nFormat : E-AC-3\nChannel(s) : 6 channels\n"):
+            with self.subTest(text=text):
+                self.ctx = FakeCtx()
+                self.setup_movie()
+                self.tick()
+                self.answer(text=text)
+                checker = self.tick()
+                self.assertEqual(self.ctx.kinds("evidence"), [])
+                self.assertEqual(checker.texts, [hx(1)])
+
+    def test_a_dump_of_another_file_is_never_evidence(self):
+        self.setup_movie()
+        self.tick()
+        self.answer(text=dump(name="Other.Film.2019.mkv", size="1.00 GiB"))
+        checker = self.tick()
+        self.assertEqual(self.ctx.kinds("evidence"), [])
+        self.assertEqual(checker.texts, [hx(1)])
+
+    def test_a_dump_read_before_the_file_list_counts_once_the_list_is_known(self):
+        self.setup_movie(files=False)
+        self.tick()
+        self.answer(text=dump())
+        waiting = self.tick()
+        self.assertEqual((self.ctx.kinds("evidence"), waiting.texts), ([], []))      # no file list to match yet
+        self.ctx.now += datetime.timedelta(minutes=5)
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": NFO_FILES}]))
+        [ev] = self.ctx.kinds("evidence")
+        self.assertEqual(sorted(ev[3]["attrs"]), ["audio", "channels"])
+        self.ctx.now += datetime.timedelta(minutes=5)
+        self.assertEqual(self.tick().texts, [])                                   # the page said what was unknown
 
     def test_a_link_with_no_metadata_yet_waits_for_its_page_then_asks_for_text(self):
         self.setup_movie(files=False)

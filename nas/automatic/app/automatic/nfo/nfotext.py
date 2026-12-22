@@ -16,6 +16,11 @@ _RES = re.compile(r"\b(2160|1080|720)p\b", re.I)
 _CHANNELS = re.compile(r"(?<![\d.])([7521])\.([10])(?![\d.])")
 _N_CHANNELS = re.compile(r"\b(\d)\s*channels?\b", re.I)
 _BY_COUNT = {"8": "7.1", "6": "5.1", "2": "2.0", "1": "1.0"}
+_DV_PROFILE = re.compile(r"dvhe\.0?([578])\b|profile\s*([578])\b", re.I)    # W1's profiles: 5 (no HDR10 base), 7, 8
+_FPS = re.compile(r"\s*(\d+(?:\.\d+)?)")
+_SHOWN_SIZE = re.compile(r"\s*(\d+(?:\.(\d+))?)\s*(B|bytes?|KiB|MiB|GiB|TiB|KB|MB|GB|TB)\s*$", re.I)
+_BINARY = {"kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40}
+_EITHER = {"kb": 1, "mb": 2, "gb": 3, "tb": 4}       # MediaInfo means binary; some tools decimal: either fits
 # First match wins: the longer or more specific name before the one it contains.
 _AUDIO = (("TrueHD", ("truehd", "mlp fba")), ("DTS-X", ("dts:x", "dts-x", "xll x")),
           ("DTS-HD MA", ("dts-hd master", "dts-hd ma", "xll")), ("DTS-HD", ("dts-hd",)), ("DTS", ("dts",)),
@@ -84,6 +89,9 @@ def _video(out, video_text, width):
         out["hdr"] = "HDR"
     if "dolby vision" in low or "dvhe." in low or "dovi" in low:
         out["dv"] = "true"
+        m = _DV_PROFILE.search(video_text)
+        if m:
+            out["dv_profile"] = m.group(1) or m.group(2)
 
 
 def _audio(out, audio_text, count):
@@ -108,7 +116,8 @@ def _audio(out, audio_text, count):
 
 def read_text(text) -> dict:
     """{attr: value} for what the text states: resolution, hdr, dv and atmos ("true" only: the
-    .nfo's flags), audio, channels."""
+    .nfo's flags), audio, channels; from a MediaInfo dump also fps (a plain number, as the .nfo's
+    fps) and dv_profile (5, 7 or 8, as W1's matcher names them)."""
     top, sections = _parse(text)
     out = {}
     video, audio = _first(sections, "video"), _first(sections, "audio")
@@ -116,6 +125,9 @@ def read_text(text) -> dict:
         width = video.get("width", "")
         digits = re.sub(r"\D", "", width.split("pixel")[0]) if width else ""
         _video(out, " / ".join(video.values()), int(digits) if digits else None)
+        m = _FPS.match(video.get("frame rate", ""))
+        if m:
+            out["fps"] = m.group(1)
     else:
         lines = [v for k, v in top.items() if k.startswith("video") or "hdr" in k or k.startswith("resolution")]
         if lines:
@@ -127,3 +139,57 @@ def read_text(text) -> dict:
         if line:
             _audio(out, line, None)
     return out
+
+
+def mediainfo_dumps(text) -> list:
+    """The MediaInfo dumps in a text, each [{"name", "size", "attrs"}]: a dump starts at a "General"
+    line and says which file it describes (its "Complete name", as a bare file name, and its "File
+    size" as shown). A title, a description, a summary or sections naming no file are no dump."""
+    chunks, cur = [], None
+    for line in str(text or "").splitlines():
+        if line.strip().lower() == "general":
+            cur = [line]
+            chunks.append(cur)
+        elif cur is not None:
+            cur.append(line)
+    out = []
+    for chunk in chunks:
+        body = "\n".join(chunk)
+        general = _first(_parse(body)[1], "general") or {}
+        name = re.split(r"[\\/]", general.get("complete name", "").strip())[-1]
+        size = general.get("file size", "").strip()
+        if name or size:
+            out.append({"name": name, "size": size, "attrs": read_text(body)})
+    return out
+
+
+def _size_fits(shown, size):
+    """Does a file of `size` bytes print as `shown` ("46 387 994 624", "43.2 GiB")?"""
+    if not isinstance(size, int) or size <= 0:
+        return False
+    digits = shown.replace(" ", "")
+    if digits.isdigit():
+        return int(digits) == size
+    m = _SHOWN_SIZE.match(shown)
+    if not m:
+        return False
+    value, decimals, unit = float(m.group(1)), len(m.group(2) or ""), m.group(3).lower()
+    tol = 0.5 * 10 ** -decimals + 1e-9
+    if unit in ("b", "byte", "bytes"):
+        return abs(size - value) <= tol
+    bases = [_BINARY[unit]] if unit in _BINARY else [1024 ** _EITHER[unit], 1000 ** _EITHER[unit]]
+    return any(abs(size / b - value) <= tol for b in bases)
+
+
+def matched_attrs(dumps, files) -> dict:
+    """What the dumps describing one of the torrent's own files agree on (the hub's rule A33): a dump
+    counts when its file name, or its size, matches a file of the torrent; where matching dumps
+    differ, or one says nothing, the attribute is left out. No matching dump: {}."""
+    names = {os.path.basename(str(n)).lower() for n, _ in files or []}
+    sizes = [s for _, s in files or [] if isinstance(s, int)]
+    hits = [d for d in dumps or [] if (d.get("name") and d["name"].lower() in names)
+            or (d.get("size") and any(_size_fits(d["size"], s) for s in sizes))]
+    if not hits:
+        return {}
+    first = hits[0].get("attrs") or {}
+    return {a: v for a, v in first.items() if all((d.get("attrs") or {}).get(a) == v for d in hits[1:])}

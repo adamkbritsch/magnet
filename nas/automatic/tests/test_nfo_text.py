@@ -1,7 +1,7 @@
 """W4 Task 21: what a release's own .nfo or mediainfo text says about the floor attributes."""
 import unittest
 
-from automatic.nfo.nfotext import read_text, text_file
+from automatic.nfo.nfotext import matched_attrs, mediainfo_dumps, read_text, text_file
 
 MEDIAINFO = """General
 Complete name                            : Example.Show.S01E01.2160p.UHD.BluRay.REMUX.mkv
@@ -40,8 +40,8 @@ SUMMARY = """
 
 class ReadTextTest(unittest.TestCase):
     def test_a_mediainfo_dump_gives_video_and_the_first_audio_track(self):
-        self.assertEqual(read_text(MEDIAINFO), {"resolution": "2160p", "hdr": "HDR10", "dv": "true", "audio": "TrueHD",
-                                                "channels": "7.1", "atmos": "true"})
+        self.assertEqual(read_text(MEDIAINFO), {"resolution": "2160p", "hdr": "HDR10", "dv": "true", "dv_profile": "7",
+                                                "fps": "23.976", "audio": "TrueHD", "channels": "7.1", "atmos": "true"})
 
     def test_a_groups_summary_lines_are_read(self):
         self.assertEqual(read_text(SUMMARY), {"resolution": "2160p", "hdr": "HDR10", "audio": "DDP", "channels": "5.1",
@@ -54,7 +54,7 @@ class ReadTextTest(unittest.TestCase):
 
     def test_profile_5_dolby_vision_claims_no_hdr10_base(self):
         text = "Video\nFormat : HEVC\nHDR format : Dolby Vision, Version 1.0, dvhe.05.06, BL+RPU\nWidth : 3 840 pixels\n"
-        self.assertEqual(read_text(text), {"resolution": "2160p", "dv": "true"})
+        self.assertEqual(read_text(text), {"resolution": "2160p", "dv": "true", "dv_profile": "5"})
 
     def test_hdr10_plus_is_read(self):
         text = "Video\nHDR format : SMPTE ST 2094 App 4, Version 1, HDR10+ Profile A compatible\nWidth : 3 840 pixels\n"
@@ -62,6 +62,70 @@ class ReadTextTest(unittest.TestCase):
 
     def test_text_with_no_technical_lines_says_nothing(self):
         self.assertEqual(read_text("  greetings to all our friends\n  HDR releases soon!\n  ---- \n"), {})
+
+
+TWO_DUMPS = """General
+Complete name                            : D:\\Rips\\Example.Show.S01E01.2160p.UHD.BluRay.REMUX-GRP.mkv
+File size                                : 43.2 GiB
+
+Video
+Format                                   : HEVC
+HDR format                               : Dolby Vision, Version 1.0, Profile 7.6, dvhe.07.06, BL+EL+RPU / SMPTE ST 2086, HDR10 compatible
+Width                                    : 3 840 pixels
+Frame rate                               : 23.976 (24000/1001) FPS
+
+Audio
+Format                                   : MLP FBA 16-ch
+Commercial name                          : Dolby TrueHD with Dolby Atmos
+Channel(s)                               : 8 channels
+
+General
+Complete name                            : Example.Show.S01E02.2160p.UHD.BluRay.REMUX-GRP.mkv
+File size                                : 52123456789
+
+Video
+Format                                   : HEVC
+HDR format                               : SMPTE ST 2086, HDR10 compatible
+Width                                    : 3 840 pixels
+Frame rate                               : 24.000 FPS
+"""
+E01 = "Example.Show.S01/Example.Show.S01E01.2160p.UHD.BluRay.REMUX-GRP.mkv"
+
+
+class MediainfoDumpTest(unittest.TestCase):
+    """The hub's rule A33: only mediainfo output whose file name or size matches one of the torrent's own
+    files is evidence; a title, a free-text description or a summary is never."""
+
+    def test_a_text_splits_into_its_mediainfo_dumps(self):
+        a, b = mediainfo_dumps(TWO_DUMPS)
+        self.assertEqual((a["name"], a["size"], a["attrs"]["fps"], a["attrs"]["dv_profile"]),
+                         ("Example.Show.S01E01.2160p.UHD.BluRay.REMUX-GRP.mkv", "43.2 GiB", "23.976", "7"))
+        self.assertEqual((b["name"], b["size"], b["attrs"]["fps"], b["attrs"]["hdr"]),
+                         ("Example.Show.S01E02.2160p.UHD.BluRay.REMUX-GRP.mkv", "52123456789", "24.000", "HDR10"))
+
+    def test_a_summary_or_sections_with_no_file_are_no_dump(self):
+        self.assertEqual(mediainfo_dumps(SUMMARY), [])
+        self.assertEqual(mediainfo_dumps(MEDIAINFO.replace("Complete name", "Movie name")), [])
+
+    def test_a_dump_counts_when_its_file_name_matches_a_torrent_file(self):
+        got = matched_attrs(mediainfo_dumps(TWO_DUMPS), [[E01, 1000]])
+        self.assertEqual((got["fps"], got["dv"], got["audio"]), ("23.976", "true", "TrueHD"))
+
+    def test_a_dump_counts_when_its_size_matches_exactly_or_as_rounded(self):
+        dumps = mediainfo_dumps(TWO_DUMPS)
+        self.assertEqual(matched_attrs(dumps, [["x/renamed.mkv", 52123456789]])["fps"], "24.000")
+        self.assertEqual(matched_attrs(dumps, [["x/renamed.mkv", round(43.23 * 2 ** 30)]])["fps"], "23.976")
+        self.assertEqual(matched_attrs(dumps, [["x/renamed.mkv", round(43.30 * 2 ** 30)]]), {})
+
+    def test_no_matching_file_and_no_dump_are_no_evidence(self):
+        self.assertEqual(matched_attrs(mediainfo_dumps(TWO_DUMPS), [["x/other.mkv", 1000]]), {})
+        self.assertEqual(matched_attrs(mediainfo_dumps(SUMMARY), [[E01, 1000]]), {})
+
+    def test_matching_dumps_that_disagree_keep_only_what_they_share(self):
+        both = [[E01, 1], ["Example.Show.S01/Example.Show.S01E02.2160p.UHD.BluRay.REMUX-GRP.mkv", 2]]
+        got = matched_attrs(mediainfo_dumps(TWO_DUMPS), both)
+        self.assertEqual((got.get("fps"), got.get("resolution"), got.get("hdr")), (None, "2160p", "HDR10"))
+        self.assertNotIn("audio", got)                  # one file's dump says it, the other's says nothing
 
 
 class TextFileTest(unittest.TestCase):
