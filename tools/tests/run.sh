@@ -120,13 +120,19 @@ for f in macapp/build.sh tools/tests/run.sh; do
 done
 echo
 
+# The pre-push check: commit messages and added lines, tried on throwaway repos.
+echo "=============== hygiene push (python) ==============="
+PYTHONDONTWRITEBYTECODE=1 python3 "$(dirname "$0")/hygiene/check.py" || fail=1
+echo
+
 # Nothing that identifies one person's setup may reach the repository. Checked here
 # rather than left to review, because these creep back in one commit at a time.
 #
-# The patterns that name a real setup cannot live in this file: it is published, so
-# listing them here would publish them. They go in tools/hygiene.local (gitignored),
-# one extended regex per line; what is here is only what is wrong for anyone -- a home
-# directory, a tailnet address or name, a NAS volume path.
+# The patterns come from tools/hygiene.py, which the pre-push check uses too: the ones that
+# are wrong for anyone (a home directory, a tailnet address or name, a NAS volume path) are
+# in it, and the ones that name a real setup are in a private list it reads from the shared
+# git directory, plus this worktree's tools/hygiene.local if there is one. In a clone marked
+# private, a missing list or a missing pre-push hook is a FAIL.
 #
 # Three things are scanned: what is staged (that is what the next commit holds, even
 # if the file has been tidied since), the working copies of tracked files, and new
@@ -135,10 +141,6 @@ echo
 # never a quiet PASS. No \b anywhere -- git grep on macOS does not support it, and a
 # pattern that silently matches nothing is worse than none.
 echo "=============== hygiene ==============="
-B='(^|[^A-Za-z0-9._-])'                       # where a path or address can start
-E='([^A-Za-z0-9._-]|$)'                       # and end
-GENERIC="$B\\\\?/(Users|home)\\\\?/[A-Za-z0-9._-]+|$B/volume[0-9]+$E|(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)|[A-Za-z0-9-]\.ts\.net$E"
-
 hygiene_scan() {   # hygiene_scan <repo dir> <patterns>; prints leaks; 0 clean, 1 leaks, 2 error
   local dir="$1" pats="$2" out rc st=0
   local ex=(-- . ':!LICENSE')
@@ -151,19 +153,14 @@ hygiene_scan() {   # hygiene_scan <repo dir> <patterns>; prints leaks; 0 clean, 
   return $st
 }
 
-PATTERNS="$GENERIC"
-LOCAL="$ROOT/tools/hygiene.local"
-if [ -f "$LOCAL" ]; then
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%$'\r'}"; line="${line%"${line##*[![:space:]]}"}"
-    case "$line" in ''|'#'*) continue ;; esac
-    if printf '' | grep -qE -- "$line" 2>/dev/null; [ $? -eq 2 ]; then
-      echo "  FAIL  tools/hygiene.local has a pattern that does not compile: $line"; fail=1; continue
-    fi
-    PATTERNS="$PATTERNS|$line"
-  done < "$LOCAL"
-else
-  echo "  note  no tools/hygiene.local, so only the generic patterns are checked"
+SAID="$(mktemp)"
+GENERIC="$(python3 "$ROOT/tools/hygiene.py" patterns --generic)"
+PATTERNS="$(python3 "$ROOT/tools/hygiene.py" patterns 2>"$SAID")" || fail=1
+cat "$SAID"; rm -f "$SAID"
+if [ -z "$GENERIC" ] || [ -z "$PATTERNS" ]; then
+  # An empty pattern would match every line or none, so stop here rather than trust it.
+  echo "  FAIL  tools/hygiene.py gave no patterns, so nothing can be checked"; fail=1
+  GENERIC='no patterns'; PATTERNS='no patterns'
 fi
 
 # Self-test first: a scan that cannot find a planted leak proves nothing.

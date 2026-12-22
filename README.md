@@ -717,6 +717,11 @@ check that site probes go through the proxy, and a hygiene check that keeps pers
 hostnames, paths and names out of the repository (your own patterns go in the gitignored
 `tools/hygiene.local`). `--live` adds two suites that need network.
 
+`python3 tools/hygiene.py install` adds the same check as a pre-push hook. It reads the lines
+and the messages of exactly the commits being pushed, from every worktree, and refuses the
+push if it finds something. A private list for all worktrees can live in `.git/hygiene/`
+(`patterns`, and `titles` for messages only); the script's header says how.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
