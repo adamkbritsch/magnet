@@ -550,9 +550,10 @@ class ProbeRunnerTest(unittest.TestCase):
         self.setup_cut(nas_files=7, cut=7 * CUT)          # each file as big as a cut: only their number tells
         self.assertEqual(self.tick().probe_modes, {hx(1): True})
 
-    def test_sonarrs_runtimes_stand_in_for_the_headers(self):
+    def test_a_show_sonarr_lists_has_every_file_probed_too(self):
+        # the listed total may refuse a set, never clear it (the hub, 12-22): its own runtime decides
         self.setup_cut(episode_list="sonarr")
-        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+        self.assertEqual(self.tick().probe_modes, {hx(1): "all"})
 
     def test_a_season_holding_one_episode_file_is_no_merged_cut(self):
         self.setup_cut(name="Season 01/Example Show - S01E01.mkv")

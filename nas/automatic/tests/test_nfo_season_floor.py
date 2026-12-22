@@ -92,12 +92,21 @@ class CutFloor(unittest.TestCase):
         self.assertEqual([c.infohash for c in rank(NAS_CUT, None, [small, big], season=unlisted)],
                          ["b" * 40, "a" * 40])
 
-    def test_the_listed_total_stands_in_for_an_unprobed_sets_runtime(self):
-        # the set holds the same episodes: Sonarr's runtimes stand in for the headers (the hub's A39)
+    def test_the_listed_total_refuses_an_unprobed_set_but_never_clears_it(self):
+        # the hub (12-22): a set of the cut's season holds the same episodes, so under half the cut's size it is
+        # under the floor; from half to 0.75x its rate waits on its own runtime, which may run to 1.5x the total
+        self.assertIsNone(detail(12 * GB)[0])
         kind, states = detail(18 * GB)
         self.assertIsNotNone(kind)
-        self.assertNotIn("bitrate", states)
-        self.assertIsNone(detail(12 * GB)[0])
+        self.assertEqual((states["bitrate"], tier(states)), ("unknown", 2))
+        self.assertNotIn("bitrate", detail(22.5 * GB)[1], "0.75x passes on size")
+
+    def test_a_set_at_six_tenths_passes_probed_up_to_its_threshold(self):
+        # 18 GB of a 30 GB cut clears half its rate up to 1.2x the listed 8 h: 9.6 h
+        kind, states = detail(18 * GB, int(9.5 * HOUR))
+        self.assertIsNotNone(kind)
+        self.assertEqual(states["bitrate"], "evidenced")
+        self.assertIsNone(detail(18 * GB, int(9.7 * HOUR))[0], "probed just over it")
 
     def test_a_multi_season_pack_never_passes_on_size(self):
         self.assertEqual(detail(60 * GB, name=MULTI)[1].get("bitrate"), "unknown", "its size is three seasons'")
@@ -211,9 +220,11 @@ class DeleteGate(unittest.TestCase):
     def test_it_is_no_text_reads_business(self):
         self.assertNotIn("bitrate", self.gate(18 * GB, gating=False), "only a probe's runtime settles it")
 
-    def test_a_floor_cleared_on_size_or_on_the_listed_total_holds_nothing(self):
+    def test_a_floor_cleared_on_size_holds_nothing(self):
         self.assertNotIn("bitrate", self.gate(24 * GB))
-        self.assertNotIn("bitrate", self.gate(18 * GB, EIGHT))
+
+    def test_an_unprobed_set_under_three_quarters_holds_with_the_listed_total_known(self):
+        self.assertIn("bitrate", self.gate(18 * GB, EIGHT))
 
     def test_a_per_episode_season_gates_on_the_packs_files(self):
         doc = show(Episode(key="S01E01", file=EP_FILE.format(1), size=3 * GB),

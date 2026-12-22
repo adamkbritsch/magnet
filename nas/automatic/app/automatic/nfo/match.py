@@ -339,20 +339,21 @@ class SeasonFloor(NamedTuple):
 def _season_floor(nas, cand, season, cand_size, cand_runtime, cand_files, states) -> bool:
     """False when the candidate is under the floor per minute: its size over its own summed runtime under
     BITRATE_FLOOR of the season's size over the episodes' listed total, never a cut's own runtime (the hub,
-    12-22). Against a merged cut, a set of the cut's season alone has the listed total stand in for a runtime
-    no probe gave (it holds the same episodes: the hub's A39), and passes on size alone at BITRATE_FLOOR x
-    RUNTIME_SPREAD of the cut's (no set runs past RUNTIME_SPREAD times the listed total: the hub's ruling).
-    Against a per-episode season, a set without both runtimes passes file by file at that share of each NAS
-    file (_files_clear). A floor still undecided is recorded unknown: the set ranks lower and a delete waits."""
+    12-22); a probed runtime that clears it is evidence. Against a merged cut, a set of the cut's season alone
+    holds the same episodes: with no probe, the listed total may stand in for its runtime to refuse it (under
+    BITRATE_FLOOR of the cut's size), never to clear it, as its own may run to RUNTIME_SPREAD times the total.
+    It passes on size alone at BITRATE_FLOOR x RUNTIME_SPREAD of the cut's (the hub's ruling). Against a
+    per-episode season, a set without both runtimes passes file by file at that share of each NAS file
+    (_files_clear). A floor still undecided is recorded unknown: the set ranks lower and a delete waits."""
     size, listed = season.size, season.runtime
     whole = season.cut and cand.pack == "season-pack" and cand.season == nas.season
-    runtime = cand_runtime or (listed if whole else None)
-    if size and cand_size and listed and runtime:
-        if cand_size / runtime < BITRATE_FLOOR * size / listed:
+    if size and cand_size and listed and cand_runtime:
+        if cand_size / cand_runtime < BITRATE_FLOOR * size / listed:
             return False
-        if cand_runtime:
-            states["bitrate"] = "evidenced"
+        states["bitrate"] = "evidenced"
         return True
+    if whole and size and cand_size and listed and cand_size < BITRATE_FLOOR * size:
+        return False
     if season.cut:
         clear = whole and size and cand_size and cand_size >= RUNTIME_SPREAD * BITRATE_FLOOR * size
     else:
