@@ -172,7 +172,7 @@ class Link:
     recheck_until: str = ""
     states: str = ""                # ", "-separated attr:state for the floor attributes (W1 Task 18)
     ids: str = ""                   # what the release's own .nfo or MediaInfo says it is: year, imdb, tvdb (A35)
-    header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration (A39)
+    header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration, runtime (A39)
 
 
 @dataclass

@@ -386,6 +386,8 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
         got = _header_hdr(evidence)             # a header can't show HDR10+: no verdict against one
         if got is not None and not (got == "HDR10" and nas.hdr == "HDR10+"):
             vals["hdr"] = (got, "evidenced")
+    if cand_runtime is None and str((evidence or {}).get("runtime") or "").strip().isdigit():
+        cand_runtime = int(str(evidence["runtime"]).strip())     # the release's own, summed (P3)
     if stand_in:
         if nas.source is not None:
             v, states["source"] = vals["source"]

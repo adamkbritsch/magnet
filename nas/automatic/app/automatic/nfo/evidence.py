@@ -23,7 +23,9 @@ def format_states(states):
 IDENTITY = ("year", "imdb", "tvdb")      # a release's own word on what it is (the hub's A35)
 
 
-HEADER = ("transfer", "dv_profile", "dv_compat", "duration")   # a release's own video header, raw (A39)
+# A release's own video header, raw (A39): duration is one file's runtime; runtime is the whole
+# release's, every episode file's duration summed (Torrents' all-files probe, 12-22).
+HEADER = ("transfer", "dv_profile", "dv_compat", "duration", "runtime")
 
 
 def parse_ids(s, keys=IDENTITY):

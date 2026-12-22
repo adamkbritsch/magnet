@@ -372,6 +372,13 @@ class Detail(unittest.TestCase):
                          "4.5 GB over 2 h is 0.9 of its bitrate, though under half its size")
         self.assertEqual(match_detail(cut, pack, stand_in=True, nas_size=10 * GB, cand_size=1 * GB)[0], "stand-in",
                          "a runtime unknown: no check")
+        # Torrents' all-files header probe (12-22): "runtime" is the release's own runtime, every
+        # episode file's duration summed; it stands in for cand_runtime when no caller gives one.
+        self.assertIsNone(match_detail(cut, pack, stand_in=True, nas_size=10 * GB, cand_size=6 * GB,
+                                       nas_runtime=4 * hour, evidence={"runtime": str(5 * hour)})[0])
+        self.assertEqual(match_detail(cut, pack, stand_in=True, nas_size=10 * GB, cand_size=6 * GB, nas_runtime=4 * hour,
+                                      evidence={"duration": str(5 * hour)})[0], "stand-in",
+                         "one file's duration is not the release's runtime")
 
     def test_a_master_with_a_known_source_compares_against_that_source(self):
         master = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP HDR10 DV upscaled.mkv")

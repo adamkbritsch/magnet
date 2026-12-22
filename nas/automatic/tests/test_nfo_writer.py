@@ -581,8 +581,8 @@ class Writer(unittest.TestCase):
     def test_a_stream_header_is_kept_raw_and_proves_dv_either_way(self):
         t = self.with_search_link()
         ln = self.header(t, {"transfer": "smpte2084", "dv_profile": "8", "dv_compat": "1", "duration": "7260",
-                             "fps": "23.976", "audio": "TrueHD"})
-        self.assertEqual(ln.header, "transfer:smpte2084, dv_profile:8, dv_compat:1, duration:7260")
+                             "runtime": "7260", "fps": "23.976", "audio": "TrueHD"})
+        self.assertEqual(ln.header, "transfer:smpte2084, dv_profile:8, dv_compat:1, duration:7260, runtime:7260")
         self.assertEqual((ln.quality.dv, ln.quality.hdr, ln.quality.fps), ("true", "", "23.976"),
                          "hdr waits for match time: a header can't show HDR10+")
         self.assertEqual(ln.states, "resolution:stated, dv:evidenced, audio:evidenced, atmos:unknown, fps:evidenced")
