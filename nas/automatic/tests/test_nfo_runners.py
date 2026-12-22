@@ -689,6 +689,41 @@ class SearchRunnerTest(unittest.TestCase):
         self.assertEqual([(r[3]["link"]["infohash"], r[3]["link"]["match"]) for r in self.ctx.kinds("link")],
                          [(hx(7), "stand-in")])                # the masters' HDR10 DV never constrains; HDTV < WEB-DL
 
+    def tv_search(self, unit, *names):
+        """The links recorded for one unit of a two-episode season, asked for and answered with these names."""
+        self.setUp()
+        files = {f"S01E0{n}": f"Season 1/Example Show - S01E0{n} [1080p WEB-DL x264 DDP 5.1]-GRP.mkv" for n in (3, 4)}
+        eps = [Episode(key=k, file=f, size=2000) for k, f in files.items()]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps)])
+        kind, q = ("episode" if "E" in unit else "season"), f"Example Show {unit}"
+        self.pending("srch-1", {q: [[SHOW, unit, kind, files.get(unit, "")]]})
+        self.put_result("srch-1", self.site_rows([res(n, f"Example.Show.{x}.1080p.WEB-DL.x264.DDP5.1-AAA")
+                                                  for n, x in enumerate(names, 5)], query=q))
+        search.tick(self.ctx)
+        return [r[3]["link"]["name"].split(".1080p")[0][len("Example.Show."):] for r in self.ctx.kinds("link")]
+
+    def test_a_result_that_names_another_season_or_episode_is_no_match(self):
+        # a site's text search for "Example Show S01" also returns its single episodes and other seasons
+        for unit, names in (("S01", ("S02", "S01E04", "S02-S04", "Season.2", "Seasons.2-4", "Season.2.Complete")),
+                            ("S01E03", ("S01E04", "S02", "S02E03", "S01E04-E05", "Season 2", "2019.05.06"))):
+            for name in names:
+                self.assertEqual(self.tv_search(unit, name), [], f"{name} for {unit}")
+                self.assertEqual({r[3]["result"] for r in self.ctx.kinds("search")}, {"no-match"}, f"{name} for {unit}")
+                self.assertEqual(len(search._live_items(self.ctx.store)), 1, "a miss still queues")
+
+    def test_a_pack_that_holds_the_unit_matches(self):
+        for unit, names in (("S01", ("S01", "S01-S03", "Season.1", "Seasons.1-3", "Seasons 1 and 2", "Season.1.Complete")),
+                            ("S01E03", ("S01E03", "S01E03E04", "S01", "S01-S03", "Season 1"))):
+            for name in names:
+                self.assertEqual(self.tv_search(unit, name), [name], f"{name} for {unit}")
+
+    def test_a_name_that_says_no_season_is_kept(self):
+        # an unknown is never a no: its file list, read when it becomes a primary link, settles it
+        self.assertEqual(self.tv_search("S01", "COMPLETE"), ["COMPLETE"])
+
+    def test_the_right_season_is_found_among_wrong_ones(self):
+        self.assertEqual(self.tv_search("S01", "S02", "S01E04", "S01", "S03"), ["S01"])
+
     def test_search_result_adds_links_and_records_the_search(self):
         self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
         self.put_result("srch-1", self.site_rows([res(5, web_name("AAA")), res(6, "Example.Film.2017.720p.WEB-DL.x264-BBB")]))

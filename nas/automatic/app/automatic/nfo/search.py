@@ -11,12 +11,14 @@ import threading
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .match import SeasonFloor, alive, match, rank
 from .release import is_visionary_master, parse_release
 from .types import Candidate
-from .units import episode_key
+from .units import covers as unit_held, episode_key
+from .writer import _link_units
 
 SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")
 SEARCH_JOB_MAX = 25             # distinct queries per I4 search job
@@ -670,13 +672,34 @@ def _link_row(c, kind_match, kind, unit, now_iso, via):
             "found": {"how": "search", "site": c.site, "via": via, "at": now_iso, "page": c.page or ""}}
 
 
+# "Season 2", "Seasons 1-3", "Seasons 1 and 2": spelled out, which parse_release reads as no season at all.
+_SEASON_WORDS = re.compile(r"(?<![a-z])seasons?[\s._-]*(\d{1,2})(?![\da-z])"
+                           r"(?:[\s._]*(?:-|\u2013|&|and|to|thru|through)[\s._]*(\d{1,2})(?![\da-z]|\.\d\b))?", re.I)
+
+
+def _names_unit(name, unit):
+    """Does a result's own name hold this TV unit (a season, or an episode's key)? None when it names no season,
+    episode or date: unknown, so kept. A site's text search for one season also returns its single episodes and
+    the show's other seasons, and nothing later would tell: the match rule compares quality, and the metadata
+    check takes one episode of a season as that season."""
+    _, covers, silent = _link_units(name, True, "")
+    if silent:
+        m = _SEASON_WORDS.search(name)
+        if m is None:
+            return None
+        covers = f"S{int(m[1]):02d}-S{int(m[2] or m[1]):02d}"
+    if _SEASON_TERM.fullmatch(unit):
+        return _covers(SimpleNamespace(covers=covers), unit)
+    return unit_held(covers, unit)
+
+
 def _handle(ctx, query, rows, units, now, live, acc):
     """One query's rows (every site) for the targets that asked it. Search rows gather in `acc`
     ({(target, unit): {"matched", "next"}}), written once per tick by _flush: W1 keys them by unit and time."""
     from . import queue as nfoqueue
     if not searched(rows):
         return
-    cands = candidates(rows)
+    found = candidates(rows)
     now_iso = now.isoformat(timespec="seconds")
     errored = any(isinstance(r, dict) and r.get("error") for r in rows)
     unmatched = []
@@ -693,6 +716,7 @@ def _handle(ctx, query, rows, units, now, live, acc):
         if info is None:
             continue
         nas, size, existing, excluded, record, stand_in, season = info
+        cands = found if kind == "movie" else [c for c in found if _names_unit(c.name, unit) is not False]
         p = pick(nas, size, existing, cands, excluded, stand_in, season)
         matched = any(c.infohash not in excluded and alive(c)
                       and match(nas, parse_release(c.name), size, c.size, stand_in, cand_name=c.name,
