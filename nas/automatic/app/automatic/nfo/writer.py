@@ -334,7 +334,10 @@ class NfoWriter:
             # Left alone until the hub takes it off the list; a folder move above still goes through.
             self.store.nfo_mark([r["id"] for r in rest], "waiting", due=now + SPLIT_WAIT_S, bump=False)
             return 0
-        if self._needs_folder(target, now):
+        held = self._needs_folder(target, now)
+        if held is None:
+            return 0                            # out of Plex calls to ask: its rows keep their turn
+        if held:
             self.store.nfo_mark([r["id"] for r in rest], "waiting", due=now + LOOSE_WAIT_S, bump=False)
             return 0
         self._open, self._absorbed = {}, set()
@@ -597,6 +600,11 @@ class NfoWriter:
         if not got or got[1] != "movie":
             return False
         state = film_state(self._disk(target))
+        if state == "several":
+            one = self._one_film_in_plex(target)
+            if one is None:
+                return None
+            state = "film" if one else state
         need = dict(self.store.get("nfo.needs_folder", {}) or {})
         if state in ("film", "empty"):
             if target in need:
@@ -609,6 +617,34 @@ class NfoWriter:
             what = "holds several films" if state == "several" else "holds film folders and loose films"
             self.store.event("nfo_needs_folder", "", f"{target}: {what}; no movie.nfo until each film has its "
                                                      "own folder")
+        return True
+
+    def _one_film_in_plex(self, target):
+        """True when Plex matches every video here to one movie (a shared imdb:// or tmdb:// id): one film's
+        editions, however their names differ (the design, hub 12-22: Episode III's two cuts). None when this
+        tick has too few Plex calls left to ask."""
+        try:
+            with os.scandir(self._disk(target)) as it:
+                names = sorted(e.name for e in it if e.is_file() and e.name.lower().endswith(VIDEO_EXTS)
+                               and not is_extra_video(e.name) and not is_hidden(e.name))
+        except OSError:
+            return False
+        if self.plex is None or len(names) < 2:
+            return False
+        if self._budget < len(names):
+            return None
+        common = None
+        for name in names:
+            self._budget -= 1
+            try:
+                found = self.plex.find(target.rstrip("/") + "/" + name, "movie")
+            except Exception as e:
+                self.log(f"nfo: Plex lookup for {target}/{name} failed: {e}")
+                return False
+            ids = {g for g in (found.guids if found else ()) if g.startswith(("imdb://", "tmdb://"))}
+            common = ids if common is None else common & ids
+            if not common:
+                return False
         return True
 
     def _link_rows(self, doc):

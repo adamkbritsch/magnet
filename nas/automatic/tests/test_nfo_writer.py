@@ -859,6 +859,43 @@ class Writer(unittest.TestCase):
         self.w.tick()
         self.assertEqual(len([e for e in self.store.events() if e["kind"] == "nfo_needs_folder"]), 1, "said once")
 
+    def test_a_folder_of_one_films_editions_is_one_film(self):
+        # The design (hub, 12-22): files Plex matches to one movie are editions of one film, however their
+        # names differ ("Quiet Bay" and "Quiet Bay - The Long Cut"), and one movie.nfo holds them as versions.
+        a = "Quiet Bay (2015) {edition-Theatrical} [2160p UHD BluRay HEVC 10bit AAC 7.1].mkv"
+        b = "Quiet Bay - The Long Cut (2015) {edition-Long Cut} [2160p WEBRip HEVC 10bit AAC 5.1].mkv"
+        self.lib.answers[a] = streams(guids=("imdb://tt0000001", "tmdb://11"))
+        self.lib.answers[b] = streams(guids=("tmdb://11", "imdb://tt0000001"))
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{a}")
+        self.arrive(f"{MOVIES}/Quiet Bay (2015)/{b}")
+        self.w.tick()
+        self.assertEqual(sorted(v.edition for v in read_doc(self.nfo(t)).versions), ["Long Cut", "Theatrical"])
+        self.assertEqual(self.store.get("nfo.needs_folder") or {}, {})
+
+    def test_films_plex_tells_apart_or_has_not_listed_stay_held(self):
+        a = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+        b = "Quiet Bay - The Sequel (2015) [1080p WEB-DL x264 AAC 2.0].mkv"
+        for answer in (streams(guids=("imdb://tt0000002", "tmdb://12")), None):
+            self.lib.answers[a], self.lib.answers[b] = streams(guids=("imdb://tt0000001", "tmdb://11")), answer
+            t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{a}")
+            self.arrive(f"{MOVIES}/Quiet Bay (2015)/{b}")
+            self.w.tick()
+            self.assertFalse(os.path.exists(self.nfo(t)), answer)
+            self.assertIn(t, self.store.get("nfo.needs_folder"))
+
+    def test_asking_plex_about_a_folder_waits_for_a_tick_with_calls_left(self):
+        a = "Quiet Bay (2015) {edition-Theatrical} [2160p UHD BluRay HEVC 10bit AAC 7.1].mkv"
+        b = "Quiet Bay - The Long Cut (2015) {edition-Long Cut} [2160p WEBRip HEVC 10bit AAC 5.1].mkv"
+        self.lib.answers[a] = self.lib.answers[b] = streams()
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{a}")
+        self.arrive(f"{MOVIES}/Quiet Bay (2015)/{b}")
+        self.w.plex_calls = 1
+        self.w.tick()
+        self.assertEqual({r["state"] for r in self.rows().values()}, {"queued"}, "not held: asked next tick")
+        self.w.plex_calls = 40
+        self.w.tick()
+        self.assertEqual(len(read_doc(self.nfo(t)).versions), 2)
+
     def test_film_folder_inside_a_collection_folder_gets_its_nfo(self):
         self.lib.answers[HD_FILE] = streams()
         t = self.arrive(f"{MOVIES}/Bay Collection/Quiet Bay (2015)/{HD_FILE}", infohash=H1)
