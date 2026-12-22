@@ -59,6 +59,34 @@ class JobLoopTest(unittest.TestCase):
         self.assertRegex(res["finished"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
         self.assertFalse(exists(root, "jobs/j1.json"))
 
+    def test_a_busy_box_leaves_the_job_for_the_next_run(self):
+        # the seedbox caps its account at 150 tasks; above 125 the worker starts nothing (the hubs, 2026-12-22)
+        write(self.root, "jobs/j1.json", {"id": "j1", "kind": "scrape", "items": []})
+        with mock.patch.object(magnet_worker, "_tasks", return_value=126):
+            self.assertEqual(magnet_worker.main(self.root), 0)
+        self.assertTrue(exists(self.root, "jobs/j1.json"))
+        self.assertFalse(exists(self.root, "results/j1.json"))
+        self.assertTrue(any("126" in str(c) for c in magnet_worker._log.call_args_list))
+
+    def test_the_task_count_is_read_before_each_job(self):
+        for n in (1, 2):
+            write(self.root, f"jobs/j{n}.json", {"id": f"j{n}", "kind": "scrape", "items": []})
+            os.utime(os.path.join(self.root, f"jobs/j{n}.json"), (n, n))
+        with mock.patch.object(magnet_worker, "_tasks", side_effect=[120, 130, 130]):
+            magnet_worker.main(self.root)
+        self.assertEqual((exists(self.root, "results/j1.json"), exists(self.root, "jobs/j2.json")), (True, True))
+
+    def test_an_unreadable_task_count_does_not_block(self):
+        write(self.root, "jobs/j1.json", {"id": "j1", "kind": "scrape", "items": []})
+        with mock.patch.object(magnet_worker, "_tasks", return_value=None):
+            magnet_worker.main(self.root)
+        self.assertTrue(exists(self.root, "results/j1.json"))
+
+    def test_the_run_logs_the_task_count(self):
+        with mock.patch.object(magnet_worker, "_tasks", return_value=111):
+            magnet_worker.main(self.root)
+        self.assertIn("tasks 111", str(magnet_worker._log.call_args_list[-1]))
+
     def test_second_run_exits_while_locked(self):
         root = self.root
         with held_lock(root):

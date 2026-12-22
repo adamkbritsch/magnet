@@ -32,6 +32,8 @@ import urllib.parse
 import urllib.request
 
 RUN_BUDGET_S = 240          # finish well inside the loop's `timeout 285`
+TASKS_WAIT_ABOVE = 125      # the account's cap is 150 tasks (threads too): above this no job starts
+_TASK_FILES = ("/sys/fs/cgroup/pids.current", "/sys/fs/cgroup/pids/pids.current")
 LOG_NAME = "worker.log"     # where the loop appends each run's output
 LOG_MAX = 1 << 20           # past 1 MiB ...
 LOG_KEEP = 256 << 10        # ... keep the last 256 KiB, from a line start
@@ -110,6 +112,17 @@ def _clock():
 
 def _log(msg):
     print(msg, flush=True)      # the screen loop appends stdout to worker.log
+
+
+def _tasks():
+    """The account's tasks in use (its cgroup's pids.current), or None when that can't be read."""
+    for path in _TASK_FILES:
+        try:
+            with open(path) as f:
+                return int(f.read().strip())
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def _load_state(root):
@@ -791,9 +804,13 @@ def main(root, now=time.time):
         run = _new_run()
         paths = sorted(glob.glob(os.path.join(root, JOB_GLOB)),
                        key=lambda p: (os.path.getmtime(p), p))
-        done = 0
+        done, busy = 0, None
         for path in paths:
             if now() >= deadline:
+                break
+            n = _tasks()
+            if n is not None and n > TASKS_WAIT_ABOVE:
+                busy = n                # the box is near its cap: the job waits for a later run
                 break
             stem = os.path.basename(path)[:-len(".json")]
             try:
@@ -813,7 +830,8 @@ def main(root, now=time.time):
         _settle_skip(state, run)
         _write_json(os.path.join(root, "state.json"), state)
         left = len(glob.glob(os.path.join(root, JOB_GLOB)))
-        _log(f"{_iso(now())} jobs done {done}, left {left}")
+        waited = f", waited at {busy} tasks" if busy is not None else ""
+        _log(f"{_iso(now())} jobs done {done}, left {left}, tasks {_tasks()}{waited}")
         return 0
     finally:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
