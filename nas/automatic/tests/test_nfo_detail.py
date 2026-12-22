@@ -125,7 +125,11 @@ class DetailRunnerTest(unittest.TestCase):
         ln = self.ctx.docs[MOVIE].links[0]
         ln.quality.fps, ln.states = "23.976", "language:evidenced"
         self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), [])
-        ln.quality.fps, ln.states = "", ""
+        ln.quality.fps, ln.states = "", "fps:evidenced, language:stated"     # the states say so (A38's fps state)
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), [])
+        ln.states = "fps:inferred"                                  # a regular rate by name alone isn't enough
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["fps", "language"])
+        ln.states = ""
         ln.name = self.FULL.replace("1080p", "1080p.60fps")         # a frame rate the name states
         self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["language"])
 

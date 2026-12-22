@@ -806,8 +806,8 @@ def link_unknowns(doc, ln, learned=None, gating=False) -> list:
     """The floor attributes W1's matcher can't confirm for this link against the NAS copy of each unit it
     stands for (and any its states string records as unknown), in FLOOR_ATTRS order: what its own .nfo
     or mediainfo text could fill (W4 Task 21). For a link a delete waits on (gating), also fps and
-    language (GATE_ATTRS) unless known: a frame rate in its quality or its name, a language its states
-    call stated or evidenced, or one in its quality. A remux's name states the floor but not these."""
+    language (GATE_ATTRS) unless known: a frame rate in its quality or its name, or either one its
+    states call stated or evidenced, or a language in its quality. A remux's name states the floor but not these."""
     from . import search
     from .evidence import link_evidence, parse_states
     from .match import FLOOR_ATTRS, HIGH_FPS, match_detail, unconfirmed
@@ -815,7 +815,8 @@ def link_unknowns(doc, ln, learned=None, gating=False) -> list:
     states_now = parse_states(ln.states)
     out = {a for a, st in states_now.items() if st == "unknown"}
     if gating:
-        if not getattr(ln.quality, "fps", "") and not HIGH_FPS.search(ln.name or ""):
+        if (not getattr(ln.quality, "fps", "") and not HIGH_FPS.search(ln.name or "")
+                and states_now.get("fps") not in ("stated", "evidenced")):
             out.add("fps")
         if not getattr(ln.quality, "language", "") and states_now.get("language") not in ("stated", "evidenced"):
             out.add("language")
