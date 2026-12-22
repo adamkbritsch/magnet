@@ -165,7 +165,7 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
     for c in cands:
         if c.infohash in held or c.infohash in excluded or c.seeders < ALIVE_MIN_SEEDERS:
             continue
-        kind = match(nas, parse_release(c.name), nas_size, c.size, stand_in)
+        kind = match(nas, parse_release(c.name), nas_size, c.size, stand_in, cand_name=c.name)
         if kind is not None:
             kinds[c.infohash] = kind
     if "exact" in kinds.values() or any(e.get("match") == "exact" for e in existing):
@@ -288,7 +288,7 @@ def attach_known(row: dict, versions: list[dict]) -> list[tuple[str, str]]:
     r = parse_release(row.get("name") or "")
     out = []
     for v in versions:
-        kind = match(v["release"], r, v.get("size"), None)
+        kind = match(v["release"], r, v.get("size"), None, cand_name=row.get("name") or "")
         if kind is not None:
             out.append((v["id"], kind))
     return out
@@ -476,7 +476,8 @@ def _unit(doc, unit, kind, file):
             nas = parse_release(made or v.release or v.file)
             size = None if made else v.size
         existing = [_held(l) for l in doc.links
-                    if l.name and match(nas, parse_release(l.name), size, l.size, stand_in) is not None]
+                    if l.name and match(nas, parse_release(l.name), size, l.size, stand_in,
+                                        cand_name=l.name) is not None]
         return nas, size, existing, excluded, [""], stand_in
     seasons = getattr(doc, "seasons", [])
     if kind == "season":
@@ -531,7 +532,8 @@ def _handle(ctx, query, rows, units, now, live, acc):
         nas, size, existing, excluded, record, stand_in = info
         p = pick(nas, size, existing, cands, excluded, stand_in)
         matched = any(c.infohash not in excluded and c.seeders >= ALIVE_MIN_SEEDERS
-                      and match(nas, parse_release(c.name), size, c.size, stand_in) is not None for c in cands)
+                      and match(nas, parse_release(c.name), size, c.size, stand_in, cand_name=c.name) is not None
+                      for c in cands)
         for c, kind_match in p.adds:
             ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso, "mac" if live else "seedbox")))
         by_id = {e["id"]: e["infohash"] for e in existing}

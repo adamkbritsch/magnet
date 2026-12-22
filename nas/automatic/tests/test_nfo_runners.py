@@ -611,6 +611,13 @@ class SearchRunnerTest(unittest.TestCase):
         self.assertEqual([(i["site"], i["query"], i["target"], i["units"]) for i in items],
                          [("1337x", QUERY, "movie", [[MOVIE, "", "movie", WEB]])])
 
+    def test_only_hfr_results_record_no_match(self):
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})          # frame rate must match the original's
+        self.put_result("srch-1", self.site_rows([res(6, "Example.Film.2017.1080p.HFR.WEB-DL.x264.DDP5.1-HHH")]))
+        search.tick(self.ctx)
+        self.assertEqual(self.ctx.kinds("link"), [])
+        self.assertEqual(self.ctx.kinds("search")[0][3]["result"], "no-match")
+
     def test_live_result_is_picked_on_the_next_tick(self):
         search.add_live(self.ctx.store, QUERY, "movie", [[MOVIE, "", "movie", WEB]], NOW)
         [item] = search.live_next(self.ctx.store, "1337x", 25, now=NOW)["items"]

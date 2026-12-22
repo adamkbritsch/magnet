@@ -128,6 +128,12 @@ class CandidatesTest(unittest.TestCase):
 
 
 class PickTest(unittest.TestCase):
+    def test_an_hfr_release_never_joins_a_regular_versions_links(self):
+        nas = parse_release(WEB)                    # the hub's ruling: frame rate matches the original's class
+        hfr = cand("Example.Film.2017.1080p.HFR.WEB-DL.x264.DDP5.1-GRP", 1, seeders=90)
+        p = pick(nas, None, [], [hfr, web("XYZ", 2)], set())
+        self.assertEqual([c.infohash for c, _ in p.adds], [hx(2)])
+
     def test_worse_release_is_never_added(self):
         nas = parse_release(REMUX)
         p = pick(nas, None, [], [cand("Example.Film.2017.1080p.BluRay.x264.DTS-GRP", 1, seeders=500)], set())
@@ -253,6 +259,9 @@ class AttachKnownTest(unittest.TestCase):
                          [("v1080", "exact")])
         self.assertEqual(attach_known(known("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP.mkv", 5), self.versions),
                          [("v1080", "exact")])
+
+    def test_an_hfr_known_row_is_not_attached_to_a_regular_version(self):
+        self.assertEqual(attach_known(known("Example.Film.2017.1080p.HFR.WEB-DL.x264.DDP5.1-ABC", 7), self.versions), [])
 
     def test_attach_skips_already_linked_hash(self):
         self.assertEqual(attach_known(known("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP", 1), self.versions), [])
