@@ -190,6 +190,11 @@ class Relay:
 # elsewhere (never by name, never by Automatic's grabs), and until then they are library
 # folders like any other.
 AUTOMATED = (("movies-automated", MOVIES), ("tv-automated", TV))
+AUTOMATED_LOOK_S = 600
+
+
+def _is_automated_folder(folder):
+    return folder.rstrip("/").rsplit("/", 1)[-1].lower().endswith("-automated")
 
 
 def classify(name):
@@ -437,6 +442,7 @@ class Sorter:
         # plexmatch.PlexMatch: whether Plex will match a Movies or TV download, asked
         # before it is copied. None: not asked.
         self.matcher = None
+        self._automated_looked = float("-inf")      # when an automated category last looked for its folder
 
     # -- the categories ------------------------------------------------------------
     def categories(self):
@@ -445,9 +451,21 @@ class Sorter:
         if cats is None:
             cats = self._defaults()
             self.store.put("sorter.categories", cats)
-        if self._with_automated(cats):
+        if self._with_automated(cats) | self._without_automated_folders(cats):
             self.store.put("sorter.categories", cats)
         return cats
+
+    @staticmethod
+    def _without_automated_folders(cats):
+        """No category but an automated one lists a folder named "...-automated", even once it
+        is part of a Plex library: TV and Movies downloads never land there. True when changed."""
+        changed = False
+        for c in cats:
+            if not c.get("automated"):
+                kept = [f for f in c["folders"] if not _is_automated_folder(f)]
+                if kept != c["folders"]:
+                    c["folders"], changed = kept, True
+        return changed
 
     def _with_automated(self, cats):
         """Adds movies-automated and tv-automated where they are missing (a store from
@@ -455,9 +473,15 @@ class Sorter:
         Each starts with every volume's folder of its own name that the relay can see.
         True when `cats` changed."""
         changed = False
+        look = time.monotonic() - self._automated_looked >= AUTOMATED_LOOK_S
         for name, kind in AUTOMATED:
             found = next((c for c in cats if c["name"] == name), None)
             if found is not None and found.get("automated"):
+                if not found["folders"] and look:
+                    # Made before its NAS folder: it looks again (at most every 10 minutes).
+                    self._automated_looked = time.monotonic()
+                    found["folders"] = self._volume_folders(name)
+                    changed |= bool(found["folders"])
                 continue
             if found is None:
                 found = {"name": name, "kind": kind, "automated": True, "folders": [],
@@ -524,6 +548,8 @@ class Sorter:
                 folders = [str(f).rstrip("/") for f in body["folders"] or []]
                 if any(not f.startswith("/queue/") or ".." in f.split("/") for f in folders):
                     raise ValueError("folders must be NAS folders")
+                if not found.get("automated") and any(_is_automated_folder(f) for f in folders):
+                    raise ValueError("an automated folder belongs to its own automated category")
                 found["folders"] = folders
             if "remove_after" in body:
                 found["remove_after"] = bool(body["remove_after"])

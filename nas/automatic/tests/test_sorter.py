@@ -506,6 +506,32 @@ class Sorting(unittest.TestCase):
         given = {p[1]["hashes"]: p[1]["category"] for p in self.qb.posts if p[0].endswith("setCategory")}
         self.assertEqual(given, {"e" * 40: "Movies", "d" * 40: "TV"})
 
+    def test_an_automated_category_finds_its_folder_once_it_is_made(self):
+        self.older_store()
+        self.assertEqual(next(c for c in self.s.categories() if c["name"] == "tv-automated")["folders"], [])
+        self.relay.dirs.add("/queue/Disk2/tv-automated")            # the folder is made later
+        self.s._automated_looked = 0                                  # ten minutes on
+        self.assertEqual(next(c for c in self.s.categories() if c["name"] == "tv-automated")["folders"],
+                         ["/queue/Disk2/tv-automated"])
+        self.assertEqual(next(c for c in self.store.get("sorter.categories") if c["name"] == "tv-automated")["folders"],
+                         ["/queue/Disk2/tv-automated"], "kept")
+
+    def test_movies_and_tv_never_use_an_automated_folder_even_when_listed(self):
+        self.relay.dirs |= {"/queue/Disk2/movies-automated", "/queue/Disk2/tv-automated"}
+        self.s._automated_looked = 0                                  # they find their folders now
+        cats = self.s.categories()
+        for c in cats:
+            if c["name"] in ("Movies", "TV"):                  # as if one got into its folder list
+                c["folders"] = [f"/queue/Disk2/{c['kind'] == so.MOVIES and 'movies' or 'tv'}-automated"] + c["folders"]
+        self.store.put("sorter.categories", cats)
+        got = self.place_in("Movies", "Sky-Hook.2011.1080p.BluRay.x264-GRP")
+        self.assertNotIn("-automated", got["folder"])
+        by = {c["name"]: c for c in self.s.categories()}
+        self.assertFalse([f for n in ("Movies", "TV") for f in by[n]["folders"] if f.endswith("-automated")])
+        self.assertEqual(by["movies-automated"]["folders"], ["/queue/Disk2/movies-automated"], "its own stays")
+        with self.assertRaisesRegex(ValueError, "automated"):
+            self.s.change({"action": "update", "name": "TV", "folders": ["/queue/Disk2/tv-automated"]})
+
     def place_in(self, category, name, files=None, **kw):
         files = files or [("/queue/Media/Inbox/q.mkv", 5 * GB)]
         return self.s.place(dict({"category": category, "name": name,
