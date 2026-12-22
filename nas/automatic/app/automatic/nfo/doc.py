@@ -202,6 +202,7 @@ class MovieDoc:
     history: list = field(default_factory=list)
     foreign: list = field(default_factory=list)     # ("top" | "magnet", element XML)
     summary: Summary = field(default_factory=Summary)
+    marked: bool = field(default=False, compare=False, repr=False)   # read with Magnet's <magnet> element
 
 
 @dataclass
@@ -217,6 +218,7 @@ class ShowDoc:
     history: list = field(default_factory=list)
     foreign: list = field(default_factory=list)
     summary: Summary = field(default_factory=Summary)
+    marked: bool = field(default=False, compare=False, repr=False)   # read with Magnet's <magnet> element
 
 
 # ---- writing -----------------------------------------------------------------------------
@@ -438,6 +440,7 @@ def read_doc(path):
         elif e.tag == "uniqueid":
             doc.ids.append(UniqueId(e.get("type", ""), (e.text or "").strip(), e.get("default", "")))
         elif e.tag == "magnet":
+            doc.marked = True
             _read_magnet(doc, e, is_show)
         elif isinstance(e.tag, str):
             doc.foreign.append(("top", _keep(e)))

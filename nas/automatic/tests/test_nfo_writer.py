@@ -192,6 +192,45 @@ class Writer(unittest.TestCase):
         posted = self.store.get("attention.posted", {})
         self.assertEqual(len([k for k in posted if k.startswith("nfo-unreadable-")]), 1)
 
+    FOREIGN = (b'<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n<!--created by another tool-->\n'
+               b"<tvshow><title>Example Show</title><year>2025</year><plot>Its own words.</plot></tvshow>\n")
+
+    def test_an_nfo_magnet_did_not_write_is_never_rewritten(self):
+        # The hub, 12-22: two tvshow.nfo files on the NAS came from another tool. One without
+        # Magnet's <magnet> element and not in nfo-created.jsonl is held like an unreadable one.
+        ep = "Example Show (2025) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+        show = f"{TV}/Example Show (2025)"
+        self.put(f"{show}/tvshow.nfo", self.FOREIGN)
+        self.lib.answers[ep] = streams()
+        self.arrive(f"{show}/Season 01/{ep}")
+        self.assertEqual(self.w.tick(), 0)
+        with open(self.nfo(show, "tvshow.nfo"), "rb") as f:
+            self.assertEqual(f.read(), self.FOREIGN, "byte for byte")
+        self.assertEqual({r["state"] for r in self.rows().values()}, {"waiting"}, "held, not failed")
+        self.assertIn("nfo_foreign", [e["kind"] for e in self.store.events()])
+        posted = self.store.get("attention.posted", {})
+        self.assertEqual(len([k for k in posted if k.startswith("nfo-foreign-")]), 1)
+        os.remove(self.nfo(show, "tvshow.nfo"))         # its owner takes it away: Magnet writes its own
+        self.now += 7 * 86400
+        self.w.tick()
+        self.assertEqual([e.file for s in read_doc(self.nfo(show, "tvshow.nfo")).seasons for e in s.episodes],
+                         [f"Season 01/{ep}"])
+        self.assertEqual([k for k in self.store.get("attention.posted", {}) if k.startswith("nfo-foreign-")], [])
+
+    def test_an_nfo_in_magnets_created_list_is_its_own_without_the_mark(self):
+        created = os.path.join(self.tmp, "nfo-created.jsonl")
+        show = f"{TV}/Example Show (2025)"
+        with open(created, "w") as f:
+            f.write(json.dumps({"at": "2026-12-22T00:00:00Z", "path": f"{show}/tvshow.nfo"}) + "\n")
+        self.w = NfoWriter(self.store, lambda: Roots([MOVIES], [TV]), self.lib, self.qb, self.events.append,
+                           clock=lambda: self.now, paths=self.paths, created_log=created)
+        ep = "Example Show (2025) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+        self.put(f"{show}/tvshow.nfo", self.FOREIGN)
+        self.lib.answers[ep] = streams()
+        self.arrive(f"{show}/Season 01/{ep}")
+        self.assertEqual(self.w.tick(), 1)
+        self.assertEqual(len(read_doc(self.nfo(show, "tvshow.nfo")).seasons), 1)
+
     def test_replaced_file_rebuilds_only_its_entry(self):
         show = f"{TV}/Example Show"
         e1 = "Example Show - S01E01 [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"

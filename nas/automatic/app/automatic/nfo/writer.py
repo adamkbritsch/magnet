@@ -397,6 +397,15 @@ class NfoWriter:
             # Its rows (and their magnets) wait for the fix; waiting is not one of their tries.
             raise _Defer("waiting", self.clock() + UNREADABLE_WAIT_S, bump=False)
         attention_clear(self.store, key)
+        foreign_key = "nfo-foreign-" + hashlib.sha1(target.encode()).hexdigest()[:8]
+        if doc is not None and not doc.marked and not self._created_here(target.rstrip("/") + "/" + _base(nfo)):
+            # Another tool's .nfo (the hub, 12-22): never rewritten. Its rows wait, as for an unreadable one.
+            self.store.event("nfo_foreign", "", f"{target}: {_base(nfo)} has no <magnet> element")
+            attention_post(self.store, foreign_key, f"Magnet leaves {_base(target)}'s .nfo alone",
+                           f"{nfo} was made by another tool (it has no <magnet> element). Magnet does not change "
+                           "it; this folder waits until that file is removed.", self.clock)
+            raise _Defer("waiting", self.clock() + UNREADABLE_WAIT_S, bump=False)
+        attention_clear(self.store, foreign_key)
         on_disk = None
         if doc is not None:
             with open(nfo, "rb") as f:
@@ -405,6 +414,25 @@ class NfoWriter:
             doc = ShowDoc() if kind == "show" else MovieDoc()
         o = self._open[target] = _Open(target.rstrip("/"), kind, disk, doc, on_disk)
         return o
+
+    def _created_here(self, relay_nfo):
+        """True when nfo-created.jsonl lists this .nfo: Magnet made it (read again when the list changes)."""
+        try:
+            mtime = os.stat(self.created_log).st_mtime if self.created_log else None
+        except OSError:
+            return False
+        if mtime is None:
+            return False
+        if getattr(self, "_created", (None,))[0] != mtime:
+            paths = set()
+            with open(self.created_log) as f:
+                for line in f:
+                    try:
+                        paths.add(json.loads(line).get("path", ""))
+                    except ValueError:
+                        continue
+            self._created = (mtime, paths)
+        return relay_nfo in self._created[1]
 
     def _list_created(self, relay_nfo, now):
         line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "path": relay_nfo})
