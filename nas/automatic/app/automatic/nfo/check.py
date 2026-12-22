@@ -1167,8 +1167,11 @@ def _merged_cut(doc, ln, got) -> bool:
     """A merged cut on the NAS against per-episode files compares whole against whole: the set's size over
     its episodes' own summed runtime (the hub, A39 and section 10.5). With Sonarr's runtimes unknown (the
     show isn't in it), every episode file is probed, unless the set clears the floor on any runtime: its
-    size at least BITRATE_FLOOR of the cut's at RUNTIME_SPREAD times the cut's runtime. A cut is a movie
-    version or a season whose episodes on the NAS are one file; one of unknown size can't be compared."""
+    size at least BITRATE_FLOOR of the cut's at RUNTIME_SPREAD times the cut's runtime. The set holds the
+    same episodes, so its runtime stays within a few percent of the episodes' listed total, which the cut's
+    rate is computed on; at 0.75x the cut's size it clears BITRATE_FLOOR 0.5 for any set runtime up to 1.5x
+    that total (the hub's ruling). A cut is a movie version or a season whose episodes on the NAS are one
+    file; one of unknown size can't be compared."""
     from .match import BITRATE_FLOOR
     from .search import _covers
     if getattr(doc, "episode_list", "") == "sonarr" or not ln.size:

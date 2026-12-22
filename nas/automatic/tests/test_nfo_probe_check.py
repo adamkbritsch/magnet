@@ -529,7 +529,8 @@ class ProbeRunnerTest(unittest.TestCase):
         self.ctx.store.put(check.META_FIRST_KEY, [SHOW])
 
     def test_an_episode_set_against_a_merged_cut_has_every_file_probed(self):
-        # the floor compares the set's size over the episodes' own summed runtime (the hub, A39: Boba Fett)
+        # a merged cut against per-episode files: the floor compares the set's size over the episodes' own
+        # summed runtime (the hub, A39)
         self.setup_cut()
         self.assertEqual(self.tick().probe_modes, {hx(1): "all"})
 
@@ -539,7 +540,7 @@ class ProbeRunnerTest(unittest.TestCase):
         self.assertEqual(self.tick().probe_modes, {hx(1): "all"})
 
     def test_a_set_that_clears_the_floor_on_any_runtime_is_probed_once(self):
-        # the hub: The Mandalorian's REMUXes clear it many times over, so one probe per season release
+        # REMUX sets clear it many times over: one probe per season release (the hub, A39)
         self.setup_cut(size=60_000_000_000)
         self.assertEqual(self.tick().probe_modes, {hx(1): True})
 
