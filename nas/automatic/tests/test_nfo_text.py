@@ -164,22 +164,43 @@ class MediainfoDumpTest(unittest.TestCase):
         self.assertEqual(mediainfo_dumps(SUMMARY), [])
         self.assertEqual(mediainfo_dumps(MEDIAINFO.replace("Complete name", "Movie name")), [])
 
-    def test_a_dump_counts_when_its_file_name_matches_a_torrent_file(self):
-        got = matched_attrs(mediainfo_dumps(TWO_DUMPS), [[E01, 1000]])
+    E01_SIZE = round(43.23 * 2 ** 30)                   # prints as "43.2 GiB", E01's dump's shown size
+
+    def test_a_dump_naming_a_file_counts_when_its_shown_size_fits_that_file(self):
+        # the hub's A33 refinement: a name ties a dump to a file only together with a fitting size
+        got = matched_attrs(mediainfo_dumps(TWO_DUMPS), [[E01, self.E01_SIZE]])
         self.assertEqual((got["fps"], got["dv"], got["audio"]), ("23.976", "true", "TrueHD"))
 
-    def test_a_dump_counts_when_its_size_matches_exactly_or_as_rounded(self):
+    def test_a_dump_naming_a_file_whose_size_doesnt_fit_is_not_evidence(self):
+        self.assertEqual(matched_attrs(mediainfo_dumps(TWO_DUMPS), [[E01, 1000]]), {})
+        self.assertEqual(matched_attrs(mediainfo_dumps(TWO_DUMPS), [[E01, round(43.30 * 2 ** 30)]]), {})
+        nameless = TWO_DUMPS.replace("File size                                : 43.2 GiB\n", "")
+        self.assertEqual(matched_attrs(mediainfo_dumps(nameless), [[E01, self.E01_SIZE]]), {})   # no size shown
+
+    def test_a_dump_naming_another_file_counts_only_by_its_size_in_exact_bytes(self):
         dumps = mediainfo_dumps(TWO_DUMPS)
         self.assertEqual(matched_attrs(dumps, [["x/renamed.mkv", 52123456789]])["fps"], "24.000")
-        self.assertEqual(matched_attrs(dumps, [["x/renamed.mkv", round(43.23 * 2 ** 30)]])["fps"], "23.976")
-        self.assertEqual(matched_attrs(dumps, [["x/renamed.mkv", round(43.30 * 2 ** 30)]]), {})
+        spaced = mediainfo_dumps(TWO_DUMPS.replace("52123456789", "52 123 456 789 Bytes"))
+        self.assertEqual(matched_attrs(spaced, [["x/renamed.mkv", 52123456789]])["fps"], "24.000")
+
+    def test_a_dump_naming_another_file_with_only_a_fitting_rounded_size_is_not_evidence(self):
+        self.assertEqual(matched_attrs(mediainfo_dumps(TWO_DUMPS), [["x/renamed.mkv", self.E01_SIZE]]), {})
 
     def test_no_matching_file_and_no_dump_are_no_evidence(self):
         self.assertEqual(matched_attrs(mediainfo_dumps(TWO_DUMPS), [["x/other.mkv", 1000]]), {})
         self.assertEqual(matched_attrs(mediainfo_dumps(SUMMARY), [[E01, 1000]]), {})
 
+    def test_a_dump_inside_a_copied_nfo_counts_but_the_nfos_own_lines_stay_page_text(self):
+        text = ("RELEASE.....: Example.Film.2017.1080p.WEB-DL-GRP\nAUDIO.......: French DTS 5.1\n\n"
+                "General\nComplete name : Example.Film.2017.mkv\nFile size : 2 000 Bytes\n\n"
+                "Video\nFrame rate : 23.976 FPS\n\n"
+                "AUDIO.......: English DD+ 5.1 Atmos\nNOTES.......: Enjoy\n")
+        got = matched_attrs(mediainfo_dumps(text), [["Example.Film.2017/Example.Film.2017.mkv", 2000]])
+        self.assertEqual(got, {"fps": "23.976"})
+
     def test_matching_dumps_that_disagree_keep_only_what_they_share(self):
-        both = [[E01, 1], ["Example.Show.S01/Example.Show.S01E02.2160p.UHD.BluRay.REMUX-GRP.mkv", 2]]
+        both = [[E01, self.E01_SIZE], ["Example.Show.S01/Example.Show.S01E02.2160p.UHD.BluRay.REMUX-GRP.mkv",
+                                        52123456789]]
         got = matched_attrs(mediainfo_dumps(TWO_DUMPS), both)
         self.assertEqual((got.get("fps"), got.get("resolution"), got.get("hdr")), (None, "2160p", "HDR10"))
         self.assertNotIn("audio", got)                  # one file's dump says it, the other's says nothing

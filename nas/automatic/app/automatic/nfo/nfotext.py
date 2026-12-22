@@ -208,12 +208,19 @@ def mediainfo_dumps(text) -> list:
     """The MediaInfo dumps in a text, each [{"name", "size", "attrs"}]: a dump starts at a "General"
     line and says which file it describes (its "Complete name", as a bare file name, and its "File
     size" as shown). A title, a description, a summary or sections naming no file are no dump."""
-    chunks, cur = [], None
+    chunks, cur, gap = [], None, False
     for line in str(text or "").splitlines():
-        if line.strip().lower() == "general":
-            cur = [line]
+        s = line.strip()
+        if s.lower() == "general":
+            cur, gap = [line], False
             chunks.append(cur)
         elif cur is not None:
+            if gap and s and not _SECTION.fullmatch(s):
+                cur = None              # the dump is over: what follows is the page's (or a copied .nfo's) own text
+                continue
+            gap = gap or not s
+            if s and _SECTION.fullmatch(s):
+                gap = False
             cur.append(line)
     out = []
     for chunk in chunks:
@@ -226,13 +233,22 @@ def mediainfo_dumps(text) -> list:
     return out
 
 
+_EXACT = re.compile(r"\s*(\d{1,3}(?:[ ,]\d{3})+|\d+)\s*(?:B|bytes?)?\s*$", re.I)
+
+
+def _exact_bytes(shown):
+    """A size shown as a byte count ("46387994624", "46 387 994 624", "2 000 Bytes"), else None."""
+    m = _EXACT.match(str(shown or ""))
+    return int(re.sub(r"[ ,]", "", m.group(1))) if m else None
+
+
 def _size_fits(shown, size):
     """Does a file of `size` bytes print as `shown` ("46 387 994 624", "43.2 GiB")?"""
     if not isinstance(size, int) or size <= 0:
         return False
-    digits = shown.replace(" ", "")
-    if digits.isdigit():
-        return int(digits) == size
+    exact = _exact_bytes(shown)
+    if exact is not None:
+        return exact == size
     m = _SHOWN_SIZE.match(shown)
     if not m:
         return False
@@ -244,14 +260,27 @@ def _size_fits(shown, size):
     return any(abs(size / b - value) <= tol for b in bases)
 
 
+def _ties(dump, by_name, sizes):
+    """The hub's A33: a dump naming one of the torrent's files counts only when its shown size fits
+    that file (rounding to the shown precision is fine); a dump naming no file of the torrent counts
+    only by a size in exact bytes. A rounded size alone ties nothing: an unrelated dump can round
+    to the same number, and the gate ends in a permanent delete."""
+    shown = dump.get("size") or ""
+    name = (dump.get("name") or "").lower()
+    if name in by_name:
+        return bool(shown) and any(_size_fits(shown, s) for s in by_name[name])
+    exact = _exact_bytes(shown)
+    return exact is not None and exact in sizes
+
+
 def matched_attrs(dumps, files) -> dict:
-    """What the dumps describing one of the torrent's own files agree on (the hub's rule A33): a dump
-    counts when its file name, or its size, matches a file of the torrent; where matching dumps
-    differ, or one says nothing, the attribute is left out. No matching dump: {}."""
-    names = {os.path.basename(str(n)).lower() for n, _ in files or []}
-    sizes = [s for _, s in files or [] if isinstance(s, int)]
-    hits = [d for d in dumps or [] if (d.get("name") and d["name"].lower() in names)
-            or (d.get("size") and any(_size_fits(d["size"], s) for s in sizes))]
+    """What the dumps tied to one of the torrent's own files agree on (_ties); where tied dumps
+    differ, or one says nothing, the attribute is left out. No tied dump: {}."""
+    by_name = {}
+    for n, size in files or []:
+        by_name.setdefault(os.path.basename(str(n)).lower(), []).append(size)
+    sizes = {size for _, size in files or [] if isinstance(size, int)}
+    hits = [d for d in dumps or [] if _ties(d, by_name, sizes)]
     if not hits:
         return {}
     first = hits[0].get("attrs") or {}
