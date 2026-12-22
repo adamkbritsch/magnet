@@ -231,7 +231,10 @@ class Nfo:
             raise NotBuilt(NOT_BUILT) from None
 
     def live_next(self, site, limit):
-        got = self._search().live_next(self.ctx.store, site, limit)
+        search = self._search()                     # not built on this NAS: says so, held or not
+        if live_held():
+            return {"items": [], "remaining": 0, "held": True}
+        got = search.live_next(self.ctx.store, site, limit)
         reply = dict(got) if isinstance(got, dict) else {"items": list(got or [])}
         reply["items"] = [self._with_imdb(i) for i in reply.get("items") or []]
         return reply
@@ -252,6 +255,12 @@ class Nfo:
             except Exception as e:
                 self.ctx.log(f"nfo: Sonarr's IMDb id for {target}: {e}")
         return dict(item, imdb=imdb) if imdb else item
+
+
+def live_held() -> bool:
+    """The Mac's live queue (W5) is served nothing until NFO_LIVE=true (the hub, 12-22: it waits for its
+    fixtures and the owner's go). The checker still queues its misses, and nothing is leased meanwhile."""
+    return os.environ.get("NFO_LIVE", "").strip().lower() != "true"
 
 
 def sonarr_imdb(sonarr, paths, clock=time.time, ttl=600):

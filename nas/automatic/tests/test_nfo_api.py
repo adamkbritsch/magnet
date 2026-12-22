@@ -313,7 +313,26 @@ class Endpoints(unittest.TestCase):
         self.addCleanup(sys.modules.pop, "automatic.nfo.search", None)
         return seen
 
+    def test_the_live_queue_serves_nothing_unless_nfo_live_is_true(self):
+        # the hub (12-22): the Mac's queue waits for its fixtures and the owner's go; misses still queue, no lease is
+        # taken, and the installed app just looks again later
+        item = {"id": "j1", "query": "Quiet Bay 2015", "target": "movie", "min_seeders": 2}
+        for value in (None, "", "false", "1"):
+            env = {} if value is None else {"NFO_LIVE": value}
+            with mock.patch.dict(os.environ, env, clear=False):
+                if value is None:
+                    os.environ.pop("NFO_LIVE", None)
+                seen = self.stub_search([item], remaining=7)
+                self.assertEqual(self.call("GET", "/v1/nfo/live/next?site=example&limit=5"),
+                                 (200, {"items": [], "remaining": 0, "held": True}), value)
+                self.assertNotIn("next", seen, "nothing is leased while held")
+        with mock.patch.dict(os.environ, {"NFO_LIVE": "true"}):
+            self.stub_search([item], remaining=7)
+            self.assertEqual(self.call("GET", "/v1/nfo/live/next?site=example&limit=5"),
+                             (200, {"items": [item], "remaining": 7}))
+
     def test_live_next_passes_page_and_remaining_through(self):
+        self.enterContext(mock.patch.dict(os.environ, {"NFO_LIVE": "true"}))
         item = {"id": "j1", "query": "Quiet Bay 2015", "target": "movie", "min_seeders": 2,
                 "page": "https://example.invalid/torrent/1/"}
         seen = self.stub_search([item], remaining=7)
@@ -335,6 +354,7 @@ class Endpoints(unittest.TestCase):
                   "nfo_target": f"{TV}/Example Show"},
                  {"id": "x", "query": "Elsewhere", "target": "movie", "min_seeders": 2}]
         self.stub_search(items)
+        self.enterContext(mock.patch.dict(os.environ, {"NFO_LIVE": "true"}))
         got = self.call("GET", "/v1/nfo/live/next?site=example&limit=5")[1]["items"]
         self.assertEqual([i.get("imdb") for i in got], ["tt0000001", "tt0000002", None])
 
