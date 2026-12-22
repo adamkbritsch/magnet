@@ -573,6 +573,9 @@ struct AutoPlacement: Decodable {
     let places: [Place]
 }
 
+/// The NAS's answer to `POST /v1/nfo/notes`: how many of Files' notes it queued.
+struct AutoNfoQueued: Decodable { let queued: Int }
+
 struct AutoClientError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -779,6 +782,13 @@ struct AutoClient: Sendable {
         if let destName { body["dest_name"] = destName }
         if let onConflict { body["on_conflict"] = onConflict }
         return try decode(WhenDone.self, await request("POST", "v1/copy-when-done", body: body, timeout: 60))
+    }
+
+    /// What Files did on the NAS outside a relay job (renames, moves, deletes, Mac uploads),
+    /// so the service keeps each folder's .nfo right. An older NAS answers 404 "no such
+    /// endpoint", which Files' note queue takes as "off for this launch".
+    func nfoNotes(_ notes: [[String: Any]]) async throws -> Int {
+        try decode(AutoNfoQueued.self, await request("POST", "v1/nfo/notes", body: ["notes": notes])).queued
     }
 
     struct ReplaceWhenDone: Codable { let hash: String; let target: String?; let isDir: Bool?

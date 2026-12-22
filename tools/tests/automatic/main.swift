@@ -255,5 +255,13 @@ MainActor.assumeIsolated {
           UserDefaults.standard.string(forKey: "automatic.server") == nil)
 }
 
+print("Test 6 - .nfo notes")
+do {
+    check("nfo notes reply decodes",
+          try JSONDecoder().decode(AutoNfoQueued.self, from: Data(#"{"queued":3}"#.utf8)).queued == 3)
+} catch {
+    check("nfo notes reply decodes", false, "\(error)")
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

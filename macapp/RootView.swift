@@ -84,6 +84,12 @@ struct RootView: View {
                                                   onConflict: onConflict)
             return (r.waiting, r.message)
         }
+        FilesHooks.nfoNotes = { notes in
+            guard let client = AutoClient.current() else {
+                throw AutoClientError(message: "Set up Automatic first (Settings \u{2192} Automatic)")
+            }
+            return try await client.nfoNotes(notes.map(\.json))
+        }
         // Automatic's notifications: looked for whatever is showing, and a click opens
         // Files at the show it is about (its page beside the files), or at Activity.
         AutoNotifier.shared.onAttention = { automatic.attention = $0 }
