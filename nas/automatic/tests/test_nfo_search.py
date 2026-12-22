@@ -54,7 +54,12 @@ class QueryTest(unittest.TestCase):
         t = {"kind": "movie", "title": "Am\u00e9 & Li\u00e9: D\u00e9j\u00e0 Vu (Cut)", "year": 2017, "resolution": "2160p"}
         self.assertEqual(query_for(t), "Ame and Lie Deja Vu Cut 2017 2160p")
         self.assertEqual(query_for(dict(t, title="It's [Not] {A} \"Test\"!?, Really.", resolution=None)),
-                         "It s Not A Test Really 2017")
+                         "Its Not A Test Really 2017")
+
+    def test_query_drops_apostrophes_so_names_join(self):
+        movie = {"kind": "movie", "title": "Example\u2019s Eleven", "year": 2001, "resolution": "1080p"}
+        self.assertEqual(query_for(movie), "Examples Eleven 2001 1080p")
+        self.assertEqual(query_for(dict(movie, title="Example's Eleven")), "Examples Eleven 2001 1080p")
 
     def test_season_and_episode_and_daily_queries(self):
         show = {"title": "Example Show", "year": None, "resolution": None}

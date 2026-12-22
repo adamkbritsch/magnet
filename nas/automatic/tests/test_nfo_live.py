@@ -35,6 +35,10 @@ class LiveQueueTest(unittest.TestCase):
         for n in range(5):
             add_live(self.store, f"Example Film {n} 2017 1080p", "movie", [[f"/queue/Vol/Movies/F{n}/movie.nfo", ""]], later(seconds=n))
 
+    def test_live_items_carry_their_nfo_folder(self):
+        out = live_next(self.store, "1337x", 25, now=later(minutes=2))
+        self.assertEqual([i["nfo_target"] for i in out["items"]], [f"/queue/Vol/Movies/F{n}" for n in range(5)])
+
     def test_live_items_dedupe_by_query_and_join_units(self):
         add_live(self.store, "Example Film 0 2017 1080p", "movie", [["/queue/Vol/Movies/Other/movie.nfo", ""]], later(minutes=1))
         out = live_next(self.store, "1337x", 25, now=later(minutes=2))

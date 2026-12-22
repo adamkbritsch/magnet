@@ -36,6 +36,7 @@ _B32 = re.compile(r"[A-Z2-7]{32}")
 
 def _norm(title):
     t = unicodedata.normalize("NFKD", (title or "").replace("&", " and "))
+    t = re.sub("['\u2018\u2019\u02bc]", "", t)          # Ocean's -> Oceans, as release names spell it
     t = "".join(c for c in t if not unicodedata.combining(c))
     return " ".join(_PUNCT.sub(" ", t).split())
 
@@ -185,11 +186,14 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
     if not ranked or not existing:
         return Pick((), ())
     top = ranked[0]
-    dead = [e for e in existing if not e.get("alive")]
+    checked = [e for e in existing if not e.get("unchecked")]    # found minutes ago, never checked: never displaced
+    if not checked:
+        return Pick((), ())
+    dead = [e for e in checked if not e.get("alive")]
     if dead:
         weakest = _last_by_rank(nas, nas_size, dead)
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
-    weakest = _last_by_rank(nas, nas_size, existing)
+    weakest = _last_by_rank(nas, nas_size, checked)
     first = rank(nas, nas_size, [top, weakest["candidate"]])
     if first and first[0].infohash == top.infohash:
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
@@ -200,6 +204,9 @@ def _last_by_rank(nas, nas_size, links):
     """The weakest of these links: last by rank; one that no longer matches at all is weaker still."""
     order = {c.infohash: i for i, c in enumerate(rank(nas, nas_size, [e["candidate"] for e in links if e.get("candidate")]))}
     return max(links, key=lambda e: order.get(getattr(e.get("candidate"), "infohash", None), len(order)))
+
+
+PARTIAL_RETRY_DAYS = 1      # no match while a site answered with an error: look again tomorrow, not in 30 days
 
 
 def next_search(matched: bool, now: datetime.datetime) -> str:
@@ -350,6 +357,9 @@ def live_next(store, site: str, limit: int, now=None) -> dict:
             item["until"] = (now + datetime.timedelta(seconds=LIVE_LEASE_S)).isoformat(timespec="seconds")
             row = {"id": f"{key}.{item['lease']}", "query": item["query"], "target": item["target"],
                    "min_seeders": ALIVE_MIN_SEEDERS}
+            nfo = _nfo_folder(item)
+            if nfo:
+                row["nfo_target"] = nfo                     # the route fills imdb from this .nfo
             if item.get("page"):
                 row["page"] = item["page"]
             out.append(row)
@@ -378,6 +388,12 @@ def live_result(store, body, now=None) -> dict:
         del items[key]
         store.put(LIVE_KEY, items)
         return {"queued": 1}
+
+
+def _nfo_folder(item):
+    units = item.get("units") or []
+    first = str(units[0][0]) if units and units[0] else ""
+    return first.rsplit("/", 1)[0] if first.endswith(".nfo") else first
 
 
 def take_live_results(store) -> list[dict]:
@@ -421,7 +437,7 @@ def _covers(link, unit):
 def _held(link):
     seeders = link.checks[0].seeders if link.checks else 0
     return {"id": link.id, "infohash": (link.infohash or "").lower(), "match": link.match,
-            "alive": link.status == "alive",
+            "alive": link.status == "alive", "unchecked": link.status == "unchecked",
             "candidate": Candidate(link.name, (link.infohash or "").lower(), link.uri, seeders, 0, link.size,
                                    link.found.page or None, link.found.site, 0)}
 
@@ -460,13 +476,15 @@ def _link_row(c, kind_match, kind, unit, now_iso, via):
             "found": {"how": "search", "site": c.site, "via": via, "at": now_iso, "page": c.page or ""}}
 
 
-def _handle(ctx, query, rows, units, now, live):
-    """One query's rows (every site) for the targets that asked it."""
-    from . import check, queue as nfoqueue
+def _handle(ctx, query, rows, units, now, live, acc):
+    """One query's rows (every site) for the targets that asked it. Search rows gather in `acc`
+    ({(target, unit): {"matched", "next"}}), written once per tick by _flush: W1 keys them by unit and time."""
+    from . import queue as nfoqueue
     if not searched(rows):
         return
     cands = candidates(rows)
-    now_iso = check._iso(now)
+    now_iso = now.isoformat(timespec="seconds")
+    errored = any(isinstance(r, dict) and r.get("error") for r in rows)
     unmatched = []
     for target, unit, kind, file in units:
         try:
@@ -486,13 +504,30 @@ def _handle(ctx, query, rows, units, now, live):
         by_id = {e["id"]: e["infohash"] for e in existing}
         for lid in p.displaced:
             ctx.enqueue(nfoqueue.abandon(target, by_id[lid], "displaced", now_iso, ""))
-        nxt = next_search(matched, now)
+        nxt = next_search(matched, now) if matched or not errored else \
+            (now + datetime.timedelta(days=PARTIAL_RETRY_DAYS)).isoformat(timespec="seconds")
         for u in record:
-            ctx.enqueue(nfoqueue.search(target, u, now_iso, "matched" if matched else "no-match", nxt))
+            got = acc.setdefault((target, u), {"matched": False, "next": None})
+            got["matched"] = got["matched"] or matched
+            got["next"] = "" if got["matched"] else min(x for x in (got["next"], nxt) if x is not None)
         if not matched and not live:
             unmatched.append([target, unit, kind, file])
     if unmatched:
         add_live(ctx.store, query, unmatched[0][2], unmatched, now)
+
+
+def _flush(ctx, acc, now):
+    """The tick's search rows, one per (target, unit), and RECENT_KEY so the backfill waits for the writer."""
+    from . import queue as nfoqueue
+    if not acc:
+        return
+    now_iso = now.isoformat(timespec="seconds")
+    recent = ctx.store.get(RECENT_KEY, {}) or {}
+    for (target, unit), got in acc.items():
+        ctx.enqueue(nfoqueue.search(target, unit, now_iso, "matched" if got["matched"] else "no-match", got["next"]))
+        recent[f"{target}|{unit}"] = now_iso
+    ctx.store.put(RECENT_KEY, recent)
+    acc.clear()
 
 
 def _imdb(doc):
@@ -548,16 +583,42 @@ def _target_of(path):
     return os.path.dirname(path) if os.path.basename(path) in (NFO_MOVIE, NFO_SHOW) else path
 
 
+RECENT_KEY = "nfo.search.recent"     # {"target|unit": searched at}: recorded, not yet in the .nfo
+RECENT_HOLD_DAYS = 1
+
+
+def _last_of(doc, unit):
+    """The .nfo's <search> last for a recorded unit ("" = every version of a movie), or None."""
+    if hasattr(doc, "versions"):
+        lasts = [_when(v.search.last) for v in doc.versions if v.search and v.search.last]
+    else:
+        lasts = [_when(e.search.last) for x in getattr(doc, "seasons", []) for e in x.episodes
+                 if e.key == unit and e.search and e.search.last]
+    lasts = [t for t in lasts if t is not None]
+    return max(lasts) if lasts else None
+
+
+def _record_units(it, doc):
+    target, unit, kind, _ = it["_where"]
+    if kind == "season":
+        season = next((x for x in getattr(doc, "seasons", []) if f"S{x.number:02d}" == unit), None)
+        return [e.key for e in season.episodes if e.on_nas] if season else []
+    return [unit]
+
+
 def _targets(ctx, now):
     """Up to SEARCH_JOB_MAX backfill targets, reading docs lowest redownload first; each target carries
-    "where" = [target, unit, kind, file]."""
+    "where" = [target, unit, kind, file]. Each doc's items are judged once (linear in the library), and a
+    unit searched in the last day whose result the .nfo doesn't show yet is left out."""
     from . import check
     idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
     if idle is not None and now < idle:
         return []
+    recent = {k: v for k, v in (ctx.store.get(RECENT_KEY, {}) or {}).items()
+              if _when(v) is not None and now - _when(v) <= datetime.timedelta(days=RECENT_HOLD_DAYS)}
     rows = sorted(ctx.store.nfo_items() or [],
                   key=lambda r: (r.get("redownload") is not None, r.get("redownload") or 0, r.get("path") or ""))
-    items, found = {}, []
+    items, chosen = {}, []
     for r in rows:
         target = _target_of(r.get("path") or "")
         try:
@@ -567,16 +628,62 @@ def _targets(ctx, now):
             continue
         if doc is None:
             continue
+        for key in [k for k in recent if k.split("|", 1)[0] == target]:
+            last = _last_of(doc, key.split("|", 1)[1])
+            if last is not None and last >= _when(recent[key]):
+                del recent[key]                          # the writer has it
+        own = []
         for it in _items(target, doc):
+            if any(f"{target}|{u}" in recent for u in _record_units(it, doc)):
+                continue
             items[it["id"]] = it
-        found = backfill_targets(list(items.values()), now, SEARCH_JOB_MAX)
-        if len(found) >= SEARCH_JOB_MAX:
+            own.append(it)
+        chosen += [items[t["id"]] for t in backfill_targets(own, now, SEARCH_JOB_MAX)]
+        if len(chosen) >= SEARCH_JOB_MAX:
             break
+    ctx.store.put(RECENT_KEY, recent)
+    found = backfill_targets(chosen, now, SEARCH_JOB_MAX)
     if not found:
         ctx.store.put(SCAN_IDLE_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))
     for t in found:
         t["where"] = items[t["id"]]["_where"]
     return found
+
+
+def _save_search(ctx, job, result, now, acc):
+    if result.get("error"):
+        ctx.log(f"nfo: the worker could not run search job {result.get('id')}: {result['error']}")
+    by_query = {}
+    for it in result.get("items") or []:
+        if isinstance(it, dict):
+            by_query.setdefault(it.get("query"), []).append(it)
+    for query, units in (job.get("queries") or {}).items():
+        try:
+            _handle(ctx, query, by_query.get(query, []), units, now, False, acc)
+        except Exception as e:
+            ctx.log(f"nfo: search results for {query!r} skipped: {e}")
+
+
+def _live(ctx, now, acc):
+    """The Mac's live results: each handled once; one that fails goes to the back, dropped after SAVE_TRIES
+    (those pages may have cost a bot check, so a failure is tried again rather than lost at once)."""
+    from . import check
+    failed = []
+    for lr in take_live_results(ctx.store):
+        try:
+            rows = [{"query": lr.get("query"), "site": lr.get("site"), "error": "", "results": lr.get("results") or []}]
+            _handle(ctx, lr.get("query"), rows, [list(u) + [""] * (4 - len(u)) for u in lr.get("units") or []],
+                    now, True, acc)
+        except Exception as e:
+            lr["tries"] = int(lr.get("tries") or 0) + 1
+            if lr["tries"] < check.SAVE_TRIES:
+                ctx.log(f"nfo: the live result for {lr.get('query')!r} failed ({e}); trying again next tick")
+                failed.append(lr)
+            else:
+                ctx.log(f"nfo: the live result for {lr.get('query')!r} failed {lr['tries']} times ({e}); dropped")
+    if failed:
+        with _LIVE_LOCK:
+            ctx.store.put(LIVE_RESULTS_KEY, (ctx.store.get(LIVE_RESULTS_KEY, []) or []) + failed)
 
 
 def tick(ctx) -> float:
@@ -585,34 +692,19 @@ def tick(ctx) -> float:
         return check.STREAM_WAIT_S
     now = check.now_of(ctx)
     jobs = ctx.store.get(SEARCH_JOBS_KEY, {}) or {}
+    acc = {}
     for jid, job in list(jobs.items()):
         if job.get("saved"):
             continue
         result = check.fetch_result(ctx, jid)
         if result is None:
             continue
-        if result.get("error"):
-            ctx.log(f"nfo: the worker could not run search job {jid}: {result['error']}")
-        by_query = {}
-        for it in result.get("items") or []:
-            if isinstance(it, dict):
-                by_query.setdefault(it.get("query"), []).append(it)
-        for query, units in (job.get("queries") or {}).items():
-            _handle(ctx, query, by_query.get(query, []), units, now, live=False)
-        job["saved"] = True
+        if check.save_tried(ctx, jid, job, lambda: _save_search(ctx, job, result, now, acc)):
+            check.result_saved(ctx, now)
         ctx.store.put(SEARCH_JOBS_KEY, jobs)
-        check.result_saved(ctx, now)
     check.finish_saved(ctx, SEARCH_JOBS_KEY, jobs)
-    taken = take_live_results(ctx.store)
-    for i, lr in enumerate(taken):
-        try:
-            rows = [{"query": lr.get("query"), "site": lr.get("site"), "error": "", "results": lr.get("results") or []}]
-            _handle(ctx, lr.get("query"), rows, [list(u) + [""] * (4 - len(u)) for u in lr.get("units") or []], now, live=True)
-        except Exception:
-            with _LIVE_LOCK:                      # keep what wasn't handled (those pages may have cost a bot check)
-                kept = ctx.store.get(LIVE_RESULTS_KEY, []) or []
-                ctx.store.put(LIVE_RESULTS_KEY, taken[i:] + kept)
-            raise
+    _live(ctx, now, acc)
+    _flush(ctx, acc, now)
     if check.drop_stale_and_watch(ctx, SEARCH_JOBS_KEY, jobs, now):
         ctx.store.put(SEARCH_JOBS_KEY, jobs)
     if not any(not j.get("saved") for j in jobs.values()):

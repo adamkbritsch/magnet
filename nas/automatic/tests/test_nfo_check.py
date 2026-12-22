@@ -174,7 +174,13 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(metadata_verdict(three_five + [("Example.Show.S02E04.mkv", 9)], None, "S02E03-E05"), "ok")
         self.assertEqual(metadata_verdict(season_one, None, "S01E01,S01E02"), "ok")      # the DB keeps covers comma-joined
         self.assertEqual(metadata_verdict(season_one, None, "S01E01, S01E03"), "wrong")
-        self.assertEqual(metadata_verdict(season_one, None, "season one"), "wrong")      # unreadable: never passed as covered
+        self.assertEqual(metadata_verdict(season_one, None, "season one"), "ok")         # unreadable covers: can't judge, never "wrong"
+
+    def test_pack_whose_names_cant_be_read_is_not_wrong(self):
+        unnamed = [("Example Show - 01.mkv", 900), ("Example Show - 02.mkv", 900)]
+        self.assertEqual(metadata_verdict(unnamed, None, "S01"), "ok")
+        self.assertEqual(metadata_verdict([("Example.Show.1x01.mkv", 900)], None, "S01E01"), "ok")
+        self.assertEqual(metadata_verdict([("Example.Show.S02E01.mkv", 900)], None, "S01"), "wrong")   # readable and missing
 
     def test_movie_size_within_fifteen_percent(self):
         files = [("Example.Film.2017.mkv", 1_000), ("Example.Film.2017.sample.mkv", 50)]

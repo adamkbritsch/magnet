@@ -119,6 +119,31 @@ class MetadataCheckTest(unittest.TestCase):
         self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(4), "false")])
         self.assertIn(h(5), self.qb.torrents)
 
+    def test_check_torrent_that_vanished_is_unknown_not_dead(self):
+        self.checker.queue(h(4), magnet(4), [], 1000)
+        self.checker.tick()
+        del self.qb.torrents[h(4)]                    # removed by hand, or lost in a qB error
+        self.now[0] += METADATA_TIMEOUT_S
+        self.assertEqual(self.checker.tick(), [{"infohash": h(4), "verdict": "unknown"}])
+
+    def test_a_finished_check_survives_a_qb_error_later_in_the_tick(self):
+        for n in (5, 6):
+            self.checker.queue(h(n), magnet(n), [], None)
+        self.checker.tick()
+        for n in (5, 6):
+            self.qb.torrents[h(n)].update(downloaded=0, files=[{"name": "Example.Film.2017.mkv", "size": 1000}])
+        real, seen = self.checker._row, []
+        def flaky(x):
+            seen.append(x)
+            if len(seen) == 2:
+                raise RuntimeError("qB went away")
+            return real(x)
+        self.checker._row = flaky
+        with self.assertRaises(RuntimeError):
+            self.checker.tick()
+        self.checker._row = real
+        self.assertEqual(sorted(d["infohash"] for d in self.checker.tick()), [h(5), h(6)])
+
     def test_check_torrent_left_by_a_crash_is_cleaned_up(self):
         # added by a checker that died before saving: the hash sits in magnet-check, a category only the checker uses
         self.qb.torrents[h(7)] = {"hash": h(7), "name": h(7), "category": CHECK_CATEGORY, "state": "stoppedDL",

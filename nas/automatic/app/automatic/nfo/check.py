@@ -209,9 +209,10 @@ def metadata_verdict(files, nas_size, covers) -> str:
     """The metadata check's verdict: "dead" when no metadata came back in time; "ok" or "wrong" by the
     torrent's files.
     - A pack holds every covered unit: each covered episode and date, and at least one episode of each
-      covered season. A covers term this check can't read is never passed as covered.
-    - A movie (empty covers): its largest video file is within SIZE_TOLERANCE of the NAS copy; with no NAS
-      size to compare, any video file will do."""
+      covered season. When the covers or every file name can't be read, the check can't judge: "ok".
+    - A movie (empty covers): its largest video file is within SIZE_TOLERANCE of `nas_size`, the size the
+      link itself was recorded with (never the NAS file's: better copies and masters differ); with no size,
+      any video file will do."""
     if files is None:
         return "dead"
     videos = [(str(n), s) for n, s in files if _is_video(str(n))]
@@ -219,10 +220,12 @@ def metadata_verdict(files, nas_size, covers) -> str:
         return "wrong"
     want = _covered_units(covers or "")
     if want is None:
-        return "wrong"
+        return "ok"                  # a covers term this check can't read: it can't judge, so never "wrong"
     if any(want.values()):
         have = set().union(*(_episodes(n) for n, _ in videos))
         dates = set().union(*(_dates(n) for n, _ in videos))
+        if not have and not dates:
+            return "ok"              # names this check can't read (1x01, "Show - 01"): can't judge
         seasons = {season for season, _ in have}
         ok = want["episodes"] <= have and want["dates"] <= dates and want["seasons"] <= seasons
         return "ok" if ok else "wrong"
@@ -283,7 +286,8 @@ class MetadataChecker:
 
     def _load(self):
         st = self.store.get(METACHECK_KEY) or {}
-        return {"queue": list(st.get("queue") or []), "active": dict(st.get("active") or {})}
+        return {"queue": list(st.get("queue") or []), "active": dict(st.get("active") or {}),
+                "finished": list(st.get("finished") or [])}
 
     def queue(self, infohash: str, magnet: str, covers, nas_size):
         h = str(infohash or "").lower()
@@ -346,7 +350,6 @@ class MetadataChecker:
         now = self.clock()
         self._start(st, now)
         self.store.put(METACHECK_KEY, st)     # saved before anything else can fail, so no add is forgotten
-        done = []
         for h, job in list(st["active"].items()):
             row = self._row(h)
             files = self.qbit.get_json("/api/v2/torrents/files", {"hash": h}) if row is not None else None
@@ -354,11 +357,14 @@ class MetadataChecker:
                 verdict = metadata_verdict([(f.get("name", ""), f.get("size") or 0) for f in files],
                                            job.get("nas_size"), job.get("covers") or [])
             elif now - job["started"] >= METADATA_TIMEOUT_S:
-                verdict = "dead"
+                # Gone from qB (removed by hand, or lost in an error): nothing was learned, so "unknown".
+                verdict = "dead" if row is not None else "unknown"
             else:
                 continue
-            done.append(self._finish(h, job, row, verdict))
+            st["finished"].append(self._finish(h, job, row, verdict))
             del st["active"][h]
+            self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
+        done, st["finished"] = st["finished"], []
         self.store.put(METACHECK_KEY, st)
         return done
 
@@ -374,6 +380,11 @@ WORKER_STALE_S = 1800       # no result from the worker for this long, with a jo
 JOBS_KEY = "nfo.check.jobs"
 LAST_RESULT_KEY = "nfo.worker.last_result"
 STALE_KEY = "nfo-worker-stale"
+RESULT_LIMIT = 64 * 1024 * 1024     # a 2000-hash scrape result with many trackers passes 4 MiB
+SAVE_TRIES = 2              # a result that fails to save this many times is set aside (deleted, not retried)
+RECENT_KEY = "nfo.check.recent"     # {infohash: check at}: saved, not yet in the index (the writer lags)
+RECENT_KEEP_DAYS = 40
+LAST_SUBMIT_KEY = "nfo.check.last_submit"
 _JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CHECK_FIELDS = {f.name for f in dataclasses.fields(Check)}
 
@@ -400,8 +411,11 @@ def put_job(ctx, job) -> None:
 def fetch_result(ctx, job_id):
     """The worker's result for one of our jobs, or None while there is none (or it can't be read yet)."""
     try:
-        raw = ctx.relay.fetch(f"{WORKER_ROOT}/results/{job_id}.json")
-    except Exception:
+        raw = ctx.relay.fetch(f"{WORKER_ROOT}/results/{job_id}.json", limit=RESULT_LIMIT)
+    except Exception as e:
+        if "larger than" in str(e):
+            ctx.log(f"nfo: the worker result {job_id} is too large to read (over {RESULT_LIMIT} bytes); set aside")
+            return {"id": job_id, "error": "result too large to read", "items": []}
         return None                 # not there yet, or the relay is away: the next tick looks again
     try:
         out = json.loads(raw)
@@ -502,23 +516,10 @@ def _state(ctx, row) -> dict:
             "abandoned": gone, "last_check": row.get("checked") or ""}
 
 
-def _nas_size(ctx, target, name):
-    """The NAS copy's size for a movie link's metadata check: the one version the link's release matches;
-    None (no size check) when it isn't a movie, can't be read, or the match isn't one version."""
-    from .match import match
-    from .release import parse_release
-    try:
-        doc = ctx.read(target)
-    except Exception:
-        return None
-    versions = getattr(doc, "versions", None)
-    if not versions:
-        return None
-    cand = parse_release(name or "")
-    hits = [v for v in versions if v.release and match(parse_release(v.release), cand, v.size, None) is not None]
-    if len(hits) == 1:
-        return hits[0].size
-    return versions[0].size if len(versions) == 1 else None
+def _expected_size(row):
+    """The size a movie link's metadata check compares with: the link's own recorded size, or None."""
+    size = row.get("size")
+    return int(size) if isinstance(size, (int, float)) and size > 0 else None
 
 
 def _save_scrape(ctx, job, result, checker, now):
@@ -529,19 +530,29 @@ def _save_scrape(ctx, job, result, checker, now):
     for it in result.get("items") or []:
         if isinstance(it, dict) and isinstance(it.get("infohash"), str):
             found[it["infohash"].lower()] = interpret(it.get("per_tracker") or [], at)
+    from .score import link_odds
     rows = {(r["target"], r["link_id"]): r for r in ctx.store.nfo_links()}
+    recent = ctx.store.get(RECENT_KEY, {}) or {}
     for target, link_id, infohash, units in job.get("links") or []:
         c, r = found.get(infohash), rows.get((target, link_id))
         if c is None or r is None or (r.get("infohash") or "").lower() != infohash:
             continue                # not answered, or the link went (or changed) while the job was out
-        st = _state(ctx, r)
-        out = apply_result(st, c, now)
-        ctx.store.nfo_check_log(target, link_id, infohash, units, c)
-        from .score import link_odds
-        ctx.enqueue(nfoqueue.check(target, infohash, c, "alive" if out["revive"] else out["status"],
-                                   link_odds(out["checks"], c.trackers, None)))
-        if out["needs_metadata"] and checker is not None:
-            checker.queue(infohash, r.get("uri") or "", units, _nas_size(ctx, target, r.get("name")))
+        try:
+            st = _state(ctx, r)
+            logged = any(x.at == c.at for x in st["checks"])     # a rerun after a kill: logged once only
+            if logged:
+                st["checks"] = [x for x in st["checks"] if x.at != c.at]
+            out = apply_result(st, c, now)
+            if not logged:
+                ctx.store.nfo_check_log(target, link_id, infohash, units, c)
+            ctx.enqueue(nfoqueue.check(target, infohash, c, "alive" if out["revive"] else out["status"],
+                                       link_odds(out["checks"], c.trackers, None)))
+            recent[infohash] = c.at
+            if out["needs_metadata"] and checker is not None:
+                checker.queue(infohash, r.get("uri") or "", units, _expected_size(r))
+        except Exception as e:
+            ctx.log(f"nfo: the check of {infohash} for {target} {link_id} was skipped: {e}")
+    ctx.store.put(RECENT_KEY, recent)
 
 
 def _metadata(ctx, checker, now):
@@ -579,19 +590,29 @@ def tick(ctx, checker=None) -> float:
         result = fetch_result(ctx, jid)
         if result is None:
             continue
-        _save_scrape(ctx, job, result, checker, now)
-        job["saved"] = True
+        if save_tried(ctx, jid, job, lambda: _save_scrape(ctx, job, result, checker, now)):
+            result_saved(ctx, now)
         ctx.store.put(JOBS_KEY, jobs)
-        result_saved(ctx, now)
     finish_saved(ctx, JOBS_KEY, jobs)
     if drop_stale_and_watch(ctx, JOBS_KEY, jobs, now):
         ctx.store.put(JOBS_KEY, jobs)
     _metadata(ctx, checker, now)
-    pending = {l[2] for job in jobs.values() if not job.get("saved") for l in job.get("links") or []}
+    if any(not job.get("saved") for job in jobs.values()):
+        return TICK_S               # one scrape job in flight: a worker that is away never piles them up
+    last = _when(ctx.store.get(LAST_SUBMIT_KEY, "") or "")
+    if last is not None and now - last < datetime.timedelta(seconds=TICK_S):
+        return TICK_S               # a restart within the hour sends nothing yet
+    links = ctx.store.nfo_links()
+    recent = _recent(ctx, links, now)
     due_rows = []
-    for r in ctx.store.nfo_links():
+    for r in links:
         h = (r.get("infohash") or "").lower()
-        if h and h not in pending and due(_state_for_due(r), now):
+        if not h:
+            continue
+        st = _state_for_due(r)
+        if h in recent and (_when(st["last_check"]) or _EPOCH) < (_when(recent[h]) or _EPOCH):
+            st["last_check"] = recent[h]          # checked, though the index doesn't show it yet
+        if due(st, now):
             due_rows.append(dict(r, infohash=h, trackers=trackers_of(r.get("uri"))))
     built = scrape_jobs(due_rows, lambda: new_job_id("chk"))
     if built:
@@ -601,7 +622,47 @@ def tick(ctx, checker=None) -> float:
         jobs[job["id"]] = {"at": _iso(now), "links": [[r["target"], r["link_id"], r["infohash"], units_of(r.get("covers"))]
                                                       for r in due_rows if r["infohash"] in hashes]}
         ctx.store.put(JOBS_KEY, jobs)
+        ctx.store.put(LAST_SUBMIT_KEY, _iso(now))
     return TICK_S
+
+
+_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+def _recent(ctx, links, now) -> dict:
+    """RECENT_KEY less the hashes the index has caught up with (checked at or after) and old ones."""
+    recent = ctx.store.get(RECENT_KEY, {}) or {}
+    checked = {}
+    for r in links:
+        h, t = (r.get("infohash") or "").lower(), _when(r.get("checked") or "")
+        if h and t is not None and (h not in checked or t > checked[h]):
+            checked[h] = t
+    keep = {}
+    for h, at in recent.items():
+        t = _when(at or "")
+        if t is None or now - t > datetime.timedelta(days=RECENT_KEEP_DAYS):
+            continue
+        if h in checked and checked[h] >= t:
+            continue
+        keep[h] = at
+    if keep != recent:
+        ctx.store.put(RECENT_KEY, keep)
+    return keep
+
+
+def save_tried(ctx, job_id, job, save) -> bool:
+    """Runs save(); True once the job is saved. A failure is logged and tried next tick; after SAVE_TRIES
+    the result is set aside (marked saved, so its file is deleted) instead of wedging the runner."""
+    try:
+        save()
+    except Exception as e:
+        job["tries"] = int(job.get("tries") or 0) + 1
+        if job["tries"] < SAVE_TRIES:
+            ctx.log(f"nfo: saving the worker result {job_id} failed ({e}); trying again next tick")
+            return False
+        ctx.log(f"nfo: saving the worker result {job_id} failed {job['tries']} times ({e}); set aside")
+    job["saved"] = True
+    return True
 
 
 def _state_for_due(r):
