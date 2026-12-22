@@ -256,6 +256,31 @@ class Watch(Base):
         doc = read_doc(os.path.join(self.paths.to_host(dest_dir), "movie.nfo"))
         self.assertEqual(([ln.infohash for ln in doc.links], len(self.rows())), ([H], 1))
 
+    def test_apple_double_files_are_never_videos(self):
+        # A Mac leaves "._" metadata twins on SMB shares under the video's own name (12-22: 412 on
+        # the NAS). They are never a film's version or a show's episode.
+        a, show = f"{MOVIES}/Quiet Bay (2015)", f"{TV}/Example Show (2016)"
+        ep = "Example Show (2016) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+        for p in (f"{a}/{FILM}", f"{show}/Season 1/{ep}"):
+            self.put(p)
+            self.put(p.rsplit("/", 1)[0] + "/._" + p.rsplit("/", 1)[1], data=b"\0" * 4)
+        self.assertEqual([v[0].rsplit("/", 1)[-1] for v in self.hooks.videos(a)], [FILM])
+        self.assertEqual([v[0].rsplit("/", 1)[-1] for v in self.hooks.videos(show)], [ep])
+        self.assertEqual(self.hooks.videos(f"{a}/._{FILM}"), [])
+        lib = FakeLibrary({FILM: streams(), ep: streams()})
+        w = NfoWriter(self.store, self.roots, lib, None, lambda m: None, paths=self.paths)
+        self.hooks.arrived(f"{a}/{FILM}", via="mac")
+        self.hooks.arrived(f"{show}/Season 1/{ep}", via="mac")
+        w.tick()
+        before = len(self.rows())
+        Sweep(self.store, self.roots, lambda: False, lambda m: None, paths=self.paths).tick()
+        self.assertEqual([r["body"].get("path", "") for r in self.rows()[before:] if r["kind"] == "process"], [])
+        self.store.nfo_enqueue(*queue.process(show, f"{show}/Season 1/._{ep}", "sweep", size=4, mtime=1))
+        w.tick()                                # a row queued before this fix: the twin never takes the entry
+        doc = read_doc(os.path.join(self.paths.to_host(show), "tvshow.nfo"))
+        self.assertEqual([e.file for s in doc.seasons for e in s.episodes] + [e.file for e in doc.extras],
+                         [f"Season 1/{ep}"])
+
     def sweep_library(self):
         lib = FakeLibrary({FILM: streams(), "Quiet Bay (2015) [2160p WEB-DL HEVC DDP 5.1].mkv": streams(res="4k")})
         a = f"{MOVIES}/Quiet Bay (2015)"

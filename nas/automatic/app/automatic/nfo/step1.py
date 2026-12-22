@@ -151,22 +151,22 @@ def _codec(plex):
     return tok, tok in ("HEVC", "x264") and "10" in (plex.video_profile or "").lower()
 
 
+def dv_takes_proof_away(dovi, profile, compat):
+    """Dolby Vision with no HDR10 base: Profile 5, or compat ID 0 with the profile unknown."""
+    return bool(dovi) and (profile == 5 or (profile is None and compat == 0))
+
+
 def stream_hdr(plex):
-    """What Plex's streams prove of HDR (the hub's A34, as Plex pipeline's tagger): HDR10+, HDR10,
-    HDR, or "none". Dolby Vision without an HDR10 base never proves HDR10: Profile 5, even with PQ
-    or "HDR10" in Plex's title, and compat ID 0 with the profile unknown. P7, P8.1 and P8 with
-    compat 6 (the Blu-ray HDR10 base) prove HDR10 by profile alone; P8 with compat 0 (a muxing
-    mislabel) only with PQ; P8.2 has an SDR base, P8.4 an HLG one. Without DV, PQ is HDR10."""
+    """What Plex's streams prove of HDR (the hub's A34 as corrected 12-22, Plex pipeline's tagger):
+    HDR10+, HDR10, HDR, or "none". Every proof is the base layer's own: PQ or "HDR10" in Plex's
+    title for HDR10, HLG or "HDR" for HDR, since a display without DV sees only that. The DV fields
+    only take proof away: Profile 5 never proves (it has no HDR10 base), nor compat ID 0 with the
+    profile unknown. So P7, P8.1 and P8.6 prove HDR10 only with PQ (or the title's word)."""
     title = f"{plex.display_title or ''} {plex.extended_display_title or ''}".lower()
     plus = "hdr10+" in title or "hdr10plus" in title
     trc = (plex.color_trc or "").lower()
-    prof, compat = getattr(plex, "dovi_profile", None), getattr(plex, "dovi_compat", None)
-    if plex.dovi and (prof == 5 or (prof is None and compat == 0)):
+    if dv_takes_proof_away(plex.dovi, getattr(plex, "dovi_profile", None), getattr(plex, "dovi_compat", None)):
         return "none"
-    if plex.dovi and prof in (7, 8) and compat is not None:
-        if prof == 7 or compat in (1, 6) or (compat == 0 and trc == "smpte2084"):
-            return "HDR10+" if plus else "HDR10"            # an HDR10 base: 1, or 6 (Blu-ray)
-        return "HDR" if compat == 4 or trc == "arib-std-b67" else "none"     # 4 HLG; 2 SDR
     if plus:
         return "HDR10+"
     if "hdr10" in title or trc == "smpte2084":

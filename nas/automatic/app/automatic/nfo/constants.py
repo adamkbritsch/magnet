@@ -25,10 +25,22 @@ VIDEO_EXTS = (".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv")
 # (or show) folder around them. The sorter, the writer, the hooks and the sweep share these.
 EXTRAS_DIRS = frozenset({"behind the scenes", "deleted scenes", "featurettes", "featurette", "interviews",
                          "scenes", "shorts", "trailers", "other", "extras", "bonus", "samples", "sample"})
+EXTRAS_WORD = re.compile(r"(?i)(?:^|[^a-z])extras(?:[^a-z]|$)")      # "Book 1b - Extras" (12-22)
 SAMPLE = re.compile(r"(?i)(?:^|[^a-z])sample(?:[^a-z]|$)")
+
+
+def is_extras_dir(name):
+    """An extras folder: one of Plex's names, or any folder named with the word "Extras"."""
+    return name.lower() in EXTRAS_DIRS or bool(EXTRAS_WORD.search(name))
 # Plex's "-featurette" style name endings, and the bare extra names (Trailer.mkv).
 EXTRA_NAME = re.compile(r"(?i)-(?:behindthescenes|deleted|featurette|interview|scene|short|trailer|other)$")
 EXTRA_WORDS = frozenset({"trailer", "teaser", "sample", "featurette"})
+
+
+def is_hidden(name):
+    """A hidden file: a Mac's "._" metadata twin on an SMB share carries the video's own name and
+    extension, and is never a video (12-22: 412 on the NAS)."""
+    return name.replace("\\", "/").rsplit("/", 1)[-1].startswith(".")
 
 
 def is_extra_video(name):

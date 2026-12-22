@@ -72,6 +72,7 @@ class DryRun(unittest.TestCase):
         self.put(f"{MOVIES}/Sky-Hook (2011)/{SCENE}")
         self.put(f"{MOVIES}/Other Film (2001)/{OTHER}")
         self.put(f"{MOVIES}/.hidden/x.mkv")
+        self.put(f"{MOVIES}/Quiet Bay (2015)/._{HD_FILE}")      # a Mac's metadata twin
         return {HD_FILE: streams(), SCENE: streams(plex_title="Sky-Hook", year=2011)}
 
     def test_dryrun_counts_and_writes_nothing(self):

@@ -51,6 +51,10 @@ class FakeLibrary:
     def known_absent(self, relay_file, kind):
         return os.path.basename(relay_file) in self.absent
 
+    def listed(self, relay_file, kind):
+        name = os.path.basename(relay_file)
+        return name not in self.absent and self.answers.get(name) is not None
+
     def find(self, relay_file, kind):
         self.calls.append(relay_file)
         a = self.answers.get(os.path.basename(relay_file))
@@ -661,6 +665,61 @@ class Writer(unittest.TestCase):
         doc = read_doc(self.nfo(t, "tvshow.nfo"))
         self.assertEqual(([e.file for e in doc.extras], [s.episodes for s in doc.seasons]), ([rel], []))
         self.assertEqual(self.lib.calls, [], "Plex is not asked about an extras folder")
+
+    def test_tv_extras_never_become_episodes(self):
+        # The hub, 12-22: an "Extras" folder named in words, a Season folder under Featurettes, and a
+        # pack's films (no episode number) are all extras, never episodes.
+        show = f"{TV}/Example Show"
+        rels = ["Book 1b - Extras/Example Show S01E01 Pilot With Commentary (480p).mp4",
+                "Featurettes/Season 1/Example Show S01E02 Behind It.mkv",
+                "Example Show Season 5 S05 Part 2 Movies WEB-DL-GRP/Movie.1.Example.Show.Big.Score.2007.1080p.mkv"]
+        for rel in rels:
+            t = self.arrive(f"{show}/{rel}")
+        os.utime(self.paths.to_host(f"{show}/{rels[2]}"), (self.now - 2 * 86400,) * 2)    # Plex had its chance
+        self.lib.absent = {r.rsplit("/", 1)[-1] for r in rels}
+        self.w.tick()
+        doc = read_doc(self.nfo(t, "tvshow.nfo"))
+        self.assertEqual((sorted(e.file for e in doc.extras), [s.episodes for s in doc.seasons]), (sorted(rels), []))
+        self.assertEqual([c for c in self.lib.calls if "Extras" in str(c) or "Featurettes" in str(c)], [],
+                         "Plex is not asked about an extras folder")
+
+    def test_a_name_only_entry_is_rewritten_once_plex_lists_it(self):
+        # The hub, 12-22: Plex can miss a file for a day, and a name-only entry kept for good is a
+        # silent quality loss. Once Plex's index lists the file, it is written again, with streams.
+        ep = "Example Show (2016) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+        relay = f"{TV}/Example Show (2016)/Season 01/{ep}"
+        t = self.arrive(relay)
+        self.lib.absent = {ep}
+        self.w.tick()
+        entry = lambda: read_doc(self.nfo(t, "tvshow.nfo")).seasons[0].episodes[0]
+        self.assertEqual((entry().quality.hdr, entry().quality.dv), ("", ""), "from its name: unknown")
+        self.assertEqual(list(self.store.get("nfo.name_only", {})), [relay])
+        self.lib.absent, self.lib.answers[ep] = set(), streams()
+        self.now += 1800
+        self.w.tick()
+        self.assertEqual(entry().quality.dv, "", "Plex's index is read at most hourly")
+        self.now += 1900
+        self.w.tick()
+        self.assertEqual((entry().quality.hdr, entry().quality.dv), ("none", "false"), "now from Plex's streams")
+        self.assertEqual(self.store.get("nfo.name_only", {}), {})
+        self.now += 7200
+        self.w.tick()
+        refresh = [r for r in self.rows().values() if json.loads(r["body"]).get("reason") == "plex-listed"]
+        self.assertEqual(len(refresh), 1, "once")
+
+    def test_a_name_only_entry_waits_while_plex_does_not_list_it(self):
+        ep = "Example Show (2016) - S01E02 - Two [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+        relay = f"{TV}/Example Show (2016)/Season 01/{ep}"
+        self.arrive(relay)
+        self.lib.absent = {ep}
+        for _ in range(3):
+            self.w.tick()
+            self.now += 4000
+        self.assertEqual(list(self.store.get("nfo.name_only", {})), [relay])
+        self.assertEqual([r for r in self.rows().values() if json.loads(r["body"]).get("reason") == "plex-listed"], [])
+        os.remove(self.paths.to_host(relay))
+        self.w.tick()
+        self.assertEqual(self.store.get("nfo.name_only", {}), {}, "a file gone has its own rows")
 
     def test_file_missing_from_the_full_index_is_described_from_its_name(self):
         old = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}")

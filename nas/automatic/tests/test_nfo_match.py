@@ -173,8 +173,14 @@ class Match(unittest.TestCase):
         kind, states = match_detail(plus, parse_release(silent), cand_name=silent, evidence=p81)
         self.assertEqual((kind is not None, states.get("hdr")), (True, "unknown"),
                          "a header can't show HDR10+: unknown against an HDR10+ copy, never refused")
-        for ev in ({"transfer": "bt709", "dv_profile": "none"}, {"dv_profile": "5", "dv_compat": "0"}):
+        for ev in ({"transfer": "bt709", "dv_profile": "none"}, {"dv_profile": "5", "dv_compat": "0"},
+                   {"transfer": "bt709", "dv_profile": "8", "dv_compat": "1"}):
             self.assertIsNone(match_detail(hdr10, parse_release(silent), cand_name=silent, evidence=ev)[0], ev)
+        # The DV fields only take proof away (the hub, 12-22): with no transfer read, P8.1 is unknown,
+        # never refused on the missing fact.
+        kind, states = match_detail(hdr10, parse_release(silent), cand_name=silent,
+                                    evidence={"dv_profile": "8", "dv_compat": "1"})
+        self.assertEqual((kind is not None, states.get("hdr")), (True, "unknown"))
 
     def test_language_evidence_settles_the_must_match_language(self):
         french = replace(NAS, languages=("fr",))

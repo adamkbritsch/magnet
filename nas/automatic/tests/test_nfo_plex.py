@@ -201,6 +201,7 @@ class Library(unittest.TestCase):
         self.assertIsNone(lib.find(self.FILE, "movie"))
         self.assertEqual(sum(1 for c in self.plex.calls if "sort=addedAt" in c), 4)
         self.assertTrue(lib.known_absent(self.FILE, "movie"))
+        self.assertFalse(lib.listed(self.FILE, "movie"))
         walks = sum(1 for c in self.plex.calls if "sort=addedAt" not in c and "/all?" in c)
         self.assertIsNone(lib.find(self.FILE, "movie"))
         self.assertEqual(sum(1 for c in self.plex.calls if "sort=addedAt" not in c and "/all?" in c), walks,
@@ -215,6 +216,9 @@ class Library(unittest.TestCase):
         lib = self.lib(data)
         self.assertEqual(lib.find(self.FILE, "movie").rating_key, "88")
         self.assertFalse(lib.known_absent(self.FILE, "movie"))
+        self.assertTrue(lib.listed(self.FILE, "movie"))
+        self.assertEqual([lib.listed(f, "movie") for f in ("/queue/Elsewhere/x.mkv",)], [False],
+                         "a file outside every section is not listed (nor known absent)")
 
     def test_a_short_page_ends_the_search(self):
         lib = self.lib({listing("1", "movie", 0): {"Metadata": [item("5", media("/data/disk2/Movies/a.mkv"))]}})

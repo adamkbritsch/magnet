@@ -55,6 +55,13 @@ def process(target, path, reason, size=0, mtime=0, loose=False):
                                                                                size=size, mtime=mtime)
 
 
+def refresh(target, path, size=0, mtime=0):
+    """A file written from its name alone that Plex's index now lists: once more, with its streams.
+    Its own key, so the file's first row (written) does not swallow it, and it comes once."""
+    return target, "process", "plex:" + file_key(_rel(target, path), size, mtime), \
+        _body(False, path=path, reason="plex-listed", size=size, mtime=mtime)
+
+
 def reread(target, nfo_path, size=0, mtime=0):
     return target, "reread", file_key(_rel(target, nfo_path), size, mtime), {"path": nfo_path, "size": size,
                                                                              "mtime": mtime}

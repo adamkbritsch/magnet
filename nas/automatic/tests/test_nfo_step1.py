@@ -3,7 +3,7 @@ import unittest
 
 from automatic.nfo.plexinfo import PlexStreams
 from automatic.nfo.release import parse_release
-from automatic.nfo.step1 import describe, promote_edition, strip_group
+from automatic.nfo.step1 import describe, promote_edition, stream_hdr, strip_group
 
 UHD_NAME = "Quiet Bay (2015) [2160p UHD BluRay REMUX HDR10 DV HEVC 10bit TrueHD 7.1 Atmos]-GRP.mkv"
 
@@ -24,32 +24,44 @@ UHD = dict(res="4k", codec="hevc", profile="main 10", title="4K DoVi/HDR10 (HEVC
 
 class Step1(unittest.TestCase):
     def test_dolby_vision_without_an_hdr10_base_never_proves_hdr10(self):
-        # The hub's A34, as Plex pipeline's tagger: Profile 5 never proves HDR10, even with PQ or
-        # "HDR10" in Plex's title; nor does compat ID 0 with the profile unknown. P7 and P8.1 prove
-        # it by profile alone; P8 with compat 0 (a muxing mislabel) proves it only with PQ.
+        # The hub's A34 as corrected 12-22 (Plex pipeline's tagger): every HDR10 proof needs PQ or
+        # "HDR10" in Plex's title, since a display without DV sees only the base layer's own transfer.
+        # The DV fields only take proof away: Profile 5 never proves, nor compat ID 0 with the
+        # profile unknown.
         name = "Quiet.Bay.2015.2160p.WEB-DL.DDP5.1-GRP.mkv"
         dv = dict(UHD, title="4K DoVi/HDR10 (HEVC Main 10)", color_trc="smpte2084")
+        no_word = "4K DoVi (HEVC Main 10)"
 
         def hdr(**kw):
             return describe(name, "Quiet Bay (2015)", streams(**{**dv, **kw}), "movie").release.hdr
         self.assertEqual(hdr(dovi_profile=5, dovi_compat=0), "none")
         self.assertEqual(hdr(dovi_profile=None, dovi_compat=0), "none")
-        self.assertEqual(hdr(dovi_profile=7, dovi_compat=6, color_trc="", title="4K DoVi (HEVC Main 10)"), "HDR10")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, color_trc="", title="4K DoVi (HEVC Main 10)"), "HDR10")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=0), "HDR10", "P8, compat 0, PQ")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=0, color_trc="", title="4K DoVi (HEVC Main 10)"), "none")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=0, title=no_word), "HDR10", "P8, compat 0, PQ")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=0, color_trc="", title=no_word), "none")
+        for prof, compat in ((7, 6), (8, 1), (8, 6)):
+            self.assertEqual(hdr(dovi_profile=prof, dovi_compat=compat, title=no_word), "HDR10", (prof, compat, "PQ"))
+            self.assertEqual(hdr(dovi_profile=prof, dovi_compat=compat, color_trc="bt709", title=no_word), "none",
+                             (prof, compat, "never by profile alone"))
+            self.assertEqual(hdr(dovi_profile=prof, dovi_compat=compat, color_trc="", title=no_word), "none")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, color_trc="bt709"), "HDR10", "HDR10 in Plex's title")
         self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
         self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)"), "HDR10", "PQ without DV is HDR10, as the tagger")
         self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)", color_trc="arib-std-b67"), "HDR", "HLG")
-        # Compat ID 6 is the Blu-ray HDR10 base (a P7 remux, or one made P8 from it): it proves HDR10
-        # like compat 1. Found in the G1 run: four P8 compat 6 movies lost HDR10 and HDR10+ here.
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6), "HDR10")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6, color_trc="", title="4K DoVi (HEVC Main 10)"), "HDR10")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=2, color_trc="bt709", title="4K DoVi (HEVC Main 10)"), "none",
-                         "P8.2: an SDR base")
-        self.assertEqual(hdr(dovi_profile=8, dovi_compat=4, color_trc="arib-std-b67", title="4K DoVi (HEVC Main 10)"),
-                         "HDR", "P8.4: an HLG base")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=2, color_trc="bt709", title=no_word), "none", "P8.2: SDR base")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=4, color_trc="arib-std-b67", title=no_word), "HDR",
+                         "P8.4: an HLG base, by its transfer")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=4, color_trc="", title=no_word), "none")
+
+    def test_an_unproven_p81_keeps_its_stated_hdr10_and_its_dv(self):
+        # The one G1 stream this changes: P8.1 that Plex reports as bt709, its name stating HDR10.
+        bt709 = streams(**dict(UHD, title="4K DoVi (HEVC Main 10)", color_trc="bt709"), dovi_profile=8, dovi_compat=1)
+        d = describe(UHD_NAME, "Quiet Bay (2015)", bt709, "movie")
+        self.assertEqual((d.release.hdr, d.release.dv, d.planned_name), ("HDR10", True, UHD_NAME))
+        p7 = streams(**dict(UHD, title="4K DoVi (HEVC Main 10)", color_trc=""), dovi_profile=7, dovi_compat=6)
+        d = describe(UHD_NAME, "Quiet Bay (2015)", p7, "movie")
+        self.assertEqual((d.release.hdr, d.release.dv, d.planned_name), ("HDR10", True, UHD_NAME))
+        self.assertEqual(stream_hdr(p7), "none", "kept as stated, not proven")
 
     def test_a_stated_hdr10_or_dv_word_is_never_lost_on_plexs_word(self):
         # W1's hdr is the name plus what the streams prove (the hub, 12-22).

@@ -131,6 +131,13 @@ class PlexLibrary:
         section = self.section_for(plex_path)
         return bool(section) and plex_path not in self._full_index(section, kind)
 
+    def listed(self, relay_file, kind):
+        """True when the section's full index (at most an hour old) has a Part for this file. A file
+        outside every section is neither listed nor known absent."""
+        plex_path = self.paths.to_plex(relay_file)
+        section = self.section_for(plex_path)
+        return bool(section) and plex_path in self._full_index(section, kind)
+
     def _full_index(self, section, kind):
         when, index = self._index.get((section, kind), (float("-inf"), None))
         if index is not None and self.clock() - when <= INDEX_TTL_S:

@@ -1,6 +1,6 @@
 """Path mapping between the relay (/queue/<Volume>/...), the NAS host, Plex and Sonarr, and
 which folder a file's .nfo belongs to."""
-from .constants import EXTRAS_DIRS
+from .constants import is_extras_dir
 
 
 def _swap(path, pairs):
@@ -102,7 +102,7 @@ class Roots:
         if kind == "show":
             return f"{root}/{parts[0]}", kind
         folders = parts[:-1]
-        while folders and folders[-1].lower() in EXTRAS_DIRS:
+        while folders and is_extras_dir(folders[-1]):
             folders.pop()
         if not folders:
             return None

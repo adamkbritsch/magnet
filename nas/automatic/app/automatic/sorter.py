@@ -54,7 +54,7 @@ import urllib.request
 from . import qbstate, rules
 from .plexmatch import MatchUnavailable
 from .qbit import AuthRejected, UpstreamError
-from .nfo.constants import CHECK_CATEGORY, EXTRA_NAME, EXTRAS_DIRS, SAMPLE
+from .nfo.constants import CHECK_CATEGORY, EXTRA_NAME, SAMPLE, is_extras_dir
 from .nfo.release import is_visionary_master
 from .seasons import PADDED, VIDEO, season_of_dir, standard_name
 from .sonarr import SonarrError
@@ -67,7 +67,7 @@ SEASON = re.compile(r"(?i)(?:^|[^a-z0-9])(?:s(\d{1,2})(?![ ._-]?e\d)(?:[^a-z0-9]
 YEAR = re.compile(r"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)")
 QUALITY = re.compile(r"(?i)\b(?:480p|576p|720p|1080p|2160p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdrip|"
                      r"dvdrip|remux|hdr|x264|x265|h\.?264|h\.?265|hevc)\b")
-# Extras that come with a show (EXTRAS_DIRS, EXTRA_NAME, SAMPLE: nfo/constants.py) are never episodes.
+# Extras that come with a show (is_extras_dir, EXTRA_NAME, SAMPLE: nfo/constants.py) are never episodes.
 # qBittorrent's name for a file it has not finished ("Append .!qB extension").
 UNFINISHED = re.compile(r"(?i)\.!qb$")
 HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -250,8 +250,8 @@ def episodes(name, files):
         return os.path.basename(n)
 
     def extra(n):
-        dirs = {d.lower() for d in n.replace("\\", "/").split("/")[:-1]}
-        return bool(dirs & EXTRAS_DIRS) or bool(EXTRA_NAME.search(os.path.splitext(base(n))[0]))
+        dirs = n.replace("\\", "/").split("/")[:-1]
+        return any(is_extras_dir(d) for d in dirs) or bool(EXTRA_NAME.search(os.path.splitext(base(n))[0]))
 
     videos = [(n, s) for n, s in files if n.lower().endswith(VIDEO)
               and not SAMPLE.search(base(n)) and not extra(n)]
@@ -1883,7 +1883,7 @@ class Sorter:
                     continue
                 if not FILM_FOLDER.match(e["name"]):
                     if depth < COLLECTION_DEPTH and not e["name"].startswith(".") and \
-                            e["name"].lower() not in EXTRAS_DIRS:
+                            not is_extras_dir(e["name"]):
                         todo.append((e["path"], depth + 1))
                     continue
                 if e["name"] == name:

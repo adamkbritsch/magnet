@@ -182,14 +182,15 @@ def _same_show(nas, cand, evidence, states):
 
 def _header_hdr(evidence):
     """What a release's own video header proves of HDR (the hub's A39), by step 1's one rule
-    (A34); None when it says nothing (no transfer and no DV record)."""
+    (A34); None when it says nothing. With no transfer read, only a DV record that takes proof away
+    (Profile 5) decides: an unread transfer is unknown, never "none"."""
     ev = evidence or {}
     trc, prof = str(ev.get("transfer") or "").strip(), str(ev.get("dv_profile") or "").strip()
-    if not trc and not prof.isdigit():
-        return None
     from types import SimpleNamespace
-    from .step1 import stream_hdr
+    from .step1 import dv_takes_proof_away, stream_hdr
     num = lambda v: int(v) if str(v or "").strip().isdigit() else None
+    if not trc and not dv_takes_proof_away(prof.isdigit(), num(prof), num(ev.get("dv_compat"))):
+        return None
     return stream_hdr(SimpleNamespace(display_title="", extended_display_title="", color_trc=trc,
                                       dovi=prof.isdigit(), dovi_profile=num(prof), dovi_compat=num(ev.get("dv_compat"))))
 

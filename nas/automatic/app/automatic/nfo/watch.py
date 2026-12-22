@@ -7,7 +7,7 @@ import threading
 import time
 
 from . import queue
-from .constants import EXTRAS_DIRS, NFO_MOVIE, NFO_SHOW, SAMPLE, VIDEO_EXTS, is_extra_video
+from .constants import NFO_MOVIE, NFO_SHOW, SAMPLE, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .doc import NfoUnreadable, MovieDoc, read_doc
 from .release import parse_release
 
@@ -72,13 +72,13 @@ class NfoHooks:
             return []
         if os.path.isfile(host):
             found = [(relay_top, host)] if host.lower().endswith(VIDEO_EXTS) and not SAMPLE.search(
-                _base(relay_top)) else []
+                _base(relay_top)) and not is_hidden(relay_top) else []
         else:
             found = []
             for here, dirs, files in os.walk(host):
                 dirs[:] = sorted(d for d in dirs if not d.startswith("."))
                 for f in sorted(files):
-                    if f.lower().endswith(VIDEO_EXTS) and not SAMPLE.search(f):
+                    if f.lower().endswith(VIDEO_EXTS) and not SAMPLE.search(f) and not is_hidden(f):
                         full = os.path.join(here, f)
                         found.append((relay_top.rstrip("/") + "/" + os.path.relpath(full, host), full))
         out = []
@@ -293,7 +293,7 @@ class Sweep:
             return top
         out = []
         for here, dirs, files in os.walk(host):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in EXTRAS_DIRS)
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not is_extras_dir(d))
             if here != host and any(f.lower().endswith(VIDEO_EXTS) for f in files):
                 out.append(os.path.relpath(here, host))
         return sorted(out)
@@ -306,7 +306,8 @@ class Sweep:
             if kind == "movie" and here != host:
                 continue                        # a movie's versions sit in its own folder
             for f in files:
-                if f.lower().endswith(VIDEO_EXTS) and not (SAMPLE.search(f) or kind == "movie" and is_extra_video(f)):
+                if f.lower().endswith(VIDEO_EXTS) and not (SAMPLE.search(f) or is_hidden(f)
+                                                           or kind == "movie" and is_extra_video(f)):
                     st = os.stat(os.path.join(here, f))
                     out[os.path.relpath(os.path.join(here, f), host)] = (st.st_size, int(st.st_mtime))
         return out

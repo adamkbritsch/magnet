@@ -13,7 +13,8 @@ import time
 from dataclasses import fields
 from datetime import datetime, timezone
 
-from .constants import CHECKS_KEPT, EXTRAS_DIRS, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video
+from . import queue
+from .constants import CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
                        parse_states)
 from .match import FLOOR_ATTRS
@@ -37,7 +38,9 @@ SKIP_KEY = "nfo.skip"           # folders the writer leaves alone for now (the h
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
 PLEX_KINDS = ("arrival", "process")
-BACKLOG_REASONS = ("sweep", "backfill")    # process rows that wait while someone is watching on Plex
+BACKLOG_REASONS = ("sweep", "backfill", "plex-listed")    # process rows that wait while someone watches on Plex
+NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind}}: entries written from the name alone
+NAME_ONLY_EVERY_S = 3600            # how often Plex's index is asked about them (it is cached an hour)
 
 
 # ---- posted attention items (kv "attention.posted"; GET /v1/activity lists them) ----------------
@@ -214,7 +217,7 @@ def film_state(host_dir):
     videos = [e.name for e in entries if e.is_file() and e.name.lower().endswith(VIDEO_EXTS)
               and not is_extra_video(e.name)]
     for e in entries:
-        if e.is_dir() and not e.name.startswith(".") and e.name.lower() not in EXTRAS_DIRS:
+        if e.is_dir() and not e.name.startswith(".") and not is_extras_dir(e.name):
             for _, _, files in os.walk(e.path):
                 if any(f.lower().endswith(VIDEO_EXTS) and not is_extra_video(f) for f in files):
                     return "collection"
@@ -244,6 +247,7 @@ class NfoWriter:
         self.clock, self.batch_folders, self.plex_calls, self.rename = clock, batch_folders, plex_calls, rename
         self.paths = paths              # relay path -> the container's path; None: they are the same
         self._gone = set()
+        self._name_only_at = float("-inf")
 
     # ---- the loop ----------------------------------------------------------------------------
     def run(self, interval=60):
@@ -262,6 +266,7 @@ class NfoWriter:
         self._prune_expect(now)
         self._budget = self.plex_calls
         self._gone = set()              # rows a move absorbed this tick: no other folder applies them
+        self._refresh_name_only(now)
         folders = {}
         quiet = self._streaming()
         for row in self.store.nfo_due(now, self.batch_folders * 50):
@@ -477,6 +482,41 @@ class NfoWriter:
         self.store.nfo_ids_set(o.target, _ids(o.doc))
         return wrote
 
+    def _refresh_name_only(self, now):
+        """Entries written from the name alone (Plex did not list the file in time) are written again
+        once Plex's index lists the file (the hub, 12-22): a name-only entry is never final."""
+        listed = getattr(self.plex, "listed", None)
+        if listed is None or now - self._name_only_at < NAME_ONLY_EVERY_S:
+            return
+        self._name_only_at = now
+        waiting = self.store.get(NAME_ONLY_KEY, {}) or {}
+        kept = {}
+        for path, e in waiting.items():
+            disk = self._disk(path)
+            if not disk or not os.path.isfile(disk):
+                continue                        # moved or removed: those rows describe it again
+            try:
+                if listed(path, e.get("kind", "movie")):
+                    st = os.stat(disk)
+                    self.store.nfo_enqueue(*queue.refresh(e["target"], path, size=st.st_size,
+                                                          mtime=int(st.st_mtime)))
+                    continue
+            except Exception as ex:
+                self.log(f"nfo: Plex index for {path} failed: {ex}")
+            kept[path] = e
+        if kept != waiting:
+            self.store.put(NAME_ONLY_KEY, kept)
+
+    def _note_name_only(self, path, o, name_only):
+        waiting = self.store.get(NAME_ONLY_KEY, {}) or {}
+        if name_only:
+            waiting[path] = {"target": o.target, "kind": o.kind}
+        elif path in waiting:
+            del waiting[path]
+        else:
+            return
+        self.store.put(NAME_ONLY_KEY, waiting)
+
     def _plex_had_its_chance(self, path, disk, is_show, now):
         """A file on the NAS for more than a day that Plex's full index does not list: waiting
         longer would only delay its entry (a backfill's extras, episodes Plex never matched).
@@ -622,7 +662,9 @@ class NfoWriter:
             raise _Fail(f"{path} is not on the NAS")
         is_show = o.kind == "show"
         rel = _rel(o.target, path)
-        in_extras = any(d.lower() in EXTRAS_DIRS for d in rel.split("/")[:-1])
+        if is_hidden(rel):
+            return                              # a Mac's "._" twin (a row queued before 12-22): no video
+        in_extras = any(is_extras_dir(d) for d in rel.split("/")[:-1])
         if (in_extras or is_extra_video(rel)) and not is_show:
             return                              # a film's sample or extra: not one of its versions
         folder = _base(_dir(path))
@@ -653,6 +695,7 @@ class NfoWriter:
                         o.split = streams.folders       # Plex keeps it elsewhere too (A23's guard)
             else:
                 self.store.event("nfo_no_plex", infohash, path)
+            self._note_name_only(path, o, not plex_used)
         d = describe(_base(path), folder, streams, "show" if is_show else "movie",
                      release_name=body.get("release") or None)
         st = os.stat(disk)

@@ -15,7 +15,7 @@ import sys
 import time
 from dataclasses import asdict, replace
 
-from .constants import EXTRAS_DIRS, VIDEO_EXTS, is_extra_video
+from .constants import VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .release import CANONICAL, HDRS, parse_release
 from .step1 import describe
 
@@ -41,9 +41,9 @@ def movie_files(roots, paths):
         if not host or not os.path.isdir(host):
             continue
         for here, dirs, files in os.walk(host):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in EXTRAS_DIRS)
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not is_extras_dir(d))
             for f in files:
-                if f.lower().endswith(VIDEO_EXTS) and not is_extra_video(f):
+                if f.lower().endswith(VIDEO_EXTS) and not is_extra_video(f) and not is_hidden(f):
                     rel = os.path.relpath(os.path.join(here, f), host)
                     out.append(root.rstrip("/") + "/" + rel.replace(os.sep, "/"))
     return sorted(out)
