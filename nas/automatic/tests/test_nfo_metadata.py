@@ -317,7 +317,8 @@ class TextCheckTest(unittest.TestCase):
         [done] = self.checker.tick()
         self.assertEqual(done["text"], {"file": SHOW_NFO, "source": "nfo-file",
                                         "attrs": {"resolution": "2160p", "hdr": "HDR10", "audio": "DDP",
-                                                  "channels": "5.1", "atmos": "true"}})
+                                                  "channels": "5.1", "atmos": "true",
+                                                  "language": "en"}})
         self.assertEqual((done["verdict"], done["name"], len(done["files"])), ("ok", SHOW_NAME, 3))
         self.assertNotIn("left", done)
         self.assertEqual(self.reads, [f"magnet-check/{h(20)}/{SHOW_NFO}"])

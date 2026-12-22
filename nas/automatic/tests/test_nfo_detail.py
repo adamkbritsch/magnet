@@ -86,6 +86,49 @@ class DetailRunnerTest(unittest.TestCase):
         self.assertEqual(self.ctx.kinds("evidence"), [])
         self.assertEqual(checker.texts, [hx(1)])
 
+    FULL = "Example.Film.2017.1080p.WEB-DL.DDP5.1.x264-GRP"      # states every floor attribute the NAS copy has
+
+    def setup_full(self, gating):
+        self.setup_movie()
+        self.ctx.docs[MOVIE].links[0].name = self.FULL
+        if gating:
+            self.ctx.store.put(check.META_FIRST_KEY, [MOVIE])
+
+    def test_a_link_whose_name_states_the_floor_is_not_read_further_unless_a_delete_waits_on_it(self):
+        self.setup_full(gating=False)
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], self.ctx.docs[MOVIE].links[0]), [])
+        checker = self.tick()
+        self.assertEqual((checker.texts, self.detail_jobs()), ([], {}))
+
+    def test_a_gating_link_still_has_its_page_then_its_text_read_for_frame_rate_and_language(self):
+        # the hub: a remux's name states every floor attribute, but the delete gate needs fps and language
+        self.setup_full(gating=True)
+        ln = self.ctx.docs[MOVIE].links[0]
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["fps", "language"])
+        self.assertEqual(self.tick().texts, [])
+        self.answer(text="Seeding forever. Thanks!")
+        self.assertEqual(self.tick().texts, [hx(1)])
+
+    def test_a_gating_link_whose_page_gave_frame_rate_and_language_fetches_no_text(self):
+        self.setup_full(gating=True)
+        self.tick()
+        self.answer(text=dump(audio="Format : E-AC-3\nChannel(s) : 6 channels\nLanguage : English\n")
+                    + "\nVideo\nFrame rate : 23.976 (24000/1001) FPS\nScan type : Progressive\n")
+        checker = self.tick()
+        [ev] = self.ctx.kinds("evidence")
+        self.assertEqual({a: v["value"] for a, v in ev[3]["attrs"].items() if a in ("fps", "language", "scan")},
+                         {"fps": "23.976", "language": "en", "scan": "progressive"})
+        self.assertEqual(checker.texts, [])
+
+    def test_a_gating_link_with_frame_rate_and_language_already_known_reads_nothing(self):
+        self.setup_full(gating=True)
+        ln = self.ctx.docs[MOVIE].links[0]
+        ln.quality.fps, ln.states = "23.976", "language:evidenced"
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), [])
+        ln.quality.fps, ln.states = "", ""
+        ln.name = self.FULL.replace("1080p", "1080p.60fps")         # a frame rate the name states
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["language"])
+
     def test_a_pages_summary_or_free_text_is_never_evidence(self):
         # the hub's rule A33: an uploader's claim can't pass a delete gate
         for text in ("AUDIO......: DD+ 5.1 Atmos\nVIDEO......: HEVC 2160p HDR10\n",

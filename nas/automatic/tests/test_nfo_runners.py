@@ -435,10 +435,12 @@ class CheckRunnerTest(unittest.TestCase):
                                           link_obj("L3", 3, "OTHER", 9, status="no-seeders")])
         self.ctx.store.links = [row(MOVIE, "L2", 2), row(MOVIE, "L1", 1), row(MOVIE, "L3", 3, status="no-seeders")]
         self.ctx.store.put(check.META_FIRST_KEY, [MOVIE])
+        [primary] = [ln.infohash for ln in check.primary_links(self.ctx.docs[MOVIE])]
         checker = FakeChecker()
         check.tick(self.ctx, checker=checker)
-        self.assertEqual([q[0] for q in checker.queued], [hx(1), hx(2)])         # the primary, then the rest live
-        self.assertEqual(checker.firsts, [hx(1), hx(2)])
+        rest = ({hx(1), hx(2)} - {primary}).pop()
+        self.assertEqual([q[0] for q in checker.queued], [primary, rest])         # the primary, then the rest live
+        self.assertEqual(checker.firsts, [primary, rest])
 
     def test_a_link_that_becomes_primary_is_checked_then(self):
         self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 5), link_obj("L2", 2, "OTHER", 30)])

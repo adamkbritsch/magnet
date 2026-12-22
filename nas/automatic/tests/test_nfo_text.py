@@ -41,11 +41,12 @@ SUMMARY = """
 class ReadTextTest(unittest.TestCase):
     def test_a_mediainfo_dump_gives_video_and_the_first_audio_track(self):
         self.assertEqual(read_text(MEDIAINFO), {"resolution": "2160p", "hdr": "HDR10", "dv": "true", "dv_profile": "7",
-                                                "fps": "23.976", "audio": "TrueHD", "channels": "7.1", "atmos": "true"})
+                                                "fps": "23.976", "audio": "TrueHD", "channels": "7.1", "atmos": "true",
+                                                "language": "en"})
 
     def test_a_groups_summary_lines_are_read(self):
         self.assertEqual(read_text(SUMMARY), {"resolution": "2160p", "hdr": "HDR10", "audio": "DDP", "channels": "5.1",
-                                              "atmos": "true"})
+                                              "atmos": "true", "language": "en"})        # SUBS' English isn't audio
 
     def test_a_second_tracks_atmos_says_nothing_about_the_first(self):
         text = ("Audio #1\nFormat : AAC LC\nChannel(s) : 2 channels\n\n"
@@ -55,6 +56,38 @@ class ReadTextTest(unittest.TestCase):
     def test_profile_5_dolby_vision_claims_no_hdr10_base(self):
         text = "Video\nFormat : HEVC\nHDR format : Dolby Vision, Version 1.0, dvhe.05.06, BL+RPU\nWidth : 3 840 pixels\n"
         self.assertEqual(read_text(text), {"resolution": "2160p", "dv": "true", "dv_profile": "5"})
+
+    def test_every_audio_tracks_language_is_read_as_sorted_codes(self):
+        text = MEDIAINFO.replace("Title                                    : Commentary",
+                                 "Language                                 : Spanish")
+        self.assertEqual(read_text(text)["language"], "en, es")
+        self.assertEqual(read_text(MEDIAINFO.replace("English", "eng"))["language"], "en")
+
+    def test_a_track_with_no_language_says_nothing_of_it(self):
+        self.assertNotIn("language", read_text("Audio\nFormat : AC-3\nChannel(s) : 6 channels\n"))
+
+    def test_the_scan_type_is_read_and_mbaff_counts_as_interlaced(self):
+        for shown, want in (("Progressive", "progressive"), ("Interlaced", "interlaced"), ("MBAFF", "interlaced"),
+                            ("PAFF", "interlaced")):
+            with self.subTest(shown=shown):
+                text = f"Video\nFormat : AVC\nScan type : {shown}\nWidth : 1 920 pixels\n"
+                self.assertEqual(read_text(text)["scan"], want)
+        self.assertNotIn("scan", read_text(MEDIAINFO))
+
+    def test_a_per_file_summary_gives_its_first_files_video_audio_and_languages(self):
+        # a remux group's summary: no frame rate in it, so none is read
+        text = ("Filename......: Example.Show.S01E01.UHD.BluRay.2160p.TrueHD.Atmos.7.1.DV.HEVC.REMUX-GRP.mkv\n"
+                "FileSize......: 19.94 GiB\n"
+                "Video.........: HEVC Main 10@L5.1@High | 3840x2160 @ 69.1 Mb/s | HDR10 / DV (Profile 7 \u00a6 Level 6)\n"
+                "Audio.........: English | Dolby TrueHD with Dolby Atmos | 8 CH @ 3 633 kb/s / Spanish | Dolby Digital"
+                " | 6 CH @ 640 kb/s\n"
+                "Subtitle......: English / French / German\n")
+        self.assertEqual(read_text(text), {"resolution": "2160p", "hdr": "HDR10", "dv": "true", "dv_profile": "7",
+                                           "audio": "TrueHD", "channels": "7.1", "atmos": "true", "language": "en, es"})
+
+    def test_a_summarys_frame_rate_is_read(self):
+        self.assertEqual(read_text("VIDEO.......: HEVC | 1920x1080 | 23.976 fps | 10 bit\n")["fps"], "23.976")
+        self.assertEqual(read_text("Frame rate....: 25.000 FPS\nVIDEO......: AVC 1080p\n")["fps"], "25.000")
 
     def test_hdr10_plus_is_read(self):
         text = "Video\nHDR format : SMPTE ST 2094 App 4, Version 1, HDR10+ Profile A compatible\nWidth : 3 840 pixels\n"

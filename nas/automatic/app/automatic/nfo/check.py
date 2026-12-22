@@ -20,7 +20,7 @@ from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHE
                         METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
                         WORKER_ROOT)
 from .doc import MovieDoc
-from .nfotext import TEXT_MAX, read_text, text_file
+from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .types import Check
 
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
@@ -802,15 +802,23 @@ def link_files(store, infohash):
     return v if isinstance(v, dict) else None
 
 
-def link_unknowns(doc, ln, learned=None) -> list:
+def link_unknowns(doc, ln, learned=None, gating=False) -> list:
     """The floor attributes W1's matcher can't confirm for this link against the NAS copy of each unit it
     stands for (and any its states string records as unknown), in FLOOR_ATTRS order: what its own .nfo
-    or mediainfo text could fill (W4 Task 21)."""
+    or mediainfo text could fill (W4 Task 21). For a link a delete waits on (gating), also fps and
+    language (GATE_ATTRS) unless known: a frame rate in its quality or its name, a language its states
+    call stated or evidenced, or one in its quality. A remux's name states the floor but not these."""
     from . import search
     from .evidence import link_evidence, parse_states
-    from .match import FLOOR_ATTRS, match_detail, unconfirmed
+    from .match import FLOOR_ATTRS, HIGH_FPS, match_detail, unconfirmed
     from .release import parse_release
-    out = {a for a, st in parse_states(ln.states).items() if st == "unknown"}
+    states_now = parse_states(ln.states)
+    out = {a for a, st in states_now.items() if st == "unknown"}
+    if gating:
+        if not getattr(ln.quality, "fps", "") and not HIGH_FPS.search(ln.name or ""):
+            out.add("fps")
+        if not getattr(ln.quality, "language", "") and states_now.get("language") not in ("stated", "evidenced"):
+            out.add("language")
     cand = parse_release(ln.name or "")
     for unit, kind, file in _primary_units(doc, [ln]):
         if kind != "movie" and not search._covers(ln, unit):
@@ -823,7 +831,7 @@ def link_unknowns(doc, ln, learned=None) -> list:
                                           cand_size=ln.size)
         if match_kind is not None:
             out.update(unconfirmed(states))
-    return [a for a in FLOOR_ATTRS if a in out]
+    return [a for a in FLOOR_ATTRS + (GATE_ATTRS if gating else ()) if a in out]
 
 
 def _primary_units(doc, live):
@@ -914,7 +922,7 @@ def _first_record(ctx, checker) -> None:
                 # is read first, on the seedbox; the text is fetched for what the page left unknown.
                 text = False
                 if got is None or ("text" not in got and text_file(got.get("files")) is not None):
-                    unknown = link_unknowns(doc, ln, learned)
+                    unknown = link_unknowns(doc, ln, learned, gating=target in firsts)
                     if unknown and not detail.pending(ctx, target, h, ln.found.page):
                         told = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
                         text = any(a not in told for a in unknown)

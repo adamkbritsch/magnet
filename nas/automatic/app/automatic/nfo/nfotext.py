@@ -8,16 +8,22 @@ further down says nothing about the main one. Two layouts are read: a MediaInfo 
 import os
 import re
 
+from .release import LANGUAGE_CODES, LANGUAGE_WORDS
+
+GATE_ATTRS = ("fps", "language")   # a delete gate needs these stated or evidenced too (the hub's A37, A38)
 TEXT_MAX = 1024 * 1024          # a .nfo or mediainfo .txt over this is not the small text file it should be
 _SECTION = re.compile(r"(general|video|audio|text|menu|chapters?)(?:\s*#\s*(\d+))?", re.I)
 _KV = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 ()/#+_-]*?)\s*(?:\.{2,}\s*:?|:)\s*(.*\S)\s*$")
 _WXH = re.compile(r"\b(\d{3,4})\s*[x×]\s*(\d{3,4})\b")
 _RES = re.compile(r"\b(2160|1080|720)p\b", re.I)
 _CHANNELS = re.compile(r"(?<![\d.])([7521])\.([10])(?![\d.])")
-_N_CHANNELS = re.compile(r"\b(\d)\s*channels?\b", re.I)
+_N_CHANNELS = re.compile(r"\b(\d)\s*(?:channels?|ch)\b", re.I)
 _BY_COUNT = {"8": "7.1", "6": "5.1", "2": "2.0", "1": "1.0"}
 _DV_PROFILE = re.compile(r"dvhe\.0?([578])\b|profile\s*([578])\b", re.I)    # W1's profiles: 5 (no HDR10 base), 7, 8
 _FPS = re.compile(r"\s*(\d+(?:\.\d+)?)")
+_FPS_WORD = re.compile(r"(?<![\d.])(\d{2,3}(?:\.\d{1,3})?)\s*fps\b", re.I)
+_INTERLACED = ("interlaced", "mbaff", "paff")     # MBAFF/PAFF: interlaced coding; A38 reads them as interlaced
+_TWO_LETTER = {c for c in LANGUAGE_WORDS.values() if c != "multi"}
 _SHOWN_SIZE = re.compile(r"\s*(\d+(?:\.(\d+))?)\s*(B|bytes?|KiB|MiB|GiB|TiB|KB|MB|GB|TB)\s*$", re.I)
 _BINARY = {"kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40}
 _EITHER = {"kb": 1, "mb": 2, "gb": 3, "tb": 4}       # MediaInfo means binary; some tools decimal: either fits
@@ -87,7 +93,7 @@ def _video(out, video_text, width):
         out["hdr"] = "HDR10"
     elif "hlg" in low or re.search(r"\bhdr\b", low):
         out["hdr"] = "HDR"
-    if "dolby vision" in low or "dvhe." in low or "dovi" in low:
+    if "dolby vision" in low or "dvhe." in low or "dovi" in low or re.search(r"\bdv\b", low):
         out["dv"] = "true"
         m = _DV_PROFILE.search(video_text)
         if m:
@@ -114,10 +120,25 @@ def _audio(out, audio_text, count):
         out["atmos"] = "true"
 
 
+def _code(word, names_only=False):
+    """An ISO 639-1 code for a language word ("English"), or a code ("eng", "en"): None for MULTi or none."""
+    low = str(word or "").lower()
+    code = LANGUAGE_WORDS.get(low)
+    if code is None and not names_only:
+        code = LANGUAGE_CODES.get(low) or (low if low in _TWO_LETTER else None)
+    return code if code != "multi" else None
+
+
+def _languages(codes):
+    return ", ".join(sorted({c for c in codes if c}))
+
+
 def read_text(text) -> dict:
     """{attr: value} for what the text states: resolution, hdr, dv and atmos ("true" only: the
-    .nfo's flags), audio, channels; from a MediaInfo dump also fps (a plain number, as the .nfo's
-    fps) and dv_profile (5, 7 or 8, as W1's matcher names them)."""
+    .nfo's flags), audio and channels (the first audio track's), fps (a plain number, as the
+    .nfo's fps), scan (progressive or interlaced), dv_profile (5, 7 or 8, as W1's matcher names
+    them) and language (every audio track's, sorted ISO 639-1 codes joined by ", ", as a name's
+    languages). What the text doesn't say is left out: never read as "no" or as English."""
     top, sections = _parse(text)
     out = {}
     video, audio = _first(sections, "video"), _first(sections, "audio")
@@ -128,16 +149,27 @@ def read_text(text) -> dict:
         m = _FPS.match(video.get("frame rate", ""))
         if m:
             out["fps"] = m.group(1)
+        scan = video.get("scan type", "").split(" ")[0].lower()
+        if scan == "progressive" or scan in _INTERLACED:
+            out["scan"] = "progressive" if scan == "progressive" else "interlaced"
     else:
         lines = [v for k, v in top.items() if k.startswith("video") or "hdr" in k or k.startswith("resolution")]
         if lines:
             _video(out, " / ".join(lines), None)
+        m = _FPS.match(top.get("frame rate", "") or top.get("fps", "")) or _FPS_WORD.search(" / ".join(lines))
+        if m:
+            out["fps"] = m.group(1)
     if audio is not None:
         _audio(out, " / ".join(v for k, v in audio.items() if k != "channel(s)"), audio.get("channel(s)"))
+        langs = [_code((re.match(r"\s*([A-Za-z]+)", d.get("language", "")) or [None, None])[1])
+                 for k, d in sections if k == "audio"]
     else:
-        line = next((v for k, v in top.items() if k.startswith("audio")), None)
-        if line:
-            _audio(out, line, None)
+        tracks = [v for k, v in top.items() if k.startswith("audio")]
+        if tracks:
+            _audio(out, tracks[0], None)
+        langs = [_code(w, names_only=True) for v in tracks for w in re.findall(r"[A-Za-z]+", v)]
+    if _languages(langs):
+        out["language"] = _languages(langs)
     return out
 
 

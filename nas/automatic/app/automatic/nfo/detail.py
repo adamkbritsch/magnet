@@ -9,7 +9,7 @@ import urllib.parse
 
 from . import queue as nfoqueue
 from .match import FLOOR_ATTRS
-from .nfotext import matched_attrs, mediainfo_dumps
+from .nfotext import GATE_ATTRS, matched_attrs, mediainfo_dumps
 
 DETAIL_JOBS_KEY = "nfo.detail.jobs"     # {job id: {"at", "links": [[target, infohash, url, tries], ...]}}
 DETAIL_WANT_KEY = "nfo.detail.want"     # {infohash: {"target", "url", "tries"}}: pages to read, in order
@@ -46,7 +46,7 @@ def _match(ctx, h, rec, now) -> bool:
     if attrs:
         ctx.enqueue(nfoqueue.evidence(rec.get("target") or "", h, {"name": "", "at": _iso(now), "attrs": {
             a: {"value": v, "source": "detail-page"} for a, v in attrs.items()}}))
-    rec["attrs"] = [a for a in FLOOR_ATTRS if a in attrs]
+    rec["attrs"] = [a for a in FLOOR_ATTRS + GATE_ATTRS if a in attrs]
     return True
 
 
