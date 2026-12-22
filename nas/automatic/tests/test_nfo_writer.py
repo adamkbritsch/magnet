@@ -683,6 +683,14 @@ class Writer(unittest.TestCase):
         self.assertEqual([c for c in self.lib.calls if "Extras" in str(c) or "Featurettes" in str(c)], [],
                          "Plex is not asked about an extras folder")
 
+    def test_a_season_plus_extras_pack_folder_holds_episodes(self):
+        rel = "Example Show (2016) Season 1 S01 + Extras (1080p WEB-DL x265 GRP)/Example Show (2016) - S01E01 - Pilot.mkv"
+        self.lib.answers[rel.rsplit("/", 1)[1]] = streams()
+        t = self.arrive(f"{TV}/Example Show (2016)/{rel}")
+        self.w.tick()
+        doc = read_doc(self.nfo(t, "tvshow.nfo"))
+        self.assertEqual(([e.file for s in doc.seasons for e in s.episodes], doc.extras), ([rel], []))
+
     def test_a_name_only_entry_is_rewritten_once_plex_lists_it(self):
         # The hub, 12-22: Plex can miss a file for a day, and a name-only entry kept for good is a
         # silent quality loss. Once Plex's index lists the file, it is written again, with streams.

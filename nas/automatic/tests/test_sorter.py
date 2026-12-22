@@ -818,6 +818,14 @@ class Sorting(unittest.TestCase):
         self.assertEqual([n for n, _, _ in mixed], ["Show.S02E01.mkv"],
                          "beside named episodes, an unnamed video is an extra")
         self.assertEqual(ep("Show.S01E01", [("notes.txt", 1), ("poster.jpg", 2)]), [])
+        # A season "+ Extras" pack holds the season's episodes (12-22: two of them on the NAS); only a
+        # folder whose name ends in "Extras" is an extras folder.
+        plus = "Example Show (2016) Season 1 S01 + Extras (1080p WEB-DL x265 GRP)"
+        got = ep(plus, [(f"{plus}/Example Show (2016) - S01E01 - Pilot.mkv", 900),
+                        (f"{plus}/Example Show (2016) - S01E02 - Two.mkv", 800),
+                        (f"{plus}/Book 1 - Extras/Example Show S01E01 Commentary.mkv", 700)])
+        self.assertEqual([n.rsplit("/", 1)[1] for n, _, _ in got],
+                         ["Example Show (2016) - S01E01 - Pilot.mkv", "Example Show (2016) - S01E02 - Two.mkv"])
 
     def test_files_places_a_nas_items_episodes_into_its_shows_season_folder(self):
         os.makedirs(os.path.join(self.here["Disk2"], "Severance (2022)", "Season 01"))

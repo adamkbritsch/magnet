@@ -25,12 +25,14 @@ VIDEO_EXTS = (".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv")
 # (or show) folder around them. The sorter, the writer, the hooks and the sweep share these.
 EXTRAS_DIRS = frozenset({"behind the scenes", "deleted scenes", "featurettes", "featurette", "interviews",
                          "scenes", "shorts", "trailers", "other", "extras", "bonus", "samples", "sample"})
-EXTRAS_WORD = re.compile(r"(?i)(?:^|[^a-z])extras(?:[^a-z]|$)")      # "Book 1b - Extras" (12-22)
+# A folder whose name ends in "Extras" ("Book 1b - Extras"); never a season pack "S01 + Extras (1080p
+# ...)", which holds the season's episodes beside them (12-22).
+EXTRAS_WORD = re.compile(r"(?i)(?:^|[^a-z])extras\s*$")
 SAMPLE = re.compile(r"(?i)(?:^|[^a-z])sample(?:[^a-z]|$)")
 
 
 def is_extras_dir(name):
-    """An extras folder: one of Plex's names, or any folder named with the word "Extras"."""
+    """An extras folder: one of Plex's names, or a folder whose name ends in "Extras"."""
     return name.lower() in EXTRAS_DIRS or bool(EXTRAS_WORD.search(name))
 # Plex's "-featurette" style name endings, and the bare extra names (Trailer.mkv).
 EXTRA_NAME = re.compile(r"(?i)-(?:behindthescenes|deleted|featurette|interview|scene|short|trailer|other)$")
