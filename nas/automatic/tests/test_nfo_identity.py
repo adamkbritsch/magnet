@@ -103,7 +103,6 @@ class Shows(Base):
 
     def test_words_left_over_in_the_folder_are_the_shows_version(self):
         for folder, title, mark in (("Example Show Superfan Episodes HDR10 DV Upscaled", "Example Show (US)", "Superfan Episodes"),
-                                    ("Example Show Color (1961)", "Example Show", "Color"),
                                     ("Example Show (1961) Color", "Example Show", "Color"),
                                     ("Example Show (2015) Season 1-4 S01-S04 (1080p BluRay x265 HEVC 10bit AAC 5.1 Someone)",
                                      "Example Show", ""),
@@ -117,6 +116,16 @@ class Shows(Base):
         self.assertEqual((self.doc(t).title, self.doc(t).edition), ("Example Show (US)", "Superfan Episodes"))
         with open(os.path.join(self.paths.to_host(t), "tvshow.nfo")) as f:
             self.assertIn('edition="Superfan Episodes"', f.read())
+
+    def test_a_folders_year_ends_its_title_so_only_words_after_it_are_a_version(self):
+        for folder, title, mark in (("Example Show (US) (2013)", "Example Show", ""),
+                                    ("The Example Show - Boy Hero (2002)", "The Example Show", ""),
+                                    ("Example Show Color (1961)", "Example Show", ""),
+                                    ("Example Show (US) (2013) Color", "Example Show", "Color"),
+                                    ("Example Show (US) (2013) (2013) Color", "Example Show (US)", "Color"),
+                                    ("Example Show 2100 (2013) Extended", "Example Show 2100", "Extended")):
+            with self.subTest(folder):
+                self.assertEqual(show_mark(folder, title), mark)
 
     def test_a_country_or_a_year_in_plexs_title_does_not_make_it_another_name(self):
         for folder, title, same in (("Example Show Superfan Episodes", "Example Show (US)", True), ("Example Show", "Example Show (2015)", True),

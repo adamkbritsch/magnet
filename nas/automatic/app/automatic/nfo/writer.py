@@ -123,6 +123,7 @@ def _words(name):
 def show_mark(folder, title):
     """The words a show's folder has beyond its title, up to its first quality word, years and seasons left out:
     "Superfan Episodes". They say which version of the show it is; after a quality word come a release's tags.
+    A folder's year ends its title, whatever Plex calls the show, so then only words after the year count.
     "" when the folder does not begin with the title."""
     folder, title = _base(folder), _show_name(title)[0]
     country = re.search(r"\(([^()]*)\)\s*$", title)
@@ -133,6 +134,9 @@ def show_mark(folder, title):
         n += len(_words(spoken.pop(0)))
     if n < len(name):
         return ""
+    year = SHOW_FOLDER.match(folder)
+    if year:
+        spoken = folder[year.end("y") + 1:].split()
     skip, mark = set(_words(country.group(1))) if country else set(), []
     for w in spoken:
         bare = w.strip("()[],-")
