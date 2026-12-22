@@ -7,6 +7,7 @@ import base64
 import binascii
 import datetime
 import re
+import threading
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass
@@ -277,3 +278,101 @@ def attach_known(row: dict, versions: list[dict]) -> list[tuple[str, str]]:
         if kind is not None:
             out.append((v["id"], kind))
     return out
+
+
+# The live queue behind /v1/nfo/live/* (W5 searches these sites from the Mac's browser; I3).
+# An item is {"site", "query", "target", "units": [[nfo path, unit]], "added", "lease": n, "until"}. The id W5
+# sees is "<key>.<lease>": a result for the current lease is taken even after it ran out (the page may have
+# cost a bot check); a result for an older lease, or for an item already taken, is an unknown id.
+LIVE_SITES = ("1337x",)
+LIVE_LEASE_S = 1800
+LIVE_LIMIT_MAX = 100
+LIVE_KEY = "nfo.search.live"
+LIVE_SEQ_KEY = "nfo.search.live_seq"
+LIVE_RESULTS_KEY = "nfo.search.live_results"
+LIVE_OUTCOMES = ("results", "no-results")
+_LIVE_LOCK = threading.Lock()       # the HTTP thread (live_next, live_result) and the search thread share these keys
+
+
+def _now(now):
+    return now or datetime.datetime.now(datetime.timezone.utc)
+
+
+def _live_items(store) -> dict:
+    v = store.get(LIVE_KEY, {})
+    return v if isinstance(v, dict) else {}
+
+
+def add_live(store, query: str, target: str, units: list, now=None) -> None:
+    """One live item per LIVE_SITES site for a query no box search matched; the same query joins its units."""
+    at = _now(now).isoformat(timespec="seconds")
+    with _LIVE_LOCK:
+        items = _live_items(store)
+        seq = int(store.get(LIVE_SEQ_KEY, 0) or 0)
+        for site in LIVE_SITES:
+            held = next((v for v in items.values() if v.get("site") == site and v.get("query") == query), None)
+            if held is not None:
+                held["units"] += [list(u) for u in units if list(u) not in held["units"]]
+                continue
+            seq += 1
+            items[f"L{seq}"] = {"site": site, "query": query, "target": target, "units": [list(u) for u in units],
+                                "added": at, "lease": 0, "until": ""}
+        store.put(LIVE_SEQ_KEY, seq)
+        store.put(LIVE_KEY, items)
+
+
+def _free(item, now):
+    until = _when(item.get("until") or "")
+    return until is None or until <= now
+
+
+def live_next(store, site: str, limit: int, now=None) -> dict:
+    """The oldest free items for a site, each leased for LIVE_LEASE_S (P5: with the count still free)."""
+    now = _now(now)
+    limit = min(max(int(limit or 0), 1), LIVE_LIMIT_MAX)
+    with _LIVE_LOCK:
+        items = _live_items(store)
+        free = sorted(((k, v) for k, v in items.items() if v.get("site") == site and _free(v, now)),
+                      key=lambda kv: (kv[1].get("added") or "", kv[0]))
+        out = []
+        for key, item in free[:limit]:
+            item["lease"] = int(item.get("lease") or 0) + 1
+            item["until"] = (now + datetime.timedelta(seconds=LIVE_LEASE_S)).isoformat(timespec="seconds")
+            row = {"id": f"{key}.{item['lease']}", "query": item["query"], "target": item["target"],
+                   "min_seeders": ALIVE_MIN_SEEDERS}
+            if item.get("page"):
+                row["page"] = item["page"]
+            out.append(row)
+        if out:
+            store.put(LIVE_KEY, items)
+        return {"items": out, "remaining": max(len(free) - len(out), 0)}
+
+
+def live_result(store, body, now=None) -> dict:
+    """Keep a W5 result for the next search tick and drop its item from the queue."""
+    if not isinstance(body, dict) or not isinstance(body.get("id"), str) \
+            or body.get("outcome") not in LIVE_OUTCOMES or not isinstance(body.get("results", []), list):
+        return {"error": "bad result"}
+    key, _, lease = body["id"].rpartition(".")
+    with _LIVE_LOCK:
+        items = _live_items(store)
+        item = items.get(key)
+        if item is None or not lease.isdigit() or int(lease) != int(item.get("lease") or 0) or int(lease) == 0:
+            return {"error": "unknown id"}
+        results = [r for r in body.get("results") or [] if isinstance(r, dict)]
+        kept = store.get(LIVE_RESULTS_KEY, [])
+        kept = kept if isinstance(kept, list) else []
+        kept.append({"at": _now(now).isoformat(timespec="seconds"), "site": item["site"], "query": item["query"],
+                     "target": item["target"], "units": item["units"], "outcome": body["outcome"], "results": results})
+        store.put(LIVE_RESULTS_KEY, kept)
+        del items[key]
+        store.put(LIVE_KEY, items)
+        return {"queued": 1}
+
+
+def take_live_results(store) -> list[dict]:
+    """The stored live results, oldest first, for search.tick to handle; they leave the store."""
+    with _LIVE_LOCK:
+        kept = store.get(LIVE_RESULTS_KEY, [])
+        store.put(LIVE_RESULTS_KEY, [])
+        return kept if isinstance(kept, list) else []
