@@ -1378,7 +1378,7 @@ def make_handler(api):
                     if method == "POST" and path == "/v1/library/move":
                         return self._json(202, api.library_move.enqueue(
                             str(body["path"]), str(body.get("by") or ""), to=str(body.get("to") or "library"),
-                            name=str(body["name"]) if "name" in body else None, released=body.get("released") is True))
+                            name=str(body["name"]) if "name" in body else None))
                     jid = path.rpartition("/")[2]
                     got = api.library_move.view(jid) if method == "GET" and jid.isdigit() else None
                     return self._json(200, got) if got else self._json(404, {"error": "no such move"})

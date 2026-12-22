@@ -20,7 +20,7 @@ def page(**more):
     """Visionary's state page with nothing in work."""
     out = {"orchestrator": {"current": None, "finishing": None, "finishing2": None},
            "movies": {"selected": {"items": []}}, "dv_convert": {"queue": []},
-           "series": {"active": [], "selected": None}, "up_next": [], "keyed_folders": []}
+           "series": {"active": []}, "up_next": [], "keyed_folders": [], "renames": {"error": None}}
     for key, v in more.items():
         out[key] = {**out[key], **v} if isinstance(out.get(key), dict) else v
     return out
@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
             if isinstance(got, Exception):
                 raise got
             return got if isinstance(got, bytes) else json.dumps(got).encode()
-        return Visionary(self.store, url, token, fetch=fetch, clock=lambda: self.now, log=lambda m: None)
+        return Visionary(self.store, url, token, fetch=fetch, clock=lambda: self.now, log=lambda m: None, follows=True)
 
     def why(self, folder=SHOW, files=None, **state):
         self.answer = page(**state)
@@ -53,19 +53,35 @@ class Work(Base):
     def test_a_folder_with_nothing_in_work_is_free(self):
         self.assertEqual(self.why(), "")
 
-    def test_a_show_in_its_queue_or_in_work_is_busy(self):
+    def test_a_show_is_busy_only_while_an_episode_is_uploaded_into_it(self):
         name = os.path.basename(SHOW)
-        for state in ({"series": {"active": [name]}}, {"series": {"selected": name}}, {"up_next": [{"series": name}]},
-                      {"orchestrator": {"current": {"kind": "episode", "series": name, "source_name": "x.mkv"}}}):
-            self.assertIn("Visionary", self.why(**state), state)
-            self.assertIn("Visionary", self.why(folder=SHOW + "/", **state), state)
-            self.assertEqual(self.why(folder=f"{T}/Other Show (2001)", **state), "", state)
+        for key in ("finishing", "finishing2"):
+            state = {"orchestrator": {key: {"ep": "S01E01", "series": name, "stage": "upload"}}}
+            self.assertIn("Visionary", self.why(**state), key)
+            self.assertIn("Visionary", self.why(folder=SHOW + "/", **state), key)
+            self.assertEqual(self.why(folder=f"{T}/Other Show (2001)", **state), "", key)
+            self.assertEqual(self.why(orchestrator={key: {"ep": "S01E01", "series": name, "stage": "remux"}}), "", key)
+        for state in ({"series": {"active": [name]}}, {"up_next": [{"series": name}]},
+                      {"orchestrator": {"current": {"kind": "episode", "series": name, "source_name": EP}}}):
+            self.assertEqual(self.why(**state), "", "it looks the folder up again")
+
+    def test_an_upload_that_names_no_show_holds_every_folder(self):
+        self.assertIn("Visionary", self.why(orchestrator={"finishing": {"ep": "S09E09", "stage": "upload"}}))
+        film = {"source": FILM, "movie": True, "stage": "upload"}
+        self.assertEqual(self.why(orchestrator={"finishing": film}), "", "a film's says which film")
+
+    def test_names_as_the_nas_sends_them_over_ftp_are_known(self):
+        for sent in ("Br\u00a8\u00b9no", "Br\u00c3\u00bcno", "Br\u00fcno", "Bru\u0308no"):
+            state = {"orchestrator": {"finishing": {"series": f"{sent} (2001)", "stage": "upload"}}}
+            for real in ("Br\u00fcno (2001)", "Bru\u0308no (2001)"):
+                self.assertIn("Visionary", self.why(folder=f"{T}/{real}", **state), (sent, real))
+            state = {"movies": {"selected": {"items": [{"name": f"{sent}.mkv"}]}}}
+            self.assertIn("Visionary", self.why(files={"Br\u00fcno.mkv": 0}, **state), sent)
 
     def test_a_file_in_work_makes_its_folder_busy(self):
         for state in ({"movies": {"selected": {"items": [{"name": FILM}]}}},
-                      {"orchestrator": {"current": {"kind": "movie", "source_name": FILM}}},
-                      {"orchestrator": {"finishing": {"source": FILM, "movie": True, "stage": "remux"}}},
-                      {"orchestrator": {"finishing2": {"source": FILM, "stage": "remux"}}},
+                      {"orchestrator": {"finishing": {"source": FILM, "movie": True, "stage": "upload"}}},
+                      {"orchestrator": {"finishing2": {"source": FILM, "movie": True, "stage": "upload"}}},
                       {"dv_convert": {"queue": [{"name": FILM, "state": "fetching"}]}}):
             self.assertIn(FILM, self.why(files={FILM: 0}, **state), state)
             self.assertEqual(self.why(**state), "", state)
@@ -78,17 +94,14 @@ class Work(Base):
         self.assertTrue(self.why(files={MASTER: 0}, **state))
         self.assertEqual(self.why(files={FILM: 0}, **state), "")
 
-    def test_a_file_changed_in_the_last_six_hours_keeps_its_folder(self):
+    def test_a_file_changed_in_the_last_six_hours_keeps_its_folder_only_without_an_answer(self):
         self.assertEqual(RECENT_S, 6 * 3600)
-        self.assertIn("6 hours", self.why(files={EP: self.now - RECENT_S + 60}))
-        self.assertEqual(self.why(files={EP: self.now - RECENT_S - 60}), "")
-
-    def test_an_upload_is_known_whatever_it_uploads(self):
-        for key in ("finishing", "finishing2"):
-            self.why(orchestrator={key: {"ep": "S09E09", "stage": "upload"}})
-            self.assertTrue(self.v.uploading(), key)
-            self.why(orchestrator={key: {"ep": "S09E09", "stage": "remux"}})
-            self.assertFalse(self.v.uploading(), key)
+        new, old = {EP: self.now - RECENT_S + 60}, {EP: self.now - RECENT_S - 60}
+        self.assertEqual(self.why(files=new), "", "the page says what is uploaded now")
+        self.answer = OSError("no route")
+        self.v.refresh()
+        self.assertIn("6 hours", self.v.busy(SHOW, new))
+        self.assertEqual(self.v.busy(SHOW, old), "")
 
 
 class Keyed(Base):
@@ -100,6 +113,18 @@ class Keyed(Base):
         self.assertTrue(self.v.keyed(SHOW + "/Season 1"), "it is inside one")
         self.assertFalse(self.v.keyed(f"{T}/Example Show (2016) (2016)"))
 
+    def test_it_goes_ahead_when_visionary_can_follow_the_rename(self):
+        self.assertEqual(self.why(keyed_folders=[SHOW]), "")
+        stuck = {"renames": {"error": "line 3: no such volume"}}
+        self.assertIn("line 3", self.why(keyed_folders=[SHOW], **stuck))
+        self.assertEqual(self.why(keyed_folders=[], **stuck), "", "nothing to follow")
+
+    def test_without_a_record_it_can_read_the_folder_stays(self):
+        self.why(keyed_folders=[SHOW])
+        self.v.follows = False
+        self.assertIn("RENAMES_COPY", self.v.busy(SHOW, {EP: 0}))
+        self.assertEqual(self.v.busy(f"{T}/Other Show (2001)", {EP: 0}), "")
+
     def test_an_accent_written_the_macs_way_is_the_same_name(self):
         self.why(keyed_folders=[f"{T}/Cafe\u0301 (2001)"])
         self.assertTrue(self.v.keyed(f"{T}/Caf\u00e9 (2001)"))
@@ -107,7 +132,7 @@ class Keyed(Base):
 
 class Answers(Base):
     def test_the_last_answer_is_used_while_the_mac_is_away(self):
-        self.why(keyed_folders=[SHOW], orchestrator={"finishing": {"source": FILM, "stage": "upload"}})
+        self.why(keyed_folders=[SHOW], orchestrator={"finishing": {"source": FILM, "movie": True, "stage": "upload"}})
         saved = self.now
         self.now += 90000
         self.answer = OSError("no route")
@@ -119,10 +144,11 @@ class Answers(Base):
     def test_a_page_that_lacks_what_is_read_here_counts_as_no_answer(self):
         self.why(keyed_folders=[SHOW])
         bad = [b"<html>", b"[]", b"null"]
-        for key in ("orchestrator", "movies", "dv_convert", "keyed_folders"):
+        for key in ("orchestrator", "movies", "dv_convert", "keyed_folders", "renames"):
             bad.append({k: v for k, v in page().items() if k != key})
-        bad += [page(movies={"selected": None}), page(dv_convert={"queue": None}), page(orchestrator={"current": "x"}),
-                page(dv_convert={"queue": ["x"]}), page(keyed_folders=[None])]
+        bad += [page(movies={"selected": None}), page(dv_convert={"queue": None}), page(orchestrator={"finishing": "x"}),
+                page(dv_convert={"queue": ["x"]}), page(keyed_folders=[None]),
+                {**page(), "renames": None}]
         for answer in bad:
             self.answer = answer
             self.assertFalse(self.v.refresh(), answer)
@@ -151,7 +177,7 @@ class Answers(Base):
         self.assertTrue(v.refresh())
         self.assertEqual([c[0] for c in self.calls], ["http://mac-a:1/api/state", "http://mac-b:1/api/state"])
         self.assertEqual(self.calls[0][1], {"Authorization": "Bearer k"})
-        v.keyed(SHOW), v.busy(SHOW, {EP: 0}), v.uploading()
+        v.keyed(SHOW), v.busy(SHOW, {EP: 0})
         self.assertEqual(len(self.calls), 2)
         self.answer = page()
         self.assertTrue(v.refresh())

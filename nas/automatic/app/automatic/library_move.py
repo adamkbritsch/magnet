@@ -120,9 +120,8 @@ class LibraryMove:
         self._jobs = list(store.get(JOBS_KEY, []) or [])
 
     # -- asking ----------------------------------------------------------------------------
-    def enqueue(self, path, by="", to="library", name=None, released=False):
-        """name: the folder's new name where it is, instead of a move. released: Visionary has let go of a folder
-        its records are kept under; it still waits while Visionary uploads."""
+    def enqueue(self, path, by="", to="library", name=None):
+        """name: the folder's new name where it is, instead of a move."""
         if to not in ("library", "automated"):
             raise ValueError('"to" is library or automated')
         src, roots, to = str(path).rstrip("/"), self.roots(), to if name is None else "rename"
@@ -134,8 +133,8 @@ class LibraryMove:
             jid = int(self.store.get(ID_KEY, 1) or 1)
             self.store.put(ID_KEY, jid + 1)
             job = {"id": jid, "state": "queued", "step": "check", "src": src, "dest": None, "to": to, "name": name,
-                   "released": released, "by": str(by), "kind": None, "note": None, "error": None, "warnings": [],
-                   "tries": 0, "at": self.clock()}
+                   "by": str(by), "kind": None, "note": None, "error": None, "warnings": [], "tries": 0,
+                   "at": self.clock()}
             self._jobs.append(job)
             try:
                 job["kind"], job["dest"] = destination(roots, src, to, name)
@@ -294,16 +293,10 @@ class LibraryMove:
         return out
 
     def _upscaler(self, job):
-        """What Visionary has a hand in, or "" (its own requests are not asked about). Raises Refused."""
+        """What Visionary has a hand in, or "" (its own requests are not asked about)."""
         if not self.visionary or _by_visionary(job):
             return ""
-        answered = self.visionary.refresh()
-        if self.visionary.keyed(job["src"]):
-            if not job.get("released"):
-                raise Refused("Visionary keeps its records under this folder's name and has not released it")
-            if not answered:                        # a saved answer can't say what it uploads now
-                return "Visionary does not answer, and it may be uploading"
-            return "Visionary is uploading" if self.visionary.uploading() else ""
+        self.visionary.refresh()
         return self.visionary.busy(job["src"], self._changed(job))
 
     def _not_yet(self, job):

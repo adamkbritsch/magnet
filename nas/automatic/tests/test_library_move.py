@@ -210,8 +210,13 @@ class FakeSonarr:
 def free(**more):
     """Visionary's state page with nothing in work, and what a test adds."""
     page = {"orchestrator": {"current": None, "finishing": None, "finishing2": None}, "movies": {"selected": {"items": []}},
-            "dv_convert": {"queue": []}, "series": {"active": []}, "up_next": [], "keyed_folders": []}
+            "dv_convert": {"queue": []}, "keyed_folders": [], "renames": {"error": None}}
     return {**page, **more}
+
+
+def uploading(show):
+    """The state page while Visionary uploads an episode into this show's folder."""
+    return free(orchestrator={"finishing": {"ep": "S01E01", "series": show, "stage": "upload"}})
 
 
 class Base(unittest.TestCase):
@@ -258,7 +263,8 @@ class Base(unittest.TestCase):
             if self.page is None:
                 raise OSError("no route")
             return json.dumps(self.page).encode()
-        return Visionary(self.store, "http://mac:1", "", fetch=fetch, clock=lambda: self.now, log=lambda m: None)
+        return Visionary(self.store, "http://mac:1", "", fetch=fetch, clock=lambda: self.now, log=lambda m: None,
+                         follows=True)
 
     def put(self, rel, data=b"x" * 10):
         p = os.path.join(self.disk, rel)
@@ -1068,7 +1074,7 @@ class Upscales(Base):
             self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E03 HDR10 DV upscaled.mkv")
         self.mover._snapshot = late
         got = self.move(self.dest, to="automated")
-        self.assertEqual((got["state"], "upscale" in got["error"]), ("failed", True), got)
+        self.assertEqual((got["state"], got["error"].startswith(SHOW)), ("failed", True), got)
         self.assertTrue(self.there(self.dest))
         self.assertClean()
 
@@ -1086,13 +1092,14 @@ class SharedCheck(Base):
         self.assertUntouched()
         return got["id"]
 
-    def test_a_show_in_work_waits_until_it_is_done(self):
-        self.page = free(series={"active": [SHOW]})
+    def test_a_show_it_uploads_into_waits_until_that_is_done(self):
+        self.page = uploading(SHOW)
         jid = self.waits("Visionary")
-        self.page = free()
+        self.page = uploading("Other Show (2001)")
         self.assertEqual(self.go_on(jid)["state"], "moved")
 
     def test_a_folder_changed_in_the_last_six_hours_waits_but_not_for_its_own_nfo(self):
+        self.page = None
         p = self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.mkv")
         os.utime(p, (self.now - 3600, self.now - 3600))
         jid = self.waits("6 hours")
@@ -1104,6 +1111,7 @@ class SharedCheck(Base):
     def test_of_two_files_with_one_name_the_later_change_counts(self):
         for late in ("Season 1", "Season 2"):       # whichever the disk lists first
             self.setUp()
+            self.page = None
             for season in ("Season 1", "Season 2"):
                 at = self.now - 3600 if season == late else LONG_AGO
                 os.utime(self.put(f"tv-automated/{SHOW}/{season}/notes.txt"), (at, at))
@@ -1115,56 +1123,30 @@ class SharedCheck(Base):
         def late(job):
             real(job)
             calls.append(1)
-            self.page = free(series={"active": [SHOW]} if len(calls) == 1 else {})
+            self.page = uploading(SHOW) if len(calls) == 1 else free()
         self.mover._snapshot = late
         jid = self.waits("Visionary")
         self.page = free()
         self.assertEqual(self.go_on(jid)["state"], "moved")
 
-    def test_a_folder_its_records_are_keyed_on_is_refused(self):
-        self.page = free(keyed_folders=[self.src])
-        got = self.move()
-        self.assertEqual((got["state"], "Visionary" in got["error"]), ("refused", True), got)
-        self.assertUntouched()
-
-    def test_a_folder_that_becomes_keyed_before_the_rename_stops_it(self):
-        real = self.mover._snapshot
-
-        def late(job):
-            real(job)
-            self.page = free(keyed_folders=[self.src])
-        self.mover._snapshot = late
-        got = self.move()
-        self.assertEqual((got["state"], got["error"].startswith("Visionary")), ("failed", True), got)
-        self.assertUntouched()
-
-    def test_a_released_folder_goes_once_no_upload_runs(self):
+    def test_a_folder_its_records_are_keyed_on_goes_once_it_can_follow(self):
+        self.page = free(keyed_folders=[self.src], renames={"error": "line 3"})
+        jid = self.waits("line 3")
         fresh = self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.mkv")
-        os.utime(fresh, (self.now - 60, self.now - 60))
-        work = {"series": {"active": [SHOW]}, "keyed_folders": [self.src]}
-        self.page = free(**work, orchestrator={"finishing": {"ep": "S01E01", "stage": "upload"}})
-        jid = self.waits("upload", released=True)
-        self.page = None
-        self.now += 60
-        self.mover.tick()
-        self.assertIn("answer", self.mover.view(jid)["note"], "only a fresh answer says that no upload runs")
-        self.assertUntouched()
-        self.page = free(**work)
+        os.utime(fresh, (self.now, self.now))
+        self.page = free(keyed_folders=[self.src])
         self.assertEqual(self.go_on(jid)["state"], "moved")
-
-    def test_released_means_nothing_for_a_folder_that_is_not_keyed(self):
-        self.page = free(series={"active": [SHOW]})
-        self.waits("Visionary", released=True)
+        self.assertEqual(self.recorded, [(self.src, self.dest)])
 
     def test_visionarys_own_request_is_not_held_by_its_own_work(self):
-        self.page = free(series={"active": [SHOW]}, keyed_folders=[self.src])
+        self.page = uploading(SHOW)
         self.asked = 0
         jid = self.mover.enqueue(self.src, "visionary")["id"]
         self.mover.tick()
         self.assertEqual((self.mover.view(jid)["state"], self.asked), ("moved", 0))
 
     def test_while_the_mac_is_away_its_last_answer_holds(self):
-        self.page = free(series={"active": [SHOW]})
+        self.page = uploading(SHOW)
         jid = self.waits("Visionary")
         self.page = None
         self.make().tick()
@@ -1365,11 +1347,11 @@ class Routes(Base):
         self.assertEqual(sent[-1][0], 400)
         asked = []
         api.library_move = types.SimpleNamespace(enqueue=lambda *a, **kw: asked.append((a, kw)) or {"id": 1})
-        for body in ({"path": self.src, "name": SHOW, "released": True}, {"path": self.src, "released": "yes"}):
+        for body in ({"path": self.src, "name": SHOW}, {"path": self.src, "by": "x"}):
             h._body = lambda b=body: b
             h._route("POST")
-        self.assertEqual(asked, [((self.src, ""), {"to": "library", "name": SHOW, "released": True}),
-                                 ((self.src, ""), {"to": "library", "name": None, "released": False})])
+        self.assertEqual(asked, [((self.src, ""), {"to": "library", "name": SHOW}),
+                                 ((self.src, "x"), {"to": "library", "name": None})])
         api.library_move = None
         h._route("POST")
         self.assertEqual(sent[-1][0], 404)

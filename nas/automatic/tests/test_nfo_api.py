@@ -478,7 +478,8 @@ class Startup(unittest.TestCase):
         self._started({**on, "VISIONARY_URL": "http://mac:1", "VISIONARY_TOKEN": "k", "RENAMES_COPY": shared},
                       plex=("http://127.0.0.1:9", "token"))
         mover = self.api.library_move
-        self.assertEqual((mover.visionary.urls, mover.visionary.headers), (["http://mac:1"], {"Authorization": "Bearer k"}))
+        self.assertEqual((mover.visionary.urls, mover.visionary.headers, mover.visionary.follows),
+                         (["http://mac:1"], {"Authorization": "Bearer k"}, True))
         mover.record(TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)")
         for path in (os.path.join(self.data, "renames.jsonl"), shared):
             with open(path) as f:
@@ -486,7 +487,7 @@ class Startup(unittest.TestCase):
             self.assertEqual((line["old"], line["new"], line["by"], line["kind"]),
                              (TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)", "organizer", "folder"))
         self._started({**on, "VISIONARY_URL": "", "RENAMES_COPY": ""}, plex=("http://127.0.0.1:9", "token"))
-        self.assertFalse(self.api.library_move.visionary.status()["on"])
+        self.assertFalse(self.api.library_move.visionary.status()["on"] or self.api.library_move.visionary.follows)
 
     def test_start_nfo_starts_the_checker_only_with_its_switch(self):
         from automatic.nfo import search
