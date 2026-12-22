@@ -104,5 +104,13 @@ def evidence(target, infohash, payload):
     return target, "evidence", f"{h}@{payload.get('at', '')}", {"infohash": h, **payload}
 
 
-def search(target, unit, last, result, next):
-    return target, "search", f"{unit}@{last}", {"unit": unit, "last": last, "result": result, "next": next}
+def rejudge(target, infohash, match, rules, states=None):
+    """A link an older version of the match rules chose, judged by today's: still a match. states: match_detail's,
+    or None to leave the link's own."""
+    h = (infohash or "").lower()
+    return target, "rejudge", f"{h}@{rules}", {"infohash": h, "match": match, "rules": rules, "states": states}
+
+
+def search(target, unit, last, result, next, rules=None):
+    return target, "search", f"{unit}@{last}", {"unit": unit, "last": last, "result": result, "next": next,
+                                                "rules": rules}

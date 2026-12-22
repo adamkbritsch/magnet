@@ -97,6 +97,7 @@ class Search:
     last: str = ""
     result: str = ""                # matched | no-match
     next: str = ""
+    rules: int | None = None        # match.RULES when it was judged; None: before there was one
 
 
 @dataclass
@@ -176,6 +177,7 @@ class Link:
     states: str = ""                # ", "-separated attr:state for the floor attributes (W1 Task 18)
     ids: str = ""                   # what the release's own .nfo or MediaInfo says it is: year, imdb, tvdb (A35)
     header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration, runtime (A39)
+    rules: int | None = None        # match.RULES when a search last judged it
 
 
 @dataclass
@@ -252,7 +254,8 @@ def _optional(parent, made_from, search):
     if made_from is not None:
         _el(parent, "made_from", [("release", made_from.release), ("by", made_from.by)])
     if search is not None:
-        _el(parent, "search", [("last", search.last), ("result", search.result), ("next", search.next)])
+        _el(parent, "search", [("last", search.last), ("result", search.result), ("next", search.next)]
+            + ([("rules", search.rules)] if search.rules is not None else []))
 
 
 def _link(parent, ln, in_history):
@@ -267,6 +270,8 @@ def _link(parent, ln, in_history):
         attrs.append(("ids", ln.ids))
     if ln.header:
         attrs.append(("header", ln.header))
+    if ln.rules is not None:
+        attrs.append(("rules", ln.rules))
     e = _el(parent, "link", attrs)
     _el(e, "uri", text=ln.uri)
     _el(e, "infohash", text=ln.infohash)
@@ -399,7 +404,7 @@ def _read_quality(e):
 def _read_optional(e):
     m, s = e.find("made_from"), e.find("search")
     return (MadeFrom(m.get("release", ""), m.get("by", "")) if m is not None else None,
-            Search(s.get("last", ""), s.get("result", ""), s.get("next", "")) if s is not None else None)
+            Search(s.get("last", ""), s.get("result", ""), s.get("next", ""), _int(s.get("rules"))) if s is not None else None)
 
 
 def _read_link(e):
@@ -417,7 +422,7 @@ def _read_link(e):
                 else Found(),
                 checks=checks, reason=e.get("reason", ""), since=e.get("since", ""),
                 recheck_until=e.get("recheck_until", ""), states=e.get("states", ""), ids=e.get("ids", ""),
-                header=e.get("header", ""))
+                header=e.get("header", ""), rules=_int(e.get("rules")))
 
 
 def _read_episode(e):

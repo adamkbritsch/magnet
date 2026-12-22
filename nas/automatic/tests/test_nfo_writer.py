@@ -307,6 +307,7 @@ class Writer(unittest.TestCase):
         ln.status, ln.ids, ln.header, ln.states = "alive", "imdb://tt0000001", "2026-12-20", "hdr10"
         old = copy.deepcopy(ln)
         old.id, old.infohash, old.reason, old.since = "L2", H2, "dead-a-month", "2026-11-01"
+        ln.rules = 1                                    # old was judged before there was a version
         doc.history.append(old)
         with open(self.nfo(t), "wb") as f:
             f.write(render(doc))
@@ -327,6 +328,9 @@ class Writer(unittest.TestCase):
         after = self.describe_again(t)
         self.assertEqual((after.links, after.history), (before.links, before.history))
         self.assertEqual(len(after.links[0].checks), 1)
+        self.assertEqual((after.links[0].rules, after.history[0].rules), (1, None))
+        with open(self.nfo(t), "rb") as f:
+            self.assertEqual(f.read().count(b"rules="), 1, "none is written for a link that has none")
         self.assertEqual(after.versions[0].covered_by, "L1")
         self.assertEqual([r["link_id"] for r in self.store.nfo_links(target=t)], ["L1"])
 
@@ -782,6 +786,32 @@ class Writer(unittest.TestCase):
                          ("no-match", "2026-12-27T10:00:00+00:00"))
         self.assertEqual([(r["link_id"], r["status"]) for r in self.store.nfo_links(target=t)],
                          [("L1", "alive"), ("L2", "dead-a-month")], "kept for the monthly recheck")
+
+    def test_the_rules_that_judged_a_search_and_a_link_are_kept_and_renewed(self):
+        self.lib.answers[HD_FILE] = streams()
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        found = {"infohash": H2, "uri": f"magnet:?xt=urn:btih:{H2}", "name": "Quiet.Bay.2015.1080p.BluRay.x264-OTHER",
+                 "kind": "movie", "covers": "", "size": 9, "match": "exact", "rules": 1, "found": {"how": "search"}}
+        self.store.nfo_enqueue(*queue.link(t, "", found))
+        self.store.nfo_enqueue(*queue.search(t, "", "2026-12-20T10:00:00+00:00", "matched", "", 1))
+        self.w.tick()
+        doc = read_doc(self.nfo(t))
+        self.assertEqual((doc.links[1].rules, doc.versions[0].search.rules), (1, 1))
+        doc.links[1].states = "source:unknown, audio:evidenced, edition:unknown"
+        with open(self.nfo(t), "wb") as f:
+            f.write(render(doc))
+        st = os.stat(self.nfo(t))
+        self.store.nfo_enqueue(*queue.reread(t, f"{t}/movie.nfo", size=st.st_size, mtime=int(st.st_mtime)))
+        self.store.nfo_enqueue(*queue.rejudge(t, H2, "better", 2, {"source": "stated", "audio": "stated", "hdr": "unknown"}))
+        self.w.tick()
+        ln = read_doc(self.nfo(t)).links[1]
+        self.assertEqual((ln.match, ln.rules), ("better", 2))
+        self.assertEqual(set(ln.states.split(", ")), {"source:stated", "audio:evidenced", "hdr:unknown"},
+                         "what was proved stays, the older rules' other words go")
+        self.store.nfo_enqueue(*queue.rejudge(t, H2, "exact", 3))
+        self.w.tick()
+        self.assertEqual(read_doc(self.nfo(t)).links[1].states, ln.states, "a row with none leaves them")
 
     def test_fps_is_plexs_frame_rate_and_scan_is_separate(self):
         for fps, scan, want in (("23.976", "progressive", ("23.976", "progressive")),

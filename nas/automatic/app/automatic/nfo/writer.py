@@ -795,6 +795,14 @@ class NfoWriter:
             return
         elif kind == "link":
             self._add_link(o, b)
+        elif kind == "rejudge":
+            ln = self._link(o.doc, b["infohash"])
+            if ln is not None:
+                ln.match, ln.rules = b["match"], b["rules"]
+                if b.get("states") is not None:         # what was proved stays (link_evidence reads it)
+                    proved = {a: s for a, s in parse_states(ln.states).items() if s == "evidenced"}
+                    ln.states = format_states({**b["states"], **proved})
+                o.touched = True
         elif kind == "check":
             ln = self._link(o.doc, b["infohash"])
             old = None if ln is not None else next(
@@ -826,7 +834,7 @@ class NfoWriter:
                 o.doc.history.append(ln)
                 o.touched = True
         elif kind == "search":
-            s = Search(last=b.get("last", ""), result=b.get("result", ""), next=b.get("next", ""))
+            s = Search(last=b.get("last", ""), result=b.get("result", ""), next=b.get("next", ""), rules=b.get("rules"))
             for e in _all_entries(o.doc):
                 if (e.key if isinstance(e, Episode) else "") == b.get("unit", ""):
                     e.search = s
@@ -1043,7 +1051,7 @@ class NfoWriter:
                                 odds=d.get("odds"), uri=public_magnet(infohash, d.get("name", ""), d.get("uri")),
                                 infohash=infohash, name=d.get("name", ""),
                                 size=d.get("size"), quality=q, found=f, match=d.get("match", ""),
-                                states=_states_text(d.get("states"))))
+                                states=_states_text(d.get("states")), rules=d.get("rules")))
         o.touched = True
 
     def _evidence(self, o, b):
