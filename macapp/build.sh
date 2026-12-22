@@ -94,7 +94,7 @@ fi
 echo "==> Compiling"
 "$SWIFTC" -target arm64-apple-macosx14.0 -O "${SDKARGS[@]}" \
   "$SRC"/main.swift "$SRC"/Theme.swift "$SRC"/Domains.swift "$SRC"/Settings.swift "$SRC"/Secrets.swift "$SRC"/Routes.swift "$SRC"/Tailnet.swift \
-  "$SRC"/Bookmarks.swift "$SRC"/Magnet.swift "$SRC"/SearchPlugins.swift "$SRC"/Mirrors.swift "$SRC"/Categories.swift "$SRC"/Banners.swift "$SRC"/BrowserTabs.swift \
+  "$SRC"/Bookmarks.swift "$SRC"/Magnet.swift "$SRC"/SearchPlugins.swift "$SRC"/Mirrors.swift "$SRC"/Categories.swift "$SRC"/Banners.swift "$SRC"/BrowserTabs.swift "$SRC"/LiveQueueRules.swift "$SRC"/LiveQueueMachine.swift \
   "$SRC"/Downloads.swift "$SRC"/Automatic.swift "$SRC"/AutomaticViews.swift "$SRC"/AutomaticNotify.swift \
   "$SRC"/NavigationLog.swift "$SRC"/Translator.swift "$SRC"/SitePasswords.swift "$SRC"/CategoriesSettings.swift "$SRC"/WebView.swift "$SRC"/TabStore.swift "$SRC"/SiteIcons.swift "$SRC"/PaneSplit.swift "$SRC"/QBittorrentPane.swift "$SRC"/QBEvents.swift "$SRC"/FilesLibrary.swift "$SRC"/HeldReview.swift "$SRC"/UnmatchedReview.swift "$SRC"/NewTorrents.swift "$SRC"/TorrentHistory.swift "$SRC"/TorrentHistoryView.swift "$SRC"/NewTorrentReplace.swift "$SRC"/shuttle/*.swift "$SRC"/BrowserChrome.swift "$SRC"/RootView.swift \
   -framework AppKit -framework SwiftUI -framework WebKit \

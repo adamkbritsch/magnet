@@ -21,6 +21,10 @@ final class TabStore: ObservableObject {
     private(set) var restored = false
 
     private var controllers: [UUID: WebController] = [:]
+    /// The search queue's tab, while it is open.
+    private(set) var liveQueueID: UUID?
+    /// Its X (or Close Other Tabs) closed it: the queue stops until the next launch.
+    var onLiveQueueClosed: (() -> Void)?
     private var proxies: [ProxyConfiguration] = []
     private var ruleLists: [WKContentRuleList] = []
     private var home: URL?
@@ -57,8 +61,13 @@ final class TabStore: ObservableObject {
         if let existing = controllers[id] { return existing }
         // Before the route is known, a placeholder leaves the shared store's proxy alone.
         let web = WebController(proxies: restored ? proxies : nil, ruleLists: ruleLists)
-        web.onOpenTab = { [weak self] url, opening, byClick in
-            self?.open(url, opening: opening, from: id, byClick: byClick)
+        let record = list.tabs.first(where: { $0.id == id })
+        web.isLiveQueue = record?.role == .liveQueue
+        // The queue's tab opens nothing: no new tabs, no windows.
+        if !web.isLiveQueue {
+            web.onOpenTab = { [weak self] url, opening, byClick in
+                self?.open(url, opening: opening, from: id, byClick: byClick)
+            }
         }
         web.onToast = { [weak self] text, isError in self?.showToast(text, isError: isError) }
         web.onChange = { [weak self, weak web] in
@@ -66,11 +75,21 @@ final class TabStore: ObservableObject {
             self.list.update(id, url: url, title: web.title)
             self.scheduleSave()
         }
-        if let record = list.tabs.first(where: { $0.id == id }) {
+        // The queue's tab loads only what the queue asks for, so showing it never loads a page.
+        if let record, !web.isLiveQueue {
             web.setPending(record.url ?? home, asClick: asClick && record.url != nil)
         }
         controllers[id] = web
         return web
+    }
+
+    /// The search queue's tab: opened last, behind, never selected. Nil until the route is known.
+    func openLiveQueue() -> WebController? {
+        guard restored else { return nil }
+        if let id = liveQueueID, let web = controllers[id] { return web }
+        let record = list.openBehind(nil, role: .liveQueue)
+        liveQueueID = record.id
+        return controller(for: record.id)
     }
 
     // MARK: Route
@@ -169,7 +188,14 @@ final class TabStore: ObservableObject {
         list.close(id, home: home)
         if let web = controllers.removeValue(forKey: id) { web.tearDown() }
         if wasShowing { showSelected() }
+        liveQueueClosed(id)
         scheduleSave()
+    }
+
+    private func liveQueueClosed(_ id: UUID) {
+        guard id == liveQueueID else { return }
+        liveQueueID = nil
+        onLiveQueueClosed?()
     }
 
     /// The kept tab is shown first, so the ones closing never build or load on the way.
@@ -179,6 +205,7 @@ final class TabStore: ObservableObject {
         for other in list.tabs.map(\.id) where other != id {
             list.close(other, home: home)
             controllers.removeValue(forKey: other)?.tearDown()
+            liveQueueClosed(other)
         }
         showSelected()
         scheduleSave()
@@ -243,7 +270,7 @@ final class TabStore: ObservableObject {
     }
 
     private func save() {
-        guard restored, let data = try? JSONEncoder().encode(list) else { return }
+        guard restored, let data = try? JSONEncoder().encode(list.withoutRoleTabs(home: home)) else { return }
         UserDefaults.standard.set(data, forKey: Self.defaultsKey)
     }
 

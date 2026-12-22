@@ -206,5 +206,36 @@ check("siteOnBar matches a mirror",
 check("an unrelated site is not on the bar",
       BarMembership.siteOnBar(u("https://elsewhere.example/"), bar: bar, alsoKnownAs: mirrors) == nil)
 
+print("\nThe search queue's tab")
+do {
+    let id = UUID()
+    let old = #"{"tabs":[{"id":"\#(id.uuidString)","url":"https://1337x.to/home","title":"Home"}],"selected":0,"closed":[],"closedAt":[]}"#
+    let list = try? JSONDecoder().decode(TabList.self, from: old.data(using: .utf8)!)
+    check("test_old_saved_list_decodes_without_role", list?.tabs.count == 1 && list?.tabs.allSatisfy { $0.role == nil } == true)
+
+    var tabs = TabList(home: home)
+    tabs.open(u("https://b.example/"), after: 0, select: false)
+    let queue = tabs.openBehind(nil, role: .liveQueue)
+    check("test_open_behind_keeps_selection",
+          tabs.selected == 0 && tabs.tabs.last?.id == queue.id && queue.role == .liveQueue && queue.url == nil)
+
+    tabs.select(queue.id)
+    let saved = tabs.withoutRoleTabs(home: home)
+    check("test_role_tab_not_saved", saved.tabs.count == 2 && saved.tabs.allSatisfy { $0.role == nil }
+          && saved.tabs.indices.contains(saved.selected), "\(saved.tabs.count) \(saved.selected)")
+
+    var onlyQueue = TabList(home: home)
+    let q2 = onlyQueue.openBehind(nil, role: .liveQueue)
+    onlyQueue.close(onlyQueue.tabs[0].id, home: home)
+    let lone = onlyQueue.withoutRoleTabs(home: home)
+    check("test_only_role_tab_saves_a_home_tab", onlyQueue.tabs.map(\.id) == [q2.id]
+          && lone.tabs.count == 1 && lone.tabs[0].url == home && lone.tabs[0].role == nil)
+
+    var closing = TabList(home: home)
+    let q3 = closing.openBehind(nil, role: .liveQueue)
+    closing.close(q3.id, home: home)
+    check("test_role_tab_not_reopenable", closing.reopen() == nil && closing.tabs.count == 1)
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

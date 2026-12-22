@@ -41,11 +41,15 @@ enum AddressInput {
     }
 }
 
+/// A tab with a job of its own. It is never saved and never comes back with Reopen Closed Tab.
+enum TabRole: String, Codable { case liveQueue }
+
 /// One tab, as it is saved: where it is and what it is called.
 struct TabRecord: Codable, Equatable, Identifiable {
     let id: UUID
     var url: URL?
     var title: String
+    var role: TabRole? = nil
 }
 
 /// The tabs, which one is showing, and the ones closed recently (for Reopen Closed Tab).
@@ -110,8 +114,10 @@ struct TabList: Codable, Equatable {
     /// The last tab is replaced by a fresh home tab: the pane is never empty.
     mutating func close(_ id: UUID, home: URL?) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        closed.append(tabs[index])
-        closedAt.append(index)
+        if tabs[index].role == nil {
+            closed.append(tabs[index])
+            closedAt.append(index)
+        }
         if closed.count > Self.closedLimit {
             closed.removeFirst(closed.count - Self.closedLimit)
             closedAt.removeFirst(closedAt.count - Self.closedLimit)
@@ -126,6 +132,30 @@ struct TabList: Codable, Equatable {
         } else if index == selected {
             selected = min(index, tabs.count - 1)
         }
+    }
+
+    /// A tab with a role, last in the strip, behind whatever is showing.
+    @discardableResult
+    mutating func openBehind(_ url: URL?, role: TabRole) -> TabRecord {
+        let record = TabRecord(id: UUID(), url: url, title: "", role: role)
+        tabs.append(record)
+        return record
+    }
+
+    /// What is saved: the list without its role tabs. A selected role tab hands the
+    /// selection to the next tab, and a list of role tabs alone saves one home tab.
+    func withoutRoleTabs(home: URL?) -> TabList {
+        var copy = self
+        let before = tabs[..<selected].filter { $0.role == nil }.count
+        copy.tabs = tabs.filter { $0.role == nil }
+        copy.run = nil
+        if copy.tabs.isEmpty {
+            copy.tabs = [TabRecord(id: UUID(), url: home, title: "")]
+            copy.selected = 0
+        } else {
+            copy.selected = min(before, copy.tabs.count - 1)
+        }
+        return copy
     }
 
     @discardableResult

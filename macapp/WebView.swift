@@ -97,6 +97,15 @@ final class WebController: NSObject, ObservableObject {
     var onToast: ((String, Bool) -> Void)?
     /// The page's address or title changed, so the saved tab list can follow.
     var onChange: (() -> Void)?
+    /// The search queue's tab: it loads only what the queue asks for, translates nothing,
+    /// never switches mirror on its own, and reports its loads to the queue.
+    var isLiveQueue = false
+    /// The web view was replaced (route or filters changed); the queue redoes its step.
+    var onRebuilt: (() -> Void)?
+    /// A main-frame load finished or failed (queue tab only).
+    var onPageEvent: ((LivePageEvent) -> Void)?
+    /// The last main-frame response's status and headers (queue tab only).
+    private(set) var lastMainResponse: MainResponse?
     /// The page this tab shows once it is first looked at: a restored tab, or one a
     /// rebuild left unloaded because it was not the one on screen.
     private(set) var pendingURL: URL?
@@ -277,6 +286,10 @@ final class WebController: NSObject, ObservableObject {
         // A tab a page opened whose first page never arrived is still that click.
         let asClick = webView.url == nil && (pendingAsClick || clickOpen != nil)
         rebuild(proxies: proxies, ruleLists: ruleLists)
+        if isLiveQueue {
+            onRebuilt?()
+            return
+        }
         guard let page, !isClosed else { return }
         if !loadNow { setPending(page, asClick: asClick) } else if asClick { loadAsClick(page) } else { load(page) }
     }
@@ -346,6 +359,7 @@ final class WebController: NSObject, ObservableObject {
         // what lets a mirror 302 to its canonical domain.
         chain = RedirectGuard.Chain(appInitiated: true,
                                     anchorDomain: url.host.map(registrableDomain))
+        if isLiveQueue { lastMainResponse = nil }
         webView.load(URLRequest(url: url))
     }
     /// The first page of a tab a page opened, judged as the click that opened it: its
@@ -727,6 +741,12 @@ extension WebController: WKNavigationDelegate {
             let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode ?? 0
             NavigationLog.write("response", "\(NavigationLog.describe(navigationResponse.response.url)) "
                 + "\(status) \(navigationResponse.response.mimeType ?? "?"): \(disposition)")
+            if isLiveQueue {
+                let http = navigationResponse.response as? HTTPURLResponse
+                lastMainResponse = MainResponse(status: status, cfMitigated: http?.value(forHTTPHeaderField: "cf-mitigated"),
+                                                server: http?.value(forHTTPHeaderField: "Server"),
+                                                retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+            }
         }
         switch disposition {
         case .capture:
@@ -825,7 +845,7 @@ extension WebController: WKNavigationDelegate {
         clickInFlight = nil
         clickOpen = nil
         onChange?()
-        translator.reset()
+        if !isLiveQueue { translator.reset() }
         // Spent. It covered this navigation and its redirects; it does not extend to
         // whatever the page does once it is on screen.
         chain.appInitiated = false
@@ -835,7 +855,7 @@ extension WebController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         NavigationLog.write("finish", NavigationLog.describe(webView.url))
         navigationInFlight = false
-        translator.pageLoaded()
+        if isLiveQueue { onPageEvent?(.finished) } else { translator.pageLoaded() }
         // The site's icon for the tab and the bar, read through this page's own route.
         MainActor.assumeIsolated { SiteIcons.shared.capture(from: webView) }
         // The challenge page reloads itself when solved, so this fires again with
@@ -882,6 +902,11 @@ extension WebController: WKNavigationDelegate {
             return
         }
         if ns.domain == "WebKitErrorDomain" && (ns.code == 101 || ns.code == 102) { return }
+        // The queue paces its own retries; it never hops mirrors or shows a notice here.
+        if isLiveQueue {
+            onPageEvent?(.failed("\(ns.domain) \(ns.code)"))
+            return
+        }
 
         // A chip pointing at a site that has gone away used to do nothing at all:
         // the only consumer of onLoadFailure is an empty closure, so the previous
