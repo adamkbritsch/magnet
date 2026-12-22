@@ -17,7 +17,8 @@ class Basics(unittest.TestCase):
         from dataclasses import fields, FrozenInstanceError
         from automatic.nfo.types import Candidate, Check, ScoredLink
         self.assertEqual([f.name for f in fields(Candidate)],
-                         ["name", "infohash", "magnet", "seeders", "leechers", "size", "page", "site", "size_tol"])
+                         ["name", "infohash", "magnet", "seeders", "leechers", "size", "page", "site", "size_tol",
+                          "confirmed"])
         self.assertEqual(Candidate("n", "h", None, 1, 0, 10, None, "s").size_tol, 0)
         self.assertEqual([f.name for f in fields(Check)],
                          ["at", "seeders", "leechers", "completed", "trackers", "method", "confirmed"])

@@ -2,6 +2,7 @@
 file, and in what order are the candidates that may."""
 import re
 
+from .constants import ALIVE_MIN_SEEDERS
 from .release import SOURCE_RANK, parse_release
 
 RESOLUTION_RANK = {"2160p": 5, "1080p": 4, "720p": 3, "576p": 2, "480p": 1}
@@ -48,6 +49,11 @@ def _high_fps(r, name=None):
 FLOOR_ATTRS = ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos")
 STATES = ("stated", "evidenced", "inferred", "unknown")
 BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runtime: half its bitrate) is worse
+HEALTHY_SEEDERS = 5     # the hub's P2: within a tier, links with fewer seeders go after those with this many
+# Must match as the floor does, with the same states (the hub's P1): the edition or cut, and the NAS
+# file's audio language. Frame rate must match too, as a class (HIGH_FPS above).
+MATCH_ATTRS = ("edition", "language")
+STATE_ATTRS = FLOOR_ATTRS + MATCH_ATTRS
 LEARN_MIN = 3           # agreeing findings before a learned rule infers; one disagreement retires it
 
 
@@ -57,8 +63,68 @@ def learned_key(group, source, attr):
 
 
 def unconfirmed(states):
-    """The unknown floor attributes, in FLOOR_ATTRS order."""
-    return [a for a in FLOOR_ATTRS if states.get(a) == "unknown"]
+    """The unknown floor and must-match attributes, in STATE_ATTRS order."""
+    return [a for a in STATE_ATTRS if states.get(a) == "unknown"]
+
+
+def alive(c):
+    """The plan's Alive rule: ALIVE_MIN_SEEDERS seeders, or one seeder seen on a second tracker."""
+    return c.seeders >= ALIVE_MIN_SEEDERS or (c.seeders >= 1 and getattr(c, "confirmed", 0) >= 2)
+
+
+def _edition(nas, cand, drop, states):
+    """The edition or cut: a name stating another one is no match; one silent on the NAS file's is
+    unknown (Theatrical is the film with no edition)."""
+    t = "theatrical"
+    have, said = _editions(nas) - drop, _editions(cand) - drop
+    cut, named = have - {t}, said - {t}
+    if named - cut or (t in said and cut):
+        return False
+    if cut - named:
+        states["edition"] = "unknown"
+    elif cut:
+        states["edition"] = "stated"
+    return True
+
+
+def _language(nas, cand, states):
+    """The NAS file's audio language (its default stream's, from Plex, or its name's) must be on
+    offer. A name with no language word is the usual English release; MULTi likely holds it."""
+    have = set() if "multi" in nas.languages else set(nas.languages)
+    said = set(cand.languages)
+    multi = "multi" in said
+    said.discard("multi")
+    if not said and not multi:
+        if have - {"en"}:
+            states["language"] = "unknown"
+        return True
+    if have:
+        if have <= said:
+            states["language"] = "stated"
+            return True
+        if multi:
+            states["language"] = "inferred"
+            return True
+        return False
+    if not multi and "en" not in said:
+        states["language"] = "unknown"          # a dub, or the film's own language: unknown
+    return True
+
+
+def _film(r):
+    return r.season is None and not r.air_date and not r.episodes and not r.pack
+
+
+def _stand_in_worse(nas, cand, nas_size, cand_size, nas_runtime, cand_runtime, source_size):
+    """The hub's P3. A master's own size says nothing; with its source release's size known, a
+    candidate of the same film compares against that. A film cut merged from episodes compares
+    with the episode set by bitrate: cand_runtime is the episodes' runtimes summed."""
+    if not cand_size:
+        return False
+    if _film(nas) and not _film(cand):
+        return (bool(nas_size and nas_runtime and cand_runtime)
+                and cand_size / cand_runtime < BITRATE_FLOOR * nas_size / nas_runtime)
+    return bool(source_size) and _same_cover(nas, cand) and cand_size < BITRATE_FLOOR * source_size
 
 
 def _from_quality(attr, v):
@@ -154,7 +220,7 @@ def _audio(nas, vals, states):
 
 
 def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, learned=None, nas_size=None,
-                 cand_size=None):
+                 cand_size=None, nas_runtime=None, cand_runtime=None, source_size=None):
     """(kind, states): the kind as match gives it ('exact', 'better', 'source-unverified',
     'stand-in' or None) and {attr: stated | evidenced | inferred | unknown} for each floor
     attribute the NAS file has (the owner's ruling, 2026-12-22: an unknown is never worse).
@@ -186,7 +252,7 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     if nas.year is not None and cand.year is None and nas.season is None and not nas.air_date:
         return None, states
     drop = (_LOCAL_KEYS if stand_in else set()) | _FPS_KEYS       # frame rate is its class, below
-    if _editions(nas) - drop != _editions(cand) - drop:
+    if not _edition(nas, cand, drop, states) or not _language(nas, cand, states):
         return None, states
     high = _high_fps(nas) and not set(nas.specials) & MADE_HERE
     if _high_fps(cand, cand_name) != high:
@@ -197,7 +263,10 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
             v, states["source"] = vals["source"]
             if v is not None and not _source_ok(nas.source, v)[0]:
                 return None, states
-        return ("stand-in" if _audio(nas, vals, states) else None), states
+        if not _audio(nas, vals, states) or _stand_in_worse(nas, cand, nas_size, cand_size, nas_runtime,
+                                                            cand_runtime, source_size):
+            return None, states
+        return "stand-in", states
 
     equal = True
     if nas.resolution is not None:
@@ -263,7 +332,8 @@ def _same_size(cand, nas_size):
     return nas_size is not None and cand.size is not None and abs(cand.size - nas_size) <= cand.size_tol
 
 
-def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None):
+def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, floor=True, nas_runtime=None,
+         runtime_of=None, source_size=None):
     """The candidates that match, best first: same size as the NAS file, then the tier (stated
     or evidenced, inferred, unconfirmed), then same group, then exact before better before
     source-unverified, then seeders. Better ones are dropped when an exact one with nothing
@@ -272,13 +342,21 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None):
 
     stand_in: a master's sources (see match_detail), best first: the tier, the master's group,
     then the highest SOURCE_RANK, then the highest resolution, then seeders. The master's size
-    says nothing."""
+    says nothing.
+
+    The hub's P2: only live candidates (alive) are ranked, unless floor is False (the weakest of a
+    version's links, whose liveness its checks decide); within a tier, those under HEALTHY_SEEDERS
+    go after the rest. runtime_of(cand), nas_runtime and source_size feed match_detail's stand-in
+    sizes."""
     best = {}
     for c in cands:
+        if floor and not alive(c):
+            continue
         r = parse_release(c.name)
         kind, states = match_detail(nas, r, stand_in=stand_in, cand_name=c.name, learned=learned,
                                     evidence=evidence_of(c) if evidence_of else None,
-                                    nas_size=nas_size, cand_size=c.size)
+                                    nas_size=nas_size, cand_size=c.size, nas_runtime=nas_runtime,
+                                    cand_runtime=runtime_of(c) if runtime_of else None, source_size=source_size)
         if kind is None:
             continue
         held = best.get(c.infohash)
@@ -295,7 +373,8 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None):
     def order(x):
         c, r, kind, t = x
         if stand_in:
-            return (t, not same_group(r), -SOURCE_RANK.get(r.source, 0), -RESOLUTION_RANK.get(r.resolution, 0),
-                    -c.seeders)
-        return (not _same_size(c, nas_size), t, not same_group(r), KIND_ORDER[kind], -c.seeders)
+            return (t, c.seeders < HEALTHY_SEEDERS, not same_group(r), -SOURCE_RANK.get(r.source, 0),
+                    -RESOLUTION_RANK.get(r.resolution, 0), -c.seeders)
+        return (not _same_size(c, nas_size), t, c.seeders < HEALTHY_SEEDERS, not same_group(r), KIND_ORDER[kind],
+                -c.seeders)
     return [c for c, _, _, _ in sorted(kept, key=order)]

@@ -10,10 +10,10 @@ import re
 import threading
 import unicodedata
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
-from .match import match, rank
+from .match import alive, match, rank
 from .release import is_visionary_master, parse_release
 from .types import Candidate
 
@@ -163,7 +163,7 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
     held = {str(e.get("infohash") or "").lower() for e in existing}
     kinds = {}
     for c in cands:
-        if c.infohash in held or c.infohash in excluded or c.seeders < ALIVE_MIN_SEEDERS:
+        if c.infohash in held or c.infohash in excluded or not alive(c):
             continue
         kind = match(nas, parse_release(c.name), nas_size, c.size, stand_in, cand_name=c.name)
         if kind is not None:
@@ -195,7 +195,7 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
         weakest = _last_by_rank(nas, nas_size, dead, stand_in)
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
     weakest = _last_by_rank(nas, nas_size, checked, stand_in)
-    first = rank(nas, nas_size, [top, weakest["candidate"]], stand_in)
+    first = rank(nas, nas_size, [top, weakest["candidate"]], stand_in, floor=False)   # its checks say it lives
     if first and first[0].infohash == top.infohash:
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
     return Pick((), ())
@@ -204,7 +204,7 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
 def _last_by_rank(nas, nas_size, links, stand_in=False):
     """The weakest of these links: last by rank; one that no longer matches at all is weaker still."""
     order = {c.infohash: i for i, c in enumerate(rank(nas, nas_size, [e["candidate"] for e in links if e.get("candidate")],
-                                                      stand_in))}
+                                                      stand_in, floor=False))}
     return max(links, key=lambda e: order.get(getattr(e.get("candidate"), "infohash", None), len(order)))
 
 
@@ -438,10 +438,11 @@ def _covers(link, unit):
 
 def _held(link):
     seeders = link.checks[0].seeders if link.checks else 0
+    confirmed = link.checks[0].confirmed if link.checks else 0
     return {"id": link.id, "infohash": (link.infohash or "").lower(), "match": link.match,
             "alive": link.status == "alive", "unchecked": link.status == "unchecked",
             "candidate": Candidate(link.name, (link.infohash or "").lower(), link.uri, seeders, 0, link.size,
-                                   link.found.page or None, link.found.site, 0)}
+                                   link.found.page or None, link.found.site, 0, confirmed)}
 
 
 def _unknown_master(x) -> bool:
@@ -457,6 +458,12 @@ def _master_release(file, kind):
     """What a master's name says about its original, read the way W1 reads it (step1.describe)."""
     from .step1 import describe
     return describe((file or "").rsplit("/", 1)[-1], "", None, "movie" if kind == "movie" else "show").release
+
+
+def _spoken(nas, entry):
+    """The NAS parse with its file's audio language, which the .nfo keeps from Plex (the hub's P1)."""
+    lang = getattr(getattr(entry, "quality", None), "language", "") if entry is not None else ""
+    return replace(nas, languages=(lang,)) if lang else nas
 
 
 def _unit(doc, unit, kind, file):
@@ -475,6 +482,7 @@ def _unit(doc, unit, kind, file):
             made = v.made_from.release if v.made_from and v.made_from.release else ""
             nas = parse_release(made or v.release or v.file)
             size = None if made else v.size
+        nas = _spoken(nas, v)
         existing = [_held(l) for l in doc.links
                     if l.name and match(nas, parse_release(l.name), size, l.size, stand_in,
                                         cand_name=l.name) is not None]
@@ -493,14 +501,15 @@ def _unit(doc, unit, kind, file):
             return None
         else:
             nas = parse_release(rel)
+        nas = _spoken(nas, (plain or eps)[0])
         return nas, None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps], stand_in
     e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
     if e is None or not (e.release or e.file):
         return None
     if _unknown_master(e):
-        return (_master_release(e.file, "show"), None, [_held(l) for l in doc.links if _covers(l, unit)],
+        return (_spoken(_master_release(e.file, "show"), e), None, [_held(l) for l in doc.links if _covers(l, unit)],
                 excluded, [e.key], True)
-    return (parse_release(e.release or e.file), e.size, [_held(l) for l in doc.links if _covers(l, unit)],
+    return (_spoken(parse_release(e.release or e.file), e), e.size, [_held(l) for l in doc.links if _covers(l, unit)],
             excluded, [e.key], False)
 
 
@@ -531,7 +540,7 @@ def _handle(ctx, query, rows, units, now, live, acc):
             continue
         nas, size, existing, excluded, record, stand_in = info
         p = pick(nas, size, existing, cands, excluded, stand_in)
-        matched = any(c.infohash not in excluded and c.seeders >= ALIVE_MIN_SEEDERS
+        matched = any(c.infohash not in excluded and alive(c)
                       and match(nas, parse_release(c.name), size, c.size, stand_in, cand_name=c.name) is not None
                       for c in cands)
         for c, kind_match in p.adds:

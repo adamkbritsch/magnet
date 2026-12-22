@@ -1,4 +1,5 @@
 """movie.nfo / tvshow.nfo: read, written, derived (made-up titles and hashes only)."""
+import dataclasses
 import os
 import tempfile
 import unittest
@@ -101,7 +102,7 @@ class Document(unittest.TestCase):
 
     def test_scan_survives_a_round_trip(self):
         d = movie_doc(versions=[version()])
-        d.versions[0].quality.fps, d.versions[0].quality.scan = "29.970", "interlaced"
+        d.versions[0].quality = dataclasses.replace(d.versions[0].quality, fps="29.970", scan="interlaced")
         derive(d)
         raw = render(d)
         self.assertIn(b'fps="29.970" scan="interlaced"', raw, "scan sits right after fps")
@@ -124,10 +125,16 @@ class Document(unittest.TestCase):
         said = Quality(hdr="HDR10", dv="true", atmos="true").to_release()
         self.assertEqual((said.hdr, said.dv, said.atmos), ("HDR10", True, True))
 
+    def test_quality_language_round_trips_and_is_absent_when_unset(self):
+        d = movie_doc(links=[link()])
+        self.assertNotIn(b"language=", render(d))
+        d.links[0].quality = dataclasses.replace(d.links[0].quality, language="fr")       # Q1080 is shared
+        self.assertEqual(read_doc(write(d)).links[0].quality.language, "fr")
+
     def test_quality_states_round_trip_and_are_absent_when_unset(self):
         d = movie_doc(links=[link()])
         self.assertNotIn(b"states=", render(d))
-        d.links[0].quality.states = "hdr:evidenced"
+        d.links[0].quality = dataclasses.replace(d.links[0].quality, states="hdr:evidenced")
         self.assertEqual(read_doc(write(d)).links[0].quality.states, "hdr:evidenced")
 
     def test_link_states_round_trip(self):

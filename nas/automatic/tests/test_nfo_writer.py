@@ -27,11 +27,11 @@ HD_FILE = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv"
 
 def streams(res="1080", codec="h264", profile="high", title="1080p (H.264)", dovi=False, audio="dca", ch=6,
             width=1920, bitrate=13000, ready=True, plex_title="Quiet Bay", year=2015, fps="23.976",
-            scan="progressive", folders=(), guids=("imdb://tt0000001",)):
+            scan="progressive", folders=(), guids=("imdb://tt0000001",), language=""):
     return PlexStreams(rating_key="7", title=plex_title, year=year, edition="", guids=tuple(guids),
                        width=width, video_resolution=res, video_codec=codec, video_profile=profile, bitrate=bitrate,
                        audio_codec=audio, audio_channels=ch, dovi=dovi, display_title=title, color_trc="",
-                       ready=ready, frame_rate=fps, scan_type=scan, folders=tuple(folders))
+                       ready=ready, frame_rate=fps, scan_type=scan, folders=tuple(folders), audio_language=language)
 
 
 UHD = streams(res="4k", codec="hevc", profile="main 10", title="4K DoVi/HDR10 (HEVC Main 10)", dovi=True,
@@ -444,6 +444,14 @@ class Writer(unittest.TestCase):
         doc = read_doc(self.nfo(t))
         self.assertEqual(doc.versions[0].quality.states, "hdr:evidenced, dv:evidenced")
         self.assertEqual(doc.links[0].quality.states, "", "a link's own quality is its name's")
+
+    def test_the_default_audio_language_from_plex_is_recorded_as_evidenced(self):
+        self.lib.answers[HD_FILE] = streams(language="fr")
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        q = read_doc(self.nfo(t)).versions[0].quality
+        self.assertEqual((q.language, q.states), ("fr", "hdr:evidenced, dv:evidenced, language:evidenced"))
+        self.assertEqual(read_doc(self.nfo(t)).links[0].quality.language, "", "a link's own quality is its name's")
 
     def test_a_skipped_folder_gets_no_nfo_and_its_rows_wait(self):
         t = f"{MOVIES}/Quiet Bay (2015)"

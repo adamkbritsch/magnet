@@ -111,7 +111,11 @@ def _quality_from(d, plex_used, streams=None):
         # Plex's streams say so: SDR and no Dolby Vision are known, not unknown.
         q.hdr = d.release.hdr or "none"
         q.dv = "true" if d.release.dv else "false"
-        q.states = format_states({"hdr": "evidenced", "dv": "evidenced"})
+        proven = {"hdr": "evidenced", "dv": "evidenced"}
+        if streams is not None and streams.audio_language:
+            q.language = streams.audio_language
+            proven["language"] = "evidenced"
+        q.states = format_states(proven)
         if streams is not None:
             # A plain frame rate; whether it is interlaced is its own attribute.
             q.fps = streams.frame_rate or ""
@@ -123,7 +127,7 @@ def _fill_unknown(q, known):
     """A link's quality is what its name says; what the name leaves unknown is the file's, since
     the file came from that torrent."""
     for f in fields(Quality):
-        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in ("source_from", "width", "fps", "states"):
+        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in ("source_from", "width", "fps", "states", "language"):
             setattr(q, f.name, getattr(known, f.name))
     if q.source_from == "unknown" and q.source:
         q.source_from = known.source_from

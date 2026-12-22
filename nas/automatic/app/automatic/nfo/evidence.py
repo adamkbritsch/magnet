@@ -1,6 +1,6 @@
 """What W4 learns about a link beyond its name (W1 Task 18): the states string a link records,
 the evidenced values W4 passes back to match_detail, and the learned table (kv nfo.learned)."""
-from .match import FLOOR_ATTRS, STATES, learned_key
+from .match import FLOOR_ATTRS, STATE_ATTRS, STATES, learned_key
 
 LEARNED_KEY = "nfo.learned"         # {learned_key: {value: findings}}; match_detail reads it
 EVIDENCE_SOURCES = ("metadata-name", "detail-page", "nfo-file", "mediainfo")
@@ -11,13 +11,13 @@ def parse_states(text):
     out = {}
     for part in (text or "").split(","):
         attr, _, state = part.strip().partition(":")
-        if attr in FLOOR_ATTRS and state in STATES:
+        if attr in STATE_ATTRS and state in STATES:
             out[attr] = state
     return out
 
 
 def format_states(states):
-    return ", ".join(f"{a}:{states[a]}" for a in FLOOR_ATTRS if states.get(a) in STATES)
+    return ", ".join(f"{a}:{states[a]}" for a in STATE_ATTRS if states.get(a) in STATES)
 
 
 def link_evidence(link):

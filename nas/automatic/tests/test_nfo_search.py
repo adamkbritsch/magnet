@@ -166,6 +166,28 @@ class PickTest(unittest.TestCase):
         held[1]["alive"] = False                                     # a dead link is the weakest, however it ranks
         self.assertEqual(pick(nas, None, held, [web("EEE", 9, 20)], set()), Pick(((web("EEE", 9, 20), "exact"),), ("L2",)))
 
+    def test_a_live_link_with_one_seeder_is_displaced_only_when_beaten(self):
+        # Its checks decide that it is alive (one seeder, seen on a second tracker): rank's floor,
+        # which judges new results, never drops it from the comparison.
+        nas = parse_release(WEB)
+        held = [link(f"L{i}", web(g, i, s)) for i, (g, s) in enumerate([("GRP", 90), ("AAA", 80), ("BBB", 70),
+                                                                        ("CCC", 60), ("GRP", 1)], 1)]
+        self.assertEqual(pick(nas, None, held, [web("EEE", 9, 3)], set()), Pick((), ()),
+                         "3 seeders of another group: the same tier, under 5 like it, and not the master's group")
+        self.assertEqual(pick(nas, None, held, [web("EEE", 9, 1)], set()), Pick((), ()),
+                         "a new result with one seeder is not alive")
+
+    def test_the_nas_files_language_from_its_nfo_joins_its_parse(self):
+        from dataclasses import replace
+
+        from automatic.nfo import search
+        from test_nfo_doc import movie_doc, version as doc_version
+        v = doc_version()
+        v.quality = replace(v.quality, language="fr")
+        self.assertEqual(search._unit(movie_doc(versions=[v], links=[]), "", "movie", v.file)[0].languages, ("fr",))
+        plain = doc_version()
+        self.assertEqual(search._unit(movie_doc(versions=[plain], links=[]), "", "movie", plain.file)[0].languages, ())
+
     def test_excluded_hash_never_returns(self):
         nas = parse_release(WEB)
         self.assertEqual(pick(nas, None, [], [web("AAA", 7, 99)], {hx(7)}).adds, ())
@@ -224,10 +246,13 @@ class BackfillTest(unittest.TestCase):
                        "", None, "movie").release
         cands = [cand("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP", 1, seeders=90),          # source worse
                  cand("Example.Film.2017.720p.BluRay.x264.DTS-HD.MA.5.1-OTHER", 2, seeders=40),  # 720p, SDR: fine
-                 cand("Example.Film.2017.1080p.BluRay.x264.DTS-HD.MA.5.1-GRP", 3, seeders=4),
+                 cand("Example.Film.2017.1080p.BluRay.x264.DTS-HD.MA.5.1-GRP", 3, seeders=5),
                  cand("Example.Film.2017.1080p.BluRay.x264.AAC2.0-ZZZ", 4, seeders=60)]          # audio worse
         p = pick(nas, None, [], cands, set(), stand_in=True)
         self.assertEqual([c.infohash for c, _ in p.adds], [hx(3), hx(2)])       # the master's group first
+        cands[2] = cand("Example.Film.2017.1080p.BluRay.x264.DTS-HD.MA.5.1-GRP", 3, seeders=4)
+        p = pick(nas, None, [], cands, set(), stand_in=True)
+        self.assertEqual([c.infohash for c, _ in p.adds], [hx(2), hx(3)], "under 5 seeders: after (the hub's P2)")
 
 
     def test_low_score_target_researched_after_seven_days(self):

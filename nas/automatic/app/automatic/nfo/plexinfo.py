@@ -38,8 +38,24 @@ class PlexStreams:
     extended_display_title: str = ""   # the video stream's; today's HDR10+ detection reads it too
     frame_rate: str = ""               # the video stream's frameRate as Plex gives it, "" while unknown
     scan_type: str = ""                # the video stream's scanType: progressive | interlaced | ""
+    audio_language: str = ""           # the default audio stream's language (ISO 639-1 where known), "" unknown
     folders: tuple = ()                # where Plex keeps the item (relay paths where they map): a film's
                                        # part folders, an episode's show locations; two or more = a split item
+
+
+_ISO2 = {"eng": "en", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita": "it", "spa": "es", "por": "pt",
+         "rus": "ru", "jpn": "ja", "kor": "ko", "zho": "zh", "chi": "zh", "hin": "hi", "pol": "pl", "nld": "nl",
+         "dut": "nl", "swe": "sv", "dan": "da", "nor": "no", "fin": "fi", "tur": "tr", "ara": "ar", "ces": "cs",
+         "cze": "cs", "hun": "hu", "tam": "ta", "tel": "te"}
+
+
+def _audio_language(streams):
+    """The selected audio stream's language, else the first audio stream's: two letters where known."""
+    audio = [s for s in streams if s.get("streamType") == 2]
+    s = next((s for s in audio if s.get("selected")), audio[0] if audio else {})
+    tag = str(s.get("languageTag") or "").split("-")[0].lower()
+    code = str(s.get("languageCode") or "").lower()
+    return tag or _ISO2.get(code, code)
 
 
 def _parts(meta):
@@ -161,5 +177,5 @@ class PlexLibrary:
                 display_title=video.get("displayTitle", "") or "", color_trc=video.get("colorTrc", "") or "",
                 ready=bool(streams), extended_display_title=video.get("extendedDisplayTitle", "") or "",
                 frame_rate=_text(video.get("frameRate")), scan_type=_text(video.get("scanType")),
-                folders=self._folders(meta))
+                audio_language=_audio_language(streams), folders=self._folders(meta))
         return None

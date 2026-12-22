@@ -52,6 +52,7 @@ class Quality:
     atmos: str = ""
     group: str = ""
     specials: str = ""              # ", "-separated
+    language: str = ""              # the default audio stream's (Plex), on a version only; written only when set
     states: str = ""                # ", "-separated attr:state (evidenced: Plex's streams proved it); written only when set
 
     @classmethod
@@ -235,7 +236,8 @@ def _el(parent, tag, attrs=(), text=None):
 
 
 def _quality(parent, q):
-    _el(parent, "quality", [(a, getattr(q, a)) for a in QUALITY_ATTRS] + ([("states", q.states)] if q.states else []))
+    _el(parent, "quality", [(a, getattr(q, a)) for a in QUALITY_ATTRS]
+        + [(a, getattr(q, a)) for a in ("language", "states") if getattr(q, a)])
 
 
 def _optional(parent, made_from, search):
@@ -366,7 +368,7 @@ def _text(e, tag):
 
 def _read_quality(e):
     q = e.find("quality")
-    return Quality(**{a: q.get(a, "") for a in QUALITY_ATTRS + ("states",)}) if q is not None else Quality()
+    return Quality(**{a: q.get(a, "") for a in QUALITY_ATTRS + ("language", "states")}) if q is not None else Quality()
 
 
 def _read_optional(e):

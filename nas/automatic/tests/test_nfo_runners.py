@@ -401,7 +401,7 @@ class CheckRunnerTest(unittest.TestCase):
         self.assertEqual(self.ctx.kinds("check")[0][3]["status"], "no-seeders")
 
     def test_a_new_primary_link_gets_a_metadata_check(self):
-        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3, status="unchecked"), link_obj("L2", 2, "OTHER", 30)])
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 5, status="unchecked"), link_obj("L2", 2, "OTHER", 30)])
         self.ctx.store.links = [row(MOVIE, "L1", 1, status="unchecked"), row(MOVIE, "L2", 2)]
         checker = FakeChecker()
         check.tick(self.ctx, checker=checker)
@@ -431,7 +431,7 @@ class CheckRunnerTest(unittest.TestCase):
         self.assertEqual(checker.firsts, [hx(2)])
 
     def test_a_link_that_becomes_primary_is_checked_then(self):
-        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3), link_obj("L2", 2, "OTHER", 30)])
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 5), link_obj("L2", 2, "OTHER", 30)])
         self.ctx.store.links = [row(MOVIE, "L1", 1), row(MOVIE, "L2", 2)]
         checker = FakeChecker()
         check.tick(self.ctx, checker=checker)

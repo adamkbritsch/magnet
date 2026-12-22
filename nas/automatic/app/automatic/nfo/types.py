@@ -14,6 +14,7 @@ class Candidate:
     page: str | None          # the result's detail page
     site: str
     size_tol: int = 0         # bytes: a site that shows rounded sizes sends half a unit of its last digit
+    confirmed: int = 0        # trackers a check saw a seeder on (the Alive rule's second tracker)
 
 
 @dataclass(frozen=True)

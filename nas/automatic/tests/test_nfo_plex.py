@@ -143,6 +143,20 @@ class Library(unittest.TestCase):
         self.assertIn("HDR10+", s.extended_display_title)     # today's HDR10+ detection reads both titles
         self.assertEqual((s.frame_rate, s.scan_type), ("23.976", "progressive"))
 
+    def test_the_default_audio_streams_language_is_kept(self):
+        one = item("77", media(self.PLEX_FILE))
+        streams = one["Media"][0]["Part"][0]["Stream"]
+        streams[1].update({"languageTag": "en", "languageCode": "eng"})
+        streams.append({"streamType": 2, "languageTag": "fr", "languageCode": "fra", "selected": True})
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+        self.assertEqual(lib.find(self.FILE, "movie").audio_language, "fr", "the selected stream, else the first")
+        del streams[2]
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+        self.assertEqual(lib.find(self.FILE, "movie").audio_language, "en")
+        del streams[1]["languageTag"]
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+        self.assertEqual(lib.find(self.FILE, "movie").audio_language, "en", "a three-letter code, made two")
+
     def test_a_movies_folders_are_where_its_parts_sit(self):
         same = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"
         apart = "/data/disk2/Movies/Quiet Bay Old/Quiet Bay.mkv"

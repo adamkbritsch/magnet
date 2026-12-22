@@ -28,6 +28,7 @@ class Release:
     episodes: tuple
     air_date: str | None
     pack: str | None              # None | season-pack | multi-season | complete-series
+    languages: tuple = ()         # audio languages the name's tags state (ISO 639-1, sorted), "multi" for MULTi/DUAL
 
 
 # Vocabulary of canonical bracket tokens, as the renamers write them.
@@ -329,6 +330,7 @@ def _scene(tail, edition):
         sp.append("Theatrical")
     if "unrated" in nl and "unrated" not in edn:
         sp.append("Unrated")
+    f["languages"] = _languages(tail)
     return f
 
 
@@ -355,6 +357,36 @@ DAILY = re.compile(r'(?<!\d)((?:19|20)\d{2})[.\-](\d{2})[.\-](\d{2})(?!\d)')
 COMPLETE = re.compile(r'(?<![A-Za-z0-9])complete(?:[\s._-]+series)?(?![A-Za-z0-9])', re.I)
 
 
+# Audio-language words in a scene name's tags. A short code counts only in capitals (ITA, iTA);
+# a Title-case word is a title's ("The.French.Mistake"), never a tag.
+LANGUAGE_WORDS = {
+    "multi": "multi", "dual": "multi", "english": "en", "french": "fr", "truefrench": "fr", "vff": "fr", "vfq": "fr",
+    "vf2": "fr", "vfi": "fr", "german": "de", "italian": "it", "spanish": "es", "castellano": "es", "latino": "es",
+    "portuguese": "pt", "russian": "ru", "japanese": "ja", "korean": "ko", "chinese": "zh", "mandarin": "zh",
+    "cantonese": "zh", "hindi": "hi", "tamil": "ta", "telugu": "te", "polish": "pl", "dutch": "nl", "swedish": "sv",
+    "danish": "da", "norwegian": "no", "finnish": "fi", "turkish": "tr", "arabic": "ar", "czech": "cs",
+    "hungarian": "hu"}
+LANGUAGE_CODES = {"eng": "en", "ger": "de", "deu": "de", "ita": "it", "esp": "es", "spa": "es", "por": "pt",
+                  "rus": "ru", "jpn": "ja", "jap": "ja", "kor": "ko", "chi": "zh", "swe": "sv", "tur": "tr", "hun": "hu"}
+
+
+def _languages(tail):
+    """The audio languages a scene name's tags state, without its group (sorted codes)."""
+    words = [w for w in re.split(r'[\s._\-\[\]()+,]+', re.sub(r'(?:-[A-Za-z0-9]+|\[[^\]]+\])\s*$', '', tail)) if w]
+    out = set()
+    for i, w in enumerate(words):
+        low = w.lower()
+        if low == "dual" and i + 1 < len(words) and words[i + 1].lower() == "audio":
+            out.add("multi")
+        elif w[:1].isupper() and w[1:].islower() and len(w) > 1:
+            continue                                # Title case: a word of a title
+        elif low in LANGUAGE_WORDS:
+            out.add(LANGUAGE_WORDS[low])
+        elif low in LANGUAGE_CODES and w[1:].isupper():
+            out.add(LANGUAGE_CODES[low])
+    return tuple(sorted(out))
+
+
 def _tv_title(s):
     return re.sub(r'\s+', ' ', s.replace('.', ' ').replace('_', ' ')).strip(" -") or None
 
@@ -364,7 +396,8 @@ def _release(title, year, edition, f, group, season=None, episodes=(), air_date=
                    source=f.get("source"), hdr=f.get("hdr", ""), dv=True if f.get("dv") else None, codec=f.get("codec"),
                    bitdepth=f.get("bitdepth"), audio=f.get("audio"), channels=f.get("channels"),
                    atmos=True if f.get("atmos") else None, specials=tuple(f.get("specials") or ()), group=group,
-                   season=season, episodes=tuple(episodes), air_date=air_date, pack=pack)
+                   season=season, episodes=tuple(episodes), air_date=air_date, pack=pack,
+                   languages=tuple(f.get("languages") or ()))
 
 
 def format_movie_name(r, ext):

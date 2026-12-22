@@ -120,6 +120,21 @@ def releases():
                     None, (), None, None)
 
 
+class Languages(unittest.TestCase):
+    """The hub's P1 (12-22): a name's audio-language words, read from the tags only."""
+    def test_language_words_in_the_tags_are_read(self):
+        self.assertEqual(P("Quiet.Bay.2015.FRENCH.1080p.BluRay.x264-GRP").languages, ("fr",))
+        self.assertEqual(P("Quiet.Bay.2015.MULTi.1080p.BluRay.x264-GRP").languages, ("multi",))
+        self.assertEqual(P("Quiet.Bay.2015.iTALiAN.ENG.1080p.BluRay.x264-GRP").languages, ("en", "it"))
+        self.assertEqual(P("Quiet.Bay.2015.1080p.BluRay.x264-GRP").languages, ())
+        self.assertEqual(P("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv").languages, ())
+
+    def test_a_title_word_or_a_group_is_no_language(self):
+        self.assertEqual(P("Example.Show.S06E15.The.French.Mistake.1080p.WEB-DL.x264-ITA").languages, (),
+                         "a Title-case word is the episode's title; the group is a name")
+        self.assertEqual(P("The.French.Connection.1971.1080p.BluRay.x264-GRP").languages, ())
+
+
 class RoundTrip(unittest.TestCase):
     def test_roundtrip_property_edge_names(self):
         for r in releases():

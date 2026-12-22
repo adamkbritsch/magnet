@@ -2,7 +2,9 @@
 import unittest
 
 from automatic.nfo.match import (BITRATE_FLOOR, EDITION_LIKE, FLOOR_ATTRS, KIND_ORDER, LEARN_MIN, LOCAL_SPECIALS,
-                                 STATES, learned_key, match, match_detail, rank, unconfirmed)
+                                 STATES, learned_key, match, match_detail, rank, tier, unconfirmed)
+from dataclasses import replace
+
 from automatic.nfo.release import SPECIALS_ORDER, parse_release
 from automatic.nfo.types import Candidate
 
@@ -47,9 +49,40 @@ class Match(unittest.TestCase):
 
     def test_edition_like_specials_must_match(self):
         imax = parse_release("Quiet Bay (2015) {edition-IMAX} [1080p BluRay x264 DTS 5.1].mkv")
-        self.assertIsNone(match(imax, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS-X"), None, None))
+        self.assertIsNone(match(imax, parse_release("Quiet.Bay.2015.Extended.1080p.BluRay.x264.DTS-X"), None, None),
+                          "a name that states another cut is no match")
+        self.assertIsNone(match(imax, parse_release("Quiet.Bay.2015.Theatrical.1080p.BluRay.x264.DTS-X"), None, None))
+        self.assertIsNone(match(NAS, parse_release(SAME.format("X").replace("2015.", "2015.Extended.")), None, None),
+                          "a cut the NAS file lacks is no match")
         self.assertEqual(match(imax, parse_release("Quiet.Bay.2015.IMAX.1080p.BluRay.x264.DTS.5.1-X"), None, None),
                          "exact")
+
+    def test_a_name_silent_on_the_edition_is_unknown_never_refused(self):
+        # The hub's P1 (12-22): edition must match, with the same states as the floor.
+        imax = parse_release("Quiet Bay (2015) {edition-IMAX} [1080p BluRay x264 DTS 5.1].mkv")
+        kind, states = match_detail(imax, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-X"))
+        self.assertEqual((kind, unconfirmed(states), tier(states)), ("exact", ["edition"], 2))
+        kind, states = match_detail(imax, parse_release("Quiet.Bay.2015.IMAX.1080p.BluRay.x264.DTS.5.1-X"))
+        self.assertEqual((kind, states.get("edition")), ("exact", "stated"))
+        theatrical = parse_release("Quiet.Bay.2015.Theatrical.1080p.BluRay.x264.DTS.5.1-X")
+        self.assertEqual(match(parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1].mkv"), theatrical, None, None),
+                         "exact", "Theatrical is the film with no edition")
+
+    def test_audio_language_must_match(self):
+        english = replace(NAS, languages=("en",))           # Plex: the default audio stream is English
+        dub = parse_release(SAME.format("X").replace("2015.", "2015.FRENCH."))
+        self.assertIsNone(match(english, dub, None, None), "a dub without the NAS file's language")
+        kind, states = match_detail(english, parse_release(SAME.format("X")))
+        self.assertEqual((kind, "language" in states), ("exact", False), "an untagged name is the usual English")
+        kind, states = match_detail(english, parse_release(SAME.format("X").replace("2015.", "2015.MULTi.")))
+        self.assertEqual((kind, states.get("language")), ("exact", "inferred"))
+        french = replace(NAS, languages=("fr",))
+        self.assertEqual(match_detail(french, dub)[1].get("language"), "stated")
+        kind, states = match_detail(french, parse_release(SAME.format("X")))
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["language"]), "silent: unknown, ranks lower")
+        kind, states = match_detail(NAS, dub)
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["language"]),
+                         "the NAS file's language unknown: a tagged dub may be one, so it ranks lower")
 
     def test_the_frame_rate_class_must_match(self):
         for high in (SAME.format("X").replace("Atmos", "Atmos.60fps"), SAME.format("X").replace("2160p", "2160p.HFR")):
@@ -62,7 +95,7 @@ class Match(unittest.TestCase):
                          "made here: its link is its original's regular release")
         self.assertIsNone(plain(made, "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos.60fps-GRP"))
         rated = [cand(SAME.format("GRP").replace("Atmos", "Atmos.60fps"), "high", 900, 1),
-                 cand(SAME.format("GRP"), "regular", 1, 1)]
+                 cand(SAME.format("GRP"), "regular", 5, 1)]
         self.assertEqual([c.infohash for c in rank(NAS, None, rated)], ["regular"], "rank reads the names")
 
     def test_dv_counts_as_an_hdr10_base_from_a_uhd_bluray_or_a_stated_profile(self):
@@ -199,10 +232,52 @@ class Detail(unittest.TestCase):
         self.assertEqual(match(master, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"), 90 * GB,
                                1 * GB, stand_in=True), "stand-in", "a master's size says nothing")
 
+    def test_a_merged_cut_compares_bitrate_with_the_episodes_runtimes_summed(self):
+        # The hub's P3 (12-22): a film cut merged from a season's episodes, against that season's
+        # per-episode set. The cut is in a TV parse's form here (title with the year): how a merged
+        # cut's name parses is the hub's open question.
+        cut = replace(parse_release("Example Show 2019 [1080p WEB-DL x264 AAC 2.0]-GRP HDR10 DV upscaled.mkv"),
+                      title="Example Show 2019", year=None)
+        pack = parse_release("Example.Show.2019.S01.1080p.WEB-DL.x264.AAC2.0-X")
+        hour = 3600
+        self.assertIsNone(match_detail(cut, pack, stand_in=True, nas_size=10 * GB, cand_size=6 * GB,
+                                       nas_runtime=4 * hour, cand_runtime=5 * hour)[0],
+                          "6 GB over 5 h is 0.48 of 10 GB over 4 h: worse, though 6 GB is over half of 10")
+        self.assertEqual(match_detail(cut, pack, stand_in=True, nas_size=10 * GB, cand_size=4.5 * GB,
+                                      nas_runtime=4 * hour, cand_runtime=2 * hour)[0], "stand-in",
+                         "4.5 GB over 2 h is 0.9 of its bitrate, though under half its size")
+        self.assertEqual(match_detail(cut, pack, stand_in=True, nas_size=10 * GB, cand_size=1 * GB)[0], "stand-in",
+                         "a runtime unknown: no check")
+
+    def test_a_master_with_a_known_source_compares_against_that_source(self):
+        master = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP HDR10 DV upscaled.mkv")
+        small = parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER")
+        self.assertIsNone(match_detail(master, small, stand_in=True, nas_size=90 * GB, cand_size=4 * GB,
+                                       source_size=10 * GB)[0], "under half its source's size")
+        self.assertEqual(match_detail(master, small, stand_in=True, nas_size=90 * GB, cand_size=6 * GB,
+                                      source_size=10 * GB)[0], "stand-in")
+
+    def test_rank_keeps_only_live_links(self):
+        # The hub's P2 (12-22): the Alive rule is 2 seeders, or 1 seen on a second tracker.
+        one = cand(SAME.format("AAA"), "one", 1, None)
+        seen_twice = replace(cand(SAME.format("AAA"), "twice", 1, None), confirmed=2)
+        two = cand(SAME.format("AAA"), "two", 2, None)
+        self.assertEqual([c.infohash for c in rank(NAS, None, [one, seen_twice, two])], ["two", "twice"])
+        self.assertEqual([c.infohash for c in rank(NAS, None, [one, two], floor=False)], ["two", "one"],
+                         "the weakest-link search ranks dead links too")
+
+    def test_within_a_tier_links_under_5_seeders_go_last(self):
+        few = cand(SAME.format("GRP"), "few-same-group", 4, None)
+        many = cand(SAME.format("OTHER"), "many", 5, None)
+        self.assertEqual([c.infohash for c in rank(NAS, None, [few, many])], ["many", "few-same-group"])
+        unknown = cand(SAME.format("OTHER").replace(".Atmos", ""), "unconfirmed", 900, None)
+        self.assertEqual([c.infohash for c in rank(NAS, None, [unknown, few])], ["few-same-group", "unconfirmed"],
+                         "the tier comes first")
+
     def test_rank_puts_confirmed_before_inferred_before_unconfirmed(self):
         cands = [cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER", "unconfirmed", 90, 30 * GB),
                  cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-LRN", "inferred", 50, 30 * GB),
-                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER", "stated", 1, 30 * GB)]
+                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER", "stated", 5, 30 * GB)]
         learned = {learned_key("LRN", "WEB-DL", "atmos"): {"true": 3}}
         got = rank(parse_release(self.WEB), 20 * GB, cands, learned=learned)
         self.assertEqual([c.infohash for c in got], ["stated", "inferred", "unconfirmed"])
@@ -214,12 +289,12 @@ class Detail(unittest.TestCase):
 
     def test_rank_keeps_same_size_first(self):
         cands = [cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER", "stated", 90, 30 * GB),
-                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP", "same-size", 1, 20 * GB)]
+                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP", "same-size", 5, 20 * GB)]
         self.assertEqual([c.infohash for c in rank(parse_release(self.WEB), 20 * GB, cands)], ["same-size", "stated"])
 
     def test_an_unconfirmed_exact_never_hides_a_confirmed_better(self):
         cands = [cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER", "unconfirmed-exact", 9, 30 * GB),
-                 cand("Quiet.Bay.2015.2160p.UHD.BluRay.HDR10.HEVC.DDP5.1.Atmos-OTHER", "better", 1, 30 * GB)]
+                 cand("Quiet.Bay.2015.2160p.UHD.BluRay.HDR10.HEVC.DDP5.1.Atmos-OTHER", "better", 5, 30 * GB)]
         self.assertEqual({c.infohash for c in rank(parse_release(self.WEB), 20 * GB, cands)},
                          {"unconfirmed-exact", "better"})
 
@@ -227,8 +302,8 @@ class Detail(unittest.TestCase):
 class Rank(unittest.TestCase):
     def test_rank_orders_size_then_group_then_exact_then_seeders_and_hides_better_when_exact_exists(self):
         cands = [cand(SAME.format("BBB"), "exact", 50, 3000),
-                 cand(SAME.format("GRP"), "group", 2, 2000),
-                 cand(SAME.format("AAA"), "size", 1, 1000),
+                 cand(SAME.format("GRP"), "group", 5, 2000),
+                 cand(SAME.format("AAA"), "size", 5, 1000),
                  cand("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10+.DV.HEVC.TrueHD.7.1.Atmos-CCC", "better", 99, 4000),
                  cand("Quiet.Bay.2015.1080p.BluRay.x264-DDD", "worse", 100, 1000)]
         self.assertEqual([c.infohash for c in rank(NAS, 1000, cands)], ["size", "group", "exact"])
@@ -244,14 +319,14 @@ class Rank(unittest.TestCase):
 
     def test_rank_counts_a_rounded_size_within_its_tolerance_as_the_same_size(self):
         other = cand(SAME.format("BBB"), "other", 10, 5000)
-        self.assertEqual([c.infohash for c in rank(NAS, 1000, [other, cand(SAME.format("AAA"), "near", 1, 1050, 50)])],
+        self.assertEqual([c.infohash for c in rank(NAS, 1000, [other, cand(SAME.format("AAA"), "near", 5, 1050, 50)])],
                          ["near", "other"])
-        self.assertEqual([c.infohash for c in rank(NAS, 1000, [other, cand(SAME.format("AAA"), "near", 1, 1050, 49)])],
+        self.assertEqual([c.infohash for c in rank(NAS, 1000, [other, cand(SAME.format("AAA"), "near", 5, 1050, 49)])],
                          ["other", "near"])
 
     def test_an_unknown_size_is_never_the_same_size(self):
-        a = cand(SAME.format("AAA"), "a", 1, None)
-        b = cand(SAME.format("BBB"), "b", 5, 3000)
+        a = cand(SAME.format("AAA"), "a", 5, None)
+        b = cand(SAME.format("BBB"), "b", 9, 3000)
         self.assertEqual([c.infohash for c in rank(NAS, None, [a, b])], ["b", "a"])
 
 
@@ -294,7 +369,9 @@ class StandIn(unittest.TestCase):
         self.assertEqual(stand_in(sixty, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"), "stand-in")
         imax = "Quiet Bay (2015) {edition-IMAX} [1080p BluRay x264 DTS 5.1 AI-Enhanced]-GRP HDR10 DV upscaled.mkv"
         self.assertEqual(stand_in(imax, "Quiet.Bay.2015.IMAX.1080p.BluRay.x264.DTS.5.1-OTHER"), "stand-in")
-        self.assertIsNone(stand_in(imax, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"))
+        self.assertIsNone(stand_in(imax, "Quiet.Bay.2015.Extended.1080p.BluRay.x264.DTS.5.1-OTHER"))
+        self.assertEqual(stand_in(imax, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"), "stand-in",
+                         "silent on the edition: unknown, never refused (the hub's P1)")
         # Every special besides the made-here ones and REPACK/PROPER is edition-like, so the edition
         # rule is what requires them; a new special has to be placed in one group or the other.
         self.assertEqual(set(SPECIALS_ORDER) - EDITION_LIKE - set(LOCAL_SPECIALS), {"REPACK", "PROPER"})
@@ -308,7 +385,7 @@ class StandIn(unittest.TestCase):
                          "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1.50.FPS-OTHER"):
                 self.assertIsNone(stand_in(master, high), high)
         cands = [cand("Quiet.Bay.2015.1080p.HFR.BluRay.x264.DTS.5.1-OTHER", "hfr", 900, 9000),
-                 cand("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER", "regular", 1, 9000)]
+                 cand("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER", "regular", 5, 9000)]
         self.assertEqual([c.infohash for c in rank(parse_release(made), None, cands, stand_in=True)], ["regular"])
         native = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1 60fps]-GRP HDR10 DV upscaled.mkv"   # the original's 60fps
         self.assertEqual(stand_in(native, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1.60fps-OTHER"), "stand-in")
@@ -327,7 +404,7 @@ class StandIn(unittest.TestCase):
         master = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv")
         cands = [cand("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-AAA", "bluray-1080", 50, 9000),
                  cand("Quiet.Bay.2015.1080p.BluRay.REMUX.AVC.DTS-HD.MA.7.1-BBB", "remux", 5, 9000),
-                 cand("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP", "group", 1, 9000),
+                 cand("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP", "group", 5, 9000),
                  cand("Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.DTS.5.1-CCC", "uhd", 100, 9000),
                  cand("Quiet.Bay.2015.720p.BluRay.x264.DTS.5.1-DDD", "bluray-720", 500, 9000),
                  cand("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-EEE", "bluray-1080-more", 60, 9000),
