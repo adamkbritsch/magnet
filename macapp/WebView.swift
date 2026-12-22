@@ -104,8 +104,12 @@ final class WebController: NSObject, ObservableObject {
     var onRebuilt: (() -> Void)?
     /// A main-frame load finished or failed (queue tab only).
     var onPageEvent: ((LivePageEvent) -> Void)?
-    /// The last main-frame response's status and headers (queue tab only).
+    /// The main-frame response the queue judges this load by (queue tab only): the last one, except
+    /// that a bot check's answer, once seen, stays until the next load.
     private(set) var lastMainResponse: MainResponse?
+    /// Main-frame commits since the queue's last load (queue tab only); more than one means the page
+    /// navigated by itself, as a check page does when it passes.
+    private(set) var mainCommits = 0
     /// The page this tab shows once it is first looked at: a restored tab, or one a
     /// rebuild left unloaded because it was not the one on screen.
     private(set) var pendingURL: URL?
@@ -359,7 +363,7 @@ final class WebController: NSObject, ObservableObject {
         // what lets a mirror 302 to its canonical domain.
         chain = RedirectGuard.Chain(appInitiated: true,
                                     anchorDomain: url.host.map(registrableDomain))
-        if isLiveQueue { lastMainResponse = nil }
+        if isLiveQueue { lastMainResponse = nil; mainCommits = 0 }
         webView.load(URLRequest(url: url))
     }
 
@@ -762,9 +766,10 @@ extension WebController: WKNavigationDelegate {
                 + "\(status) \(navigationResponse.response.mimeType ?? "?"): \(disposition)")
             if isLiveQueue {
                 let http = navigationResponse.response as? HTTPURLResponse
-                lastMainResponse = MainResponse(status: status, cfMitigated: http?.value(forHTTPHeaderField: "cf-mitigated"),
-                                                server: http?.value(forHTTPHeaderField: "Server"),
-                                                retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+                lastMainResponse = MainResponse.keeping(lastMainResponse,
+                    MainResponse(status: status, cfMitigated: http?.value(forHTTPHeaderField: "cf-mitigated"),
+                                 server: http?.value(forHTTPHeaderField: "Server"),
+                                 retryAfter: http?.value(forHTTPHeaderField: "Retry-After")))
             }
         }
         switch disposition {
@@ -864,7 +869,7 @@ extension WebController: WKNavigationDelegate {
         clickInFlight = nil
         clickOpen = nil
         onChange?()
-        if !isLiveQueue { translator.reset() }
+        if isLiveQueue { mainCommits += 1 } else { translator.reset() }
         // Spent. It covered this navigation and its redirects; it does not extend to
         // whatever the page does once it is on screen.
         chain.appInitiated = false

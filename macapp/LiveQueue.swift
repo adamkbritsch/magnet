@@ -60,9 +60,10 @@ final class LiveQueue: ObservableObject {
     @Published private(set) var remaining: Int?
     @Published private(set) var currentQuery: String?
 
-    /// Paused on something only the owner can clear: a check, an unknown page, or a refusal.
+    /// Paused on something only the owner can clear: a check, an unknown page, a refusal, or the site
+    /// not answering.
     var needsOwner: Bool {
-        if case .paused(let reason) = phase { return reason != .byOwner }
+        if case .paused(let reason) = phase { return reason.needsOwner }
         return false
     }
 
@@ -113,6 +114,8 @@ final class LiveQueue: ObservableObject {
     func startIfWork() {
         guard !closedThisSession, !startPending, service() != nil, let m = mirror() else { return }
         if machine == nil { machine = LiveQueueMachine(mirror: m) }
+        // The route is live again after the queue paused for it: carry on where it stopped.
+        if machine?.phase == .paused(.noRoute) { return apply { $0.resume(now: Date()) } }
         guard machine?.phase == .idle else { return }
         apply { $0.start(now: Date()) }
     }
@@ -253,18 +256,24 @@ final class LiveQueue: ObservableObject {
     }
 
     private func load(_ url: URL) {
+        // No page loads while the route isn't live; the queue carries on when it is (startIfWork).
+        guard mirror() != nil else { return apply { $0.pauseForRoute() } }
         guard let web = queueWeb() else {
+            apply { $0.loadBegan() }
             apply { $0.pageEvent(.failed("no queue tab"), now: Date()) }
             return
         }
         loadToken += 1
         let token = loadToken
         loadStarted = Date()
+        apply { $0.loadBegan() }
         web.load(url)
         loadTimer?.cancel()
-        loadTimer = Task { @MainActor [weak self] in
+        loadTimer = Task { @MainActor [weak self, weak web] in
             try? await Task.sleep(nanoseconds: UInt64(Self.loadTimeout * 1_000_000_000))
             guard !Task.isCancelled, let self, self.loadToken == token else { return }
+            // Stop it, so a late finish can't land on the next step.
+            web?.stop()
             self.pageEvent(.failed("timed out"))
         }
     }
@@ -288,13 +297,15 @@ final class LiveQueue: ObservableObject {
         // A pause, close or rebuild while the page was being read: this reading no longer counts.
         guard !Task.isCancelled else { return }
         lastSnapshot = snapshot
-        let state = snapshot.map { PageClassifier.classify($0, response: web.lastMainResponse, expected: expected) }
-            ?? .unknown("no snapshot")
+        let state = snapshot.map {
+            PageClassifier.classify($0, response: web.lastMainResponse, expected: expected, commits: web.mainCommits)
+        } ?? .unknown("no snapshot")
         log("read as \(Self.describe(state)) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-        apply { $0.classified(state, now: Date()) }
+        apply { $0.classified(state, url: snapshot.flatMap { URL(string: $0.url) }, now: Date()) }
     }
 
-    /// Sends the outbox in order, one at a time; stops at the first failure and keeps the rest.
+    /// Sends the outbox in order, one at a time; stops at the first failure and keeps the rest, with the
+    /// one that failed moved to the back.
     private func drain() -> Task<Void, Never> {
         if let running = draining { return running }
         let task = Task { @MainActor [weak self] in
@@ -311,6 +322,7 @@ final class LiveQueue: ObservableObject {
                     }
                 } catch {
                     self.log("post failed, kept for later: \(error.localizedDescription)")
+                    self.outbox.moveToBack(id: result.id)
                     break
                 }
             }

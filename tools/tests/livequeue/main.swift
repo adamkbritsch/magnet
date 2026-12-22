@@ -183,6 +183,11 @@ do {
     check("test_outbox_one_entry_per_item", after.filter { $0.id == "m1" } == [newer] && after.count == 2, "\(after.map(\.id))")
     box.remove(id: "m1")
     check("test_outbox_remove_only_acknowledged", LiveOutbox(file: file).pending.map(\.id) == ["m2"])
+    // A result the NAS keeps refusing must not hold back the ones behind it.
+    box.add(one)
+    box.moveToBack(id: "m2")
+    check("test_outbox_failed_entry_goes_to_the_back", LiveOutbox(file: file).pending.map(\.id) == ["m1", "m2"],
+          "\(LiveOutbox(file: file).pending.map(\.id))")
     try? FileManager.default.removeItem(at: dir)
 }
 
@@ -213,6 +218,7 @@ func started(_ items: [LiveItem], batchPages: Int = LiveQueueConstants.batchSize
 }
 /// Finishes the current load and hands the machine what the page turned out to be.
 func page(_ m: inout LiveQueueMachine, _ s: PageState, at now: Date = t0) -> [LiveCommand] {
+    _ = m.loadBegan()
     _ = m.pageEvent(.finished, now: now)
     return m.classified(s, now: now)
 }
@@ -223,6 +229,7 @@ do {
     var m = LiveQueueMachine(mirror: mirror)
     let s = m.start(now: t0)
     let f = m.fetched(LiveNext(items: [item("m1")], remaining: 10), now: t0)
+    _ = m.loadBegan()
     let fin = m.pageEvent(.finished, now: t0)
     let list = m.classified(.results([lrow(1, 5), lrow(412, 412), lrow(3, 1), lrow(9, 9)]), now: t0)
     let d1 = page(&m, .magnet(uri: m1, name: "Harbor.of.Glass.2031.Cut.412-FAKEGRP"))
@@ -281,6 +288,7 @@ do {
 }
 do {
     var m = started([item("m1")])
+    _ = m.loadBegan()
     _ = m.pageEvent(.finished, now: t0)
     let r = m.rebuilt(now: t0)
     let stale = m.classified(.results([lrow(412, 412)]), now: t0)
@@ -296,10 +304,15 @@ do {
     var m = started([item("m1"), item("m2", "Night Desk S01", .season)])
     let first = page(&m, .serverError(503))
     let second = page(&m, .serverError(503))
-    let next = LeetxURL.search(mirror: mirror, query: "Night Desk S01", target: .season)
-    check("test_machine_server_error_retries_once_then_skips",
-          first == [.load(searchURL, after: 18)] && posts(second).isEmpty && loads(second) == [next], "\(first) \(second)")
+    // An outage must not burn the NAS's leases item by item: the queue pauses on the step instead.
+    check("test_machine_server_error_retries_once_then_pauses",
+          first == [.load(searchURL, after: 18)] && posts(second).isEmpty && loads(second).isEmpty
+          && notifies(second) == 1 && { if case .paused(.notAnswering) = m.phase { return true }; return false }(),
+          "\(first) \(second) \(m.phase)")
+    let again = m.resume(now: t0 + 60)
+    check("test_machine_resume_after_outage_reruns_step", loads(again) == [searchURL], "\(again)")
     var f = started([item("m1")])
+    _ = f.loadBegan()
     let failed = f.pageEvent(.failed("timed out"), now: t0)
     check("test_machine_failed_load_retries", failed == [.load(searchURL, after: 18)], "\(failed)")
 }
@@ -347,6 +360,98 @@ do {
                                remaining: 1), now: t0)
     check("test_machine_page_item_skips_search",
           loads(c) == [u("https://1337x.to/torrent/5550002/Night-Desk-S01/")], "\(c)")
+}
+// Review fixes (2026-12-21).
+do {
+    // A page load the queue didn't start (the owner clicking, a late load, a script) is not the step's page.
+    var m = started([item("m1"), item("m2", "Rock Kin 2030")])
+    _ = page(&m, .noResults)
+    let stray = m.pageEvent(.finished, now: t0) + m.classified(.noResults, now: t0)
+    _ = m.loadBegan()
+    let real = m.pageEvent(.finished, now: t0)
+    check("test_machine_ignores_page_events_before_its_load",
+          stray == [] && real == [.snapshot(after: 1.5)] && m.expectedPage == .search, "\(stray) \(real)")
+}
+do {
+    var m = started([item("m1")])
+    _ = m.loadBegan()
+    _ = m.pageEvent(.finished, now: t0)
+    let moved = m.classified(.results([lrow(412, 412)]), url: u("https://1337x.to/home/"), now: t0)
+    check("test_machine_page_moved_reads_unknown",
+          loads(moved).isEmpty && { if case .paused(.unknown) = m.phase { return true }; return false }(), "\(moved) \(m.phase)")
+    var n = started([item("m1")])
+    _ = n.loadBegan()
+    _ = n.pageEvent(.finished, now: t0)
+    let mirrored = n.classified(.results([lrow(412, 412)]),
+                                url: u("https://x1337x.ws/category-search/Harbor%20of%20Glass%202031/Movies/1/"), now: t0)
+    check("test_machine_same_page_on_another_mirror_counts", loads(mirrored) == [detailURL(412)], "\(mirrored)")
+}
+check("test_same_page_detail_by_id",
+      LeetxURL.samePage(u("https://1337x.to/torrent/412/Other-Slug/"), u("https://1337x.to/torrent/412/Harbor-of-Glass-412/"))
+      && !LeetxURL.samePage(u("https://1337x.to/torrent/413/Harbor-of-Glass-412/"), detailURL(412)))
+check("test_same_page_search_ignores_encoding",
+      LeetxURL.samePage(u("https://1337x.to/category-search/Harbor%20of%20Glass%202031/Movies/1"), searchURL)
+      && !LeetxURL.samePage(u("https://1337x.to/home/"), searchURL))
+// A check page that passed by itself inside the settle: the page reloaded, or the first answer was a check.
+check("test_classifier_page_that_navigated_itself_is_unknown",
+      isUnknown(PageClassifier.classify(snap(rows: [lrow(1, 5)]), response: ok, expected: .search, commits: 2)))
+check("test_challenge_response_sticks",
+      MainResponse.keeping(MainResponse(status: 403, cfMitigated: "challenge", server: "cloudflare", retryAfter: nil), ok).cfMitigated == "challenge"
+      && MainResponse.keeping(MainResponse(status: 301, cfMitigated: nil, server: nil, retryAfter: nil), ok).status == 200
+      && MainResponse.keeping(nil, ok).status == 200)
+// Cloudflare's own rate-limit and origin-down pages carry the same error box as its block page.
+check("test_cloudflare_429_page_is_rate_limited",
+      PageClassifier.classify(snap(errorDetails: true), response: MainResponse(status: 429, cfMitigated: nil, server: "cloudflare", retryAfter: "7200"),
+                              expected: .search) == .rateLimited(retryAfter: 7200))
+check("test_cloudflare_5xx_page_is_server_error",
+      PageClassifier.classify(snap(errorDetails: true), response: MainResponse(status: 522, cfMitigated: nil, server: "cloudflare", retryAfter: nil),
+                              expected: .search) == .serverError(522))
+do {
+    // A page that is always unknown must not trap the queue on one item: the second pause on a step skips it.
+    var m = started([item("m1"), item("m2", "Rock Kin 2030")])
+    _ = page(&m, .unknown("no rows"))
+    let r1 = m.resume(now: t0 + 60)
+    _ = page(&m, .unknown("no rows"), at: t0 + 120)
+    let r2 = m.resume(now: t0 + 180)
+    check("test_machine_second_strike_skips_on_resume",
+          loads(r1) == [searchURL] && posts(r2).isEmpty
+          && loads(r2) == [LeetxURL.search(mirror: mirror, query: "Rock Kin 2030", target: .movie)], "\(r1) \(r2)")
+}
+do {
+    // A skipped item comes back under a new lease id (W4: key plus lease number); it stays skipped.
+    var m = started([item("L7.1")])
+    _ = page(&m, .unknown("no rows"))
+    _ = m.resume(now: t0 + 60)
+    _ = page(&m, .unknown("no rows"), at: t0 + 120)
+    _ = m.resume(now: t0 + 180)
+    _ = m.start(now: t0 + 200)
+    let again = m.fetched(LiveNext(items: [item("L7.2"), item("L9.1", "Rock Kin 2030")], remaining: 0), now: t0 + 200)
+    check("test_machine_skipped_item_stays_skipped_under_a_new_lease",
+          loads(again) == [LeetxURL.search(mirror: mirror, query: "Rock Kin 2030", target: .movie)], "\(again)")
+}
+do {
+    var m = LiveQueueMachine(mirror: mirror)
+    _ = m.start(now: t0)
+    let c = m.fetched(LiveNext(items: [item("b1", "Bloody"), item("m2", "Rock Kin 2030")], remaining: 0), now: t0)
+    check("test_machine_empty_query_posts_no_results",
+          posts(c).map(\.id) == ["b1"] && posts(c).first?.outcome == .noResults
+          && loads(c) == [LeetxURL.search(mirror: mirror, query: "Rock Kin 2030", target: .movie)], "\(c)")
+}
+do {
+    // The 5-minute rest comes every batchPages pages, in the middle of a batch too.
+    var m = started([item("a"), item("b"), item("c")], batchPages: 2)
+    _ = page(&m, .noResults)
+    let toC = page(&m, .noResults)
+    let afters = toC.compactMap { if case .load(_, let after) = $0 { return after }; return nil }
+    check("test_machine_rests_mid_batch", afters == [300], "\(toC)")
+}
+do {
+    var m = started([item("m1")])
+    let c = m.pauseForRoute()
+    let r = m.resume(now: t0)
+    check("test_machine_route_lost_pauses_quietly",
+          notifies(c) == 0 && c.contains(.endActivity) && !PauseReason.noRoute.needsOwner && PauseReason.check("x").needsOwner
+          && !PauseReason.byOwner.needsOwner && loads(r) == [searchURL], "\(c) \(r)")
 }
 check("test_notice_copy", PauseReason.check("x").notice?.title == "Search queue paused" && PauseReason.byOwner.notice == nil
       && PauseReason.stopped(until: t0, why: "the site answered 429").notice?.title == "Search queue stopped")

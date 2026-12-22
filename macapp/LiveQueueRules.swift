@@ -80,6 +80,13 @@ struct MainResponse: Equatable {
     let cfMitigated: String?
     let server: String?
     let retryAfter: String?
+
+    /// The response the queue judges a load by: a bot check's answer, once seen, stays, so a check that
+    /// passes by itself and reloads into the real page still counts as a check.
+    static func keeping(_ old: MainResponse?, _ new: MainResponse) -> MainResponse {
+        if let old, old.cfMitigated?.lowercased() == "challenge" { return old }
+        return new
+    }
 }
 
 enum ExpectedPage: Equatable { case search, detail }
@@ -102,22 +109,28 @@ enum PageClassifier {
 
     /// Checks run in a fixed order: bot checks first (they win over anything else on the page),
     /// then refusals, then the content the queue expected. Anything left is unknown.
-    static func classify(_ s: PageSnapshot, response: MainResponse?, expected: ExpectedPage) -> PageState {
+    static func classify(_ s: PageSnapshot, response: MainResponse?, expected: ExpectedPage, commits: Int = 1) -> PageState {
         let title = s.title.lowercased()
         let text = s.text.lowercased()
 
+        let status = response?.status ?? 200
+        let wait = response?.retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+
         if response?.cfMitigated?.lowercased() == "challenge" { return .challenge("cf-mitigated header") }
-        // A block page (error 1020/1015) is titled "Attention Required!" like old checks; its error box decides.
-        if s.errorDetails { return .blocked("block page") }
+        // Cloudflare's error pages (a block, its rate limit, the site being down) are titled "Attention
+        // Required!" like old checks; the error box and the status decide.
+        if s.errorDetails {
+            if status == 429 { return .rateLimited(retryAfter: wait) }
+            if (500...599).contains(status) { return .serverError(status) }
+            return .blocked("block page")
+        }
         if let t = challengeTitles.first(where: { title.contains($0) }) { return .challenge("title: \(t)") }
         if s.url.contains("__cf_chl_") { return .challenge("challenge address") }
         if let m = s.markers.first { return .challenge("marker: \(m)") }
+        // The page loaded again by itself (a check that passed on its own, or a script): not the page asked for.
+        if commits > 1 { return .unknown("the page navigated by itself") }
 
-        let status = response?.status ?? 200
-        if status == 429 {
-            let wait = response?.retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
-            return .rateLimited(retryAfter: wait)
-        }
+        if status == 429 { return .rateLimited(retryAfter: wait) }
         if status == 403 {
             if let b = blockTexts.first(where: { text.contains($0) }) { return .blocked(b) }
             return .blocked("403")
@@ -166,6 +179,14 @@ struct LiveItem: Codable, Equatable {
     let page: String?        // a known detail page: skip the search (optional in I3)
 
     enum CodingKeys: String, CodingKey { case id, query, target, minSeeders = "min_seeders", page }
+
+    /// The item without its lease number (W4's ids are the key plus ".<lease>", "L7.2"), so an item the
+    /// queue skipped is still known when it comes back under a new lease.
+    var key: String {
+        guard let dot = id.lastIndex(of: "."), id[id.index(after: dot)...].allSatisfy(\.isNumber),
+              id.index(after: dot) < id.endIndex else { return id }
+        return String(id[..<dot])
+    }
 }
 
 /// I3 GET /v1/nfo/live/next reply. `remaining` is optional: without it the bar shows a done count only.
@@ -228,6 +249,14 @@ final class LiveOutbox {
         save()
     }
 
+    /// After a failed post: the others go first next time, so one result the NAS keeps refusing can't
+    /// hold back the rest.
+    func moveToBack(id: String) {
+        guard let i = pending.firstIndex(where: { $0.id == id }) else { return }
+        pending.append(pending.remove(at: i))
+        save()
+    }
+
     private func save() {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(pending).write(to: file, options: .atomic)
@@ -248,6 +277,16 @@ enum LeetxQuery {
 }
 
 enum LeetxURL {
+    /// Whether a page is the one the queue asked for: the same torrent id for a detail page, otherwise the
+    /// same path, on any mirror (hosts differ when a mirror redirects to its canonical domain).
+    static func samePage(_ a: URL, _ b: URL) -> Bool {
+        func parts(_ u: URL) -> [String] { u.path.lowercased().split(separator: "/").map(String.init) }
+        let pa = parts(a), pb = parts(b)
+        if pa.first == "torrent" || pb.first == "torrent" {
+            return pa.count >= 2 && pb.count >= 2 && pa[0] == pb[0] && pa[1] == pb[1]
+        }
+        return pa == pb
+    }
     /// Only unreserved characters stay as they are, so "/" and "&" can't split the path.
     private static let segment = CharacterSet(charactersIn:
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")

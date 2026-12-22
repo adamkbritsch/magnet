@@ -48,6 +48,7 @@ struct LiveQueueBar: View {
     private var detail: String? {
         switch queue.phase {
         case .paused(.byOwner): return "Paused"
+        case .paused(.noRoute): return "Waiting for the connection"
         case .paused(let reason): return reason.notice?.body
         case .working, .fetching: return queue.currentQuery
         case .idle, .closed: return nil
@@ -58,6 +59,8 @@ struct LiveQueueBar: View {
         switch queue.phase {
         case .working, .fetching:
             Button("Pause") { queue.pauseByOwner() }.controlSize(.small)
+        case .paused(.noRoute):
+            EmptyView()     // it carries on by itself when the route is back
         case .paused(.stopped(let until, _)) where now < until:
             Text("Resume at \(until.formatted(date: .omitted, time: .shortened))")
                 .font(.system(size: 11)).foregroundStyle(.secondary)

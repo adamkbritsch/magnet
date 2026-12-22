@@ -10,6 +10,11 @@ import Foundation
 
 enum PauseReason: Equatable {
     case check(String), unknown(String), stopped(until: Date, why: String), byOwner
+    case notAnswering(String), noRoute
+
+    /// Whether the owner has something to do: every pause with a notice. Their own Pause and a
+    /// route that went away (it comes back by itself) have none.
+    var needsOwner: Bool { notice != nil }
 
     /// The notification's text; the owner's own Pause has none.
     var notice: (title: String, body: String)? {
@@ -24,7 +29,10 @@ enum PauseReason: Equatable {
             let f = DateFormatter()
             f.dateFormat = "HH:mm"
             return ("Search queue stopped", "1337x refused the queue (\(why)). Resume is back at \(f.string(from: until)).")
-        case .byOwner:
+        case .notAnswering(let why):
+            return ("Search queue paused",
+                    "1337x is not answering (\(why)). Press Resume in the Search queue tab to try again.")
+        case .byOwner, .noRoute:
             return nil
         }
     }
@@ -65,7 +73,11 @@ struct LiveQueueMachine {
     private var entries: [LiveResult.Entry] = []
     private var waiting: Waiting = .none
     private var tries = 0
-    private var finished: Set<String> = []    // posted or skipped this session
+    private var finished: Set<String> = []    // posted or skipped this session, by id
+    private var skipped: Set<String> = []     // skipped this session, by key: they stay skipped under a new lease
+    private var loadStarted = false           // the runner began the load the step asked for
+    private var unknownPauses = 0             // pauses on this step for a page the rules don't know
+    private var lastFailure: String?          // why the last load failed, for the notice
     private var pagesSinceRest = 0
     private var active = false
 
@@ -94,7 +106,7 @@ struct LiveQueueMachine {
 
     mutating func fetched(_ reply: LiveNext, now: Date) -> [LiveCommand] {
         guard phase == .fetching else { return [] }
-        queue = reply.items.filter { !finished.contains($0.id) }
+        queue = reply.items.filter { !finished.contains($0.id) && !skipped.contains($0.key) }
         // W4's `remaining` is the free items left after this batch, so this batch counts on top.
         if let r = reply.remaining { total = done + queue.count + r }
         guard !queue.isEmpty else {
@@ -111,21 +123,49 @@ struct LiveQueueMachine {
         return end() + [.fetchAfter(LiveQueueConstants.batchRest)]
     }
 
+    /// Only loads the queue began count: a page the owner opened, a late finish or a script's navigation
+    /// before or around the step's own load is not the step's page.
     mutating func pageEvent(_ e: LivePageEvent, now: Date) -> [LiveCommand] {
-        guard phase == .working, waiting == .load else { return [] }
+        guard phase == .working, waiting == .load, loadStarted else { return [] }
+        loadStarted = false
         switch e {
         case .finished:
             waiting = .snapshot
             return [.snapshot(after: LiveQueueConstants.settleAfterFinish)]
-        case .failed:
+        case .failed(let why):
             waiting = .none
+            lastFailure = why
             return stepFailed(now: now)
         }
     }
 
-    mutating func classified(_ s: PageState, now: Date) -> [LiveCommand] {
+    /// The runner calls this as it starts the load the last `.load` command asked for.
+    mutating func loadBegan() -> [LiveCommand] {
+        guard phase == .working, waiting == .load else { return [] }
+        loadStarted = true
+        return []
+    }
+
+    /// The route stopped being live: no page loads until it is back. Quiet (it comes back by itself).
+    mutating func pauseForRoute() -> [LiveCommand] {
+        guard phase == .working else { return [] }
+        phase = .paused(.noRoute)
+        waiting = .none
+        loadStarted = false
+        return end()
+    }
+
+    /// `url` is where the page ended up; content from any other page is not this step's.
+    mutating func classified(_ s: PageState, url: URL? = nil, now: Date) -> [LiveCommand] {
         guard phase == .working, waiting == .snapshot, let step, let item = current else { return [] }
         waiting = .none
+        var s = s
+        switch s {
+        case .results, .noResults, .badQuery, .magnet:
+            if let url, !LeetxURL.samePage(url, step.url) { s = .unknown("the page moved to \(url.path)") }
+        default:
+            break
+        }
         switch (s, step) {
         case (.challenge(let why), _):
             if case .stop(let until, let w) = pacer.recordCheck(at: now) { return pause(.stopped(until: until, why: w)) }
@@ -134,7 +174,8 @@ struct LiveQueueMachine {
             return refusal(429, wait, now)
         case (.blocked, _):
             return refusal(403, nil, now)
-        case (.serverError, _):
+        case (.serverError(let code), _):
+            lastFailure = "the site answered \(code)"
             return stepFailed(now: now)
         case (.unknown(let why), _):
             return pause(.unknown(why))
@@ -178,6 +219,10 @@ struct LiveQueueMachine {
             return head + [.fetch(limit: LiveQueueConstants.fetchLimit)]
         }
         phase = .working
+        // A page the rules didn't know, twice on this step: skip the item for the session, post nothing.
+        if unknownPauses >= 2 { return head + skipItem(now: now) }
+        // Back from a lost route: the last page was a moment ago, so keep the gap.
+        if reason == .noRoute { return head + reload(now: now) }
         return head + reload(now: now, after: 0)
     }
 
@@ -196,11 +241,20 @@ struct LiveQueueMachine {
         current = item
         entries = []
         picks = []
+        step = nil
+        // The rest comes every batchPages pages, in the middle of a batch too (W4 takes late results).
+        var after: TimeInterval?
+        if pagesSinceRest >= batchPages {
+            pagesSinceRest = 0
+            after = LiveQueueConstants.batchRest
+        }
         if let page = item.page, let path = URLComponents(string: page)?.percentEncodedPath,
            let url = LeetxURL.detail(mirror: mirror, href: path) {
-            return go(.detail(url, nil), now: now)
+            return go(.detail(url, nil), now: now, after: after)
         }
-        return go(.search(LeetxURL.search(mirror: mirror, query: item.query, target: item.target)), now: now)
+        // A query that cleans to nothing has nothing to search for: no results, without a page.
+        guard !LeetxQuery.clean(item.query).isEmpty else { return finishItem(now: now) }
+        return go(.search(LeetxURL.search(mirror: mirror, query: item.query, target: item.target)), now: now, after: after)
     }
 
     private mutating func nextDetail(now: Date) -> [LiveCommand] {
@@ -209,15 +263,17 @@ struct LiveQueueMachine {
         return go(.detail(next.url, next.row), now: now)
     }
 
-    private mutating func go(_ s: Step, now: Date) -> [LiveCommand] {
+    private mutating func go(_ s: Step, now: Date, after: TimeInterval? = nil) -> [LiveCommand] {
         step = s
         tries = 0
-        return reload(now: now)
+        unknownPauses = 0
+        return reload(now: now, after: after)
     }
 
     private mutating func reload(now: Date, after: TimeInterval? = nil) -> [LiveCommand] {
         guard let step else { return [] }
         waiting = .load
+        loadStarted = false
         pagesSinceRest += 1
         return [.load(step.url, after: after ?? pacer.gap(now: now))]
     }
@@ -232,11 +288,21 @@ struct LiveQueueMachine {
         return [.post(result)] + nextItem(now: now)
     }
 
-    /// One retry of the same page after the gap; a second failure skips the item for this session (no post).
+    /// One retry of the same page after the gap. A second failure pauses the queue on the step: when the
+    /// site is down, skipping item after item would spend every lease the NAS hands out (W4 drops an
+    /// item after three leases with no result).
     private mutating func stepFailed(now: Date) -> [LiveCommand] {
         tries += 1
         if tries < 2 { return reload(now: now) }
-        if let item = current { finished.insert(item.id) }
+        tries = 0
+        return pause(.notAnswering(lastFailure ?? "no answer"))
+    }
+
+    private mutating func skipItem(now: Date) -> [LiveCommand] {
+        if let item = current {
+            finished.insert(item.id)
+            skipped.insert(item.key)
+        }
         current = nil
         step = nil
         return nextItem(now: now)
@@ -262,6 +328,8 @@ struct LiveQueueMachine {
     private mutating func pause(_ r: PauseReason) -> [LiveCommand] {
         phase = .paused(r)
         waiting = .none
+        loadStarted = false
+        if case .unknown = r { unknownPauses += 1 }
         return [.capturePage, .notifyPause(r)] + end()
     }
 
