@@ -1119,7 +1119,7 @@ def _first_record(ctx, checker) -> None:
         index = {(r.get("infohash") or "").lower(): r for r in rows}
         listed = search._listed(ctx, target)
         if doc is not None and not isinstance(doc, MovieDoc):
-            search.look_up_title(ctx.store, getattr(ctx, "sonarr", None), doc.title, now_of(ctx))
+            search.look_up_names(ctx, target, doc, now_of(ctx))
         links = primary_links(doc, listed) if doc is not None else []
         if target in firsts and doc is not None:
             # A target a delete waits on: every live link is read, primaries first, so the gate can rest on

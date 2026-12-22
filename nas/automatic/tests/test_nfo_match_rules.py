@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 
 from automatic.nfo.match import match_detail, unconfirmed
+from automatic.nfo.names import other_name
 from automatic.nfo.release import parse_release
 
 GB = 10 ** 9
@@ -99,6 +100,28 @@ class Cuts(Case):
             self.outcomes(mine.format(his), "exact", f"A.Film.2019.{theirs}.{REST}")
 
 
+class SpecialVersions(Case):
+    """A version of a whole show (longer episodes, a colorized one) is another cut, for a show that isn't it."""
+    SAYS = ("Example.Show.S01E01.Superfan.Episodes.1080p.WEB-DL.DDP5.1.x264-AAA",
+            "Example.Show.S01E01.COLORIZED.1080p.WEB-DL.DDP5.1.x264-AAA", "Example.Show.S01E01.Colourised.1080p.WEB-DL.DDP5.1.x264-AAA")
+    MINE = "Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"
+
+    def test_an_ordinary_show_takes_no_special_version(self):
+        for name in self.SAYS:
+            self.assertEqual(why(self.MINE, name), "edition", name)
+
+    def test_a_show_of_that_version_takes_its_own(self):
+        for version, names in (("Superfan Episodes", self.SAYS[:1]), ("Color", self.SAYS[1:]), ("Colorized", self.SAYS[1:2])):
+            for name in names:
+                nas = replace(parse_release(self.MINE), version=version)
+                self.assertEqual(match_detail(nas, parse_release(name), cand_name=name)[0], "exact", (version, name))
+
+    def test_a_title_that_says_the_word_is_safe(self):
+        self.assertIsNone(why(self.MINE, "Example.Show.S01E01.The.Superfan.1080p.WEB-DL.DDP5.1.x264-AAA"), "an episode's title")
+        self.assertIsNotNone(judge(parse_release("Superfan (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"),
+                                   "Superfan.2017.1080p.WEB-DL.DDP5.1.x264-AAA"))
+
+
 class Titles(Case):
     def test_ampersand_accents_and_site_prefixes_are_the_same_title(self):
         salt = "Salt & Stone (2019) [1080p BluRay x264 DTS 5.1].mkv"
@@ -172,6 +195,37 @@ class Countries(Case):
     def test_a_title_that_ends_in_us_is_no_country(self):
         for name in (f"This.Is.Us.S01E05.{REST}", f"THIS.IS.US.S01E05.{REST}", f"this.is.us.s01e05.{REST}"):
             self.outcomes(self.show("This Is Us"), "exact", name)
+
+
+class TwoNames(Case):
+    """A show whose folder says "Harbour" and that Plex calls "Example": releases mostly carry both names."""
+    def show(self, **kw):
+        return replace(parse_release("Example - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"), title="Example", also="Harbour",
+                       year=2017, **kw)
+
+    def test_a_release_with_both_names_is_kept_until_its_year_or_id_settles_it(self):
+        name = "HARBOUR.Example.The.Harbour.Story.S01E01.1080p.WEB-DL.DDP5.1.x264-AAA"
+        self.outcomes(self.show(), "unknown", name, "Example.The.Harbour.Story.S01E01.1080p.WEB-DL.DDP5.1.x264-AAA")
+        self.outcomes(self.show(), "exact", name.replace("S01E01", "2017.S01E01"))
+        self.outcomes(self.show(), "refuse", name.replace("S01E01", "2012.S01E01"))
+        self.outcomes(self.show(show_ids=("tvdb:5",)), "exact", name, evidence={"tvdb": "5"})
+        self.outcomes(self.show(show_ids=("tvdb:5",)), "refuse", name, evidence={"tvdb": "6"})
+
+    def test_one_name_and_other_words_is_another_show(self):
+        self.outcomes(self.show(), "refuse", "Example.Musings.S01E01.1080p.WEB-DL.DDP5.1.x264-AAA",
+                      "Harbour.Lights.S01E01.1080p.WEB-DL.DDP5.1.x264-AAA")
+
+    def test_the_folders_name_is_as_good_as_plexs(self):
+        for name in ("Harbour.S01E01.1080p.WEB-DL.DDP5.1.x264-AAA", "Example.S01E01.1080p.WEB-DL.DDP5.1.x264-AAA"):
+            self.outcomes(self.show(), "exact", name)
+            self.outcomes(self.show(shared_title=None), "unknown", name)
+            self.outcomes(self.show(), "refuse", name.replace("S01E01", "2012.S01E01"))
+
+    def test_only_a_folder_with_a_name_of_its_own_says_one(self):
+        for folder, title, want in (("Harbour (2017)", "Example", "Harbour"), ("Example (2017)", "Example", ""),
+                                    ("Example Show (2017) [1080p]", "Example Show", ""), ("Example", "Example: The Series", ""),
+                                    ("Example Show Superfan Episodes", "Example Show", ""), ("", "Example", "")):
+            self.assertEqual(other_name(folder, title), want, (folder, title))
 
 
 class Quality(Case):

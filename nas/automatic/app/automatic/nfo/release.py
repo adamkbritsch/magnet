@@ -34,6 +34,7 @@ class Release:
     shared_title: bool | None = False   # a NAS show's: TVDB knows another show by its title; None not looked up
     show_ids: tuple = ()                # a NAS title's own ids ("imdb:tt...", "tvdb:..."), from its .nfo
     version: str = ""                   # a NAS show's special version ("Superfan Episodes"), from its .nfo; "" the usual one
+    also: str = ""                      # a NAS show's folder's name when Plex calls the show something else
     country: str = ""                   # a NAS show's, when only Sonarr's or Plex's title says it ("us")
     tags: str = field(default="", compare=False, repr=False)    # the words after the year or key, less the group
 

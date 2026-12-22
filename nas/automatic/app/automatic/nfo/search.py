@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .magnets import PUBLIC_TRACKERS, public_magnet
 from .match import RULES, SeasonFloor, alive, match, match_detail, rank, version_words
-from .names import SEASON_WORDS, country_off, only_extras, short_titles
+from .names import SEASON_WORDS, country_off, only_extras, other_name, short_titles
 from .release import is_visionary_master, parse_release
 from .types import Candidate
 from .units import covers as unit_held, episode_key
@@ -56,6 +56,18 @@ def query_for(target: dict) -> str:
     if kind == "season" or not target.get("episodes"):
         return f"{title} S{season:02d}"
     return f"{title} S{season:02d}E{int(target['episodes'][0]):02d}"
+
+
+def by_name(targets: list[dict], limit: int = SEARCH_JOB_MAX) -> list[dict]:
+    """The targets, one per name to ask for: a show whose folder has a name of its own ("also") is asked by both.
+    A target whose queries don't all fit in `limit` waits for the next job, so its names' answers come together."""
+    out, asked = [], set()
+    for t in targets:
+        names = [t] + ([dict(t, title=t["also"])] if t.get("also") else [])
+        new = asked | {query_for(x) for x in names}
+        if len(new) <= limit:
+            out, asked = out + names, new
+    return out
 
 
 def search_jobs(targets: list[dict], make_id) -> list[dict]:
@@ -246,7 +258,7 @@ def _old_rules(it) -> bool:
 def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> list[dict]:
     """The next targets to search: movie versions, then seasons, then uncovered episodes; never-searched
     first, then the lowest score. An item is {"id", "kind", "title", "year", "release", "made_from",
-    "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"[, "rules"]}; one judged
+    "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"[, "rules", "version", "also"]}; one judged
     by older rules is due whatever its wait, its score or its links."""
     picked = []
     for it in items:
@@ -269,6 +281,7 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
                        "stand_in": stand_in,
                        "episodes": tuple(it.get("episodes") or ()), "air_date": it.get("air_date"),
                        "imdb": it.get("imdb"), "release": release,
+                       "version": it.get("version") or "", "also": it.get("also") or "",
                        "_order": (KIND_ORDER[kind], it.get("search") is not None and bool((it["search"] or {}).get("last")),
                                   score if score is not None else -1)})
     picked.sort(key=lambda t: t["_order"])
@@ -514,11 +527,19 @@ def look_up_title(store, sonarr, title, now):
     except Exception:
         return _shared(got) if got else None
     got = {"n": sum(1 for h in hits if show_title(h.get("title") or "")[0] == key),
+           "ids": [str(h.get("tvdbId")) for h in hits if show_title(h.get("title") or "")[0] == key],
            "at": now.isoformat(timespec="seconds"),
            "countries": {str(h.get("tvdbId")): c for h in hits if (c := country_off(h.get("title") or "")[1])}}
     seen[key] = got
     store.put(TITLE_LOOKUP_KEY, seen)
     return _shared(got)
+
+
+def look_up_names(ctx, target, doc, now):
+    """look_up_title for a show's title, and for its folder's own name when it has one."""
+    for name in (doc.title, _also(target, doc)):
+        if name:
+            look_up_title(ctx.store, getattr(ctx, "sonarr", None), name, now)
 
 
 def _shared(got):
@@ -531,6 +552,19 @@ def _shared_title(store, title):
         return None
     from .match import show_title
     return _shared((store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(title)[0]))
+
+
+def _shared_names(store, target, doc):
+    """_shared_title for a show, by both its names when its folder has one of its own: TVDB may know it by either,
+    so what counts is another show's id under one of them."""
+    also = _also(target, doc)
+    if store is None or not also:
+        return _shared_title(store, doc.title)
+    from .match import show_title
+    seen = store.get(TITLE_LOOKUP_KEY) or {}
+    ids = [(seen.get(show_title(name)[0]) or {}).get("ids") for name in (doc.title, also)]
+    own = {str(i.value) for i in getattr(doc, "ids", []) if i.type == "tvdb"}
+    return None if None in ids else bool({i for some in ids for i in some} - own)
 
 
 def _country(store, doc):
@@ -555,6 +589,11 @@ def _show_year(doc, target):
     return int(years[-1]) if years else None
 
 
+def _also(target, doc):
+    """The show's folder's own name, when Plex's title for it is another ("" when they are one)."""
+    return other_name((target or "").rstrip("/").rsplit("/", 1)[-1], getattr(doc, "title", ""))
+
+
 def _unit(doc, unit, kind, file, *, target="", store=None, listed=None):
     """(NAS release, its size, existing links, excluded hashes, units to record the search on, stand_in,
     season floor), or None. stand_in: a master with an unknown source, whose video fields never constrain
@@ -566,8 +605,8 @@ def _unit(doc, unit, kind, file, *, target="", store=None, listed=None):
     if got is None or kind == "movie":
         return got
     nas = replace(got[0], title=getattr(doc, "title", "") or got[0].title, year=_show_year(doc, target),
-                  shared_title=_shared_title(store, doc.title), show_ids=_ids(doc), country=_country(store, doc),
-                  version=getattr(doc, "edition", ""))
+                  shared_title=_shared_names(store, target, doc), show_ids=_ids(doc), country=_country(store, doc),
+                  version=getattr(doc, "edition", ""), also=_also(target, doc))
     return (nas,) + tuple(got[1:])
 
 
@@ -808,7 +847,7 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
     for ln in doc.links:
         if ln.found.how != "search" or (ln.rules or 0) >= RULES or not (unit == "" or _covers(ln, unit)):
             continue
-        how, unsure, r = None, False, parse_release(ln.name or "")
+        how, states, unsure, r = None, None, False, parse_release(ln.name or "")
         for u, kind, file in check._primary_units(doc, [ln]):
             if how or (kind != "movie" and not (_covers(ln, u) and _names_unit(ln.name, u) is not False)):
                 continue
@@ -816,10 +855,10 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
             if got is None:
                 unsure = True
             else:
-                how = match_detail(got[0], r, stand_in=got[5], cand_name=ln.name, evidence=link_evidence(ln),
-                                   nas_size=got[1], cand_size=ln.size, season=got[6])[0]
+                how, states = match_detail(got[0], r, stand_in=got[5], cand_name=ln.name, evidence=link_evidence(ln),
+                                           nas_size=got[1], cand_size=ln.size, season=got[6])
         if how or unsure:
-            ctx.enqueue(nfoqueue.rejudge(target, ln.infohash, how or ln.match, RULES))
+            ctx.enqueue(nfoqueue.rejudge(target, ln.infohash, how or ln.match, RULES, states if how else None))
         else:
             dropped.add(ln.infohash.lower())
             ctx.enqueue(nfoqueue.abandon(target, ln.infohash, "wrong", now_iso, ""))
@@ -837,7 +876,6 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
     found = candidates(rows)
     now_iso = now.isoformat(timespec="seconds")
     errored = any(isinstance(r, dict) and r.get("error") for r in rows)
-    unmatched = []
     for target, unit, kind, file in units:
         try:
             doc = ctx.read(target)
@@ -845,7 +883,7 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
             ctx.log(f"nfo: search results for {target} skipped: {e}")
             continue
         if doc is not None and kind != "movie":
-            look_up_title(ctx.store, getattr(ctx, "sonarr", None), doc.title, now)
+            look_up_names(ctx, target, doc, now)
         info = _unit(doc, unit, kind, file, target=target, store=ctx.store,
                      listed=_listed(ctx, target)) if doc is not None else None
         if info is None:
@@ -882,10 +920,11 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
         if short:                                           # _flush queues a miss, once every title has missed
             held = acc.setdefault(("short", f"{target}|{file}"), dict(short, matched=False))
             held["matched"] = held["matched"] or matched
-        elif not matched and not live:
-            unmatched.append([target, unit, kind, file])
-    if unmatched:
-        add_live(ctx.store, query, unmatched[0][2], unmatched, now)
+        elif not live:                                      # and a miss under each name the unit was asked by
+            held = acc.setdefault(("live", f"{target}|{unit}|{file}"),
+                                  {"row": [target, unit, kind, file], "queries": [], "matched": False})
+            held["matched"] = held["matched"] or matched
+            held["queries"].append(query)
 
 
 def _flush(ctx, acc, now):
@@ -902,6 +941,12 @@ def _flush(ctx, acc, now):
             if not held["matched"]:
                 add_live(ctx.store, held["query"], held["row"][2], [held["row"]], now)
         ctx.store.put(SHORT_KEY, waiting)
+    missed = {}
+    for held in [acc.pop(key) for key in list(acc) if key[0] == "live"]:
+        for q in held["queries"] if not held["matched"] else ():
+            missed.setdefault(q, []).append(held["row"])
+    for q, rows in missed.items():
+        add_live(ctx.store, q, rows[0][2], rows, now)
     recent = ctx.store.get(RECENT_KEY, {}) or {}
     for (target, unit), got in acc.items():
         ctx.enqueue(nfoqueue.search(target, unit, now_iso, "matched" if got["matched"] else "no-match", got["next"],
@@ -939,6 +984,7 @@ def _items(target, doc):
                         "imdb": imdb, "covered": False, "rules": _rules_of([v.search], doc.links),
                         "_where": [target, "", "movie", v.file]})
         return out
+    also = _also(target, doc)
     for season in getattr(doc, "seasons", []):
         eps = [e for e in season.episodes if e.on_nas]
         if not eps:
@@ -948,6 +994,7 @@ def _items(target, doc):
         state = None if any(x is None or not x.last for x in states) else min(states, key=lambda x: x.last)
         alive = sum(1 for l in doc.links if l.status == "alive" and _covers(l, unit))
         out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
+                    "also": also,
                     "release": next((e.release for e in eps if e.release), ""), "made_from": None,
                     "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
                     "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""],
@@ -959,6 +1006,7 @@ def _items(target, doc):
                 continue
             nums = (int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3))) if m else ()
             out.append({"id": f"{target}|{e.key}", "kind": "episode", "title": doc.title, "year": None, "version": doc.edition,
+                        "also": also,
                         "release": e.release or e.file, "made_from": _asdict(_made(e)), "search": _asdict(e.search),
                         "score": season.redownload, "alive_links": 0, "season": int(m.group(1)) if m else None,
                         "episodes": nums, "air_date": date, "imdb": imdb, "covered": bool(e.covered_by),
@@ -1101,8 +1149,8 @@ def tick(ctx) -> float:
         ctx.store.put(SEARCH_JOBS_KEY, jobs)
     if not any(not j.get("saved") for j in jobs.values()):
         targets = _short_targets(ctx, now)
-        targets += _targets(ctx, now)
-        built =search_jobs(targets, lambda: check.new_job_id("srch"))
+        targets = by_name(targets + _targets(ctx, now))
+        built = search_jobs(targets, lambda: check.new_job_id("srch"))
         if built:
             job = built[0]
             asked = {it["query"] for it in job["items"]}

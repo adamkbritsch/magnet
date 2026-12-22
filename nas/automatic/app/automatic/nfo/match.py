@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from .constants import ALIVE_MIN_SEEDERS, VIDEO_EXTS
 from .names import (REGULAR_FPS, bad_source, cinema_copy, country_off, cuts_of, dubbed, is_3d, names_no_unit, short_titles, title_key,
-                    tracks, upscaled, without_site)
+                    title_words, tracks, upscaled, without_site)
 from .release import SOURCE_RANK, parse_release
 
 RESOLUTION_RANK = {"2160p": 5, "1080p": 4, "720p": 3, "576p": 2, "480p": 1}
@@ -84,6 +84,9 @@ def _edition(nas, cand, states):
     Edition", a remaster) that only one side states is unknown: a disc's name, not another cut."""
     t = "theatrical"
     (have, mine), (said, theirs) = cuts_of(nas), cuts_of(cand)
+    if nas.version:                         # its own version's words are no other cut (_version read them)
+        own = tuple(version_words(nas.version))
+        said, theirs = ({c for c in x if not c.startswith(own)} for x in (said, theirs))
     cut, named = have - {t}, said - {t}
     if named - cut or (t in said and cut):
         return False
@@ -208,22 +211,33 @@ def _own_year(evidence):
         return None
 
 
+def _both_names(nas, cand):
+    """For a show with two names (Release.also): does the title hold every word of both?"""
+    return bool(nas.also) and title_words(nas.title) | title_words(nas.also) <= title_words(cand.title)
+
+
 def _same_show(nas, cand, evidence, states):
     """The hub's A35. Same title once the years and season words are off; both years known: they
     agree, else refused. A year missing on one side matches by title unless TVDB knows another show
     by it (or nobody has looked yet): identity unknown, kept and ranked lower, never confirmed,
     until a year in the release's own .nfo or mediainfo agrees with the show's. So too a country only one
-    side states ("Show.US" for a show whose country nobody says); two countries are two shows."""
+    side states ("Show.US" for a show whose country nobody says); two countries are two shows. And so too a
+    title that holds more words than both the show's names, its folder's and Plex's; either alone is its title."""
     nk, ny = show_title(nas.title)
     ck, cy = show_title(cand.title)
     ny, cy = nas.year or ny, cand.year or cy
     foreign = False
+    if nas.also and ck == show_title(nas.also)[0]:
+        nk = ck
     if nk != ck:
         (nk, mine), (ck, theirs) = _country(nas.title), _country(cand.title)
         mine = nas.country or mine
-        if nk != ck or (mine and theirs and mine != theirs):
+        if nk != ck and _both_names(nas, cand):
+            foreign = True
+        elif nk != ck or (mine and theirs and mine != theirs):
             return False
-        foreign = not (mine and theirs)
+        else:
+            foreign = not (mine and theirs)
     if ny and cy and ny != cy:
         return False
     named = _own_ids(nas, evidence)

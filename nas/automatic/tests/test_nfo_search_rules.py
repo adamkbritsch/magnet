@@ -1,6 +1,7 @@
 """The hub's list (2026-12-22) on the search side: which copy a unit is searched for, which results are kept as
 backups, what a name that says little still leaves open, and what counts. Made-up names; the real match rule."""
 import tempfile
+import types
 import unittest
 
 from automatic.nfo import check, search
@@ -235,6 +236,75 @@ class ShorterTitle(SearchFixture):
         self.assertFalse(self.ctx.store.get(search.SHORT_KEY))
 
 
+class TwoNames(SearchFixture):
+    """A show whose folder says "Harbour" and that Plex calls "Example": a release may carry either name."""
+    THERE = "/queue/Vol/TV/Harbour (2017)"
+    BOTH = ["Example S01", "Harbour S01"]
+
+    def setUp(self):
+        super().setUp()
+        ep = Episode(key="S01E01", file="Harbour - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=9,
+                     covered_by="L1", search=Search(last=ago(days=1), result="matched", rules=RULES))
+        self.ctx.docs[self.THERE] = ShowDoc(title="Example", ids=[UniqueId("tvdb", "5")], seasons=[Season(number=1, episodes=[ep])])
+        self.ctx.store.items = [{"path": self.THERE + "/tvshow.nfo", "kind": "show", "redownload": None}]
+        self.ctx.store.put(search.TITLE_LOOKUP_KEY, {t: {"n": 1, "ids": ["5"], "at": ago(days=1)} for t in ("example", "harbour")})
+        self.unit = [self.THERE, "S01", "season", ""]
+
+    def answers(self, query, *results):
+        self.pending("srch-1", {q: [self.unit] for q in self.BOTH})
+        self.put_result("srch-1", [r for q in self.BOTH for r in self.site_rows(results if q == query else [], query=q)])
+        search.tick(self.ctx)
+
+    def test_both_names_are_asked_in_one_job(self):
+        self.ctx.docs[self.THERE].seasons[0].episodes[0].search.rules = RULES - 1
+        search.tick(self.ctx)
+        [job] = self.ctx.relay.job_files().values()
+        self.assertEqual([it["query"] for it in job["items"]], self.BOTH)
+        [saved] = self.ctx.store.get(search.SEARCH_JOBS_KEY).values()
+        self.assertEqual(saved["queries"], {q: [self.unit] for q in self.BOTH})
+
+    def test_a_shows_special_version_reaches_the_search(self):
+        doc = self.ctx.docs[self.THERE]
+        doc.title, doc.edition, doc.seasons[0].episodes[0].search.rules = "Harbour", "Superfan Episodes", RULES - 1
+        search.tick(self.ctx)
+        [job] = self.ctx.relay.job_files().values()
+        self.assertEqual([it["query"] for it in job["items"]], ["Harbour superfan S01"])
+
+    def test_a_shows_two_names_never_part_at_a_jobs_end(self):
+        one = {"kind": "season", "title": "Other", "season": 1}
+        two = {"kind": "season", "title": "Example", "also": "Harbour", "season": 1}
+        names = lambda n: [search.query_for(t) for t in search.by_name([one, two], n)]
+        self.assertEqual((names(2), names(3)), (["Other S01"], ["Other S01"] + self.BOTH))
+
+    def test_a_find_under_either_name_is_a_find(self):
+        for query, name in zip(self.BOTH, ("Example", "Harbour")):
+            with self.subTest(name):
+                self.ctx.rows.clear()
+                self.answers(query, res(5, f"{name}.S01.1080p.WEB-DL.DDP5.1.x264-AAA"))
+                self.assertEqual([r[3]["link"]["infohash"] for r in self.ctx.kinds("link")], [hx(5)])
+                self.assertEqual({r[3]["result"] for r in self.ctx.kinds("search")}, {"matched"})
+                self.assertEqual(search._live_items(self.ctx.store), {}, "the other name's miss queues nothing")
+
+    def test_a_miss_under_both_queues_both(self):
+        self.answers("")
+        self.assertEqual({r[3]["result"] for r in self.ctx.kinds("search")}, {"no-match"})
+        self.assertEqual({v["query"] for v in search._live_items(self.ctx.store).values()}, set(self.BOTH))
+
+    def test_another_show_by_the_folders_name_leaves_it_unknown(self):
+        doc, seen = self.ctx.docs[self.THERE], self.ctx.store.get(search.TITLE_LOOKUP_KEY)
+        shared = lambda: search._unit(doc, "S01", "season", "", target=self.THERE, store=self.ctx.store)[0].shared_title
+        self.assertIs(shared(), False)
+        for harbour, want in (({"n": 0, "ids": []}, False), ({"n": 1, "ids": ["9"]}, True), ({"n": 2, "ids": ["5", "9"]}, True), (None, None)):
+            self.ctx.store.put(search.TITLE_LOOKUP_KEY, {**seen, "harbour": harbour})
+            self.assertIs(shared(), want, harbour)
+
+    def test_both_names_are_looked_up(self):
+        self.ctx.store.put(search.TITLE_LOOKUP_KEY, {})
+        self.ctx.sonarr = types.SimpleNamespace(get=lambda path, term: [{"title": term, "tvdbId": 5}])
+        self.answers("Harbour S01", res(5, "Harbour.S01.1080p.WEB-DL.DDP5.1.x264-AAA"))
+        self.assertEqual({k: v["ids"] for k, v in self.ctx.store.get(search.TITLE_LOOKUP_KEY).items()}, {"example": ["5"], "harbour": ["5"]})
+
+
 class RulesVersion(SearchFixture):
     """Each search and each link it found says which rules judged it; one judged by older rules is due at once."""
     SOON = "2027-01-15T00:00:00+00:00"          # a no-match's next search
@@ -293,7 +363,9 @@ class RulesVersion(SearchFixture):
         self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
         self.put_result("srch-1", self.site_rows([res(2, bad.name)]))
         search.tick(self.ctx)
-        self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [{"infohash": hx(1), "match": "exact", "rules": RULES}])
+        self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [
+            {"infohash": hx(1), "match": "exact", "rules": RULES,
+             "states": {"resolution": "stated", "source": "stated", "audio": "stated", "channels": "stated"}}])
         self.assertEqual([(r[3]["infohash"], r[3]["reason"]) for r in self.ctx.kinds("abandon")], [(hx(2), "wrong")])
         self.assertEqual(self.ctx.kinds("link"), [], "nor is it found again")
 
@@ -310,7 +382,8 @@ class RulesVersion(SearchFixture):
         self.pending("srch-1", {QUERY: [[SHOW, "S01", "season", ""]]})
         self.put_result("srch-1", self.site_rows([res(9, "Example.Show.S01.1080p.WEB-DL.DDP5.1.x264-BBB")]))
         search.tick(self.ctx)
-        self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [{"infohash": hx(1), "match": pack.match, "rules": RULES}])
+        self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [
+            {"infohash": hx(1), "match": pack.match, "rules": RULES, "states": None}])
         self.assertEqual([r[3]["infohash"] for r in self.ctx.kinds("abandon")], [hx(2)])
 
     def test_a_result_no_site_answered_judges_nothing(self):

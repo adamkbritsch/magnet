@@ -66,10 +66,13 @@ _CUT_WORDS = {"extended": "extended", "theatrical": "theatrical", "unrated": "un
               "colorized": "colorized", "colourized": "colorized", "colorised": "colorized",
               "colourised": "colorized", "fanedit": "fanedit", "openmatte": "openmatte"}
 _CUT_PHRASES = (("black and chrome", "blackandchrome"), ("fan edit", "fanedit"), ("open matte", "openmatte"),
-                ("special edition", "special"), ("directors edition", "directors"), ("director edition", "directors"))
+                ("special edition", "special"), ("directors edition", "directors"), ("director edition", "directors"),
+                ("superfan", "superfan"), ("colou?ri[sz]ed", "colorized"))
 _LABEL_WORDS = {"anniversary": "anniversary", "criterion": "criterion", "remaster": "remastered",
                 "remastered": "remastered"}
 _ALIAS = {"director": "directors", "collector": "collectors", "producer": "producers"}
+# A version of a whole show, safe to read in the words an episode's title may be in too.
+_SHOW_VERSIONS = (("superfan (?:episodes?|edition|version|cut)", "superfan"), ("colou?ri[sz]ed", "colorized"))
 _NO_NAME = {"the", "a", "an", "and", "of", "new", "first"}      # "The Cut": no cut's name
 # The parser's edition-like specials, each a cut or a label. "Collectors Cut" is also what it calls a
 # Collector's Edition, so without "cut" in the tags it is a label; so is a remaster, the same cut from a new scan.
@@ -106,6 +109,8 @@ def _read_cuts(text):
 def cuts_of(r):
     """(cuts, labels) a release states: its edition, the parser's edition-like specials, and its tags."""
     cuts, labels = _read_cuts(sure(r))
+    tags = _plain(getattr(r, "tags", "") or "")
+    cuts |= {key for phrase, key in _SHOW_VERSIONS if re.search(rf'\b{phrase}\b', tags)}
     if r.edition:
         own_cuts, own_labels = _read_cuts(r.edition)
         key = title_key(r.edition)
@@ -206,6 +211,21 @@ _PART = re.compile(rf'(?:part|pt|vol|volume|chapter|episode|book|act)\W*{_NUMBER
 
 def _numbered(piece):
     return bool(_PART.match(piece.strip(" .")))
+
+
+def title_words(title):
+    """A title's words as title_key folds them."""
+    return {title_key(w) for w in _plain(title).split()} - {""}
+
+
+def other_name(folder, title):
+    """A show's name on the NAS when Plex calls it something else: its folder's, up to a bracket, a year or a
+    quality word. "" when either holds all the other's words, as "Example" and "Example: The Series" do."""
+    text = re.split(r'[(\[]|(?<!\d)(?:19|20)\d{2}(?!\d)', folder or "")[0]
+    q = QUALITY_RE.search(text)
+    text = " ".join((text[:q.start()] if q else text).replace(".", " ").replace("_", " ").split()).strip(" -")
+    a, b = title_words(text), title_words(re.sub(r'\s*\([^()]*\)\s*$', '', title or ""))
+    return "" if not a or not b or a <= b or b <= a else text
 
 
 def short_titles(title):
