@@ -37,8 +37,17 @@ both. This plan names private files by their hub path only and never copies thei
   FlareSolverr-tagged Prowlarr indexer (1337x, EZTV, Nyaa.si).
 - Every tracker or swarm contact runs on the seedbox, never on the NAS or the Mac. Seedbox: nothing installed,
   no held ssh sessions (150-thread cap). The worker is single-threaded.
-- Deletes on the NAS or the seedbox are permanent and need the owner's yes. The one automated delete here is a
-  `magnet-check` torrent the metadata check itself added, guarded as in Task 10.
+- Deletes on the NAS or the seedbox are permanent and need the owner's yes. The automated deletes here are:
+  - a `magnet-check` torrent the metadata check itself added, guarded as in Task 10;
+  - Magnet's own scratch files on the seedbox: the worker's result files (the owner, 2026-12-21: "yes, the result
+    file deletes are fine") and the job files Magnet created (the hub's ruling the same day: the same kind of file,
+    covered by that yes). Task 16's guard: only files Magnet created, only inside `.magnet-worker/`, only job- or
+    result-pattern names, and a test that it refuses anything else. No other delete on the box is covered.
+- ssh: only the one short command that starts the worker's screen loop (Task 1). Any other ssh route needs the
+  owner's OK first.
+- Folders (the owner, 2026-12-21, protected vs automated): links, checks and searches cover every library folder,
+  `movies-automated` and `tv-automated` included. W4 never adds or removes library files. Visionary masters live
+  only in the manual Movies and TV folders.
 - Transfers between the Mac, the NAS and the seedbox go through Magnet (the relay / MCP file tools), the worker
   deploy included.
 - Magnet's MCP tools are on the deny list in this setup (44 of them as of 2026-12-21). A step that needs one
@@ -342,14 +351,15 @@ def test_apibay_placeholder_row_means_no_results(self):       # apibay's "No res
     not a capture.
   - Each site returns results or a named error, never an empty list for a challenge.
 - [ ] **Step 7: Read `worker.log` once** through Files. Leave the smoke results where they are. The owner's
-  yes on deletes covers only Task 16's guarded deletes of result files the runner has saved; any other delete
+  yes on deletes covers only Task 16's guarded deletes of Magnet's own result and job files; any other delete
   on the box needs its own yes. Report to the hub: deployed, the runtime per job, and thread use from the
   Seedbox chat.
 
 **The owner's yes on result deletes** (2026-12-21, verbatim): "yes, the result file deletes are fine". It
-covers only the NAS runner deleting worker result files after saving them, under Task 16's guard: only files
-it has saved, only inside `.magnet-worker/results`, only names matching the result pattern, and a test proving
-it refuses anything else. It covers no other delete on the box.
+covers the NAS runner deleting worker result files after saving them. The hub ruled the same day that it also
+covers the job files Magnet created (a job dropped as stale, and a late result for one). Task 16's guard: only
+files Magnet created, only inside `.magnet-worker/` (`jobs/` and `results/`), only job- or result-pattern names,
+and a test proving it refuses anything else. It covers no other delete on the box.
 
 ### Task 6: Scrape interpretation (`nfo/check.py`, part 1)
 
@@ -627,7 +637,8 @@ Starts once W1 has merged `nfo/release.py`, `nfo/match.py`, `nfo/types.py`.
     - order: movie versions, then seasons, then uncovered episodes; within each, the lowest score and
       never-searched first;
     - skipped: `search.next > now`; versions that already have `MAX_LINKS` alive links and a score >=
-      `LOW_SCORE`; versions with `made_from` of unknown source;
+      `LOW_SCORE`; versions with `made_from` of unknown source (until Task 18: the owner's 2026-12-21 ruling
+      gives them a stand-in source link);
     - a version with `made_from` is searched with `parse_release(made_from.release)`;
     - below `LOW_SCORE`, a target is searched again when its last search is at least
       `LOW_SCORE_RESEARCH_DAYS = 7` old.
@@ -724,7 +735,8 @@ def test_low_score_target_researched_after_seven_days(self):
   `test_dry_run_posts_nothing_and_prints_counts_only` (made-up names).
 - [x] **Steps 3-6:** red, implement, 7 tests OK, commit "nfo: Visionary masters' source links".
 - [ ] **Step 7 (live, with the owner's go through the hub):** dry run on the history file, then post. Masters
-  with no pair stay "source unknown" and get no link (design rule 6, until the owner rules otherwise). Report counts.
+  with no pair are "source unknown". Design rule 6 (no link) is superseded by the owner's 2026-12-21 ruling
+  ("sounds good do what's best"): they get a stand-in source link, searched by Task 18. Report counts.
 
 ### Task 15: First weekly check and score pass, live (after Task 13, with W1 wiring deployed)
 
@@ -864,6 +876,78 @@ def test_run_logs_an_exception_and_keeps_going(self):            # tick raises o
 - [ ] **Step 6:** Before Task 5's deploy, ask the owner through the hub to approve that the runner deletes
   `results/<id>.json` files on the seedbox. It deletes only result files whose ids it uploaded itself. These
   deletes are permanent, like every delete on the box.
+
+**Task 16, after the whole-W4 review (Fable, 2026-12-21; fix pass `c54ec6a`, rulings in the ledger):**
+- A saved check or search counts at once (`nfo.check.recent`, `nfo.search.recent`) until W1's index or the
+  .nfo shows it, so the next job never re-sends what the writer hasn't applied yet.
+- One scrape job in flight; none within the hour after a restart (`nfo.check.last_submit`).
+- Results are read up to 64 MiB; a larger one is set aside with a log. Each link and query saves on its own; a
+  check already in the log is not logged again; a result that fails twice is set aside; a live result that
+  fails goes to the back and is dropped after two tries.
+- Unchecked links are never displaced. No match while a site errored retries in a day. One search row per unit
+  per tick. Apostrophes are dropped from queries.
+- The metadata size rule compares with the link's own recorded size; covers or file names the check can't read
+  give "ok"; a check torrent gone from qB is "unknown".
+- Live items carry `nfo_target`, the .nfo folder of their first unit (W1's route fills `imdb` from it).
+- Stale jobs (the hub's ruling on job files): a job dropped as stale has its job file deleted, and a late result
+  for a dropped id is deleted unread, under the guard in Global Constraints. Test:
+  `test_stale_job_file_and_late_result_are_deleted_and_nothing_else`.
+
+### Task 17: The metadata check when a primary link is first recorded (hub ruling 2026-12-21; W9 needs it)
+
+The approved design (section "Schedule": weekly, and right after a link is first recorded) and the hub's ruling:
+when a primary link is first recorded, its torrent's metadata is fetched within the current pacing, checked, and
+its file list and sizes are stored, so the link is known to hold that film or those episodes. W9's bring-back
+places each file from that list. The design's "unless its size already equals the NAS file's" is dropped: an
+offloaded item has no NAS file, and W9 needs the list either way. The fetch is Task 10's `MetadataChecker` (qB on
+the seedbox, `magnet-check`, metadata only), so tracker and swarm contact stays on the seedbox.
+
+**Files:** Modify `nas/automatic/app/automatic/nfo/check.py`; tests in `test_nfo_runners.py`, `test_nfo_metadata.py`.
+
+**Interfaces:**
+- Produces:
+  - `MetadataChecker.tick()` results gain `"files": [[name, size], ...]` when metadata came back;
+  - `link_files(store, infohash) -> dict | None`: `{"at", "verdict", "files"}` for a hash checked by metadata,
+    stored per hash under `nfo.meta.files.<infohash>` (every finished metadata check, weekly ones included);
+  - `primary_links(doc) -> list[Link]`: per movie version or covered unit, the link W1's `rank` puts first among
+    the live links that match it (W1 sets no `Link.rank`, so W4 ranks).
+- The check tick: a target whose link set in the index changed since the last look (`nfo.meta.seen`, at most
+  `META_SCAN_MAX` = 100 targets a tick) is read; each primary link with no stored file list is queued with its
+  covers and its own recorded size. "wrong" abandons the link at once (design: "Wrong at once"); "dead" and
+  "unknown" do nothing for a new link.
+
+- [ ] **Step 1: Failing tests:** `test_a_new_primary_link_gets_a_metadata_check`,
+  `test_a_link_that_becomes_primary_is_checked_then`, `test_a_link_with_a_stored_file_list_is_not_checked_again`,
+  `test_finished_checks_store_their_file_list`, `test_metadata_results_carry_the_file_list` (made-up names).
+- [ ] **Steps 2-4:** red, implement, the NAS suite green, commit "nfo: the metadata check when a primary link is
+  first recorded", push nfo-w4.
+
+### Task 18: Stand-in source search for masters with an unknown source (after Automatic's I1 shape)
+
+The owner's ruling (2026-12-21, "sounds good do what's best"): every Visionary master still gets a link.
+- The highest-ranked available release of the same film or episode and edition, at least as good as everything
+  the name still says about the original (source, audio, channels, atmos, specials; the group preferred, not
+  required). With no bracket in the name: the highest-ranked available release.
+- A master's video fields (resolution, codec, HDR, DV, bit depth, fps, scan) are its own, so they never constrain
+  the search or the match.
+- The .nfo marks these links as a stand-in source (original unknown); the big number counts them, flagged.
+- W1 builds the match and the .nfo mark (its I1 shape, open: Automatic defines it). W4 builds the search:
+  `backfill_targets` stops skipping `made_from` with an empty release; the query leaves out the master's
+  resolution; `pick` uses W1's stand-in match; the link row carries W1's flag.
+
+- [ ] **Step 1:** Automatic's match function name and the I1 flag shape (waiting).
+- [ ] **Steps 2-4:** failing tests (a master with no bracket gets the top-ranked release; the master's 2160p
+  never constrains; a bracket's source and audio do), implement, suite green, commit, push.
+
+## Related workstreams (2026-12-21)
+
+- **W8, the automated folders and categories** (Automatic leads, with Torrents and Files). Torrents' Mac side is
+  on main (`6cb5d8c`): `AutoCategory.automated`, the Settings card, the category question's order. Automatic's
+  sorter side places each category only in its own folders; Files has its part. Nothing in W4 changes for it
+  beyond the folder rule in Global Constraints.
+- **W9, bring-back** (Automatic, with Torrents; Automatic writes the plan): one idempotent service operation turns
+  an offloaded item into a real on-NAS folder by grabbing the .nfo's best link. It places files from Task 17's
+  file list. Its first test case is prepared privately.
 
 ## Execution order
 
