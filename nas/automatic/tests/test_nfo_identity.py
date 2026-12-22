@@ -94,9 +94,19 @@ class Shows(Base):
     def test_a_year_twice_in_a_folder_is_one_year(self):
         self.assertEqual(self.show("Example Show (2005) (2005)", "", None, ())[:2], ("Example Show", 2005))
 
+    def test_a_year_in_the_middle_of_a_folder_ends_the_title(self):
+        self.assertEqual(self.show("Example Show (1961) Color", "", None, ())[:2], ("Example Show", 1961))
+        self.show("Third Show (1961) Color", "Third Show", 1961)
+        self.assertEqual(self.doc(f"{TV}/Third Show (1961) Color").edition, "Color")
+        self.show("Other Show (1961) Color", "Other Show", 2005)
+        self.assertEqual(len(self.posted("nfo-show-year")), 1, "it disagrees like one at the end")
+
     def test_words_left_over_in_the_folder_are_the_shows_version(self):
         for folder, title, mark in (("Example Show Superfan Episodes HDR10 DV Upscaled", "Example Show (US)", "Superfan Episodes"),
                                     ("Example Show Color (1961)", "Example Show", "Color"),
+                                    ("Example Show (1961) Color", "Example Show", "Color"),
+                                    ("Example Show (2015) Season 1-4 S01-S04 (1080p BluRay x265 HEVC 10bit AAC 5.1 Someone)",
+                                     "Example Show", ""),
                                     ("Example Show US 2160p", "Example Show (US)", ""), ("Example - The Show (2015)", "Example: The Show", ""),
                                     ("Last Example on Earth", "The Last Example on Earth", ""), ("Example Show", "Another Name", ""),
                                     ("Example Show Season 1-5 Complete", "Example Show", ""), ("Example Shows", "Example Show", "")):
@@ -107,7 +117,6 @@ class Shows(Base):
         self.assertEqual((self.doc(t).title, self.doc(t).edition), ("Example Show (US)", "Superfan Episodes"))
         with open(os.path.join(self.paths.to_host(t), "tvshow.nfo")) as f:
             self.assertIn('edition="Superfan Episodes"', f.read())
-
 
     def test_a_country_or_a_year_in_plexs_title_does_not_make_it_another_name(self):
         for folder, title, same in (("Example Show Superfan Episodes", "Example Show (US)", True), ("Example Show", "Example Show (2015)", True),

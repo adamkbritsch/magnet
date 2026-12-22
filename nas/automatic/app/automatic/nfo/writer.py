@@ -97,21 +97,20 @@ def _base(path):
     return path.rsplit("/", 1)[-1]
 
 
-SHOW_FOLDER = re.compile(r'^(?P<t>.+) \((?P<y>(?:19|20)\d{2})\)$')
-# Words in a show's folder that say how the copy looks or which seasons it holds, not which version it is.
-PLAIN_WORD = re.compile(r"\d{3,4}[pi]|[48]k|uhd|f?hd|sdr|hdr(?:10)?\+?|dv|dovi|dolby|vision|(?:ai|enhanced|ai-enhanced)|upscaled?|"
-                        r"remux|blu-?ray|bd|dvd(?:rip)?|web(?:-?(?:dl|rip))?|hdtv|[xh]\.?26[45]|hevc|avc|av1|\d+-?bit|"
-                        r"\d+(?:\.\d+)?fps|s\d+(?:-s?\d+)?|seasons?|series|\d+(?:-\d+)?|complete|and|the|(?:19|20)\d{2}", re.I)
+SHOW_FOLDER = re.compile(r'^(?P<t>.+?) \((?P<y>(?:19|20)\d{2})\)(?: .+)?$')
+# Words in a show's folder that say how the copy looks, and which seasons it holds, not which version it is.
+QUALITY_WORD = re.compile(r"\d{3,4}[pi]|[48]k|uhd|f?hd|sdr|hdr(?:10)?\+?|dv|dovi|dolby|ai|ai-enhanced|upscaled?|remux|"
+                          r"blu-?ray|bd|dvd(?:rip)?|web(?:-?(?:dl|rip))?|hdtv|[xh]26[45]|hevc|avc|av1|\d+-?bit|\d+fps", re.I)
+SEASON_WORD = re.compile(r"s\d+(?:-s?\d+)?|seasons?|series|\d+(?:-\d+)?|complete|and|the", re.I)
 SEASON_DIR = re.compile(r'^season[\s._-]*0*(\d{1,3})$', re.I)
 SEASON_NUMBER = re.compile(r'^E?(\d{1,3})(?=[\s._-])', re.I)
 
 
 def _show_name(target):
-    """A show's title and year from its folder: "Example Show (2016)" is ("Example Show", 2016)."""
-    title, year = _base(target), None
-    while (m := SHOW_FOLDER.match(title)):              # a year written twice is one year
-        title, year = m.group("t"), year or int(m.group("y"))
-    return title, year
+    """A show's title and year from its folder: "Example Show (2016)" is ("Example Show", 2016). The first year
+    ends the title: what follows it is a version, a release's tags, or the year once more."""
+    m = SHOW_FOLDER.match(_base(target))
+    return (m.group("t"), int(m.group("y"))) if m else (_base(target), None)
 
 
 def _words(name):
@@ -122,9 +121,10 @@ def _words(name):
 
 
 def show_mark(folder, title):
-    """The words a show's folder has beyond its title, its quality words and seasons left out: "Superfan
-    Episodes". They say which version of the show it is. "" when the folder does not begin with the title."""
-    folder, title = _show_name(folder)[0], _show_name(title)[0]
+    """The words a show's folder has beyond its title, up to its first quality word, years and seasons left out:
+    "Superfan Episodes". They say which version of the show it is; after a quality word come a release's tags.
+    "" when the folder does not begin with the title."""
+    folder, title = _base(folder), _show_name(title)[0]
     country = re.search(r"\(([^()]*)\)\s*$", title)
     name = _words(title[:country.start()] if country else title)
     spoken = [w for w in re.split(r"[\s._]+", folder) if _words(w)]
@@ -133,8 +133,14 @@ def show_mark(folder, title):
         n += len(_words(spoken.pop(0)))
     if n < len(name):
         return ""
-    skip = set(_words(country.group(1))) if country else set()
-    return " ".join(w for w in spoken if not PLAIN_WORD.fullmatch(w.strip("()[],-")) and not set(_words(w)) <= skip)
+    skip, mark = set(_words(country.group(1))) if country else set(), []
+    for w in spoken:
+        bare = w.strip("()[],-")
+        if QUALITY_WORD.fullmatch(bare):
+            break
+        if not SEASON_WORD.fullmatch(bare) and not set(_words(w)) <= skip:
+            mark.append(w)
+    return " ".join(mark)
 
 
 def _same_name(folder, title):
@@ -943,7 +949,7 @@ class NfoWriter:
                                                                     ("tvdb", "tvdbId")) if s.get(k))
         if not doc.title:
             doc.title, doc.year = name, year
-        doc.edition = show_mark(name, doc.title)
+        doc.edition = show_mark(o.target, doc.title)
 
     def _seat(self, doc, number, folder, entry):
         season = next((s for s in doc.seasons if s.number == number), None)
