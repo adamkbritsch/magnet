@@ -14,7 +14,7 @@
 
 | Tasks | Owner chat | Files it touches |
 |---|---|---|
-| 1-5, 10, 11 | Magnet: Files | `macapp/shuttle/*`, `macapp/FilesLibrary.swift`, `tools/tests/files/main.swift`; in `macapp/Automatic.swift` only `AutoPlacement` (Task 4, Automatic's OK) |
+| 1-5, 10-12 | Magnet: Files | `macapp/shuttle/*`, `macapp/FilesLibrary.swift`, `tools/tests/files/main.swift`; in `macapp/Automatic.swift` only `AutoPlacement` (Task 4, Automatic's OK) |
 | 6-9 | Magnet: App & releases | `macapp/Automatic.swift`, `macapp/RootView.swift`, `mcp/magnet_mcp.py`, `tools/tests/automatic/main.swift`, `tools/tests/mcp/check.py`, `macapp/build.sh`, `README.md` |
 
 Confirmed by App & releases on 2026-12-21, with its own tasks' details.
@@ -294,7 +294,7 @@ git commit -m "Files: note Mac uploads to the NAS, and never upload over its .nf
 - Test: `tools/tests/files/main.swift`, the real-folder `payload` harness and a Movies place block after it
 
 **Interfaces:**
-- Placement policy is the NAS's: Files sends the category's name, and W1's place decides (an existing Title (Year) folder on any volume, up to 3 levels inside collection folders; never an automated folder for Movies or TV; `movies-automated` / `tv-automated`, the owner 2026-12-21, place only in their own folders). Files needs no change for them.
+- Placement policy is the NAS's: Files sends the category's name, and W1's place decides (an existing Title (Year) folder on any volume, up to 3 levels inside collection folders; never an automated folder for Movies or TV; `movies-automated` / `tv-automated`, the owner 2026-12-21, place only in their own folders). What Files adds for them is Task 12.
 - Consumes: `NfoNotes.isMagnetNfo` (Task 1). `POST /v1/place` with a Movies category (W1 Task 10a, 38f595a on nfo-w1): body as TV's; reply `{"folder", "loose", "places":[{path,dest}]}`, every listed file going to `folder`. An older NAS answers 400 "<name> is not placed episode by episode".
 - `FileTags.movieFiles` is unchanged: it still never takes an .nfo (the check at `:248` stays).
 - Rules, in order:
@@ -580,6 +580,25 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools" -- mcp/
 - [x] **Step 2: Implement**, run the Files suite (PASS).
 - [x] **Step 3: Commit** with explicit paths (0dae59b, then 4a29330 after the rebase).
 - [ ] **Step 4 (with W7):** W7 sets `FilesHooks.organize` to its AutoClient calls and opens the sheet from its attention item; any change in W7's plan's shape is followed here.
+
+---
+
+### Task 12: The automated categories, and no Visionary master in their folders
+
+**Owner:** Magnet: Files. The owner, 2026-12-21: `movies-automated` and `tv-automated` become categories; "have all upscales in the manual folders, not movies-automated". Agreed with Torrents (it adds the categories on the torrent side and `AutoCategory.automated: Bool?` in `macapp/Automatic.swift`; Files touches only Files' files) and Automatic (the sorter's shape and refusal).
+
+**Files:**
+- Modify: `macapp/shuttle/FileTags.swift`, `macapp/shuttle/FileTable.swift` (Files' Category menu), `macapp/shuttle/ShuttleView.swift` (sends between panes, the Move sheet), `macapp/FilesLibrary.swift` (copies the flag, once Torrents' field is on main)
+- Test: `tools/tests/files/main.swift`
+
+**Interfaces:**
+- Consumes: the NAS lists them as `{"name": "movies-automated", "kind": "movies", "automated": true, "folders": [only its own]}` (and `tv-automated`, kind `tv`), built in, after TV and Movies; Movies and TV never list an automated folder. `/v1/place` for one answers only inside its own folders and refuses a master with 400 "<name> is a Visionary master; masters stay in the manual folders" (Automatic, after W1 merges).
+- Produces: `FileTags.Category.automated` (default false); `FileTags.isVisionaryMaster(_:)` (W1's rule: `hdr10[\s._-]+dv[\s._-]+upscaled|sdr[\s._-]+upscaled`, any case); `isAutomated(_ path:)`; `offered(_:for:current:)` (the menu: an automated category is not offered to a master); `masterRefused`; `refusesMasters(_:into:on:)` (only when the destination is automated; folders are looked inside; a folder that can't be looked inside is refused); `tvName(_:)` (Automatic's own folder is labelled with the manual TV category).
+- `payload` refuses a master for an automated category before asking the NAS, check on or off; the NAS's own master refusal is shown as it says it. `enqueue` and `moveEach` refuse a master bound for an automated folder. The manual Movies and TV categories are unchanged.
+
+- [x] **Step 1: Tests** `a Visionary master is known by its name`, `Automatic's own folder is labelled with the manual TV category, whatever the order`, `an automated folder is known, and what is inside it`, `a master is not offered the automated categories`, `anything else is offered them all, except the one it is in`, `an automated category refuses a master, before asking the NAS`, `the manual Movies category takes a master as before`, `anything else goes into an automated category through the NAS's place`, `the NAS's master refusal is shown as it says it`, `moving or sending a master into an automated folder is refused`, `a master into a manual folder, or anything else into an automated one, is not`. Expected RED against empty stubs: 9 FAIL.
+- [x] **Step 2: Implement**, run the Files suite (PASS) and `macapp/build.sh`.
+- [ ] **Step 3:** once Torrents' `AutoCategory.automated` is on main, `FilesLibrary.library` copies it (`automated: $0.automated ?? false`); build; full `tools/tests/run.sh`; commit by path; push.
 
 ---
 

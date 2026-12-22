@@ -875,7 +875,14 @@ struct ShuttleView: View {
         // A fresh Send starts asking again: "always use this action" is scoped to one
         // send, exactly like FileZilla's "Apply to current queue only".
         conflictPolicy = nil
+        let from = reversed ? dest : seedbox
         Task {
+            // An automated folder never takes a Visionary master: upscales stay in the
+            // manual folders.
+            if let no = await FileTags.shared.refusesMasters(ordered, into: destPath, on: from.backend) {
+                store.show(no.message, isError: true)
+                return
+            }
             // POST /v1/jobs takes one src per call, so N selected items are N calls,
             // each through the relay's own validate_request gate.
             for src in ordered {
@@ -1392,6 +1399,10 @@ struct ShuttleView: View {
     /// ones, and a clash has to be answered before the rest continue.
     private func moveEach(_ items: [Entry], into folder: String,
                           pane: BrowseStore, tree: TreeStore) async {
+        if let no = await FileTags.shared.refusesMasters(items, into: folder, on: pane.backend) {
+            store.show(no.message, isError: true)
+            return
+        }
         var moved = 0, copying = 0
         for (i, item) in items.enumerated() {
             let across = pane.kind.crossesVolumes(item.path, into: folder)

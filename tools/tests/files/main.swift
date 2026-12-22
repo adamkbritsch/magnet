@@ -416,6 +416,110 @@ MainActor.assumeIsolated {
     tags.actions = nil
     try? FileManager.default.removeItem(at: mdir)
 
+    // The automated folders (movies-automated, tv-automated) are where the deciding
+    // mechanism adds and removes, so a Visionary master never goes in: upscales stay in the
+    // manual folders (the owner, 2026-12-21). Masters are known by name, as the NAS knows them.
+    check("a Visionary master is known by its name",
+          FileTags.isVisionaryMaster("Film (2020) HDR10 DV upscaled.mkv")
+              && FileTags.isVisionaryMaster("Film (2020) sdr.upscaled.mkv")
+              && FileTags.isVisionaryMaster("Show S01E01 HDR10_DV_Upscaled.mkv")
+              && !FileTags.isVisionaryMaster("Film (2020).mkv")
+              && !FileTags.isVisionaryMaster("Upscaled Dreams (2020).mkv")
+              && !FileTags.isVisionaryMaster("Film (2020) [2160p HDR10 DV].mkv"))
+    let keptLibrary = tags.library
+    let autoTV = FileTags.Category(name: "tv-automated", kind: "tv", folders: ["/queue/Disk3/tv-automated"],
+                                   removeAfter: true, automated: true)
+    let autoMovies = FileTags.Category(name: "movies-automated", kind: "movies", folders: ["/queue/Disk3/movies-automated"],
+                                       removeAfter: true, automated: true)
+    let withAuto = FileTags.Library(categories: [autoTV, tv, movies, autoMovies], shows: [], automatic: "tv-sonarr",
+                                    free: ["/queue/Disk3": 900], copies: [:])
+    tags.setLibrary(withAuto)
+    check("Automatic's own folder is labelled with the manual TV category, whatever the order",
+          tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.label == "TV")
+    check("an automated folder is known, and what is inside it",
+          tags.isAutomated("/queue/Disk3/movies-automated") && tags.isAutomated("/queue/Disk3/movies-automated/Film (2020)")
+              && tags.isAutomated("/queue/Disk3/tv-automated/Show") && !tags.isAutomated("/queue/Disk3/Movies")
+              && !tags.isAutomated("/queue/Disk3/movies-automated-old") && !tags.isAutomated("/queue/Disk3"))
+    let masterFile = e("/queue/Disk2/In/Film (2020) HDR10 DV upscaled.mkv", dir: false)
+    check("a master is not offered the automated categories",
+          FileTags.offered(withAuto, for: masterFile, current: nil).map(\.name) == ["TV", "Movies"])
+    check("anything else is offered them all, except the one it is in",
+          FileTags.offered(withAuto, for: e("/queue/Disk2/In/Film (2020).mkv", dir: false), current: movies).map(\.name)
+              == ["tv-automated", "TV", "movies-automated"])
+
+    let adir = URL(fileURLWithPath: String(cString: realpath(FileManager.default.temporaryDirectory.path, nil)))
+        .appendingPathComponent("automated-\(getpid())")
+    try? FileManager.default.removeItem(at: adir)
+    let masterDir = adir.appendingPathComponent("Film (2020)")
+    let plainDir = adir.appendingPathComponent("Other (2021) [1080p]")
+    for d in [masterDir, plainDir] { try! FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    for (d, name) in [(masterDir, "Film (2020) HDR10 DV upscaled.mkv"), (masterDir, "Film (2020).srt"),
+                      (plainDir, "Other (2021).mkv")] {
+        FileManager.default.createFile(atPath: d.appendingPathComponent(name).path, contents: Data(count: 64))
+    }
+    func local(_ u: URL, dir: Bool) -> Entry {
+        Entry(name: u.lastPathComponent, path: u.path, isDir: dir, size: dir ? nil : 64, mtime: nil)
+    }
+    let masterDirEntry = local(masterDir, dir: true), plainDirEntry = local(plainDir, dir: true)
+    let masterFileEntry = local(masterDir.appendingPathComponent("Film (2020) HDR10 DV upscaled.mkv"), dir: false)
+    final class Auto {
+        var asks: [String] = [], done = false, nasSaysMaster = false
+        var file: String?, folder: String?, manual: FileTags.Plan?, plain: FileTags.Plan?, nas: String?
+        var intoAuto: String?, intoAutoDir: String?, intoManual: String??, plainIntoAuto: String??
+    }
+    let au = Auto()
+    tags.actions = FileTags.Actions(lookup: { _ in [] }, follow: { _, _ in "" }, unfollow: { _ in },
+                                    openShow: { _ in }, refresh: {},
+                                    place: { category, name, files, volume, dry in
+        au.asks.append(category + ":" + name)
+        if au.nasSaysMaster { throw FileTags.Refusal(message: "\(name) is a Visionary master; masters stay in the manual folders") }
+        return .init(show: "/queue/Disk3/x/" + name, places: files.map { .init(path: $0.path, dest: "/queue/Disk3/x/" + name) })
+    })
+    Task { @MainActor in
+        let backend = LocalBackend()
+        func refused(_ r: Result<FileTags.Plan, FileTags.Refusal>) -> String? {
+            if case .failure(let no) = r { return no.message } else { return nil }
+        }
+        func plan(_ r: Result<FileTags.Plan, FileTags.Refusal>) -> FileTags.Plan? {
+            if case .success(let p) = r { return p } else { return nil }
+        }
+        au.file = refused(await tags.payload(masterFileEntry, for: autoMovies, into: "/queue/Disk3/movies-automated", on: backend))
+        au.folder = refused(await tags.payload(masterDirEntry, for: autoMovies, into: "/queue/Disk3/movies-automated", on: backend))
+        au.manual = plan(await tags.payload(masterDirEntry, for: movies, into: "/queue/Disk3/Movies", on: backend))
+        au.plain = plan(await tags.payload(plainDirEntry, for: autoMovies, into: "/queue/Disk3/movies-automated", on: backend))
+        au.nasSaysMaster = true
+        au.nas = refused(await tags.payload(plainDirEntry, for: autoMovies, into: "/queue/Disk3/movies-automated", on: backend))
+        au.intoAuto = await tags.refusesMasters([masterFileEntry], into: "/queue/Disk3/movies-automated", on: backend)?.message
+        au.intoAutoDir = await tags.refusesMasters([plainDirEntry, masterDirEntry], into: "/queue/Disk3/movies-automated/In",
+                                                   on: backend)?.message
+        au.intoManual = .some(await tags.refusesMasters([masterDirEntry], into: "/queue/Disk3/Movies", on: backend)?.message)
+        au.plainIntoAuto = .some(await tags.refusesMasters([plainDirEntry], into: "/queue/Disk3/movies-automated", on: backend)?.message)
+        au.done = true
+    }
+    let adeadline = Date().addingTimeInterval(10)
+    while !au.done && Date() < adeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    let masterSays = "Film (2020) HDR10 DV upscaled.mkv is a Visionary master; masters stay in the manual folders"
+    check("an automated category refuses a master, before asking the NAS",
+          au.file == masterSays && au.folder == masterSays && !au.asks.contains { $0.hasPrefix("movies-automated:Film") },
+          "\(String(describing: au.file)) / \(String(describing: au.folder)) / \(au.asks)")
+    check("the manual Movies category takes a master as before",
+          au.manual?.moves.map(\.entry.name) == ["Film (2020) HDR10 DV upscaled.mkv"],
+          "\(String(describing: au.manual))")
+    check("anything else goes into an automated category through the NAS's place",
+          au.plain?.moves.map(\.entry.name) == ["Other (2021).mkv"] && au.asks.contains("movies-automated:Other (2021) [1080p]"),
+          "\(String(describing: au.plain)) / \(au.asks)")
+    check("the NAS's master refusal is shown as it says it",
+          au.nas == "Other (2021) [1080p] is a Visionary master; masters stay in the manual folders", au.nas ?? "nil")
+    check("moving or sending a master into an automated folder is refused",
+          au.intoAuto == masterSays && au.intoAutoDir == masterSays,
+          "\(String(describing: au.intoAuto)) / \(String(describing: au.intoAutoDir))")
+    check("a master into a manual folder, or anything else into an automated one, is not",
+          au.intoManual == .some(nil) && au.plainIntoAuto == .some(nil),
+          "\(String(describing: au.intoManual)) / \(String(describing: au.plainIntoAuto))")
+    tags.actions = nil
+    tags.setLibrary(keptLibrary)
+    try? FileManager.default.removeItem(at: adir)
+
     // What the Move question says of a movie's own folder.
     let rel = Entry(name: "Film (2020) [1080p]", path: "/queue/Disk2/In/Film (2020) [1080p]", isDir: true, size: nil, mtime: nil)
     let mkv = Entry(name: "Film (2020).mkv", path: rel.path + "/Film (2020).mkv", isDir: false, size: 4096, mtime: nil)

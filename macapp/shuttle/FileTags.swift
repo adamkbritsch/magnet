@@ -31,6 +31,9 @@ final class FileTags: ObservableObject {
         var checkFiles = true
         /// Superseeds this long once downloaded (nil: it does not).
         var superseedSeconds: Int?
+        /// movies-automated or tv-automated: its folders are where the deciding mechanism
+        /// adds and removes, so no Visionary master goes there.
+        var automated = false
         var id: String { name }
     }
 
@@ -192,7 +195,7 @@ final class FileTags: ObservableObject {
         let ownFolder = rest[0] == lib.automatic && !lib.categories.contains { $0.name == lib.automatic }
         if row != nil || ownFolder {
             let show = row?.showID.flatMap { id in lib.shows.first { $0.id == id } } ?? Self.show(named: name, in: lib)
-            return Tag(label: lib.categories.first { $0.kind == "tv" }?.name ?? "TV", kind: "tv", category: nil,
+            return Tag(label: Self.tvName(lib), kind: "tv", category: nil,
                        place: place, inherited: inherited, automatic: true, show: show,
                        showName: Self.showTitle(name), showFolder: nil, status: inherited ? nil : row?.status,
                        torrent: t?.hash)
@@ -213,7 +216,7 @@ final class FileTags: ObservableObject {
                        show: nil, showName: nil, showFolder: nil, status: nil, folder: true)
         }
         if name == lib.automatic {
-            return Tag(label: lib.categories.first { $0.kind == "tv" }?.name ?? "TV", kind: "tv", category: nil,
+            return Tag(label: Self.tvName(lib), kind: "tv", category: nil,
                        place: path, inherited: false, automatic: true, show: nil, showName: nil, showFolder: nil,
                        status: nil, folder: true)
         }
@@ -481,7 +484,8 @@ final class FileTags: ObservableObject {
         var show: String?
     }
 
-    /// What giving `e` category `c` puts on the NAS. Movies: only the movie file(s) in it,
+    /// What giving `e` category `c` puts on the NAS. An automated category refuses a
+    /// Visionary master, as the NAS does. Movies: only the movie file(s) in it,
     /// into the film's own Title (Year) folder as the NAS sorter makes them (on `volume` for
     /// a new one, when given); loose in `folder` when the NAS does not place movies. A movie
     /// folder that holds its movie.nfo goes whole. TV: only the episode files and their
@@ -490,6 +494,8 @@ final class FileTags: ObservableObject {
     /// into `folder`.
     func payload(_ e: Entry, for c: Category, into folder: String, volume: String? = nil,
                  on backend: FileBackend, dry: Bool = false) async -> Result<Plan, Refusal> {
+        // The automated folders never take a Visionary master, whatever the check says.
+        if c.automated, let no = await Self.master(in: [e], on: backend) { return .failure(no) }
         // A category of its own, or one with its check off, takes the item as it is.
         guard c.checkFiles, c.kind == "movies" || c.kind == "tv" else {
             return .success(Plan(moves: [.init(entry: e, dest: folder)]))
@@ -527,7 +533,7 @@ final class FileTags: ObservableObject {
             } catch let error where error.localizedDescription.hasSuffix(Self.moviesNotPlaced) {
                 return .success(loose)
             } catch {
-                return .failure(Refusal(message: "\(e.name): \(error.localizedDescription)"))
+                return .failure(Self.refusal(e, error))
             }
         }
         guard let place = actions?.place else {
@@ -540,8 +546,66 @@ final class FileTags: ObservableObject {
             return moves.isEmpty ? .failure(Refusal(message: "There is no episode in \(e.name)"))
                 : .success(Plan(moves: moves, show: got.show))
         } catch {
-            return .failure(Refusal(message: "\(e.name): \(error.localizedDescription)"))
+            return .failure(Self.refusal(e, error))
         }
+    }
+
+    /// A Visionary master, by its name ("... HDR10 DV upscaled", "... SDR upscaled"), as
+    /// the NAS service knows one (W1's `release.is_visionary_master`).
+    static func isVisionaryMaster(_ name: String) -> Bool {
+        name.range(of: #"hdr10[\s._-]+dv[\s._-]+upscaled|sdr[\s._-]+upscaled"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Whether `path` is, or is inside, an automated category's folder.
+    func isAutomated(_ path: String) -> Bool {
+        library?.categories.contains { c in
+            c.automated && c.folders.contains { path == $0 || path.hasPrefix($0 + "/") }
+        } ?? false
+    }
+
+    /// What Files' Category menu offers `e`: every category but the one it is in, and for a
+    /// Visionary master none of the automated ones (upscales stay in the manual folders).
+    static func offered(_ lib: Library, for e: Entry, current: Category?) -> [Category] {
+        let master = isVisionaryMaster(e.name)
+        return lib.categories.filter { $0 != current && !($0.automated && master) }
+    }
+
+    /// How a master is refused an automated folder, here and by the NAS's place.
+    static let masterRefused = "is a Visionary master; masters stay in the manual folders"
+
+    /// Why `items` may not go into `dest`, or nil: a Visionary master never goes into an
+    /// automated folder. Folders are looked inside, only when `dest` is automated.
+    func refusesMasters(_ items: [Entry], into dest: String, on backend: FileBackend) async -> Refusal? {
+        guard isAutomated(dest) else { return nil }
+        return await Self.master(in: items, on: backend)
+    }
+
+    /// The first Visionary master among `items` or inside them, as a refusal; one that
+    /// cannot be looked inside is refused too, rather than risk it.
+    static func master(in items: [Entry], on backend: FileBackend) async -> Refusal? {
+        for e in items {
+            if isVisionaryMaster(e.name) { return Refusal(message: "\(e.name) \(masterRefused)") }
+            guard e.isDir else { continue }
+            guard let inside = await files(under: e.path, on: backend) else {
+                return Refusal(message: "Could not look inside \(e.name) for Visionary masters")
+            }
+            if let m = inside.first(where: { !$0.isDir && isVisionaryMaster($0.name) }) {
+                return Refusal(message: "\(m.name) \(masterRefused)")
+            }
+        }
+        return nil
+    }
+
+    /// The NAS's refusal, with the item's name in front unless it already says which.
+    private static func refusal(_ e: Entry, _ error: Error) -> Refusal {
+        let said = error.localizedDescription
+        return Refusal(message: said.hasSuffix(masterRefused) ? said : "\(e.name): \(said)")
+    }
+
+    /// The manual TV category's name, for Automatic's own folder and torrents.
+    static func tvName(_ lib: Library) -> String {
+        lib.categories.first { $0.kind == "tv" && !$0.automated }?.name ?? "TV"
     }
 
     /// How a NAS service from before movie folders refuses to place a movie.

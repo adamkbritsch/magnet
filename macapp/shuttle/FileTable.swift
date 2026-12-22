@@ -537,7 +537,7 @@ struct FileTable: View {
     @ViewBuilder
     private func changeItems(_ e: Entry, _ tag: FileTags.Tag?) -> some View {
         if let lib = tags.library, let onSetCategory {
-            ForEach(lib.categories.filter { $0 != tag?.category }) { c in
+            ForEach(FileTags.offered(lib, for: e, current: tag?.category)) { c in
                 let target = changeTarget(e, c)
                 Button(target.label) { onSetCategory(e, c) }.disabled(!target.possible)
             }
