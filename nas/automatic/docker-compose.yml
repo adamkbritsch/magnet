@@ -5,6 +5,7 @@ services:
   automatic:
     image: python:3.12-alpine
     container_name: magnet-automatic
+    hostname: magnet-automatic       # fixed, so NAS tools that check the host name know it
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
     working_dir: /app

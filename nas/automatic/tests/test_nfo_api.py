@@ -389,6 +389,47 @@ class Startup(unittest.TestCase):
             with mock.patch.dict(os.environ, {"NFO_WRITE": value}):
                 self.assertEqual(main.nfo_enabled(), on, value)
 
+    def test_w4s_checker_needs_its_own_switch_and_the_writer(self):
+        from unittest import mock
+        import automatic.__main__ as main
+        for write, check, on in (("true", "true", True), ("true", "", False), ("", "true", False),
+                                 ("true", "yes", False), ("TRUE", "True", True)):
+            with mock.patch.dict(os.environ, {"NFO_WRITE": write, "NFO_CHECK": check}):
+                self.assertEqual(main.nfo_check_enabled(), on, (write, check))
+
+    def _started(self, env):
+        from unittest import mock
+        import automatic.__main__ as main
+        started = []
+
+        class Thread:
+            def __init__(self, target=None, args=(), kwargs=None, name="", daemon=False):
+                self.name, self.target, self.args = name, target, args
+
+            def start(self):
+                started.append((self.name, self.target, self.args))
+        sorter = types.SimpleNamespace(relay_map={}, plex_map={}, relay=object(), nfo=None, torrent_for=lambda s: None,
+                                       categories=lambda: [{"kind": "tv", "folders": [TV]},
+                                                           {"kind": "movies", "folders": [MOVIES]}])
+        api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None,
+                                    mover=types.SimpleNamespace(nfo=None))
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        with mock.patch.object(main.threading, "Thread", Thread), \
+                mock.patch.dict(os.environ, dict(env, DATA_DIR=tmp)), \
+                mock.patch.object(main, "plex_access", lambda: None):
+            ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, None, LibraryMap(""), None)
+        return ctx, started
+
+    def test_start_nfo_starts_the_checker_only_with_its_switch(self):
+        from automatic.nfo import search
+        _, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": ""})
+        self.assertEqual([n for n, _, _ in started], ["nfo", "nfo-watch"])
+        ctx, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": "true"})
+        self.assertEqual([n for n, _, _ in started], ["nfo", "nfo-watch", "nfo-check"])
+        self.assertIs(started[2][1], search.run)
+        self.assertIs(started[2][2][0], ctx)
+
     def test_start_nfo_wires_every_hook_and_starts_both_threads(self):
         from unittest import mock
         import automatic.__main__ as main

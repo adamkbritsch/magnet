@@ -53,6 +53,12 @@ def nfo_enabled():
     return os.environ.get("NFO_WRITE", "").strip().lower() == "true"
 
 
+def nfo_check_enabled():
+    """W4's checker (searches and link checks; it adds torrents on the seedbox) has its own
+    switch: it runs only when NFO_CHECK=true is set and the writer is on too. Default off."""
+    return nfo_enabled() and os.environ.get("NFO_CHECK", "").strip().lower() == "true"
+
+
 def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     """The .nfo files beside every film and show: one writer thread, fed by the sorter, Sonarr's
     imports, the mover, the season tidy, Files' notes, the relay's finished jobs and a sweep.
@@ -85,6 +91,9 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     threading.Thread(target=writer.run, name="nfo", daemon=True).start()
     threading.Thread(target=watch_run, args=(ctx,), kwargs={"finder": sorter.torrent_for}, name="nfo-watch",
                      daemon=True).start()
+    if nfo_check_enabled():
+        from .nfo import search
+        threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
     return ctx
 
 
