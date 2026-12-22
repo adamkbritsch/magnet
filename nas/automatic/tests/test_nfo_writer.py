@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from automatic.nfo import queue
-from automatic.nfo.doc import read_doc
+from automatic.nfo.doc import read_doc, render
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.plexinfo import PlexStreams
 from automatic.nfo.writer import READY_WAITS_MIN, NfoWriter
@@ -721,6 +721,69 @@ class Writer(unittest.TestCase):
         self.assertEqual((sorted(e.file for e in doc.extras), [s.episodes for s in doc.seasons]), (sorted(rels), []))
         self.assertEqual([c for c in self.lib.calls if "Extras" in str(c) or "Featurettes" in str(c)], [],
                          "Plex is not asked about an extras folder")
+
+    def test_a_show_takes_its_title_and_year_from_its_folder(self):
+        # Torrents (12-22): the title kept the folder's year ("Example Show (2016)") and the year was empty.
+        for folder, want in (("Example Show (2016)", ("Example Show", 2016)), ("Quiet Bay Show", ("Quiet Bay Show", None))):
+            ep = "Example Show (2016) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+            self.lib.answers[ep] = streams()
+            t = self.arrive(f"{TV}/{folder}/Season 01/{ep}")
+            self.w.tick()
+            doc = read_doc(self.nfo(t, "tvshow.nfo"))
+            self.assertEqual((doc.title, doc.year), want, folder)
+
+    def test_a_doc_written_with_the_folders_year_in_its_title_is_corrected(self):
+        ep = "Example Show (2016) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+        self.lib.answers[ep] = streams()
+        t = self.arrive(f"{TV}/Example Show (2016)/Season 01/{ep}")
+        self.w.tick()
+        p = self.nfo(t, "tvshow.nfo")
+        for title, want in (("Example Show (2016)", ("Example Show", 2016)), ("Example Show: Redux", ("Example Show: Redux", None))):
+            doc = read_doc(p)
+            doc.title, doc.year = title, None
+            with open(p, "wb") as f:
+                f.write(render(doc))
+            self.store.nfo_enqueue(*queue.reread(t, p))
+            self.now += 60
+            self.w.tick()
+            doc = read_doc(p)
+            self.assertEqual((doc.title, doc.year), want, "the old reading is corrected; a title set by hand stays")
+
+    def test_a_cut_numbered_only_by_its_season_folder_is_that_seasons_episode(self):
+        # Torrents (12-22): "E01 - <Show> S01 Film Cut" and "02 <Arc> Film Cut" in a Season folder parsed as
+        # no episode, so whole-season and arc cuts became extras. Plex's scanner numbers them E01 and E02.
+        show = f"{TV}/Example Show (2019)"
+        eps = ["Season 01/E01 - Example Show S01 Film Cut - The Whole Story v2 2160p.mkv",
+               "Season 03/E01- Example Show S03 Film Cut - The End 2160p.mkv",
+               "Season 2/02 The Long Arc Film Cut 2160P.mkv",
+               "Season 2/05 - A Single Episode 2160p.mkv"]
+        extras = ["Season 2/2016 Reunion Special 1080p.mkv", "01 - Loose Clip.mkv", "Featurettes/01 - Making Of.mkv"]
+        for rel in eps + extras:
+            self.lib.answers[rel.rsplit("/", 1)[-1]] = streams()
+            t = self.arrive(f"{show}/{rel}")
+        self.w.tick()
+        doc = read_doc(self.nfo(t, "tvshow.nfo"))
+        self.assertEqual(sorted((e.key, e.file) for s in doc.seasons for e in s.episodes),
+                         sorted(zip(("S01E01", "S03E01", "S02E02", "S02E05"), eps)))
+        self.assertEqual(sorted(e.file for e in doc.extras), sorted(extras), "a 4-digit start, a loose file, an extras folder")
+
+    def test_a_cut_written_as_an_extra_before_12_22_moves_into_its_season(self):
+        show = f"{TV}/Example Show (2019)"
+        rel = "Season 01/E01 - Example Show S01 Film Cut - The Whole Story v2 2160p.mkv"
+        self.lib.answers[rel.rsplit("/", 1)[-1]] = streams()
+        t = self.arrive(f"{show}/{rel}")
+        self.w.tick()
+        p = self.nfo(t, "tvshow.nfo")
+        doc = read_doc(p)
+        doc.extras, doc.seasons = list(doc.seasons[0].episodes), []
+        doc.extras[0].key = ""
+        with open(p, "wb") as f:
+            f.write(render(doc))
+        self.store.nfo_enqueue(*queue.process(t, f"{show}/{rel}", "sweep"))
+        self.now += 60
+        self.w.tick()
+        doc = read_doc(p)
+        self.assertEqual(([e.key for s in doc.seasons for e in s.episodes], doc.extras), (["S01E01"], []))
 
     def test_a_season_plus_extras_pack_folder_holds_episodes(self):
         rel = "Example Show (2016) Season 1 S01 + Extras (1080p WEB-DL x265 GRP)/Example Show (2016) - S01E01 - Pilot.mkv"

@@ -90,6 +90,32 @@ def _base(path):
     return path.rsplit("/", 1)[-1]
 
 
+SHOW_FOLDER = re.compile(r'^(?P<t>.+) \((?P<y>(?:19|20)\d{2})\)$')
+SEASON_DIR = re.compile(r'^season[\s._-]*0*(\d{1,3})$', re.I)
+SEASON_NUMBER = re.compile(r'^E?(\d{1,3})(?=[\s._-])', re.I)
+
+
+def _show_name(target):
+    """A show's title and year from its folder: "Example Show (2016)" is ("Example Show", 2016)."""
+    m = SHOW_FOLDER.match(_base(target))
+    return (m.group("t"), int(m.group("y"))) if m else (_base(target), None)
+
+
+def _old_show_name(target):
+    """The title written before 12-22, read through the TV branch, which keeps the folder's year in it."""
+    return parse_release(_base(target) + " S01E01.mkv").title or _base(target)
+
+
+def _season_folder_key(rel):
+    """(season, episodes) for a file its Season folder numbers only by its start, as Plex's scanner does
+    (Torrents, 12-22): "Season 01/E01 - Show S01 Film Cut.mkv", "Season 2/02 The Long Arc Film Cut.mkv"."""
+    parts = rel.split("/")
+    sm = SEASON_DIR.match(parts[-2]) if len(parts) > 1 else None
+    em = SEASON_NUMBER.match(parts[-1])
+    return (int(sm.group(1)), (int(em.group(1)),)) if sm and em else None
+
+
+
 def _link_num(ln):
     return int(ln.id[1:]) if ln.id[1:].isdigit() else 0
 
@@ -413,6 +439,11 @@ class NfoWriter:
         else:
             doc = ShowDoc() if kind == "show" else MovieDoc()
         o = self._open[target] = _Open(target.rstrip("/"), kind, disk, doc, on_disk)
+        if kind == "show" and doc.title and doc.year is None and doc.title == _old_show_name(target):
+            name = _show_name(target)
+            if name != (doc.title, doc.year):
+                doc.title, doc.year = name      # written before 12-22 with the folder's year in its title
+                o.touched = True
         return o
 
     def _created_here(self, relay_nfo):
@@ -734,14 +765,18 @@ class NfoWriter:
             entry = Episode(key="", on_nas=True, file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime),
                             quality=quality, release=d.release_name, made_from=made)
             r = d.release
-            if (r.episodes or r.air_date) and not in_extras:
-                entry.key = episode_key(r.season or 0, r.episodes, r.air_date)
-                self._seat(doc, r.season or 0, _dir(rel), entry)
+            key = None
+            if not in_extras:
+                key = ((r.season or 0, r.episodes, r.air_date) if r.episodes or r.air_date
+                       else (_season_folder_key(rel) or (None, None)) + (None,))
+            if key and key[0] is not None:
+                entry.key = episode_key(*key)
+                doc.extras = [e for e in doc.extras if e.file != rel]     # an extra before 12-22's cut rule
+                self._seat(doc, key[0], _dir(rel), entry)
             else:
                 doc.extras = [e for e in doc.extras if e.file != rel] + [entry]
             if not doc.title:
-                show = parse_release(_base(o.target) + " S01E01.mkv")
-                doc.title, doc.year = show.title or _base(o.target), show.year
+                doc.title, doc.year = _show_name(o.target)
         else:
             entry = Version(file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime), quality=quality,
                             release=d.release_name, made_from=made, edition=d.release.edition or "")
