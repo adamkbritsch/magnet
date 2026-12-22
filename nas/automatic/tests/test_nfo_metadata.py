@@ -76,7 +76,8 @@ class MetadataCheckTest(unittest.TestCase):
                                   "progress": 1.0, "added_on": 1, "downloaded": 1000,
                                   "files": [{"name": "Example.Film.2017/Example.Film.2017.mkv", "size": 1000}]}
         self.checker.queue(h(1), magnet(1), [], 1050)
-        self.assertEqual(self.checker.tick(), [{"infohash": h(1), "verdict": "ok"}])
+        self.assertEqual(self.checker.tick(), [{"infohash": h(1), "verdict": "ok",
+                                                "files": [["Example.Film.2017/Example.Film.2017.mkv", 1000]]}])
         self.assertEqual((self.adds(), self.deletes()), ([], []))
         self.assertIn(h(1), self.qb.torrents)
 
@@ -90,9 +91,17 @@ class MetadataCheckTest(unittest.TestCase):
         self.assertNotIn("stopped", fields)
         self.qb.torrents[h(2)]["downloaded"] = 0
         self.qb.finish_metadata(h(2), [("Example.Show.S01E01.mkv", 900)])
-        self.assertEqual(self.checker.tick(), [{"infohash": h(2), "verdict": "ok"}])
+        self.assertEqual(self.checker.tick(), [{"infohash": h(2), "verdict": "ok", "files": [["Example.Show.S01E01.mkv", 900]]}])
         [gone] = self.deletes()
         self.assertEqual((gone["hashes"], gone["deleteFiles"]), (h(2), "true"))
+
+    def test_metadata_results_carry_the_file_list(self):
+        self.checker.queue(h(6), magnet(6), ["S01"], None)
+        self.checker.tick()
+        self.qb.torrents[h(6)]["downloaded"] = 0
+        names = [("Example.Show.S01/Example.Show.S01E01.mkv", 900), ("Example.Show.S01/Example.Show.S01E02.mkv", 901)]
+        self.qb.finish_metadata(h(6), names)
+        self.assertEqual(self.checker.tick(), [{"infohash": h(6), "verdict": "ok", "files": [list(n) for n in names]}])
 
     def test_timeout_gives_dead_and_removes_check_torrent(self):
         self.checker.queue(h(3), magnet(3), [], 1000)
@@ -114,8 +123,9 @@ class MetadataCheckTest(unittest.TestCase):
         for n in (4, 5):
             self.qb.finish_metadata(h(n), [("Example.Film.2017.mkv", 1000)])
         out = sorted(self.checker.tick(), key=lambda r: r["infohash"])
-        self.assertEqual(out, [{"infohash": h(4), "verdict": "ok", "left": True},
-                               {"infohash": h(5), "verdict": "ok", "left": True}])
+        one = [["Example.Film.2017.mkv", 1000]]
+        self.assertEqual(out, [{"infohash": h(4), "verdict": "ok", "files": one, "left": True},
+                               {"infohash": h(5), "verdict": "ok", "files": one, "left": True}])
         self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(4), "false")])
         self.assertIn(h(5), self.qb.torrents)
 
@@ -150,7 +160,7 @@ class MetadataCheckTest(unittest.TestCase):
                                   "progress": 0.0, "added_on": 2, "downloaded": 0,
                                   "files": [{"name": "Example.Film.2017.mkv", "size": 1000}]}
         self.checker.queue(h(7), magnet(7), [], 1000)
-        self.assertEqual(self.checker.tick(), [{"infohash": h(7), "verdict": "ok"}])
+        self.assertEqual(self.checker.tick(), [{"infohash": h(7), "verdict": "ok", "files": [["Example.Film.2017.mkv", 1000]]}])
         self.assertEqual(self.adds(), [])
         self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(7), "true")])
 

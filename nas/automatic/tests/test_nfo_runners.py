@@ -393,6 +393,60 @@ class CheckRunnerTest(unittest.TestCase):
         self.assertEqual(checker.queued, [(hx(1), uri(1), [], 2000)])     # the link's own size, not the NAS file's
         self.assertEqual(self.ctx.kinds("check")[0][3]["status"], "no-seeders")
 
+    def test_a_new_primary_link_gets_a_metadata_check(self):
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3, status="unchecked"), link_obj("L2", 2, "OTHER", 30)])
+        self.ctx.store.links = [row(MOVIE, "L1", 1, status="unchecked"), row(MOVIE, "L2", 2)]
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.queued, [(hx(1), uri(1), [], 2000)])   # W1's rank: same size, then the NAS group
+        self.ctx.now = NOW + datetime.timedelta(hours=1)
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(len(checker.queued), 1)                        # the target's links didn't change
+
+    def test_a_link_that_becomes_primary_is_checked_then(self):
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3), link_obj("L2", 2, "OTHER", 30)])
+        self.ctx.store.links = [row(MOVIE, "L1", 1), row(MOVIE, "L2", 2)]
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L2", 2, "OTHER", 30)])          # L1 was abandoned
+        self.ctx.store.links = [row(MOVIE, "L2", 2)]
+        self.ctx.now = NOW + datetime.timedelta(hours=1)
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual([q[0] for q in checker.queued], [hx(1), hx(2)])
+
+    def test_a_link_with_a_stored_file_list_is_not_checked_again(self):
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3)])
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"at": ago(days=3), "verdict": "ok", "files": [["a.mkv", 2000]]})
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.queued, [])
+
+    def test_each_season_gets_its_primary_checked(self):
+        eps = [Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n}.mkv", size=900,
+                       release="Example.Show.S01E01.1080p.WEB-DL.x264-GRP") for n in (1, 2)]
+        off = [Episode(key="S02E01", on_nas=False)]                     # offloaded: no NAS file to rank against
+        pack = lambda lid, n, name, status: Link(id=lid, kind="season-pack", covers=name.split(".")[2], status=status,
+                                                 uri=uri(n), infohash=hx(n), name=name, size=1800)
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps), Season(number=2, episodes=off)],
+                                      links=[pack("L1", 11, "Example.Show.S01.1080p.WEB-DL.x264-OTHER", "alive"),
+                                             pack("L2", 12, "Example.Show.S01.1080p.WEB-DL.x264-GRP", "unchecked"),
+                                             pack("L3", 13, "Example.Show.S02.1080p.WEB-DL.x264-GRP", "unchecked")])
+        self.ctx.store.links = [row(SHOW, "L1", 11, covers="S01"), row(SHOW, "L2", 12, status="unchecked", covers="S01"),
+                                row(SHOW, "L3", 13, status="unchecked", covers="S02")]
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual([(q[0], q[2]) for q in checker.queued], [(hx(12), ["S01"]), (hx(13), ["S02"])])
+
+    def test_finished_checks_store_their_file_list(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1), row(MOVIE, "L2", 2)]
+        files = [["Example.Film.2017/Example.Film.2017.mkv", 2000], ["Example.Film.2017/Sample.mkv", 20]]
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": files},
+                                                  {"infohash": hx(2), "verdict": "dead"}]))
+        self.assertEqual(check.link_files(self.ctx.store, hx(1)), {"at": NOW.isoformat(timespec="seconds"),
+                                                                   "verdict": "ok", "files": files})
+        self.assertIsNone(check.link_files(self.ctx.store, hx(2)))
+
     def test_dead_a_month_link_is_rechecked_monthly(self):
         until = (NOW + datetime.timedelta(days=150)).isoformat(timespec="seconds")
         self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=29), status="dead-a-month", since=ago(days=40), until=until)]

@@ -5,6 +5,7 @@ dead only when every tracker that did answer says zero.
 """
 import calendar
 import dataclasses
+import hashlib
 import datetime
 import json
 import os
@@ -17,6 +18,7 @@ from . import queue as nfoqueue
 from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS,
                         METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
                         WORKER_ROOT)
+from .doc import MovieDoc
 from .types import Check
 
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
@@ -331,8 +333,10 @@ class MetadataChecker:
             st["queue"].pop(0)
             room -= 1
 
-    def _finish(self, h, job, row, verdict):
+    def _finish(self, h, job, row, verdict, files=None):
         out = {"infohash": h, "verdict": verdict}
+        if files:
+            out["files"] = [[str(f.get("name", "")), f.get("size") or 0] for f in files]
         if not job.get("added") or row is None:
             return out                   # not ours, or already gone from qB: nothing to remove
         if row.get("category") != CHECK_CATEGORY:
@@ -345,7 +349,8 @@ class MetadataChecker:
         return out
 
     def tick(self) -> list[dict]:
-        """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "left": True]}]."""
+        """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "files"][, "left": True]}],
+        "files" being [[name, size], ...] whenever metadata came back."""
         st = self._load()
         now = self.clock()
         self._start(st, now)
@@ -361,7 +366,7 @@ class MetadataChecker:
                 verdict = "dead" if row is not None else "unknown"
             else:
                 continue
-            st["finished"].append(self._finish(h, job, row, verdict))
+            st["finished"].append(self._finish(h, job, row, verdict, files))
             del st["active"][h]
             self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
         done, st["finished"] = st["finished"], []
@@ -385,6 +390,10 @@ SAVE_TRIES = 2              # a result that fails to save this many times is set
 RECENT_KEY = "nfo.check.recent"     # {infohash: check at}: saved, not yet in the index (the writer lags)
 RECENT_KEEP_DAYS = 40
 LAST_SUBMIT_KEY = "nfo.check.last_submit"
+META_FILES_PREFIX = "nfo.meta.files."   # + infohash: {"at", "verdict", "files"}, every check that got metadata
+META_SEEN_KEY = "nfo.meta.seen"         # {target: its index links' signature}, as last read for primaries
+META_SCAN_MAX = 100                     # targets with changed links read per tick
+_LIVE = ("alive", "unchecked")
 DROPPED_SUFFIX = ".dropped"         # <runner key>.dropped: {id: {"at", "job", "tries"}}, stale jobs to clear up
 LATE_WINDOW_S = 600                 # a worker run (285 s) that had a dropped job open has written by then
 DROP_TRIES = 3                      # failed deletes for a dropped job before it is forgotten
@@ -606,6 +615,9 @@ def _metadata(ctx, checker, now):
         return
     for done in checker.tick() or []:
         h = str(done.get("infohash") or "").lower()
+        if done.get("files"):
+            ctx.store.put(META_FILES_PREFIX + h, {"at": _iso(now), "verdict": done.get("verdict"),
+                                                  "files": done["files"]})
         for r in ctx.store.nfo_links():
             if (r.get("infohash") or "").lower() != h or r.get("status") == "dead-a-month":
                 continue
@@ -616,6 +628,89 @@ def _metadata(ctx, checker, now):
             ctx.attention(f"nfo-check-left-{h[:8]}", "A link check left a torrent in qBittorrent",
                           f"The metadata check of {h} left its torrent in qBittorrent: it was moved out of "
                           f"{CHECK_CATEGORY}, or it had written data. Its files were kept.")
+
+
+def link_files(store, infohash):
+    """{"at", "verdict", "files": [[name, size], ...]} for a hash a metadata check has read, else None."""
+    v = store.get(META_FILES_PREFIX + str(infohash or "").lower())
+    return v if isinstance(v, dict) else None
+
+
+def _primary_units(doc, live):
+    """(unit, kind, file) for each movie version, each season, and each episode a live link names."""
+    if isinstance(doc, MovieDoc):
+        return [("", "movie", v.file) for v in doc.versions]
+    from .search import _EP_KEY
+    units = [(f"S{x.number:02d}", "season", None) for x in getattr(doc, "seasons", [])]
+    eps = {t.strip() for ln in live for t in str(ln.covers or "").split(",") if _EP_KEY.fullmatch(t.strip())}
+    return units + [(e, "episode", None) for e in sorted(eps)]
+
+
+def primary_links(doc) -> list:
+    """Per movie version or covered TV unit, the live (alive or unchecked) link W1's `rank` puts first
+    against the NAS copy; with no NAS copy to rank against (an offloaded unit), the first one the .nfo
+    lists. W1 stores no rank, so W4 ranks. Each link once."""
+    from . import search
+    from .match import rank
+    live = [ln for ln in getattr(doc, "links", []) if ln.status in _LIVE and ln.infohash]
+    out, seen = [], set()
+    for unit, kind, file in _primary_units(doc, live):
+        best = None
+        got = search._unit(doc, unit, kind, file)
+        if got is not None:
+            nas, size, existing = got[0], got[1], got[2]
+            held = {e["infohash"]: e for e in existing if e["alive"] or e["unchecked"]}
+            ranked = rank(nas, size, [e["candidate"] for e in held.values()])
+            if ranked:
+                best = next((ln for ln in live if ln.infohash.lower() == ranked[0].infohash), None)
+        if best is None and kind != "movie":
+            best = next((ln for ln in live if search._covers(ln, unit)), None)
+        if best is not None and best.infohash.lower() not in seen:
+            seen.add(best.infohash.lower())
+            out.append(best)
+    return out
+
+
+def _signature(rows) -> str:
+    key = sorted([r.get("link_id") or "", (r.get("infohash") or "").lower(), r.get("status") or ""] for r in rows)
+    return hashlib.sha1(json.dumps(key).encode()).hexdigest()[:16]
+
+
+def _first_record(ctx, checker) -> None:
+    """The metadata check when a primary link is first recorded (design: "right after a link is first
+    recorded"; W9 places files from its list). A target whose links changed in the index is read, and each
+    primary link with no stored file list is queued, within the checker's own pacing."""
+    if checker is None:
+        return
+    by = {}
+    for r in ctx.store.nfo_links():
+        by.setdefault(r["target"], []).append(r)
+    seen = {t: sig for t, sig in (ctx.store.get(META_SEEN_KEY, {}) or {}).items() if t in by}
+    looked = 0
+    for target, rows in by.items():
+        sig = _signature(rows)
+        if seen.get(target) == sig:
+            continue
+        if looked >= META_SCAN_MAX:
+            break
+        looked += 1
+        try:
+            doc = ctx.read(target)
+        except Exception as e:
+            ctx.log(f"nfo: the primary links of {target} were not read: {e}")
+            continue
+        index = {(r.get("infohash") or "").lower(): r for r in rows}
+        for ln in primary_links(doc) if doc is not None else []:
+            h = ln.infohash.lower()
+            r = index.get(h)
+            if r is None or link_files(ctx.store, h) is not None:
+                continue            # not in the index yet (the next change brings it), or already read
+            try:
+                checker.queue(h, r.get("uri") or ln.uri, units_of(r.get("covers")), _expected_size(r))
+            except ValueError as e:
+                ctx.log(f"nfo: the metadata check of {h} for {target} was not queued: {e}")
+        seen[target] = sig
+    ctx.store.put(META_SEEN_KEY, seen)
 
 
 def _checker(ctx):
@@ -642,6 +737,7 @@ def tick(ctx, checker=None) -> float:
     finish_saved(ctx, JOBS_KEY, jobs)
     if drop_stale_and_watch(ctx, JOBS_KEY, jobs, now):
         ctx.store.put(JOBS_KEY, jobs)
+    _first_record(ctx, checker)
     _metadata(ctx, checker, now)
     if any(not job.get("saved") for job in jobs.values()):
         return TICK_S               # one scrape job in flight: a worker that is away never piles them up
