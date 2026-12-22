@@ -39,6 +39,8 @@ live there, never in this repo.
   FlareSolverr.
 - Live search pacing:
   - 15-20 s per page, batches of about 100;
+  - at most 25 items per `/live/next` fetch, so a batch (up to 3 pages an item) fits W4's 30-minute lease; the
+    5-minute rest still comes after every 100 pages (hub ruling (a), 2026-12-21);
   - the gap doubles after a check; stop after 2 checks in an hour; stop on 403/429;
   - pause on EVERY check; no focus steal.
   - No human-mimicking tricks: the gap is fixed, with no jitter.
@@ -103,6 +105,10 @@ live there, never in this repo.
 ---
 
 ### Task 1: Real pages as private fixtures, synthetic copies in the repo (owner present)
+
+> Hub, 2026-12-21: Tasks 2-10 do not wait for this task. They are built test-first on made-up pages
+> (`tools/fixtures/livequeue/`, written from the public parser markup); this task's real pages plug in when the
+> owner saves them, as Task 3's private run and any selector fixes it shows.
 
 **Files:**
 - Create (private, never committed): `$NFO_PRIVATE/fixtures/1337x/search.html`, `detail.html`, `no-results.html` (and `challenge.html` only if one appears).
@@ -233,6 +239,9 @@ git commit -m "Live queue: fail-closed page classifier"
 
 ### Task 3: The page snapshot script, tested on the fixtures in WebKit
 
+> Hub, 2026-12-21: built ahead of Task 1 on the synthetic pages. The private run (Step 4) waits for the owner's
+> saved pages; until it passes, the script is provisional.
+
 **Files:**
 - Modify: `macapp/LiveQueueRules.swift` (add `PageSnapshot.script`, `PageSnapshot.decode`).
 - Create: `tools/tests/livequeuepages/main.swift`.
@@ -333,6 +342,7 @@ enum MagnetText { static func displayName(_ uri: String) -> String?; static func
 enum LiveQueueConstants {
     static let site = "1337x"; static let pageGap: TimeInterval = 18; static let detailPagesPerItem = 2
     static let batchSize = 100; static let batchRest: TimeInterval = 300; static let settleAfterFinish: TimeInterval = 1.5
+    static let fetchLimit = 25        // items per /live/next: a batch fits W4's 30-minute lease (hub ruling (a))
     static let checkWindow: TimeInterval = 3600; static let stopCooldown: TimeInterval = 3600; static let idleRecheck: TimeInterval = 1800
 }
 ```
@@ -403,9 +413,12 @@ struct Pacer: Equatable {
 struct LiveItem: Codable, Equatable {
     enum Target: String, Codable { case movie, season, episode }
     let id: String; let query: String; let target: Target; let minSeeders: Int   // key "min_seeders"
-    let page: String?            // OPTIONAL, pending the hub's yes (known 1337x pages); absent today
+    let page: String?            // optional (hub: accepted): a known 1337x detail page
 }
-struct LiveNext: Codable, Equatable { let items: [LiveItem]; let remaining: Int? }   // "remaining": pending the hub's yes
+struct LiveNext: Codable, Equatable { let items: [LiveItem]; let remaining: Int? }   // optional (hub: accepted)
+// W4 (Torrents, 2026-12-21): `remaining` is the site's free items left AFTER this batch; `limit` is clamped to
+// 1..100; an id is the item key plus its lease number and changes every lease; an item leased 3 times with no
+// result leaves the queue on W4's side.
 struct LiveResult: Codable, Equatable {
     enum Outcome: String, Codable { case results, noResults = "no-results" }
     struct Entry: Codable, Equatable { let name: String; let magnet: String; let seeders: Int; let leechers: Int
@@ -414,8 +427,17 @@ struct LiveResult: Codable, Equatable {
 }
 final class LiveOutbox { init(file: URL); var pending: [LiveResult] { get }; func add(_ r: LiveResult); func remove(id: String) }
 extension AutoClient { func liveNext(site: String, limit: Int) async throws -> LiveNext   // GET v1/nfo/live/next?site=&limit=
-                       func liveResult(_ r: LiveResult) async throws }                   // POST v1/nfo/live/result
+                       func liveResult(_ r: LiveResult) async throws -> LivePostAnswer } // POST v1/nfo/live/result
+enum LivePostAnswer: Equatable { case queued, dropped(String) }
 ```
+- What the service answers (hub ruling, 2026-12-21, and W4's shapes):
+  - `{"queued": 1}` -> `.queued`.
+  - `{"error": "unknown id"}` (an older lease, or an item already answered) -> `.dropped`: acknowledged, so the
+    outbox drops it and the queue logs it. A result for the current lease is still accepted after 30 minutes.
+  - `{"error": "bad result"}` (a malformed body) -> `.dropped` too: a retry would get the same answer.
+  - Anything else, or no answer, throws: the outbox keeps the result for the next drain.
+  - Until W1 Task 11 turns the .nfo service on, both endpoints answer 404 `{"error": "no such endpoint"}`, which
+    counts as a failed fetch or post.
 - The outbox file is `~/Library/Application Support/<appName>/live-queue/outbox.json`, written atomically. It
   holds at most one entry per item id (a newer one replaces it).
 
@@ -516,6 +538,8 @@ struct LiveQueueMachine {
 }
 ```
 - Flow:
+  - **Fetch:** `.fetch(limit: LiveQueueConstants.fetchLimit)` (25). With `remaining` in the reply, the bar's total
+    is `done + this batch + remaining` (W4 counts only items left after the batch).
   - **Item:** search page -> `RowPicker.pick(rows, minSeeders: item.minSeeders, limit: 2)` -> each picked row's
     detail page -> one `.post` with `.results` (the entries that gave a magnet).
     - No usable rows, `noResults`, or `badQuery` (after `clean`) -> `.post` with `.noResults`.
@@ -594,8 +618,8 @@ struct LiveQueueMachine {
   - `load`: wait (a `Task.sleep`; the app's timers aren't page-throttled), then `tabs.openLiveQueue(nil).load(url)`.
   - `snapshot`: `await web.snapshot()`, classify with `web.lastMainResponse`, feed `classified`. A nil snapshot
     counts as `.unknown("no snapshot")`.
-  - `post`: add to the outbox, then `liveResult`. On success, `remove` and `posted`. On failure the outbox keeps
-    it, and it is drained before every `fetch`.
+  - `post`: add to the outbox, then `liveResult`. On `.queued` or `.dropped` (unknown id, bad result: hub ruling
+    2026-12-21), `remove` and log. On failure the outbox keeps it, and it is drained before every `fetch`.
   - `notifyPause`:
     - `AutoNotifier.shared.post(id: LiveQueue.notificationID, title:, body:, show: nil)` (`show` is `Int?`) with the reason's
       notice;
@@ -688,8 +712,11 @@ struct LiveQueueMachine {
 
 ## Settled with the hub (2026-12-21)
 
-Execution: superpowers:executing-plans in this chat, with one fresh reviewer at the end. Task 1 runs first, when the owner
-is at the Mac. Tasks 2-10 follow the fixtures. Task 11 waits for W4's live run.
+Execution: superpowers:executing-plans in this chat, with one fresh reviewer at the end. Task 11 waits for W4's live run.
+
+Order (hub, 2026-12-21, after the owner lifted the usage pacing and asked for the usage to be used): Tasks 2-10, or the
+parts of them that don't need the saved pages, go first, test-first on made-up fixtures. Task 1's real pages plug in
+when the owner saves them (Task 3's private run). Bot checks are cleared by the owner, never by the queue.
 
 1. **`page` on `/live/next` items: accepted, optional.** W4's `live_next` fills it and W1's endpoint passes it through.
    With it, W5 skips the search (Task 6; Task 8 `test_machine_page_item_skips_search`).
@@ -698,11 +725,16 @@ is at the Mac. Tasks 2-10 follow the fixtures. Task 11 waits for W4's live run.
 3. **The pause notice stays local** (`AutoNotifier.post`). W5 is out of I3's `/v1/attention` row: no such POST
    route exists, and a NAS item would notify a second time through AutoNotifier's poll.
 4. **AutomaticNotify: about 4 lines** (`post` internal, plus the queue's click route), **plus 2 words in
-   `Automatic.swift`** (`request`/`decode` internal). Automatic owns both files: tell it before committing them
-   (Tasks 6 and 9).
+   `Automatic.swift`** (`request`/`decode` internal). Automatic owns both files and said yes on 2026-12-21 to exactly
+   these lines (no re-check per commit); anything else in its two files, tell it first.
 5. **Results carry `size_tol`** (Task 4 `SizeText.tolerance`, Task 6 `LiveResult.Entry.sizeTol`). W1's rank treats
    sizes within it as the same size.
 6. **Start and stop:**
    - the queue starts by itself, behind, when Magnet is open, the route is live and items exist;
    - X stops it until the next launch;
    - it never brings Magnet to the front.
+7. **The live lease (ruling (a)):** W4's `LIVE_LEASE_S` stays 1800 s. W5 asks for `limit=25` per `/live/next` and keeps
+   the 5-minute rest after every 100 pages (Global Constraints, Task 4 `fetchLimit`, Task 8 Flow).
+8. **`{"error": "unknown id"}` means acknowledged:** drop the result from the outbox and log it. W4 also accepts a late
+   result for the current lease, so "unknown id" is only for an item that is gone or was leased again. W4's
+   `{"error": "bad result"}` is dropped the same way (Task 6, Task 9 `post`).
