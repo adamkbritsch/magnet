@@ -533,6 +533,16 @@ class DetailTest(unittest.TestCase):
         self.assertEqual((out["error"], out["text"]), ("", "Audio: TrueHD 7.1 Atmos"))
         self.assertEqual([h[2] for h in self.fake.hits], ["/apibay/t.php?id=123"])
 
+    def test_a_pirate_bay_page_through_a_mirror_path_is_read_through_apibay_too(self):
+        self.fake.replies["apibay"] = (200, JSON, json.dumps({"id": "77", "descr": "Video: HDR10"}).encode())
+        [out] = self.run_detail([{"infohash": H1, "url": "https://mirror.example.invalid/thepiratebay/description.php?id=77"}])
+        self.assertEqual((out["error"], [h[2] for h in self.fake.hits]), ("", ["/apibay/t.php?id=77"]))
+
+    def test_a_url_with_spaces_is_asked_with_them_escaped(self):
+        self.fake.replies["limetorrents"] = (200, HTML, MEDIAINFO_PAGE)
+        [out] = self.run_detail([{"infohash": H1, "url": self.fake.base + "/limetorrents/Example-Film-7-1   -torrent-1.html"}])
+        self.assertEqual((out["error"], [h[2] for h in self.fake.hits]), ("", ["/limetorrents/Example-Film-7-1%20%20%20-torrent-1.html"]))
+
     def test_flaresolverr_sites_and_odd_urls_are_never_asked(self):
         urls = ["https://1337x.to/torrent/1/example/", "https://eztvx.to/ep/1/example/", "https://nyaa.si/view/1",
                 "ftp://example.invalid/x", "", None]

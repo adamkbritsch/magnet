@@ -785,10 +785,13 @@ def _detail_request(url):
     if u.scheme not in ("http", "https") or not host or any(s in host for s in DETAIL_SKIP_HOSTS):
         return None
     m = _TPB_PAGE.search(url)
-    if m and ("thepiratebay" in host or "apibay" in host):
-        return SITES["apibay"]["base"] + "/t.php?id=" + m.group(1), "apibay", "apibay"
+    if m and ("thepiratebay" in host or "apibay" in host or "/thepiratebay/" in u.path.lower()):
+        return SITES["apibay"]["base"] + "/t.php?id=" + m.group(1), "apibay", "apibay"   # knaben: /thepiratebay/...
     key = next((name for name, spec in SITES.items() if url.startswith(spec["base"] + "/")), host)
-    return url, "html", key
+    # Sites hand out page URLs with spaces in them (LimeTorrents); http.client refuses those unescaped.
+    fetch = urllib.parse.urlunsplit((u.scheme, u.netloc, urllib.parse.quote(u.path, safe="/%:@!$&'()*+,;=-._~"),
+                                     urllib.parse.quote(u.query, safe="/?%:@!$&'()*+,;=-._~"), ""))
+    return fetch, "html", key
 
 
 def _detail_text(how, data):
