@@ -576,6 +576,9 @@ struct AutoPlacement: Decodable {
 /// The NAS's answer to `POST /v1/nfo/notes`: how many of Files' notes it queued.
 struct AutoNfoQueued: Decodable { let queued: Int }
 
+/// `GET/PUT /v1/nfo/settings`. The NAS holds it; its default comes from site.env NFO_RENAME.
+struct NfoSettings: Codable, Equatable { var rename: Bool }
+
 struct AutoClientError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -700,6 +703,16 @@ struct AutoClient: Sendable {
     func setSeedboxPlan(_ bytes: Int64?) async throws -> AutoSeedboxSpace {
         try decode(AutoSeedboxSpace.self, await request("POST", "v1/seedbox-space",
                                                          body: ["quota_bytes": bytes.map { Int($0) } ?? 0]))
+    }
+
+    /// Whether the NAS renames new and replaced files to match their .nfo.
+    func nfoSettings() async throws -> NfoSettings {
+        try decode(NfoSettings.self, await request("GET", "v1/nfo/settings"))
+    }
+
+    /// Turns renaming on or off; the reply is what the NAS now holds.
+    func setNfoRename(_ rename: Bool) async throws -> NfoSettings {
+        try decode(NfoSettings.self, await request("PUT", "v1/nfo/settings", body: ["rename": rename]))
     }
 
     /// Category torrents held on the seedbox because they carry a program.

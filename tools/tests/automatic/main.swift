@@ -263,5 +263,16 @@ do {
     check("nfo notes reply decodes", false, "\(error)")
 }
 
+print("Test 7 - .nfo settings")
+do {
+    check("test_nfo_settings_decodes",
+          try JSONDecoder().decode(NfoSettings.self, from: Data(#"{"rename":true}"#.utf8)) == NfoSettings(rename: true)
+          && JSONDecoder().decode(NfoSettings.self, from: Data(#"{"rename":false}"#.utf8)) == NfoSettings(rename: false))
+} catch {
+    check("test_nfo_settings_decodes", false, "\(error)")
+}
+check("nfo settings without rename do not decode",
+      (try? JSONDecoder().decode(NfoSettings.self, from: Data("{}".utf8))) == nil)
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

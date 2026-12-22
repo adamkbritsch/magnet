@@ -976,6 +976,9 @@ private struct AutomaticTab: View {
     @State private var space: AutoSeedboxSpace?
     @State private var planDraft = ""
     @State private var planError: String?
+    /// nil until the NAS answers: no row with no service, an older NAS or an unreachable one.
+    @State private var nfo: NfoSettings?
+    @State private var nfoError: String?
 
     private var localSites: [AutoSite] {
         AutoSources.sites(from: bookmarks.visible, home: settings.home)
@@ -1039,6 +1042,19 @@ private struct AutomaticTab: View {
                             }
                         }
                     }
+                    if let nfo {
+                        SettingRow(label: "Rename files to match the .nfo",
+                                   hint: "The .nfo is written either way. On, new and replaced files are named from it: title, year, edition and quality. Off, they keep the names they arrived with, so Plex shows an edition only when a name already has {edition-...}, and Visionary finds only the bracketed tokens a name already has.") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Toggle("Rename files to match the .nfo",
+                                       isOn: Binding(get: { nfo.rename }, set: { setNfoRename($0) }))
+                                    .toggleStyle(.checkbox).labelsHidden()
+                                if let error = nfoError {
+                                    Text(error).font(.system(size: 10.5)).foregroundStyle(Theme.red)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 SettingRow(label: "Notifications",
@@ -1076,6 +1092,7 @@ private struct AutomaticTab: View {
         .task {
             await automatic.refresh()
             await loadPlan()
+            await loadNfo()
             await sources.refresh()
             // The NAS applies a new list when Prowlarr is awake, which can be minutes
             // away; keep the list honest while the tab is open.
@@ -1171,6 +1188,27 @@ private struct AutomaticTab: View {
         guard let client = AutoClient.current(), let got = try? await client.seedboxSpace() else { return }
         space = got
         if planDraft.isEmpty, let q = got.quotaBytes { planDraft = Self.gb(q) }
+    }
+
+    /// Shown only after a successful GET: any failure (an older NAS's 404, no answer) leaves it hidden.
+    private func loadNfo() async {
+        guard let client = AutoClient.current(), let got = try? await client.nfoSettings() else { return }
+        nfo = got
+    }
+
+    /// Shows the click at once; the NAS's reply settles it, and a refusal puts it back.
+    private func setNfoRename(_ rename: Bool) {
+        guard let client = AutoClient.current(), let before = nfo else { return }
+        nfo = NfoSettings(rename: rename)
+        nfoError = nil
+        Task {
+            do {
+                nfo = try await client.setNfoRename(rename)
+            } catch {
+                nfo = before
+                nfoError = error.localizedDescription
+            }
+        }
     }
 
     private func savePlan() {
