@@ -10,8 +10,10 @@ from . import queue
 from .constants import NFO_MOVIE, NFO_SHOW, SAMPLE, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .doc import NfoUnreadable, MovieDoc, read_doc
 from .release import parse_release
+from .writer import attention_clear, attention_post
 
 RELAY_SEEN_KEPT = 2000
+GONE_MAX, GONE_KEY = 10, "nfo-folders-gone"      # more folders than this gone in one sweep: nothing changes
 WORKER = "/.magnet-worker"
 FINISHED = ("done", "failed", "cancelled", "stopped")
 
@@ -191,8 +193,7 @@ class NfoHooks:
         for item in self.store.nfo_items():
             folder = item["path"]
             if (folder == path or folder.startswith(path + "/")) and not os.path.isdir(self._host(folder) or ""):
-                self.store.nfo_links_set(folder, [])
-                self.store.nfo_unindex(folder)
+                self.store.nfo_gone(folder)
                 n += 1
         where = self._where_any(path)
         if where and os.path.isdir(self._host(where[0]) or ""):
@@ -275,7 +276,7 @@ class Sweep:
             return 0
         if self.streaming():
             return 0                            # deferred, not skipped: the next tick tries again
-        n = 0
+        n, gone = 0, []
         roots = self.roots()
         for root, kind in [(m, "movie") for m in roots.movies] + [(t, "show") for t in roots.tv]:
             host = self._host(root)
@@ -283,17 +284,26 @@ class Sweep:
                 continue
             for rel in self._targets(host, kind):
                 n += self._folder(f"{root}/{rel}", kind)
-            self._drop_gone(root)
+            gone += [i["path"] for i in self.store.nfo_items() if i["path"].startswith(root.rstrip("/") + "/")
+                     and not os.path.isdir(self._host(i["path"]) or "")]
+        self._drop_gone(gone)
         self.store.put("nfo.sweep_at", now)
         return n
 
-    def _drop_gone(self, root):
-        """Index rows (and links) of .nfo folders under a mounted root that are no longer there."""
-        for item in self.store.nfo_items():
-            path = item["path"]
-            if path.startswith(root.rstrip("/") + "/") and not os.path.isdir(self._host(path) or ""):
-                self.store.nfo_links_set(path, [])
-                self.store.nfo_unindex(path)
+    def _drop_gone(self, gone):
+        """Folders under a mounted root that are no longer there leave the index. Many at once is a drive
+        that died or a wrong mount, not a clean-out: nothing changes, and it is reported."""
+        if len(gone) <= GONE_MAX:
+            attention_clear(self.store, GONE_KEY)
+            for path in gone:
+                self.store.nfo_gone(path)
+            return
+        title = f"{len(gone)} film and show folders are gone"
+        posted = (self.store.get("attention.posted") or {}).get(GONE_KEY)
+        if not posted or posted["title"] != title:
+            attention_post(self.store, GONE_KEY, title,
+                           f"Magnet keeps their entries and links as they were. Among them: {', '.join(gone[:5])}",
+                           self.clock)
 
     @staticmethod
     def _targets(host, kind):

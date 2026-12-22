@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS nfo_links (     -- the writer's index of every link, 
     checked TEXT NOT NULL DEFAULT '', since TEXT NOT NULL DEFAULT '', recheck_until TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (target, link_id)
 );
+CREATE TABLE IF NOT EXISTS nfo_kept (      -- every link whole, as its .nfo has it: outlives the .nfo and its folder
+    target TEXT NOT NULL, link_id TEXT NOT NULL,
+    history INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL,
+    gone REAL NOT NULL DEFAULT 0,          -- when its folder was found gone; 0 = it is there
+    PRIMARY KEY (target, history, link_id)
+);
 CREATE TABLE IF NOT EXISTS nfo_ids (       -- the writer's index of each .nfo's ids ("imdb://tt..."), per write
     id TEXT NOT NULL, target TEXT NOT NULL,
     PRIMARY KEY (id, target)
@@ -319,6 +325,29 @@ class Store:
     def nfo_unindex(self, path):
         """A folder that moved or went: its index row goes (its links: nfo_links_set(path, []))."""
         self._exec("DELETE FROM nfo_items WHERE path=?", (path,))
+
+    def nfo_gone(self, path):
+        """A folder that is no longer there leaves the index. Its whole links are kept, marked gone."""
+        self.nfo_links_set(path, [])
+        self.nfo_unindex(path)
+        self._exec("UPDATE nfo_kept SET gone=? WHERE target=? AND gone=0", (time.time(), path))
+
+    def nfo_keep(self, target, links):
+        """Replace this target's whole links, [(link id, in history, body)], in one transaction."""
+        with self._lock:
+            with self._db:
+                self._db.execute("DELETE FROM nfo_kept WHERE target=?", (target,))
+                self._db.executemany("INSERT OR REPLACE INTO nfo_kept (target, link_id, history, body) "
+                                     "VALUES (?,?,?,?)", [(target, i, int(h), b) for i, h, b in links])
+
+    def nfo_kept(self, target):
+        return self._rows("SELECT * FROM nfo_kept WHERE target=? ORDER BY history, rowid", (target,))
+
+    def nfo_keep_move(self, old, new):
+        """The whole links of a moved folder, and of every folder in it, follow it."""
+        self._exec("UPDATE OR REPLACE nfo_kept SET target = ? || substr(target, ?) "
+                   "WHERE target = ? OR substr(target, 1, ?) = ?",
+                   (new, len(old) + 1, old, len(old) + 1, old + "/"))
 
     def nfo_ids_set(self, target, ids):
         """Replace this target's ids in one transaction (the writer, after each write)."""

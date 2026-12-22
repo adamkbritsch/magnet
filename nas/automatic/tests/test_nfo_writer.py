@@ -1,4 +1,5 @@
 """The single .nfo writer: one thread, per folder, never blocking on Plex (made-up titles only)."""
+import copy
 import datetime as dt
 import json
 import os
@@ -13,6 +14,8 @@ from automatic.nfo import queue
 from automatic.nfo.doc import read_doc, render
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.plexinfo import PlexStreams
+from automatic.nfo.types import Check
+from automatic.nfo.watch import NfoHooks, Sweep
 from automatic.nfo.writer import READY_WAITS_MIN, NfoWriter
 from automatic.store import Store
 
@@ -275,6 +278,86 @@ class Writer(unittest.TestCase):
         self.assertIsNone(self.store.nfo_item(t))
         self.assertEqual(self.store.nfo_item(dest)["kind"], "movie")
         self.assertEqual([r["target"] for r in self.store.nfo_links()], [dest])
+
+    # -- links outlive their .nfo -------------------------------------------------------------
+    def linked(self, name="Quiet Bay (2015)"):
+        """A film with one live link and one in its history, both with everything a link can hold."""
+        self.lib.answers[HD_FILE] = streams(guids=(f"imdb://tt{len(self.rows()):07}",))
+        t = self.arrive(f"{MOVIES}/{name}/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        doc = read_doc(self.nfo(t))
+        ln = doc.links[0]
+        ln.checks = [Check(at="2026-12-20T03:00:00Z", seeders=9, leechers=1, completed=40, trackers=3,
+                           method="scrape", confirmed=2)]
+        ln.status, ln.ids, ln.header, ln.states = "alive", "imdb://tt0000001", "2026-12-20", "hdr10"
+        old = copy.deepcopy(ln)
+        old.id, old.infohash, old.reason, old.since = "L2", H2, "dead-a-month", "2026-11-01"
+        doc.history.append(old)
+        with open(self.nfo(t), "wb") as f:
+            f.write(render(doc))
+        st = os.stat(self.nfo(t))
+        self.store.nfo_enqueue(*queue.reread(t, f"{t}/movie.nfo", size=st.st_size, mtime=int(st.st_mtime)))
+        self.w.tick()
+        return t, read_doc(self.nfo(t))
+
+    def describe_again(self, t):
+        self.now += 60
+        self.store.nfo_enqueue(*queue.process(t, f"{t}/{HD_FILE}", "manual", size=10, mtime=int(self.now)))
+        self.w.tick()
+        return read_doc(self.nfo(t))
+
+    def test_links_outlive_a_lost_nfo(self):
+        t, before = self.linked()
+        os.remove(self.nfo(t))
+        after = self.describe_again(t)
+        self.assertEqual((after.links, after.history), (before.links, before.history))
+        self.assertEqual(len(after.links[0].checks), 1)
+        self.assertEqual(after.versions[0].covered_by, "L1")
+        self.assertEqual([r["link_id"] for r in self.store.nfo_links(target=t)], ["L1"])
+
+    def test_links_outlive_a_folder_that_went_and_came_back(self):
+        for how in ("sweep", "delete note"):
+            with self.subTest(how):
+                t, before = self.linked(f"Quiet Bay {len(how)} (2015)")
+                shutil.rmtree(self.paths.to_host(t))
+                roots = lambda: Roots([MOVIES], [TV])
+                if how == "sweep":
+                    self.store.put("nfo.sweep_at", 0)
+                    Sweep(self.store, roots, lambda: False, lambda m: None, paths=self.paths).tick()
+                else:
+                    NfoHooks(self.store, roots, self.paths, lambda m: None).removed(t)
+                self.assertIsNone(self.store.nfo_item(t))
+                self.assertEqual([bool(r["gone"]) for r in self.store.nfo_kept(t)], [True, True])
+                self.put(f"{t}/{HD_FILE}")
+                self.assertEqual(self.describe_again(t).links, before.links)
+                self.assertEqual([bool(r["gone"]) for r in self.store.nfo_kept(t)], [False, False])
+
+    def test_links_follow_a_moved_folder_whose_nfo_cannot_be_read(self):
+        for lost in (True, False):
+            with self.subTest(lost=lost):
+                t, before = self.linked(f"Quiet Bay {int(lost)} (2015)")
+                if lost:
+                    os.remove(self.nfo(t))
+                else:
+                    with open(self.nfo(t), "wb") as f:
+                        f.write(b"<movie><title>cut o")
+                dest = f"{MOVIES}/Moved {int(lost)} (2015)"
+                shutil.move(self.paths.to_host(t), self.paths.to_host(dest))
+                self.store.nfo_enqueue(*queue.moved(t, t, dest, True))
+                self.w.tick()
+                self.assertEqual(self.store.nfo_kept(t), [])
+                if not lost:
+                    os.remove(self.nfo(dest))
+                self.assertEqual(self.describe_again(dest).links, before.links)
+
+    def test_a_link_taken_out_of_the_nfo_stays_out(self):
+        t, doc = self.linked()
+        doc.links, doc.history = [], []
+        with open(self.nfo(t), "wb") as f:
+            f.write(render(doc))
+        self.describe_again(t)
+        os.remove(self.nfo(t))
+        self.assertEqual(self.describe_again(t).links, [])
 
     def test_mac_rename_in_place_reparses_the_new_name(self):
         self.lib.answers[HD_FILE] = streams(bitrate=40000)

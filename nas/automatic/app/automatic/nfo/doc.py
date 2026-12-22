@@ -356,7 +356,18 @@ def render(doc):
     return HEADER + ET.tostring(root, encoding="unicode").encode("utf-8") + b"\n"
 
 
+def link_xml(ln, in_history=False) -> str:
+    """One whole link as its .nfo has it, for the database's copy."""
+    parent = ET.Element("links")
+    _link(parent, ln, in_history)
+    return ET.tostring(parent[0], encoding="unicode")
+
+
 # ---- reading -----------------------------------------------------------------------------
+def link_from_xml(text):
+    return _read_link(ET.fromstring(text))
+
+
 def _int(v):
     v = (v or "").strip()
     return int(v) if v.lstrip("-").isdigit() else None

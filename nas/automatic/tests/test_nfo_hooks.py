@@ -434,6 +434,28 @@ class SweepIndex(Base):
         self.assertEqual([i["path"] for i in self.store.nfo_items()], [kept])
         self.assertEqual({r["target"] for r in self.store.nfo_links()}, {kept})
 
+    def test_many_folders_gone_at_once_change_nothing_and_are_reported(self):
+        """A drive that died, with an empty one in its place, is not a clean-out."""
+        names = [f"{MOVIES}/Example Film {i} (2001)" for i in range(6)] + [f"{TV}/Example Show {i}" for i in range(5)]
+        for t in names:
+            self.store.nfo_index(t, "movie", None, "", 1, 1)
+        os.makedirs(self.paths.to_host(TV), exist_ok=True)
+        os.makedirs(self.paths.to_host(MOVIES), exist_ok=True)
+
+        def sweep():
+            self.store.put("nfo.sweep_at", 0)
+            Sweep(self.store, self.roots, lambda: False, lambda m: None, paths=self.paths).tick()
+            return self.store.get("attention.posted") or {}
+        posted = sweep()
+        self.assertEqual(len(self.store.nfo_items()), 11)
+        self.assertEqual(list(posted), ["nfo-folders-gone"])
+        self.assertIn("11", posted["nfo-folders-gone"]["title"])
+        at = posted["nfo-folders-gone"]["at"]
+        self.assertEqual(sweep()["nfo-folders-gone"]["at"], at, "the same news is posted once")
+        self.put(f"{names[0]}/Example Film 0 (2001).mkv")
+        self.assertEqual(sweep(), {})
+        self.assertEqual([i["path"] for i in self.store.nfo_items()], [names[0]], "ten or fewer are taken as gone")
+
     def test_the_sweep_keeps_the_index_when_the_volume_is_missing(self):
         self.store.nfo_index(f"{MOVIES}/Quiet Bay (2015)", "movie", None, "", 1, 1)
         shutil.rmtree(self.disk)

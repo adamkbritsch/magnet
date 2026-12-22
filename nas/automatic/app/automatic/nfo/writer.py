@@ -19,7 +19,7 @@ from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_find
                        parse_states)
 from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
-                  UniqueId, Version, derive, read_doc, render)
+                  UniqueId, Version, derive, read_doc, render, link_from_xml, link_xml)
 from .release import SEASONS, parse_release
 from .step1 import describe, stream_hdr
 from .types import Check
@@ -441,6 +441,8 @@ class NfoWriter:
                 on_disk = f.read()
         else:
             doc = ShowDoc() if kind == "show" else MovieDoc()
+            for r in self.store.nfo_kept(target.rstrip("/")):       # its .nfo or its folder was lost
+                (doc.history if r["history"] else doc.links).append(link_from_xml(r["body"]))
         o = self._open[target] = _Open(target.rstrip("/"), kind, disk, doc, on_disk)
         if kind == "show" and doc.title and doc.year is None and doc.title == _old_show_name(target):
             name = _show_name(target)
@@ -541,6 +543,8 @@ class NfoWriter:
         st = os.stat(o.nfo)
         self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, "", st.st_size, st.st_mtime)
         self.store.nfo_links_set(o.target, self._link_rows(o.doc))
+        self.store.nfo_keep(o.target, [(ln.id, False, link_xml(ln)) for ln in o.doc.links]
+                            + [(ln.id, True, link_xml(ln, True)) for ln in o.doc.history])
         self.store.nfo_ids_set(o.target, _ids(o.doc))
         return wrote
 
@@ -682,6 +686,7 @@ class NfoWriter:
                     self.store.nfo_links_set(new, self._link_rows(doc))
             self.store.nfo_links_set(old, [])
             self.store.nfo_unindex(old)
+        self.store.nfo_keep_move(src, dest)
         self.store.nfo_mark([row["id"]], "written")
         self.store.nfo_repath(src, dest, skip=row["id"])
 
