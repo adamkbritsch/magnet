@@ -23,6 +23,7 @@ run fmhy       "$(dirname "$0")/fmhy/main.swift"       "$SRC/Domains.swift" "$SR
 run categories "$(dirname "$0")/categories/main.swift" "$SRC/Domains.swift" "$SRC/Settings.swift" "$SRC/Secrets.swift" "$SRC/Routes.swift" "$SRC/Tailnet.swift" "$SRC/Mirrors.swift" "$SRC/Categories.swift" "$SRC/Bookmarks.swift"
 run banners    "$(dirname "$0")/banners/main.swift"    "$SRC/Domains.swift" "$SRC/Banners.swift"
 run tabs       "$(dirname "$0")/tabs/main.swift"       "$SRC/Domains.swift" "$SRC/Banners.swift" "$SRC/BrowserTabs.swift"
+run livequeue  "$(dirname "$0")/livequeue/main.swift"  "$SRC/LiveQueueRules.swift" "$SRC/LiveQueueMachine.swift"
 run downloads  "$(dirname "$0")/downloads/main.swift"  "$SRC/Domains.swift" "$SRC/Settings.swift" "$SRC/Secrets.swift" "$SRC/Routes.swift" "$SRC/Tailnet.swift" "$SRC/Mirrors.swift" "$SRC/Categories.swift" "$SRC/Bookmarks.swift" "$SRC/Magnet.swift" "$SRC/Downloads.swift"
 run plugins    "$(dirname "$0")/plugins/main.swift"    "$SRC/Domains.swift" "$SRC/Settings.swift" "$SRC/Secrets.swift" "$SRC/Magnet.swift" "$SRC/SearchPlugins.swift"
 if [ "${1:-}" = "--live" ]; then
