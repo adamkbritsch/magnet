@@ -62,6 +62,13 @@
 - **Other chats' files.**
   - Magnet: App & releases owns the README, release notes, `macapp/build.sh`, `tools/tests/run.sh` and `macapp/RootView.swift`. Task 11 covers telling App. Task 9 touches `RootView.swift` (one line), marked there.
   - The review sheet is Files' (Task 9). Automatic supplies the endpoints (Task 7, interface block) and the Mac client (Task 10).
+- **Cross-check rulings (hub, 12-22), folded into the tasks named:**
+  1. Reviewed runs offer masters, marked; automatic runs hold them; a master never lands in an automated folder (Tasks 4 and 7, unchanged).
+  2. Undo checks Plex afterwards, keeps undone films out of the next offer (`organize.declined`), removes only the folders the run made, applies the Visionary check and the 6-hour rule, and reports what it could not undo (Task 6).
+  3. The first deploy's order: `VISIONARY_URL` and `ORGANIZE_LOCK` set first, a Visionary answer saved during the deploy, then the dry run, then the automatic setting (Task 8).
+  4. Automated folders are organized like any library folder, and never receive a master, with tests (Task 4).
+  5. Automatic mode never creates a collection folder (Task 7).
+  6. Every batch of a run and of an Undo takes the shared NAS lock with `--chat "Magnet: Automatic"` (Tasks 5 and 6; question 10).
 
 ## Open questions for the hub (the tasks assume the proposals)
 
@@ -79,6 +86,11 @@
 7. **Saying "not these".** Proposal: entries left unticked in an approved plan are not offered again until one of their files changes. Cancel closes the sheet and leaves the attention item up. No "Later" button (UI only as named).
 8. **A NAS without Plex.** Proposal: the organizer is off (its routes answer 404) when the service has no Plex access, since the check after each batch needs Plex.
 9. **How Visionary says its name lookup is live.** Automatic runs hold masters until it does. Open: the hub names the `/api/state` field Visionary will set. Until then `Visionary.lookup_live()` is False, so automatic runs hold every master (Task 3).
+10. **The NAS lock from inside the container.** `~/nas-lock` is a host script; the service can't run it. Its state is a JSON file (`{"holder", "since", "chat", "expires"}`, `{}` when free) beside a flock file, in the owner's `~/.local/state`. Proposal:
+    - `NAS_LOCK_STATE`, a private NAS setting (the state file's host path; empty = no NAS lock, for tests and other installs);
+    - `deploy.sh` mounts that one folder read-write at the same path;
+    - `NasLock` (Task 5) takes and releases it the way the script does: the flock held only while reading and writing the state, a take refused while another chat holds an unexpired hold, every take with `chat` and `expires` set;
+    - the NAS hub owns the script, so a change to its state format comes to this chat first.
 
 ## Global Constraints
 
@@ -115,6 +127,7 @@
 - **Deploys:** only the Automatic chat deploys `nas/automatic`.
   - ssh deploys are allowed once made reliable (the owner, 12-21): short calls, long steps detached with a log, every step verified, a dropped call UNKNOWN until checked.
   - Stream-guard first, then the NAS lock (`~/nas-lock` with `--chat "Magnet: Automatic"`), for the deploy and for hand-run checks on the NAS.
+  - The service's own batches, of a run and of an Undo, take the same lock from inside the container (Task 5's `NasLock`, question 10).
   - Tell the hub when a deploy starts and again when it is verified.
   - Rollback before the first write: the organizer's moves have their own rollback file (Task 5); the .nfo files the writer creates after them are on W1's created list (W1 Task 12).
 
@@ -443,6 +456,7 @@ def test_never_makes_a_folder_inside_one_of_the_same_name(self):  # "Quiet Bay (
 def test_visionary_master_busy_and_recent_films_are_held(self):   # a busy or recent master, or a source beside one: the whole film held
 def test_a_finished_master_is_offered_marked_as_a_master(self):   # "Quiet Bay (2015) HDR10 DV upscaled.mkv", not busy or recent -> move, master True
 def test_a_master_in_an_automated_folder_is_held(self):           # loose in "movies-automated" -> hold "visionary-master"; never a folder made there
+def test_a_loose_film_in_movies_automated_gets_its_folder_there(self):   # organized like any library folder: "movies-automated/Quiet Bay (2015)/"
 def test_extras_folder_in_a_folder_of_several_films_is_left_and_listed(self):
 def test_libraries_are_top_level_movies_folders_and_plex_movie_locations(self):
 def test_plan_round_trips_through_json(self):
@@ -490,8 +504,12 @@ git commit -m "Organizer: find Movies libraries and plan a Title (Year) folder f
     - `"poster lost"` / `"art lost"` (through `art_lost`);
     - `"watch state changed"` (view count, offset or last viewed).
   - **`MaintenanceLock(path: str)`** with `try_take() -> bool` (`fcntl.flock`, `LOCK_EX | LOCK_NB`) and `release() -> None`. With an empty path it always takes. `pending() -> list[str]` lists the files beside the lock whose names start with its name and a dot (question 2).
+  - **`NasLock(state_path: str, chat: str = "Magnet: Automatic", clock=time.time)`** (question 10) with `try_take(what: str, minutes: int) -> bool`, `holder() -> str | None` and `release() -> None`.
+    - `try_take` writes `{"holder": f"{chat}: {what}", "since", "chat", "expires"}` under the state's flock, unless another chat holds an unexpired hold. Holding it already is a take.
+    - `release` writes `{}` only when the hold is this chat's; another chat's hold is never touched.
+    - With an empty path it always takes.
   - **`Runner`:**
-    - `Runner(store, paths, plex, hooks, streaming: Callable[[], bool], recheck: Callable[[Entry], str | None], log, data_dir: str, lock_path: str = "", clock=time.time, sleep=time.sleep, rename=os.rename, mkdir=os.mkdir, dev=lambda p: os.stat(p).st_dev, record: Callable[[str, str], None] | None = None)`. `recheck` is `Planner.recheck` (Task 4). `record(old, new)` writes one rename-record line with `by="organizer"`, `kind="file"`; `start_organize` binds `record_rename` to the service's `DATA_DIR`, not the organizer's own `data_dir`;
+    - `Runner(store, paths, plex, hooks, streaming: Callable[[], bool], recheck: Callable[[Entry], str | None], log, data_dir: str, lock_path: str = "", nas_lock: NasLock | None = None, clock=time.time, sleep=time.sleep, rename=os.rename, mkdir=os.mkdir, dev=lambda p: os.stat(p).st_dev, record: Callable[[str, str], None] | None = None)`. `recheck` is `Planner.recheck` (Task 4). `record(old, new)` writes one rename-record line with `by="organizer"`, `kind="file"`; `start_organize` binds `record_rename` to the service's `DATA_DIR`, not the organizer's own `data_dir`;
     - `start(plan: Plan, exclude: frozenset[str], auto: bool) -> Run`: the plan's "move" entries not in `exclude`, in plan order, in batches of `ORGANIZE_BATCH_MAX`;
     - `step(run_id: str) -> Run`: one batch through every gate below, or one wait;
     - `stop(run_id: str) -> Run`: halts before the next batch, with reason "stopped";
@@ -505,7 +523,7 @@ git commit -m "Organizer: find Movies libraries and plan a Title (Year) folder f
 **One batch (`step`), gate by gate.** Anything that blocks a gate makes `step` return with the state `waiting` and a `note`, so the thread never blocks for long.
 1. **Streams.** While `streaming()`: note "waiting for Plex to finish streaming". It is checked again before each film.
 2. **Open alarms.** An open attention item whose key starts `poster-guard` refuses the batch: halt "poster-guard".
-3. **The lock.** `MaintenanceLock.try_take()`, else note "waiting for the library's maintenance lock". The lock is held until the batch's check ends.
+3. **The locks.** First `nas_lock.try_take(f"organizer batch {n} of run {run_id}", 30)`, else note "waiting for the NAS lock (<holder>)". Then `MaintenanceLock.try_take()`, else let go of the NAS lock and note "waiting for the library's maintenance lock". Both are held until the batch's check ends.
 4. **Check the batch again.** `recheck(entry)` for each film. A reason holds that film with it (`changed`, `gone`, `target-exists`, ...), and the batch goes on without it.
 5. **Before.** `snapshot` of each film Plex lists, saved to `<data_dir>/<run>-b<n>-before.json` before anything moves.
 6. **Moves**, film by film:
@@ -519,13 +537,13 @@ git commit -m "Organizer: find Movies libraries and plan a Title (Year) folder f
    - A film Plex didn't list before has nothing to lose.
 9. **Pass.**
    - Call `hooks.moved(src, dst, False)` for each moved video; the writer then writes the .nfo files as usual.
-   - Let go of the lock.
+   - Let go of the maintenance lock, then the NAS lock.
    - Post `organize-pipeline-pending` if `pending()` is not empty.
    - `batches_done += 1`; after the last batch the state is `done`.
 10. **Loss.**
     - The run halts, holding `{"film", "reason", "detail"}` (the first loss, with "and N more" when there are others).
     - It posts attention `organize-halted`: the film, what changed, and "Undo puts this run's films back."
-    - It lets go of the lock. No notes go for that batch: a kept batch is found by W1's sweep, and an undone one needs none.
+    - It lets go of both locks. No notes go for that batch: a kept batch is found by W1's sweep, and an undone one needs none.
 11. **`PlexDown`** anywhere halts the run with reason "plex" and posts `organize-plex`.
 
 **`recover()`** handles a run left in `moving` or `checking` by a restart. Any film whose rollback lines show only some of its moves is put back from those lines and held `interrupted`. The batch then goes through steps 7-10 before anything else moves.
@@ -538,6 +556,10 @@ def test_rollback_line_is_on_disk_before_each_mkdir_and_rename(self):   # the wr
 def test_renames_never_copy(self):                            # rename raising OSError(EXDEV): no copy call exists, film put back, halted "move failed"
 def test_waits_while_plex_plays_and_moves_nothing(self):      # state "waiting", note set, no rename
 def test_waits_for_the_maintenance_lock_and_holds_it_through_the_check(self):
+def test_takes_the_nas_lock_around_every_batch(self):         # state file: holder "Magnet: Automatic: organizer batch 1 of run r1", chat and expires set; {} after the check
+def test_waits_while_another_chat_holds_the_nas_lock(self):  # holder "Magnet: Files: ..." -> "waiting", note names the holder, no rename, the file untouched
+def test_an_expired_nas_lock_hold_is_free(self):
+def test_releasing_never_frees_another_chats_hold(self):
 def test_entry_changed_since_the_plan_is_held_not_moved(self):  # a source resized, and one folded by someone else -> "changed" / "gone"
 def test_sidecars_move_only_after_their_video(self):          # the video's rename fails -> the .srt is not moved
 def test_a_failing_mkdir_holds_the_film_not_the_run(self):    # "mkdir-failed"; the next film moves
@@ -584,8 +606,12 @@ git commit -m "Organizer: batches of 50 under the stream and lock gates, a rollb
     - No file is ever deleted.
   - `Runner.undo(run_id: str) -> Run`:
     - allowed for a `done` or `halted` run, else `ValueError`;
-    - sets `undoing`, and `step` then replays it in slices of `ORGANIZE_BATCH_MAX` films, under the stream and lock gates of Task 5;
-    - afterwards it refreshes the touched folders, calls `hooks.moved(dst, src, False)` for each file put back, clears `organize-halted`, and stores the result in `run.undo`, with state `undone`.
+    - sets `undoing`, and `step` then replays it in slices of `ORGANIZE_BATCH_MAX` films, under the stream gate and both locks of Task 5 (the NAS lock first);
+    - before each slice, one `visionary.refresh()`; a file Visionary is busy with, or one modified in the last 6 hours, is not put back and is listed ("Visionary is using it", "changed in the last 6 hours"), with the rest of its film;
+    - after each slice, the Plex check of Task 5 steps 5, 7 and 8 on the films put back (before-file `<run>-u<n>-before.json`); a loss halts the undo with `organize-halted`, as a run's would;
+    - afterwards it refreshes the touched folders, calls `hooks.moved(dst, src, False)` for each file put back, and adds each film put back to kv `organize.declined` (src -> `[size, mtime]`), so the next scan doesn't offer it again until a file changes;
+    - anything it could not undo (files and folders left) is posted as attention `organize-undo-left`: the count and the first paths, "Files that could not go back are listed in Files." Nothing left clears it;
+    - then it clears `organize-halted` and stores the result in `run.undo`, with state `undone`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -599,6 +625,11 @@ def test_undo_waits_while_plex_plays(self):
 def test_undo_tells_the_nfo_writer_and_clears_the_halt(self):
 def test_undo_of_a_running_run_is_refused(self):
 def test_undo_puts_backs_are_in_the_rename_record(self):     # one line per file put back, old = the moved path, new = the old place
+def test_undo_takes_the_nas_lock_around_every_slice(self):
+def test_undo_leaves_a_film_visionary_is_using_or_changed_in_6_hours(self):   # listed with its reason; its other files stay put too
+def test_undo_checks_plex_after_each_slice_and_halts_on_a_loss(self):
+def test_undone_films_are_not_offered_again_until_a_file_changes(self):        # organize.declined holds them; a resized source is offered
+def test_what_undo_could_not_put_back_is_an_attention_item(self):              # "organize-undo-left"; a clean undo clears it
 ```
 
 - [ ] **Step 2: Run them.** Expected: the new tests FAIL.
@@ -640,6 +671,7 @@ git commit -m "Organizer: Undo replays the rollback newest first, never overwrit
       2. **Known libraries**, every `ORGANIZE_EVERY_H`: the same scan. Entries in kv `organize.declined` (src -> `[size, mtime]`, unchanged since) are left out.
          - With `auto` on, the new move entries named from Plex run without review: one `visionary.refresh()` per run, and the plan is kept as the run's record.
          - Masters (the Masters ruling): until `visionary.lookup_live()`, an automatic run holds every `master: true` entry as `visionary-master`, leaves it out of the run, and finds it again at the next scan. Once the lookup is live, a master entry runs like any film. A reviewed plan still offers it, marked.
+         - Collection folders (cross-check ruling 5): an automatic run never makes one. Every entry of kind "several" (its folder would become a collection folder) is left out of the run, and its folder is offered for review instead. A loose film inside an existing collection folder still runs; that makes no new collection folder.
          - With more than `ORGANIZE_BATCH_MAX` of them, or any named from the file name, nothing runs and the review is offered.
          - With `auto` off, the review is offered.
       3. **Runs.** One `runner.step` for the active run or undo, if any.
@@ -701,6 +733,7 @@ def test_later_loose_films_get_the_same_offer(self):
 def test_auto_mode_runs_later_drops_without_review(self):
 def test_auto_mode_is_off_by_default_and_never_runs_a_first_organize(self):
 def test_auto_mode_offers_review_for_more_than_fifty_or_name_only_films(self):
+def test_auto_mode_never_makes_a_collection_folder(self):         # a folder of 3 films -> left out, offered for review; a loose film in a collection folder still runs
 def test_auto_mode_holds_masters_until_visionarys_lookup_is_live(self):
     # a finished master loose in a root: auto run leaves it held "visionary-master"; a reviewed plan offers it with master True;
     # once lookup_live() is True the next auto run moves it
@@ -748,7 +781,8 @@ git add nas/automatic/app/automatic/nfo/organize.py nas/automatic/app/automatic/
 git commit -m "Organizer: a dry run over the real library, and Undo from the command line"
 ```
 
-- [ ] **Step 6: Deploy with the automatic setting off** (the deploy rules in Global Constraints; no owner's OK to wait for).
+- [ ] **Step 6: Deploy with the automatic setting off** (the deploy rules in Global Constraints; no owner's OK to wait for). The order is the hub's (cross-check ruling 3).
+  - First, the owner's private `site.env` gets `VISIONARY_URL`, `ORGANIZE_LOCK` and `NAS_LOCK_STATE` (questions 1, 4 and 10), with `ORGANIZE_AUTO` left off.
   - Pull, run the full suite and push.
   - Tell the hub the deploy is starting.
   - Check Plex sessions, and take the NAS lock with `--chat "Magnet: Automatic"`. Then run `bash nas/automatic/deploy.sh` as short ssh calls, any long step detached with a log, each step verified; a dropped call is UNKNOWN until checked.
@@ -756,14 +790,16 @@ git commit -m "Organizer: a dry run over the real library, and Undo from the com
   - Expected:
     - the container is `Up (healthy)`;
     - the log line says `organizer on`;
-    - `GET /v1/organize/settings` answers `{"auto": false}`.
+    - `GET /v1/organize/settings` answers `{"auto": false}`;
+    - a Visionary answer is saved on the NAS during the deploy (one `visionary.refresh()` from the command line, with `"answered": true`), so the first runs have names to skip even if the Mac is closed;
+    - `NasLock` sees the shared lock: `nas-lock status` on the host names the deploy's hold while the container reads the same holder.
   - Tell the hub the deploy is verified.
 - [ ] **Step 7: The dry run on the owner's library** (Plex sessions checked, the NAS lock taken with `--chat "Magnet: Automatic"`): `docker exec magnet-automatic python3 -m automatic.nfo.organize plan --rename-check`.
   - Expected: `"rename_risk": 0`, and `films_to_move` equal to the loose count the hub expects. Every film has had its own folder since 12-21, apart from new drops.
   - Report the counts (counts only) to the hub.
   - Any `rename_risk` above 0 is a bug: fix it with a failing synthetic test first, then rerun.
 - [ ] **Step 8: Watch the first offer.**
-  - With the owner's yes through the hub, the owner's private `site.env` gets `ORGANIZE_AUTO=1`, `VISIONARY_URL` and `ORGANIZE_LOCK` (questions 1 and 4).
+  - Only after the dry run checks out, and with the owner's yes through the hub, the owner's private `site.env` gets `ORGANIZE_AUTO=1` (the other settings went in at Step 6).
   - Deploy again under Step 6's checks.
   - Expected for the next loose film:
     - an automatic run of one batch;
