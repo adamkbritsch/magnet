@@ -186,7 +186,7 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
     if not ranked or not existing:
         return Pick((), ())
     top = (ours or better)[0]
-    checked =[e for e in existing if not e.get("unchecked")]    # found minutes ago, never checked: never displaced
+    checked = [e for e in existing if not e.get("unchecked")]    # found minutes ago, never checked: never displaced
     if not checked:
         return Pick((), ())
     dead = [e for e in checked if not e.get("alive")]
@@ -720,11 +720,20 @@ def _names_unit(name, unit):
     return unit_held(covers, unit)
 
 
-def _why_not(nas, c, size, stand_in, season) -> str:
-    """The first thing that ruled a candidate out: the match rule's word, "seeders", or "excluded"."""
+def _why_not(nas, c, size, stand_in, season, excluded) -> str:
+    """Why a candidate finds nothing for its unit: the match rule's word, "seeders", "excluded", or "identity" for
+    a film's that may be another film (the hub, 12-22: kept as a link, but it counts for nothing until its own text
+    says who it is). "" for one that does. A show's unknown identity is only a title another show has too."""
     states = match_detail(nas, parse_release(c.name), stand_in=stand_in, cand_name=c.name, nas_size=size,
                           cand_size=c.size, season=season)[1]
-    return states.get("refused") or ("excluded" if alive(c) else "seeders")
+    if states.get("refused"):
+        return states["refused"]
+    if not alive(c):
+        return "seeders"
+    if c.infohash in excluded:
+        return "excluded"
+    return "identity" if season is None and nas.season is None and not nas.air_date \
+        and states.get("identity") == "unknown" else ""
 
 
 def _job_line(job_id, items, tally) -> str:
@@ -790,24 +799,27 @@ def _short_targets(ctx, now) -> list:
 
 def _rejudge(ctx, target, doc, unit, now_iso) -> set:
     """The links an older version of the match rules chose for this unit, judged by today's against every copy
-    each stands for: one that still matches some is renewed, one that matches none is abandoned as wrong. Returns
-    the abandoned hashes. The file's own download and a known record were chosen by no search."""
+    each stands for: one that still matches some is renewed, one that matches none is abandoned as wrong. One that
+    also covers a unit with no copy left to judge it by stays as it was. Returns the abandoned hashes. The file's
+    own download and a known record were chosen by no search."""
     from . import check, queue as nfoqueue
     from .evidence import link_evidence
     dropped, listed = set(), _listed(ctx, target)
     for ln in doc.links:
         if ln.found.how != "search" or (ln.rules or 0) >= RULES or not (unit == "" or _covers(ln, unit)):
             continue
-        how, r = None, parse_release(ln.name or "")
+        how, unsure, r = None, False, parse_release(ln.name or "")
         for u, kind, file in check._primary_units(doc, [ln]):
             if how or (kind != "movie" and not (_covers(ln, u) and _names_unit(ln.name, u) is not False)):
                 continue
             got = _unit(doc, u, kind, file, target=target, store=ctx.store, listed=listed)
-            if got is not None:
+            if got is None:
+                unsure = True
+            else:
                 how = match_detail(got[0], r, stand_in=got[5], cand_name=ln.name, evidence=link_evidence(ln),
                                    nas_size=got[1], cand_size=ln.size, season=got[6])[0]
-        if how:
-            ctx.enqueue(nfoqueue.rejudge(target, ln.infohash, how, RULES))
+        if how or unsure:
+            ctx.enqueue(nfoqueue.rejudge(target, ln.infohash, how or ln.match, RULES))
         else:
             dropped.add(ln.infohash.lower())
             ctx.enqueue(nfoqueue.abandon(target, ln.infohash, "wrong", now_iso, ""))
@@ -843,10 +855,8 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
         existing, excluded = [e for e in existing if e["infohash"] not in dropped], excluded | dropped
         cands = found if kind == "movie" else [c for c in found if _names_unit(c.name, unit) is not False]
         p = pick(nas, size, existing, cands, excluded, stand_in, season)
-        matched = any(c.infohash not in excluded and alive(c)
-                      and match(nas, parse_release(c.name), size, c.size, stand_in, cand_name=c.name,
-                                season=season) is not None
-                      for c in cands)
+        why_not = [_why_not(nas, c, size, stand_in, season, excluded) for c in cands]
+        matched = "" in why_not
         short = (ctx.store.get(SHORT_KEY, {}) or {}).get(f"{target}|{file}") if kind == "movie" and not live else None
         if short and query not in short["asked"]:
             short = None
@@ -854,7 +864,7 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
             tally["units"]["matched" if matched else "not"] += 1
             if not matched:
                 tally["refused"].update(["coverage"] * (len(found) - len(cands)))
-                tally["refused"].update(_why_not(nas, c, size, stand_in, season) for c in cands)
+                tally["refused"].update(why_not)
         for c, kind_match in p.adds:
             ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso, "mac" if live else "seedbox")))
         by_id = {e["id"]: e["infohash"] for e in existing}

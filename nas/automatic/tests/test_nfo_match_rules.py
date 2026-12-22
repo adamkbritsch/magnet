@@ -226,5 +226,34 @@ class Quality(Case):
             self.outcomes(nas, "unknown", uhd.format(""))
 
 
+class HubRulings(unittest.TestCase):
+    """The hub's answers of 12-22, 20:22Z."""
+
+    def kind(self, mine, theirs):
+        return match_detail(parse_release(mine), parse_release(theirs), cand_name=theirs)[0]
+
+    def test_every_proper_release_is_better_than_a_telesync_copy(self):
+        for mine in ("Example Film (2017) [1080p TELESYNC HEVC AAC 2.0]-GRP.mkv", "Example Film (2017) [1080p HDTS x264 AAC 2.0]-GRP.mkv",
+                     "Example Film (2017) [1080p HDCAM x264 AAC 2.0]-GRP.mkv", "Example Film (2017) [1080p WEB-DL x264 LiNE AAC 2.0]-GRP.mkv"):
+            for theirs in ("Example.Film.2017.1080p.WEB-DL.DDP5.1.x264-AAA", "Example.Film.2017.1080p.WEB-DL.AAC2.0.x264-AAA",
+                           "Example.Film.2017.1080p.WEBRip.AAC2.0.x265-AAA", "Example.Film.2017.1080p.BluRay.DTS.5.1.x264-AAA"):
+                self.assertEqual(self.kind(mine, theirs), "better", (mine, theirs))
+            self.assertIsNone(self.kind(mine, "Example.Film.2017.1080p.TELESYNC.HEVC.AAC2.0-GRP"), mine)
+            self.assertIsNone(self.kind(mine, "Example.Film.2017.Extended.1080p.WEB-DL.DDP5.1.x264-AAA"), "another cut")
+
+    def test_an_extended_remaster_is_still_an_extended_cut(self):
+        plain, extended = "Example Film (2017) [1080p BluRay x264 DTS 5.1]-GRP.mkv", "Example.Film.2017.Extended.Remastered.1080p.BluRay.DTS.5.1.x264-AAA"
+        self.assertIsNone(self.kind(plain, extended))
+        self.assertEqual(self.kind("Example Film (2017) {edition-Extended} [1080p BluRay x264 DTS 5.1]-GRP.mkv", extended), "exact")
+
+    def test_a_shortened_title_needs_a_year_on_both_sides(self):
+        short = "The.Example.1080p.WEB-DL.DDP5.1.x264-AAA"
+        self.assertIsNone(self.kind("Big Saga - The Example (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", short))
+        self.assertIsNone(self.kind("Big Saga - The Example [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", short))
+        self.assertIsNone(self.kind("Big Saga - The Example [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", short.replace("Example.", "Example.2017.")))
+        self.assertIsNone(self.kind("Big Saga - The Example - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv",
+                                    "The.Example.S01.1080p.WEB-DL.DDP5.1.x264-AAA"), "nor a show's")
+
+
 if __name__ == "__main__":
     unittest.main()

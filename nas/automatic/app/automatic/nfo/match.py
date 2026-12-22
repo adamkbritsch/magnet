@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from .constants import ALIVE_MIN_SEEDERS, VIDEO_EXTS
-from .names import (REGULAR_FPS, bad_source, country_off, cuts_of, dubbed, is_3d, names_no_unit, short_titles, title_key,
+from .names import (REGULAR_FPS, bad_source, cinema_copy, country_off, cuts_of, dubbed, is_3d, names_no_unit, short_titles, title_key,
                     tracks, upscaled, without_site)
 from .release import SOURCE_RANK, parse_release
 
@@ -258,7 +258,7 @@ def _same_film(nas, cand, evidence, nas_runtime, cand_runtime, states):
     known = nas.year is not None and cand.year is not None
     if known and abs(nas.year - cand.year) > (1 if full else 0):
         return "year"
-    if nas.year is not None and cand.year is None and not (full and _film(cand)):
+    if not known and not full or nas.year is not None and cand.year is None and not _film(cand):
         return "year"
     named = _own_ids(nas, evidence)
     if named is False:
@@ -596,7 +596,8 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
             return _refused(states, "size")
         return "stand-in", states
 
-    equal = True
+    poor = cinema_copy(nas)                             # its source, audio and size are no floor (the hub, 12-22)
+    equal = not poor
     if nas.resolution is not None:
         v, states["resolution"] = vals["resolution"]
         if v is not None:
@@ -607,9 +608,11 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
         v, states["source"] = vals["source"]
         if v is not None:
             ok, same = _source_ok(nas.source, v)
-            if not ok:
+            if not ok and not poor:
                 return _refused(states, "source")
             equal &= same
+    elif poor:
+        states["source"] = vals["source"][1]
     dv = vals["dv"][0]
     if nas.dv:
         states["dv"] = vals["dv"][1]
@@ -632,18 +635,18 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
                 equal &= have == offered
     elif offered:
         equal = False
-    if not _audio(nas, vals, states):
+    if not poor and not _audio(nas, vals, states):
         return _refused(states, "audio")
     audio, channels, atmos = vals["audio"][0], vals["channels"][0], vals["atmos"][0]
     equal &= nas.audio is None or audio is None or nas.audio == audio
     equal &= nas.channels is None or channels is None or channels == nas.channels
     equal &= bool(nas.atmos) == bool(atmos) or (bool(nas.atmos) and atmos is None)
 
-    if (nas_size and cand_size and _same_cover(nas, cand) and cand_size < BITRATE_FLOOR * nas_size):
+    if (not poor and nas_size and cand_size and _same_cover(nas, cand) and cand_size < BITRATE_FLOOR * nas_size):
         return _refused(states, "size")
     if season is not None and not _season_floor(nas, cand, season, cand_size, cand_runtime, cand_files, states):
         return _refused(states, "bitrate")
-    if nas.source is None:
+    if nas.source is None and not poor:
         return "source-unverified", states
     return ("exact" if equal else "better"), states
 
@@ -696,7 +699,7 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, f
         held = best.get(c.infohash)
         if held is None or c.seeders > held[0].seeders:
             best[c.infohash] = (c, r, kind, tier(states))
-    group =(nas.group or "").lower()
+    group = (nas.group or "").lower()
 
     def same_group(r):
         return bool(group) and (r.group or "").lower() == group

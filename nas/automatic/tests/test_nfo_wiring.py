@@ -72,6 +72,13 @@ class Numbers(unittest.TestCase):
         self.assertEqual(self.rate(doc), "")
         self.assertEqual((doc.versions[0].redownload, doc.summary.redownload), (80, 80))
 
+    def test_the_torrent_a_telesync_copy_came_from_still_counts(self):
+        # a search never offers another one (the hub, 12-22), but this is the same file
+        name = "Quiet.Bay.2015.1080p.TELESYNC.HEVC.AAC2.0-GRP"
+        doc = film(link(1, name, 0.8, "original-download"), file="Quiet Bay (2015) [1080p TELESYNC HEVC AAC 2.0]-GRP.mkv")
+        self.rate(doc)
+        self.assertEqual(doc.summary.redownload, 80)
+
     def test_a_pack_that_names_no_season_counts_only_once_its_files_are_read(self):
         doc = show({1: 2}, link(1, "Example.Show.COMPLETE.1080p.WEB-DL.AAC2.0.x264-GRP", 0.8, "search", "S01", "season-pack"))
         self.store.put(search.TITLE_LOOKUP_KEY, {"exampleshow": {"n": 1, "at": "2026-12-22T00:00:00+00:00"}})

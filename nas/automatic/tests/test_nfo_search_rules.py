@@ -189,6 +189,13 @@ class ShorterTitle(SearchFixture):
         self.assertEqual(asked, sorted(self.SHORT))
         self.answer(jid, {self.SHORT[1]: [res(5, "The.Example.2017.1080p.WEB-DL.x264.DDP5.1-AAA")]})
         self.assertEqual([r[3]["link"]["infohash"] for r in self.ctx.kinds("link")], [hx(5)])
+        self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["no-match"], "it may be another film")
+        self.assertEqual([v["query"] for v in search._live_items(self.ctx.store).values()], [self.full])
+
+    def test_a_shorter_title_that_brings_up_the_full_one_finds_it(self):
+        search.tick(self.ctx)
+        self.answer(self.job()[0], {})
+        self.answer(self.job()[0], {self.SHORT[1]: [res(5, "Big.Saga.The.Example.2017.1080p.WEB-DL.x264.DDP5.1-AAA")]})
         self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["matched"])
         self.assertEqual(search._live_items(self.ctx.store), {}, "the other shorter title's miss queues nothing")
 
@@ -210,6 +217,16 @@ class ShorterTitle(SearchFixture):
         self.answer(self.job()[0], {})
         [r] = self.ctx.kinds("search")
         self.assertEqual(r[3]["next"], ago(days=-search.PARTIAL_RETRY_DAYS))
+
+    def test_a_result_that_may_be_another_film_is_kept_but_finds_nothing(self):
+        search.tick(self.ctx)
+        self.answer(self.job()[0], {self.full: [res(5, "Big.Saga.The.Example.2018.1080p.WEB-DL.x264.DDP5.1-AAA")]})
+        self.assertEqual([r[3]["link"]["infohash"] for r in self.ctx.kinds("link")], [hx(5)])
+        self.assertEqual(self.ctx.kinds("search"), [])
+        self.assertIn("refused: identity 1", self.ctx.logs[-1])
+        self.answer(self.job()[0], {})
+        self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["no-match"])
+        self.assertEqual(len(search._live_items(self.ctx.store)), 1)
 
     def test_a_film_found_by_its_full_title_is_not_searched_again(self):
         search.tick(self.ctx)
@@ -279,6 +296,22 @@ class RulesVersion(SearchFixture):
         self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [{"infohash": hx(1), "match": "exact", "rules": RULES}])
         self.assertEqual([(r[3]["infohash"], r[3]["reason"]) for r in self.ctx.kinds("abandon")], [(hx(2), "wrong")])
         self.assertEqual(self.ctx.kinds("link"), [], "nor is it found again")
+
+    def test_an_older_link_that_also_covers_an_offloaded_season_stays(self):
+        # it isn't S01's any more, but no copy of S02 is left to judge it by: unknown is not a no
+        pack = self.found(1, "Example.Show.S01-S02.720p.WEB-DL.DDP5.1.x264-AAA", None)
+        pack.covers = "S01,S02"
+        only = self.found(2, "Example.Show.S01.720p.WEB-DL.DDP5.1.x264-AAA", None)
+        only.covers = "S01"
+        eps = [Episode(key="S01E01", file="Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=9),
+               Episode(key="S02E01", on_nas=False)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", links=[pack, only],
+                                      seasons=[Season(number=n, episodes=[e]) for n, e in enumerate(eps, 1)])
+        self.pending("srch-1", {QUERY: [[SHOW, "S01", "season", ""]]})
+        self.put_result("srch-1", self.site_rows([res(9, "Example.Show.S01.1080p.WEB-DL.DDP5.1.x264-BBB")]))
+        search.tick(self.ctx)
+        self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [{"infohash": hx(1), "match": pack.match, "rules": RULES}])
+        self.assertEqual([r[3]["infohash"] for r in self.ctx.kinds("abandon")], [hx(2)])
 
     def test_a_result_no_site_answered_judges_nothing(self):
         self.film(None, self.found(2, "Example.Film.2017.1080p.HDTS.x264-BBB", None))

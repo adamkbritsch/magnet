@@ -22,10 +22,11 @@ def sure(r):
 
 
 # ---- what never matches ------------------------------------------------------------------
-_BAD = _word(r'(?:hd|hq)[\s._-]?cam(?:[\s._-]?rip)?|cam[\s._-]?rip|hd[\s._-]?t[sc]|telesync|telecine|'
-             r'(?:dvd|bd|br|web|hd)[\s._-]?scr(?:eener)?|work[\s._-]?print|pre[\s._-]?dvd(?:[\s._-]?rip)?|'
-             r'kor[\s._-]?subs?|hc[\s._-]?subs?|hard[\s._-]?(?:coded[\s._-]?)?subs?|hardcoded')
-_BAD_SURE = _word(r'cam|scr|screener|r5|line|mic|hc|sample')
+_CINEMA = _word(r'(?:hd|hq)[\s._-]?cam(?:[\s._-]?rip)?|cam[\s._-]?rip|hd[\s._-]?t[sc]|telesync|telecine|'
+                r'(?:dvd|bd|br|web|hd)[\s._-]?scr(?:eener)?|work[\s._-]?print|pre[\s._-]?dvd(?:[\s._-]?rip)?')
+_CINEMA_SURE = _word(r'cam|scr|screener|r5|line|mic')
+_BAD = _word(r'kor[\s._-]?subs?|hc[\s._-]?subs?|hard[\s._-]?(?:coded[\s._-]?)?subs?|hardcoded')
+_BAD_SURE = _word(r'hc|sample')
 _BARE_TS = _word(r't[sc]')
 _DISC = re.compile(r'\.iso\s*$|(?<![a-z0-9])(?:bdmv|bd[\s._-]?(?:25|50|66|100)|dvd[\s._-]?[59]|dvd-?r|video_ts|'
                    r'full[\s._-]?(?:disc|blu-?ray|uhd))(?![a-z0-9])', re.I)
@@ -33,11 +34,17 @@ _WHOLE_DISC = _word(r'complete[\s._-]+(?:uhd[\s._-]+)?blu-?ray')
 _ENCODE = _word(r'[xh][\s._]?26[45]|remux|(?:bd|br|web)[\s._-]?rip')
 
 
-def bad_source(r):
-    """A cinema or preview copy, line or microphone audio, subtitles burned in, a sample or a disc image. A
-    bare TS or TC counts only when the name states no other source."""
+def cinema_copy(r):
+    """Filmed or recorded in a cinema, a preview copy, or with line or microphone audio: any proper release is
+    better. A bare TS or TC counts only when the name states no other source."""
     tags, said = getattr(r, "tags", "") or "", sure(r)
-    return bool(_BAD.search(tags) or _BAD_SURE.search(said) or (r.source is None and _BARE_TS.search(said))
+    return bool(_CINEMA.search(tags) or _CINEMA_SURE.search(said) or (r.source is None and _BARE_TS.search(said)))
+
+
+def bad_source(r):
+    """A cinema or preview copy, subtitles burned in, a sample or a disc image: never a match."""
+    tags, said = getattr(r, "tags", "") or "", sure(r)
+    return bool(cinema_copy(r) or _BAD.search(tags) or _BAD_SURE.search(said)
                 or _DISC.search(tags) or (_WHOLE_DISC.search(tags) and not _ENCODE.search(tags)))
 
 
