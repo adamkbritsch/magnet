@@ -231,6 +231,8 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/nfo/process", {"paths": [film, "/queue/Disk2/Other/x.mkv"],
                                                                "reason": "backfill"}), (200, {"queued": 1}))
         self.assertEqual(self.rows(), [("process", "queued")])
+        for n in (1, 0):            # a second pass: the same file once more, and only once
+            self.assertEqual(self.call("POST", "/v1/nfo/process", {"paths": [film], "reason": "again"}), (200, {"queued": n}))
 
     # -- known records -------------------------------------------------------------------
     def row(self, h, name, nas_path, **kw):
@@ -490,22 +492,24 @@ class Startup(unittest.TestCase):
             def start(self):
                 started.append((self.name, self.kwargs))
                 targets.append(self.target)
-        targets = []
-        sorter = types.SimpleNamespace(relay_map={"/queue/Disk2": "/vol/Disk2"}, plex_map={}, relay=object(), nfo=None,
+        targets, jobs, moves, asked = [], [], [], []
+        relay = types.SimpleNamespace(call=lambda method, path: {"active": jobs})
+        sonarr = types.SimpleNamespace(get=lambda what: asked.append(what) or [])
+        sorter = types.SimpleNamespace(relay_map={"/queue/Disk2": "/vol/Disk2"}, plex_map={}, relay=relay, nfo=None,
                                        torrent_for=lambda src: None,
                                        categories=lambda: [{"kind": "tv", "folders": [TV]},
                                                            {"kind": "movies", "folders": [MOVIES]},
                                                            {"kind": "movies", "automated": True,
                                                             "folders": ["/queue/Disk2/movies-automated"]}])
         api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None,
-                                    mover=types.SimpleNamespace(nfo=None))
+                                    mover=types.SimpleNamespace(nfo=None, view=lambda: {"jobs": moves}))
         seasons = types.SimpleNamespace(nfo=None)
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         with mock.patch.object(main.threading, "Thread", Thread), \
                 mock.patch.dict(os.environ, {"NFO_RENAME": "1", "DATA_DIR": tmp}), \
                 mock.patch.object(main, "plex_access", lambda: None):
-            ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, seasons, LibraryMap(""), None)
+            ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, seasons, LibraryMap(""), sonarr)
         self.assertIs(sorter.nfo, api.nfo)
         self.assertIs(api.mover.nfo, api.nfo)
         self.assertIs(seasons.nfo, api.nfo)
@@ -515,7 +519,19 @@ class Startup(unittest.TestCase):
         self.assertEqual(ctx.paths.to_disk(f"{MOVIES}/x.mkv"), f"{MOVIES}/x.mkv")
         self.assertEqual([n for n, _ in started], ["nfo", "nfo-watch"])
         self.assertIs(started[1][1]["finder"], sorter.torrent_for)
-        self.assertEqual(targets[0].__self__.created_log, os.path.join(tmp, "nfo-created.jsonl"), "G1's rollback list")
+        writer = targets[0].__self__
+        self.assertEqual(writer.created_log, os.path.join(tmp, "nfo-created.jsonl"), "G1's rollback list")
+        self.assertEqual((writer.series(f"{TV}/Example Show"), asked), (None, ["series"]), "Sonarr is asked who a show is")
+        here = f"{MOVIES}/Quiet Bay (2015)"
+        self.assertEqual(writer.moving([here]), "")
+        jobs.append({"src": here, "dest_dir": "/queue/Disk2/movies-automated"})
+        self.assertIn("copy", writer.moving([here]), "the relay's jobs")
+        jobs.clear()
+        moves.append({"src": here, "dest_dir": "/queue/Disk2/movies-automated", "state": "queued"})
+        self.assertIn("copy", writer.moving([here]), "the mover's")
+        moves.clear()
+        api.library_move = types.SimpleNamespace(busy=lambda paths: f"library move of {paths[0]}")
+        self.assertIn("library move", writer.moving([here]), "and the library mover's")
 
 
 if __name__ == "__main__":
