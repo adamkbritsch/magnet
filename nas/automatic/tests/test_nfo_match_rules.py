@@ -1,0 +1,230 @@
+"""The match rule on names a site really sends (the hub's list, 2026-12-22): made-up titles only.
+
+An outcome is "refuse", "unknown" (kept, but something is unconfirmed: ranked last, gates nothing), "exact" or
+"better"."""
+import unittest
+from dataclasses import replace
+
+from automatic.nfo.match import match_detail, unconfirmed
+from automatic.nfo.release import parse_release
+
+GB = 10 ** 9
+FILM = "A Film (2019) [1080p BluRay x264 DTS 5.1].mkv"
+REST = "1080p.BluRay.x264.DTS.5.1-GRP"
+
+
+def judge(nas, name, **kw):
+    nas = parse_release(nas) if isinstance(nas, str) else nas
+    kind, states = match_detail(nas, parse_release(name), cand_name=name, nas_size=20 * GB, cand_size=20 * GB, **kw)
+    return "refuse" if kind is None else "unknown" if unconfirmed(states) else kind
+
+
+def why(nas, name, **kw):
+    return match_detail(parse_release(nas), parse_release(name), cand_name=name, **kw)[1].get("refused")
+
+
+class Case(unittest.TestCase):
+    def outcomes(self, nas, want, *names, **kw):
+        for name in names:
+            self.assertEqual(judge(nas, name, **kw), want, name)
+
+
+class BadSources(Case):
+    def test_a_cinema_or_preview_copy_never_matches(self):
+        for w in ("HDCAM", "HD-CAM", "CAM", "CAMRip", "HDTS", "HD-TS", "TELESYNC", "TS", "HDTC", "TELECINE", "TC", "DVDSCR",
+                  "SCREENER", "WEB.SCREENER", "R5", "WORKPRINT"):
+            self.outcomes(FILM, "refuse", f"A.Film.2019.1080p.{w}.x264.DTS.5.1-GRP")
+        self.assertEqual(why(FILM, "A.Film.2019.1080p.HDCAM.x264.DTS.5.1-GRP"), "bad source")
+
+    def test_line_audio_burned_in_subtitles_and_samples_never_match(self):
+        self.outcomes(FILM, "refuse", "A.Film.2019.1080p.BluRay.LiNE.x264.DTS.5.1-GRP", "A.Film.2019.1080p.BluRay.Mic.Audio.x264-GRP",
+                      "A.Film.2019.1080p.BluRay.HC.x264.DTS.5.1-GRP", "A.Film.2019.1080p.BluRay.KORSUB.x264.DTS.5.1-GRP",
+                      "A.Film.2019.1080p.BluRay.HardSubs.x264.DTS.5.1-GRP", "A.Film.2019.1080p.BluRay.x264.DTS.5.1.SAMPLE-GRP")
+
+    def test_a_disc_image_never_matches(self):
+        self.outcomes(FILM, "refuse", "A.Film.2019.1080p.BluRay.x264.DTS.5.1-GRP.iso", "A.Film.2019.COMPLETE.BLURAY.1080p.AVC.DTS.5.1-GRP",
+                      "A.Film.2019.1080p.BluRay.BD50.AVC.DTS.5.1-GRP", "A.Film.2019.1080p.Full.Disc.BluRay.AVC.DTS.5.1-GRP")
+        show = "Example Show (2016) - S01E01 [1080p BluRay x264 DTS 5.1].mkv"
+        self.outcomes(show, "exact", "Example.Show.S01.COMPLETE.BluRay.1080p.x264.DTS.5.1-GRP")      # an encode of the season
+        self.outcomes(show, "refuse", "Example.Show.S01.COMPLETE.BLURAY.1080p.AVC.DTS.5.1-GRP")
+
+    def test_only_the_words_after_the_year_or_the_quality_count(self):
+        self.outcomes("Cam (2018) [1080p BluRay x264 DTS 5.1].mkv", "exact", "Cam.2018.1080p.BluRay.x264.DTS.5.1-GRP")
+        self.outcomes("The Line (2020) [1080p BluRay x264 DTS 5.1].mkv", "exact", f"The.Line.2020.{REST}")
+        show = "Example Show - S01E05 [1080p BluRay x264 DTS 5.1].mkv"
+        self.outcomes(show, "exact", f"Example.Show.S01E05.{REST}", f"Example.Show.S01E05.The.Long.Line.{REST}",
+                      f"Example.Show.S01E05.Sample.Cam.3D.{REST}", f"Example.Show.S01E05.The.Uncut.Version.{REST}")
+        self.outcomes(show, "refuse", "Example.Show.S01E05.The.Long.Line.1080p.BluRay.HC.x264.DTS.5.1-GRP")
+        self.outcomes(FILM, "exact", "A.Film.2019.1080p.BluRay.x264.DTS.5.1-LiNE", "A.Film.2019.1080p.BluRay.x264.DTS.5.1-SAMPLE")
+
+    def test_a_bare_ts_counts_only_when_no_other_source_is_named(self):
+        self.outcomes(FILM, "exact", "A.Film.2019.1080p.BluRay.TS.x264.DTS.5.1-GRP")
+
+    def test_3d_and_upscaled_match_only_a_copy_that_is_the_same(self):
+        flat = ("A.Film.2019.1080p.3D.HSBS.BluRay.x264.DTS.5.1-GRP", "A.Film.2019.1080p.3D.Half-OU.BluRay.x264.DTS.5.1-GRP",
+                "A.Film.2019.1080p.H-SBS.BluRay.x264.DTS.5.1-GRP")
+        self.outcomes(FILM, "refuse", *flat)
+        self.outcomes("A Film (2019) {edition-3D} [1080p BluRay x264 DTS 5.1].mkv", "exact", *flat[:2])
+        self.outcomes("A Film (2019) {edition-3D} [1080p BluRay x264 DTS 5.1].mkv", "refuse", f"A.Film.2019.{REST}")
+        up = "A.Film.2019.2160p.AI.Upscaled.BluRay.x265.DTS.5.1-GRP"
+        self.outcomes(FILM, "refuse", up, "A.Film.2019.2160p.UPSCALE.BluRay.x265.DTS.5.1-GRP")
+        self.outcomes("A Film (2019) [2160p BluRay HEVC DTS 5.1 AI-Enhanced].mkv", "exact", up)
+        self.assertIsNone(match_detail(parse_release("A Film (2019) [2160p BluRay HEVC 10bit DTS 5.1]-GRP HDR10 DV upscaled.mkv"),
+                                       parse_release(up), cand_name=up, stand_in=True)[0], "an upscale is no master's source")
+
+
+class Cuts(Case):
+    def test_another_cut_is_no_match(self):
+        for w in ("Redux", "UNCUT", "Despecialized", "Black.and.Chrome", "Assembly.Cut", "Ultimate.Cut", "Producers.Cut",
+                  "TV.Cut", "Alternate.Cut", "Zebra.Cut", "Fan.Edit", "FanEdit", "Colorized", "Special.Edition", "Extended.Cut",
+                  "Directors.Edition"):
+            self.outcomes(FILM, "refuse", f"A.Film.2019.{w}.{REST}")
+        self.assertEqual(why(FILM, f"A.Film.2019.Zebra.Cut.{REST}"), "edition")
+
+    def test_a_label_is_unknown_not_another_cut(self):
+        for w in ("50th.Anniversary.Edition", "Anniversary", "Criterion", "Criterion.Collection", "Zebra.Edition",
+                  "Collectors.Edition", "Remastered", "4K.Remaster"):
+            self.outcomes(FILM, "unknown", f"A.Film.2019.{w}.{REST}")
+        self.outcomes(FILM, "exact", f"A.Film.2019.REPACK.{REST}", f"A.Film.2019.PROPER.{REST}")
+
+    def test_his_own_unusual_cut_matches_the_same_words(self):
+        mine = "A Film (2019) {{edition-{}}} [1080p BluRay x264 DTS 5.1].mkv"
+        self.outcomes(mine.format("Ultimate Cut"), "exact", f"A.Film.2019.Ultimate.Cut.{REST}", f"A.Film.2019.The.Ultimate.Cut.{REST}")
+        self.outcomes(mine.format("Ultimate Cut"), "unknown", f"A.Film.2019.{REST}")
+        self.outcomes(mine.format("Ultimate Cut"), "refuse", f"A.Film.2019.Zebra.Cut.{REST}")
+        for his, theirs in (("Director's Cut", "Directors.Cut"), ("Extended Edition", "EXTENDED"), ("Extended", "Extended.Cut"),
+                            ("Theatrical Cut", "Theatrical"), ("Unrated", "Unrated.Uncut"), ("Redux", "Redux"),
+                            ("Black & Chrome", "Black.and.Chrome"), ("50th Anniversary Edition", "50th.Anniversary.Edition"),
+                            ("Remastered", "Remastered")):
+            self.outcomes(mine.format(his), "exact", f"A.Film.2019.{theirs}.{REST}")
+
+
+class Titles(Case):
+    def test_ampersand_accents_and_site_prefixes_are_the_same_title(self):
+        salt = "Salt & Stone (2019) [1080p BluRay x264 DTS 5.1].mkv"
+        self.outcomes(salt, "exact", f"Salt.and.Stone.2019.{REST}", f"Salt.&.Stone.2019.{REST}")
+        self.outcomes(salt, "refuse", f"Salt.2019.{REST}")
+        self.outcomes("Salt and Stone (2019) [1080p BluRay x264 DTS 5.1].mkv", "exact", f"Salt.&.Stone.2019.{REST}")
+        self.outcomes("\u00c9lodie (2019) [1080p BluRay x264 DTS 5.1].mkv", "exact", f"Elodie.2019.{REST}", f"\u00c9lodie.2019.{REST}")
+        self.outcomes("Sm\u00f8rg\u00e5s (2019) [1080p BluRay x264 DTS 5.1].mkv", "exact", f"Smorgas.2019.{REST}")
+        self.outcomes(FILM, "exact", "www.Site.org    -    A Film 2019 1080p BluRay x264 DTS 5.1-GRP",
+                      f"[ www.Site.com ] - A.Film.2019.{REST}", f"[Site.com] A.Film.2019.{REST}", f"www.site.net - A.Film.2019.{REST}")
+        self.outcomes("Example Show - S01E05 [1080p BluRay x264 DTS 5.1].mkv", "exact",
+                      f"www.Site.org - Example.Show.S01E05.{REST}")
+
+    def test_titles_in_another_script_are_compared_not_ignored(self):
+        self.outcomes("\u041f\u0440\u0438\u043c\u0435\u0440 (2019) [1080p BluRay x264 DTS 5.1].mkv", "refuse",
+                      f"\u0414\u0440\u0443\u0433\u043e\u0439.2019.{REST}")
+
+    def test_a_year_one_off_or_missing_is_unknown(self):
+        self.outcomes(FILM, "unknown", f"A.Film.2020.{REST}", f"A.Film.2018.{REST}", f"A.Film.{REST}")
+        self.outcomes(FILM, "refuse", f"A.Film.2009.{REST}", f"A.Film.2021.{REST}", f"A.Film.2.2019.{REST}")
+        self.assertEqual(match_detail(parse_release(FILM), parse_release(f"A.Film.2020.{REST}"))[1]["identity"], "unknown")
+
+    def test_a_missing_series_prefix_or_subtitle_is_unknown_when_the_year_agrees(self):
+        prefixed, subtitled = ("Big Saga - The Example (2019) [1080p BluRay x264 DTS 5.1].mkv",
+                               "Glass Thing - A Knives Tale (2019) [1080p BluRay x264 DTS 5.1].mkv")
+        self.outcomes(prefixed, "unknown", f"The.Example.2019.{REST}")
+        self.outcomes(subtitled, "unknown", f"Glass.Thing.2019.{REST}")
+        self.outcomes(subtitled, "exact", f"Glass.Thing.A.Knives.Tale.2019.{REST}")
+        self.outcomes(subtitled, "refuse", f"Glass.Thing.2020.{REST}", f"Glass.Thing.{REST}", f"Knives.2019.{REST}")
+
+    def test_a_numbered_part_is_another_film(self):
+        for title in ("A Film - Part Two", "A Film - Vol. 2", "A Film - Chapter 4", "A Film - II", "A Film - Part Two - The End"):
+            self.outcomes(f"{title} (2019) [1080p BluRay x264 DTS 5.1].mkv", "refuse", f"A.Film.2019.{REST}")
+        self.outcomes("A Film - Part Two (2019) [1080p BluRay x264 DTS 5.1].mkv", "refuse", f"Part.Two.2019.{REST}")
+        self.outcomes("A Film - Part Two (2019) [1080p BluRay x264 DTS 5.1].mkv", "exact", f"A.Film.Part.Two.2019.{REST}")
+
+    def test_the_releases_own_word_settles_who_it_is(self):
+        nas = replace(parse_release(FILM), show_ids=("imdb:tt0000001",))
+        off = f"A.Film.2020.{REST}"
+        self.outcomes(nas, "exact", off, evidence={"imdb": "tt0000001"})
+        self.outcomes(nas, "refuse", off, evidence={"imdb": "tt0000009"})
+        self.outcomes(nas, "refuse", f"A.Film.2019.{REST}", evidence={"imdb": "tt0000009"})
+        self.outcomes(nas, "exact", off, evidence={"year": "2019"})
+        self.outcomes(nas, "unknown", off, evidence={"year": "2020"})
+        self.outcomes(nas, "refuse", f"A.Film.{REST}", evidence={"year": "1985"})
+        self.outcomes(nas, "exact", off, evidence={"runtime": "7110"}, nas_runtime=7200)
+        self.outcomes(nas, "unknown", off, evidence={"runtime": "7000"}, nas_runtime=7200)
+        short = parse_release("Big Saga - The Example (2019) [1080p BluRay x264 DTS 5.1].mkv")
+        self.outcomes(short, "unknown", f"The.Example.2019.{REST}", evidence={"year": "2019"})      # says nothing new
+        self.outcomes(short, "exact", f"The.Example.2019.{REST}", evidence={"runtime": "7201"}, nas_runtime=7200)
+
+
+class Countries(Case):
+    SHOW = "{} - S01E05 [1080p BluRay x264 DTS 5.1].mkv"
+
+    def show(self, title, country=""):
+        return replace(parse_release(self.SHOW.format("Example Show")), title=title, country=country)
+
+    def test_the_same_country_matches_and_another_refuses(self):
+        us = f"Example.Show.US.S01E05.{REST}"
+        self.outcomes(self.show("Example Show (US)"), "exact", us, f"Example.Show.(US).S01E05.{REST}", f"Example.Show.USA.S01E05.{REST}")
+        self.outcomes(self.show("Example Show", country="us"), "exact", us)
+        self.outcomes(self.show("Example Show (UK)"), "refuse", us)
+        self.outcomes(self.show("Example Show", country="uk"), "refuse", us)
+
+    def test_a_country_only_one_side_states_is_unknown(self):
+        self.outcomes(self.show("Example Show"), "unknown", f"Example.Show.US.S01E05.{REST}")
+        self.outcomes(self.show("Example Show (US)"), "unknown", f"Example.Show.S01E05.{REST}")
+        self.outcomes(self.show("Example Show"), "exact", f"Example.Show.S01E05.{REST}")
+
+    def test_a_title_that_ends_in_us_is_no_country(self):
+        for name in (f"This.Is.Us.S01E05.{REST}", f"THIS.IS.US.S01E05.{REST}", f"this.is.us.s01e05.{REST}"):
+            self.outcomes(self.show("This Is Us"), "exact", name)
+
+
+class Quality(Case):
+    PLUS = "A Film (2019) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1 Atmos].mkv"
+
+    def test_an_hdr10_plus_copy_is_refused_only_on_evidence(self):
+        web = "A.Film.2019.2160p.WEB-DL.DDP5.1.Atmos.DV.{}.H.265-GRP"
+        self.outcomes(self.PLUS, "unknown", web.format("HDR"), web.format("HDR10"))
+        self.outcomes(self.PLUS, "exact", web.format("HDR10+"), web.format("HDR10Plus"))
+        self.outcomes(self.PLUS, "refuse", web.format("SDR"))
+        silent = "A.Film.2019.2160p.WEB-DL.DDP5.1.Atmos.DV.H.265-GRP"
+        self.outcomes(self.PLUS, "refuse", silent, evidence={"hdr": "HDR10"})
+        self.outcomes("A Film (2019) [2160p UHD BluRay REMUX HDR10+ DV HEVC 10bit TrueHD 7.1 Atmos].mkv", "unknown",
+                      "A.Film.2019.2160p.UHD.BluRay.REMUX.DV.TrueHD.7.1.Atmos.HEVC-GRP")
+
+    def test_hdr_in_a_name_is_hdr10(self):
+        nas = "A Film (2019) [2160p WEB-DL HDR10 HEVC 10bit DDP 5.1].mkv"
+        web = "A.Film.2019.2160p.WEB-DL.DDP5.1.{}H.265-GRP"
+        self.outcomes(nas, "exact", web.format("HDR."), web.format("HDR10."))
+        self.outcomes(nas, "better", web.format("HDR10+."))
+        self.outcomes(nas, "unknown", web.format(""))
+        self.outcomes(nas, "refuse", web.format("SDR."))
+
+    def test_the_best_of_two_audio_tracks_counts(self):
+        pcm = "A Film (2019) [1080p BluRay x264 PCM 5.1].mkv"
+        self.outcomes(pcm, "exact", "A.Film.2019.1080p.BluRay.PCM5.1+DDP5.1.x264-GRP", "A.Film.2019.1080p.BluRay.DDP5.1+PCM5.1.x264-GRP")
+        self.outcomes(pcm, "refuse", "A.Film.2019.1080p.BluRay.DDP5.1.x264-GRP")
+        hd = "A Film (2019) [1080p BluRay x264 TrueHD 7.1 Atmos].mkv"
+        self.outcomes(hd, "exact", "A.Film.2019.1080p.BluRay.DDP5.1.TrueHD.7.1.Atmos.x264-GRP",
+                      "A.Film.2019.1080p.BluRay.AC3.5.1.TrueHD.Atmos.7.1.x264-GRP")
+        self.outcomes(hd, "refuse", "A.Film.2019.1080p.BluRay.DDP7.1.TrueHD.5.1.Atmos.x264-GRP")     # the 7.1 is the lossy one
+
+    def test_dts_spellings(self):
+        ma = "A Film (2019) [1080p BluRay x264 DTS-HD MA 5.1].mkv"
+        for w in ("DTS-HDMA5.1", "DTS-HD.MA.5.1", "DTSHD.MA.5.1", "DTS-HD.MA5.1"):
+            self.outcomes(ma, "exact", f"A.Film.2019.1080p.BluRay.{w}.x264-GRP")
+        self.outcomes(ma, "refuse", "A.Film.2019.1080p.BluRay.DTS-HD.HRA.5.1.x264-GRP")
+        self.assertEqual(parse_release("A.Film.2019.1080p.BluRay.DTS.x264-GRP").audio, "DTS", "x264 is no DTS:X")
+        self.assertEqual(parse_release("A.Film.2019.1080p.BluRay.DTS-X.7.1.x264-GRP").audio, "DTS-X")
+
+    def test_a_dub_or_foreign_subtitles_alone_leave_the_language_unknown(self):
+        self.outcomes(FILM, "unknown", f"A.Film.2019.DUBBED.{REST}", f"A.Film.2019.VOSTFR.{REST}")
+        self.outcomes(FILM, "exact", f"A.Film.2019.VOSTFR.{REST}", evidence={"language": "en"})
+        self.outcomes(replace(parse_release(FILM), languages=("en",)), "exact", f"A.Film.2019.ENGLISH.DUBBED.{REST}")
+
+    def test_a_downloaded_60fps_film_matches_its_own_class(self):
+        mine = "A Film (2019) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos AI-Enhanced RIFE]-GRP.mkv"
+        uhd = "A.Film.2019.2160p.UHD.BluRay.{}TrueHD.7.1.Atmos.x265-GRP"
+        for nas in (mine, replace(parse_release(mine), fps="59.940")):
+            self.outcomes(nas, "exact", uhd.format("60fps.AI-Enhanced.RIFE."), uhd.format("60fps."))
+            self.outcomes(nas, "refuse", uhd.format("23.976fps."), uhd.format("24fps."))
+            self.outcomes(nas, "unknown", uhd.format(""))
+
+
+if __name__ == "__main__":
+    unittest.main()

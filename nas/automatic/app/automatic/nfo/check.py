@@ -920,6 +920,37 @@ def _save_scrape(ctx, job, result, checker, now):
     ctx.store.put(RECENT_KEY, recent)
 
 
+def _lacks_episodes(ctx, r, name, files) -> bool:
+    """A link recorded for a season its name doesn't say (the hub, 12-22): does its file list hold fewer episodes of
+    that season than the NAS does? Files that name their episodes are counted by them, others one each, samples
+    never. False for a name that says its season, and while the show can't be read."""
+    from . import search
+    from .match import _SAMPLE
+    want = _covered_units(r.get("covers") or "")
+    name = name or str(r.get("name") or "")
+    if not want or len(want["seasons"]) != 1 or not name or search._names_unit(name, r["covers"]) is not None:
+        return False
+    [number] = want["seasons"]
+    try:
+        doc = ctx.read(r["target"])
+    except Exception as e:
+        ctx.log(f"nfo: the files of {r['infohash']} were not compared with {r['target']}: {e}")
+        return False
+    season = next((x for x in getattr(doc, "seasons", []) if x.number == number), None)
+    need = {k for e in getattr(season, "episodes", []) if e.on_nas for k in search._keys(e.key) or [e.key]}
+    videos = [str(n) for n, _ in files if _is_video(str(n)) and not _SAMPLE.search(str(n))]
+    named = {ep for n in videos for ep in _held_episodes(n)}
+    have = sum(1 for s, _ in named if s == number) if named else len(videos)
+    return have < len(need)
+
+
+def _held_episodes(name):
+    """{(season, episode)} a file's own name says, a range filled in (S01E01-E04: four)."""
+    from .release import parse_release
+    r = parse_release(name.rsplit("/", 1)[-1])
+    return {(r.season, e) for e in range(r.episodes[0], r.episodes[-1] + 1)} if r.season is not None and r.episodes else set()
+
+
 def _metadata(ctx, checker, now):
     if checker is None:
         return
@@ -954,7 +985,10 @@ def _metadata(ctx, checker, now):
                                                                "at": _iso(now)}))
             if r.get("status") == "dead-a-month":
                 continue
-            ab = abandon(_history(ctx, r["target"], r["link_id"]), done.get("verdict"), now)
+            verdict = done.get("verdict")
+            if verdict == "ok" and _lacks_episodes(ctx, r, name, done.get("files") or []):
+                verdict = "wrong"
+            ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)
             if ab is not None:
                 ctx.enqueue(nfoqueue.abandon(r["target"], h, ab[0], _iso(now), ab[1]))
         if done.get("left"):
@@ -971,7 +1005,7 @@ def link_files(store, infohash):
     return v if isinstance(v, dict) else None
 
 
-def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None) -> list:
+def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, target="", store=None) -> list:
     """The floor attributes W1's matcher can't confirm for this link against the NAS copy of each unit it
     stands for (and any its states string records as unknown), in FLOOR_ATTRS order: what its own .nfo
     or mediainfo text could fill (W4 Task 21). For a link a delete waits on (gating), also fps and
@@ -979,7 +1013,10 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None) 
     states call stated or evidenced, or a language in its quality. A remux's name states the floor but not these.
     Gating, also a season floor still undecided (CUT_ATTRS: deletes are strict, the hub 12-22), which only a
     probe's runtime, the episodes' listed total (listed, W6's list) or its own file sizes (files, its
-    metadata read's [name, size]) settle, never a text read."""
+    metadata read's [name, size]) settle, never a text read; the coverage of a TV link whose name says no
+    season, until its file list is read (_metadata judges it then); and the edition. An unknown identity (a
+    film's year one off or missing, a shortened title; a show's shared title or country, which target and store
+    give) is listed for any link: its own text may name it."""
     from . import search
     from .evidence import link_evidence, parse_states
     from .match import FLOOR_ATTRS, HIGH_FPS, match_detail, unconfirmed
@@ -996,15 +1033,20 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None) 
     for unit, kind, file in _primary_units(doc, [ln]):
         if kind != "movie" and not search._covers(ln, unit):
             continue
-        got = search._unit(doc, unit, kind, file, listed=listed)
+        got = search._unit(doc, unit, kind, file, listed=listed, target=target, store=store)
         if got is None:
             continue
         match_kind, states = match_detail(got[0], cand, stand_in=got[5], cand_name=ln.name,
                                           evidence=link_evidence(ln), learned=learned, nas_size=got[1],
                                           cand_size=ln.size, season=got[6], cand_files=files)
         if match_kind is not None:
-            out.update(unconfirmed(states))
-    return [a for a in FLOOR_ATTRS + (GATE_ATTRS + CUT_ATTRS if gating else ()) if a in out]
+            unknown = set(unconfirmed(states))
+            if store is None and kind != "movie":
+                unknown.discard("identity")             # nobody to ask whether TVDB knows another show by its title
+            out |= unknown
+    if files is not None:
+        out.discard("coverage")
+    return [a for a in FLOOR_ATTRS + ("identity",) + (("edition",) + GATE_ATTRS + CUT_ATTRS if gating else ()) if a in out]
 
 
 def _primary_units(doc, live):
@@ -1076,6 +1118,8 @@ def _first_record(ctx, checker) -> None:
             continue
         index = {(r.get("infohash") or "").lower(): r for r in rows}
         listed = search._listed(ctx, target)
+        if doc is not None and not isinstance(doc, MovieDoc):
+            search.look_up_title(ctx.store, getattr(ctx, "sonarr", None), doc.title, now_of(ctx))
         links = primary_links(doc, listed) if doc is not None else []
         if target in firsts and doc is not None:
             # A target a delete waits on: every live link is read, primaries first, so the gate can rest on
@@ -1098,7 +1142,7 @@ def _first_record(ctx, checker) -> None:
                 text = False
                 if got is None or ("text" not in got and text_file(got.get("files")) is not None):
                     unknown = [a for a in link_unknowns(doc, ln, learned, gating=target in firsts, listed=listed,
-                                                        files=(got or {}).get("files"))
+                                                        files=(got or {}).get("files"), target=target, store=ctx.store)
                                if a not in CUT_ATTRS]          # a probe's runtime settles it, not a text
                     if unknown and not detail.pending(ctx, target, h, ln.found.page):
                         told = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])

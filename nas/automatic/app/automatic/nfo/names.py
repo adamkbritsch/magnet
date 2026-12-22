@@ -1,0 +1,229 @@
+"""What a release's name says that the parser keeps no field for (the hub's list, 2026-12-22): a bad
+source, 3D, an upscale, its cut, its audio tracks, a dub, and whose title it is. Read for matching only,
+from Release.tags (the words after the year or the episode key), so no file is ever named by it."""
+import re
+import unicodedata
+
+from .release import QUALITY_RE
+
+
+def _word(pattern):
+    return re.compile(r'(?<![a-z0-9])(?:' + pattern + r')(?![a-z0-9])', re.I)
+
+
+def sure(r):
+    """The part of r's tags where a common word is a tag. An episode's title follows its key, so there only
+    what comes after the first quality word counts ("S01E05.The.Long.Line.1080p")."""
+    tags = getattr(r, "tags", "") or ""
+    if r.season is None and not r.air_date and not r.pack:
+        return tags
+    q = QUALITY_RE.search(tags)
+    return tags[q.start():] if q else ""
+
+
+# ---- what never matches ------------------------------------------------------------------
+_BAD = _word(r'(?:hd|hq)[\s._-]?cam(?:[\s._-]?rip)?|cam[\s._-]?rip|hd[\s._-]?t[sc]|telesync|telecine|'
+             r'(?:dvd|bd|br|web|hd)[\s._-]?scr(?:eener)?|work[\s._-]?print|pre[\s._-]?dvd(?:[\s._-]?rip)?|'
+             r'kor[\s._-]?subs?|hc[\s._-]?subs?|hard[\s._-]?(?:coded[\s._-]?)?subs?|hardcoded')
+_BAD_SURE = _word(r'cam|scr|screener|r5|line|mic|hc|sample')
+_BARE_TS = _word(r't[sc]')
+_DISC = re.compile(r'\.iso\s*$|(?<![a-z0-9])(?:bdmv|bd[\s._-]?(?:25|50|66|100)|dvd[\s._-]?[59]|dvd-?r|video_ts|'
+                   r'full[\s._-]?(?:disc|blu-?ray|uhd))(?![a-z0-9])', re.I)
+_WHOLE_DISC = _word(r'complete[\s._-]+(?:uhd[\s._-]+)?blu-?ray')
+_ENCODE = _word(r'[xh][\s._]?26[45]|remux|(?:bd|br|web)[\s._-]?rip')
+
+
+def bad_source(r):
+    """A cinema or preview copy, line or microphone audio, subtitles burned in, a sample or a disc image. A
+    bare TS or TC counts only when the name states no other source."""
+    tags, said = getattr(r, "tags", "") or "", sure(r)
+    return bool(_BAD.search(tags) or _BAD_SURE.search(said) or (r.source is None and _BARE_TS.search(said))
+                or _DISC.search(tags) or (_WHOLE_DISC.search(tags) and not _ENCODE.search(tags)))
+
+
+_3D = _word(r'3d|(?:h|f|half|full)[\s._-]?(?:sbs|ou|tab)')
+_UPSCALED = _word(r'(?:ai[\s._-]?)?up-?scaled?|ai[\s._-]?enhanced')
+
+
+def is_3d(r):
+    return bool(_3D.search(sure(r)))
+
+
+def upscaled(r):
+    return "AI-Enhanced" in r.specials or bool(_UPSCALED.search(sure(r)))
+
+
+# ---- cuts ----------------------------------------------------------------------------------
+_CUT_WORDS = {"extended": "extended", "theatrical": "theatrical", "unrated": "unrated", "uncut": "uncut",
+              "redux": "redux", "despecialized": "despecialized", "despecialised": "despecialized", "imax": "imax",
+              "colorized": "colorized", "colourized": "colorized", "colorised": "colorized",
+              "colourised": "colorized", "fanedit": "fanedit", "openmatte": "openmatte"}
+_CUT_PHRASES = (("black and chrome", "blackandchrome"), ("fan edit", "fanedit"), ("open matte", "openmatte"),
+                ("special edition", "special"), ("directors edition", "directors"), ("director edition", "directors"))
+_LABEL_WORDS = {"anniversary": "anniversary", "criterion": "criterion", "remaster": "remastered",
+                "remastered": "remastered"}
+_ALIAS = {"director": "directors", "collector": "collectors", "producer": "producers"}
+_NO_NAME = {"the", "a", "an", "and", "of", "new", "first"}      # "The Cut": no cut's name
+# The parser's edition-like specials, each a cut or a label. "Collectors Cut" is also what it calls a
+# Collector's Edition, so without "cut" in the tags it is a label; so is a remaster, the same cut from a new scan.
+SPECIAL_LABELS = {"Collectors Cut": "collectors", "Remastered": "remastered"}
+SPECIAL_CUTS = {"IMAX": "imax", "Extended": "extended", "Final Cut": "final", "Directors Cut": "directors",
+                 "Theatrical": "theatrical", "Unrated": "unrated", "OpenMatte": "openmatte"}
+_NOT_A_CUT = {"aienhanced", "60fps", "rife", "hfr", "48fps", "50fps", "100fps", "120fps", "3d"}   # rules of their own
+
+
+def _plain(text):
+    t = re.sub("['\u2019]", "", (text or "").lower().replace("&", " and "))
+    return " ".join(re.findall(r'[^\W_]+', t))
+
+
+def _read_cuts(text):
+    """(cuts, labels) in a text: "X Cut" by its X, whatever it is; the known words; and as labels any other
+    "X Edition", an anniversary, Criterion, a remaster. "Extended Cut" and "Extended Edition" are Extended."""
+    t = _plain(text)
+    words = t.split()
+    cuts = {_CUT_WORDS[w] for w in words if w in _CUT_WORDS}
+    cuts |= {key for phrase, key in _CUT_PHRASES if re.search(rf'\b{phrase}\b', t)}
+    labels = {_LABEL_WORDS[w] for w in words if w in _LABEL_WORDS}
+    for before, w in zip(words, words[1:]):
+        name = _ALIAS.get(before, before)
+        if before in _NO_NAME or before in _CUT_WORDS or before in _LABEL_WORDS:
+            continue
+        if w == "cut":
+            cuts.add(name)
+        elif w == "edition" and name not in cuts:
+            labels.add(name)
+    return cuts, labels
+
+
+def cuts_of(r):
+    """(cuts, labels) a release states: its edition, the parser's edition-like specials, and its tags."""
+    cuts, labels = _read_cuts(sure(r))
+    if r.edition:
+        own_cuts, own_labels = _read_cuts(r.edition)
+        key = title_key(r.edition)
+        if not own_cuts and not own_labels and key not in _NOT_A_CUT:
+            own_cuts = {key}
+        cuts, labels = cuts | own_cuts, labels | own_labels
+    cuts |= {SPECIAL_CUTS[s] for s in r.specials if s in SPECIAL_CUTS}
+    labels |= {SPECIAL_LABELS[s] for s in r.specials if s in SPECIAL_LABELS}
+    if len(cuts) > 1:
+        cuts.discard("uncut")                       # "Unrated Uncut": one cut, said twice
+    return cuts, labels - cuts
+
+
+# ---- audio and frame rate --------------------------------------------------------------------
+_TRACK = re.compile(
+    r'(?<![a-z0-9])(?:(?P<TrueHD>true-?hd)|(?P<DTSHDMA>dts[\s._-]?hd[\s._-]*ma(?:ster)?(?![a-z]))|'
+    r'(?P<DTSHD>dts[\s._-]?hd)|(?P<DTSX>dts[\s._:-]?x(?![a-z]|[\s._]?26[45]))|(?P<DTS>dts(?![a-z]))|'
+    r'(?P<DDP>ddpa?(?![a-z])|dd\+a?|e-?ac-?3)|(?P<AC3>ac-?3|dd(?=[\s._-]?[1-7][\s._][01](?!\d)))|(?P<FLAC>flac)|'
+    r'(?P<AAC>aac)|(?P<Opus>opus)|(?P<PCM>l?pcm)|(?P<ALAC>alac))'
+    r'(?:[\s._-]*(?:atmos|audio|hra))*(?:[\s._-]*(?P<ch>[1257][\s._][01])(?!\d))?', re.I)
+_TRACK_NAMES = {"DTSHDMA": "DTS-HD MA", "DTSHD": "DTS-HD", "DTSX": "DTS-X"}
+
+
+def tracks(r):
+    """The audio tracks a name lists, [(codec, channels or None)], each with the channels said right after it."""
+    out = {}
+    for m in _TRACK.finditer(sure(r)):
+        kind = next(k for k in m.groupdict() if k != "ch" and m.group(k))
+        codec, ch = _TRACK_NAMES.get(kind, kind), re.sub(r'[\s_]', '.', m.group("ch") or "") or None
+        if out.get(codec) is None:
+            out[codec] = ch
+    return list(out.items())
+
+
+REGULAR_FPS = _word(r'(?:23[\s._]976|23[\s._]98|24|25|29[\s._]97|30)[\s._-]?fps')
+_DUB = _word(r'dubbed|vostfr|vosta?|subfrench')
+_DUB_TAG = re.compile(r'(?<![A-Za-z0-9])(?:DUBBED|VOSTFR|SUBFRENCH)(?![A-Za-z0-9])')
+
+
+def dubbed(r):
+    """The name says a dub or foreign subtitles: its audio may be another language's."""
+    return bool(_DUB.search(sure(r)) or _DUB_TAG.search(getattr(r, "tags", "") or ""))
+
+
+# ---- seasons -------------------------------------------------------------------------------
+# "Season 2", "Seasons 1-3", "Seasons 1 and 2": spelled out, which parse_release reads as no season at all.
+SEASON_WORDS = re.compile(r"(?<![a-z])seasons?[\s._-]{0,3}(\d{1,2})(?![\da-z])"
+                          r"(?:[\s._]{0,3}(?:-|\u2013|&|and|to|thru|through)[\s._]{0,3}(\d{1,2})(?![\da-z]|\.\d\b))?", re.I)
+_EXTRAS = r"(?:extras?|bonus|featurettes?|specials|trailers?|interviews?|deleted scenes?|behind the scenes)\b"
+_ONLY_EXTRAS = re.compile(r"(?<= )" + _EXTRAS)
+_WITH_EXTRAS = re.compile(r"\b(?:and|with|plus|incl|includes|including)(?: \w+){0,2}? " + _EXTRAS)
+
+
+def only_extras(r, name):
+    """Is this TV name one season's extras, bonus disc or specials, not its episodes? "S01 + Extras" is both. A
+    name of several seasons that lists extras holds the seasons; an episode's title may say anything."""
+    if r.episodes or r.air_date or r.pack == "multi-season":
+        return False
+    if r.pack == "season-pack":
+        text = r.tags
+    else:
+        m = SEASON_WORDS.search(name)
+        if m and m.group(2):
+            return False
+        text = name[m.end():] if m else name
+    words = _plain(text.replace("+", " and "))
+    if text != name:
+        words = " " + words                     # all of it follows the season; else its first word is the title's
+    return bool(_ONLY_EXTRAS.search(words)) and not _WITH_EXTRAS.search(words)
+
+
+def names_no_unit(r, name):
+    """A TV release whose name says no season, episode or date: what it holds is unknown."""
+    return r.season is None and not r.episodes and not r.air_date and not SEASON_WORDS.search(name or "")
+
+
+# ---- titles --------------------------------------------------------------------------------
+_LETTERS = str.maketrans({"\u00e6": "ae", "\u0153": "oe", "\u00f8": "o", "\u0142": "l", "\u0111": "d",
+                          "\u00f0": "d", "\u00fe": "th"})
+_SITE = re.compile(r'^[\s\[(]*(?:www[\s.]+[^\]]*?(?:\]|\s-+\s)|[\w-]+[\s.]+(?:com|org|net|info|to|cc|tv|me)\s*\])[\s-]*', re.I)
+
+
+def without_site(title):
+    """A title less the site a name opens with: "www.Site.org - ", "[ www.Site.com ] - ", "[Site.com] "."""
+    t = title or ""
+    return t[m.end():] if (m := _SITE.match(t)) and m.end() < len(t) else t
+
+
+def title_key(title):
+    """A title as compared: no case, accents or punctuation, "&" as "and", any script's letters kept."""
+    t = unicodedata.normalize("NFKD", without_site(title).replace("&", " and ").casefold().translate(_LETTERS))
+    return re.sub(r'[\W_]+', '', "".join(c for c in t if not unicodedata.combining(c)))
+
+
+_NUMBER = r'(?:\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)'
+_PART = re.compile(rf'(?:part|pt|vol|volume|chapter|episode|book|act)\W*{_NUMBER}\b|{_NUMBER}$', re.I)
+
+
+def _numbered(piece):
+    return bool(_PART.match(piece.strip(" .")))
+
+
+def short_titles(title):
+    """The shorter names a film also goes by: a title of pieces ("Saga - The Film") less its series prefix, or
+    less its subtitle. Never without a numbered part, which is what tells two films apart, and never a number
+    alone."""
+    pieces = [p.strip() for p in re.split(r'\s+-+\s+|:\s+|\s+\u2013\s+', title or "") if p.strip()]
+    out = []
+    for n in range(1, len(pieces)):
+        head, tail = pieces[:-n], pieces[n:]
+        if not any(_numbered(p) for p in pieces[-n:]) and not _numbered(head[0]):
+            out.append(" - ".join(head))
+        if not any(_numbered(p) for p in tail):
+            out.append(" - ".join(tail))
+    return out
+
+
+COUNTRIES = {"us": "us", "usa": "us", "uk": "uk", "gb": "uk", "au": "au", "aus": "au", "nz": "nz", "ca": "ca", "ie": "ie"}
+_COUNTRY = re.compile(r'\s+(?:\(([A-Za-z]{2,3})\)|([A-Z]{2,3}))$')
+
+
+def country_off(title):
+    """(title, country): a show's title without the country it ends in ("Show (US)", "Show US"), and that
+    country, else None. Without brackets it counts only in capitals."""
+    t = (title or "").strip()
+    m = _COUNTRY.search(t)
+    code = COUNTRIES.get((m.group(1) or m.group(2)).lower()) if m else None
+    return (t[:m.start()].strip(), code) if m and code and m.start() > 0 else (t, None)

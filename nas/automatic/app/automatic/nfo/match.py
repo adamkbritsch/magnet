@@ -5,42 +5,34 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from .constants import ALIVE_MIN_SEEDERS, VIDEO_EXTS
+from .names import (REGULAR_FPS, bad_source, country_off, cuts_of, dubbed, is_3d, names_no_unit, short_titles, title_key,
+                    tracks, upscaled, without_site)
 from .release import SOURCE_RANK, parse_release
 
 RESOLUTION_RANK = {"2160p": 5, "1080p": 4, "720p": 3, "576p": 2, "480p": 1}
-EDITION_LIKE = {"IMAX", "Extended", "Final Cut", "Directors Cut", "Collectors Cut", "Theatrical", "Unrated",
-                "OpenMatte", "Remastered"}
 LOSSLESS = {"TrueHD", "DTS-HD MA", "FLAC", "PCM", "ALAC"}
-LOCAL_SPECIALS = ("AI-Enhanced", "60fps", "RIFE")     # made here, by Visionary; never in a release
+LOCAL_SPECIALS = ("AI-Enhanced", "60fps", "RIFE")     # what a master's own name says of its making, never of its source
 KIND_ORDER = {"exact": 0, "better": 1, "source-unverified": 2, "stand-in": 3}
 # The frame-rate class (master plan I2): high is 60fps or HFR (a name saying 48, 50, 60, 100 or
 # 120 fps, or HFR); anything else is regular. The class must match; it is never "better".
 HIGH_FPS = re.compile(r'(?i)(?<![a-z0-9])(?:hfr|(?:48|50|60|100|120)[\s._-]?fps)(?![a-z0-9])')
-_FPS_KEYS = {"hfr", "48fps", "50fps", "60fps", "100fps", "120fps"}
-MADE_HERE = {"AI-Enhanced", "RIFE"}       # a 60fps file with these was made here: its original is regular
+_FPS_KEYS = {"hfr", "48fps", "50fps", "60fps", "100fps", "120fps", "rife"}
+MADE_HERE = {"AI-Enhanced", "RIFE"}       # a master (stand_in) with these was made here: its original is regular
 # DV and an HDR10 base (master plan I2): a stated profile wins (7 or 8: an HDR10 base; 5: none);
 # otherwise DV on a UHD disc has one, and DV from streaming has one only when the name says HDR.
 DV_PROFILE = re.compile(r'(?i)(?<![a-z0-9])(?:dv|dovi|dolby[\s._-]?vision)(?:[\s._-]+hdr10\+?)?[\s._-]*'
                         r'(?:profile[\s._-]*|p)([578])(?![0-9])')
 _UHD_DISC = {"UHD BluRay REMUX", "UHD BluRay"}
-_LOCAL_KEYS = {re.sub(r'[^a-z0-9]', '', s.lower()) for s in LOCAL_SPECIALS}   # "60 FPS" as an edition too
 
 
 def _key(s):
     return re.sub(r'[^a-z0-9]', '', (s or "").lower())
 
 
-def _editions(r):
-    out = {_key(s) for s in r.specials if s in EDITION_LIKE}
-    if r.edition:
-        out.add(_key(r.edition))
-    return out
-
-
-def _hdr(r):
-    """The HDR format, "" for none: known SDR ("none", from Plex) and unknown ("", a name with no
-    HDR token) read alike here."""
-    return r.hdr if r.hdr not in ("", "none") else ""
+def _hdr(v):
+    """An HDR format, "" for none: known SDR ("none", from Plex) and unknown ("", a name with no HDR token) read
+    alike here, and so do "HDR" and HDR10: a name says HDR for either."""
+    return "" if v in (None, "", "none") else "HDR10" if v == "HDR" else v
 
 
 def _high_fps(r, name=None):
@@ -59,8 +51,9 @@ MATCH_ATTRS = ("edition", "language", "fps", "identity")
 HIGH_FPS_MIN = 47       # the hub's A33: a measured rate this high or more is the high class
 INTERLACED = re.compile(r'(?i)(?<![a-z0-9])(?:1080|576|480)i(?![a-z0-9])')
 # A season unit's per-minute floor (the hub, 12-22): "bitrate" is recorded unknown while a merged cut's floor
-# can't be decided, so the set ranks lower and a delete waits. Not a Release field: never read with getattr.
-CUT_ATTRS = ("bitrate",)
+# can't be decided, so the set ranks lower and a delete waits. "coverage" is unknown while a TV release's name says
+# no season or episode and its file list isn't read. Not Release fields: never read with getattr.
+CUT_ATTRS = ("bitrate", "coverage")
 STATE_ATTRS = FLOOR_ATTRS + MATCH_ATTRS + CUT_ATTRS
 LEARN_MIN = 3           # agreeing findings before a learned rule infers; one disagreement retires it
 
@@ -80,24 +73,26 @@ def alive(c):
     return c.seeders >= ALIVE_MIN_SEEDERS or (c.seeders >= 1 and getattr(c, "confirmed", 0) >= 2)
 
 
-def _edition(nas, cand, drop, states):
-    """The edition or cut: a name stating another one is no match; one silent on the NAS file's is
-    unknown (Theatrical is the film with no edition)."""
+def _edition(nas, cand, states):
+    """The edition or cut: a name stating another cut, known or not, is no match; one silent on the NAS file's
+    is unknown (Theatrical is the film with no cut named). A label (an anniversary, Criterion, another "X
+    Edition", a remaster) that only one side states is unknown: a disc's name, not another cut."""
     t = "theatrical"
-    have, said = _editions(nas) - drop, _editions(cand) - drop
+    (have, mine), (said, theirs) = cuts_of(nas), cuts_of(cand)
     cut, named = have - {t}, said - {t}
     if named - cut or (t in said and cut):
         return False
-    if cut - named:
+    if cut - named or mine != theirs:
         states["edition"] = "unknown"
-    elif cut:
+    elif cut or mine:
         states["edition"] = "stated"
     return True
 
 
 def _language(nas, cand, states, evidence=None):
     """The NAS file's audio language (its default stream's, from Plex, or its name's) must be on
-    offer. A name with no language word is the usual English release; MULTi likely holds it."""
+    offer. A name with no language word is the usual English release, unless it says a dub or foreign
+    subtitles; MULTi likely holds it."""
     have = set() if "multi" in nas.languages else set(nas.languages)
     said = set(cand.languages)
     multi = "multi" in said
@@ -111,7 +106,7 @@ def _language(nas, cand, states, evidence=None):
             return True
         return False
     if not said and not multi:
-        if have - {"en"}:
+        if have - {"en"} or dubbed(cand):
             states["language"] = "unknown"
         return True
     if have:
@@ -132,11 +127,9 @@ _TV_TAIL = re.compile(r'(?i)[\s._-]*(?:complete(?:[\s._-]+series)?|seasons?[\s._
 _TV_YEAR = re.compile(r'[\s._-]*\(?((?:19|20)\d{2})\)?$')
 
 
-def show_title(title):
-    """(key, year): a show's title with a trailing year and season words ("Season 1", "Seasons 1
-    and 2", S01, S01-S03, "Complete", "Complete Series") dropped, as a pack's name carries them (the
-    hub's A35). Never the whole title: a show named for a year keeps it."""
-    t, year = (title or "").strip(), None
+def _bare(title):
+    """(text, year): a show's title less the season words and the year it ends in."""
+    t, year = without_site(title).strip(), None
     while True:
         m = _TV_TAIL.search(t)
         if m and m.start() > 0:
@@ -146,7 +139,21 @@ def show_title(title):
         if m and m.start() > 0 and year is None:
             year, t = int(m.group(1)), t[:m.start()]
             continue
-        return _key(t), year
+        return t, year
+
+
+def show_title(title):
+    """(key, year): a show's title with a trailing year and season words ("Season 1", "Seasons 1
+    and 2", S01, S01-S03, "Complete", "Complete Series") dropped, as a pack's name carries them (the
+    hub's A35). Never the whole title: a show named for a year keeps it."""
+    t, year = _bare(title)
+    return title_key(t), year
+
+
+def _country(title):
+    """(key, country): show_title's key without the country the title ends in, and that country or ""."""
+    t, code = country_off(_bare(title)[0])
+    return title_key(_bare(t)[0] if code else t), code or ""
 
 
 def _spoken(s):
@@ -180,30 +187,49 @@ def _is_tv(r):
     return r.season is not None or bool(r.air_date) or bool(getattr(r, "episodes", ()))
 
 
+def _own_ids(nas, evidence):
+    """Do the release's own .nfo or mediainfo ids name this title? True, False (another one), or None (silent)."""
+    own = dict(i.split(":", 1) for i in getattr(nas, "show_ids", ()) if ":" in i)
+    said = {k: str((evidence or {}).get(k) or "").strip().lower() for k in ("imdb", "tvdb")}
+    common = [k for k, v in said.items() if v and own.get(k)]
+    return all(said[k] == own[k].strip().lower() for k in common) if common else None
+
+
+def _own_year(evidence):
+    """The year the release's own .nfo or mediainfo states, or None."""
+    try:
+        return int(str((evidence or {}).get("year", "")).strip())
+    except ValueError:
+        return None
+
+
 def _same_show(nas, cand, evidence, states):
     """The hub's A35. Same title once the years and season words are off; both years known: they
     agree, else refused. A year missing on one side matches by title unless TVDB knows another show
     by it (or nobody has looked yet): identity unknown, kept and ranked lower, never confirmed,
-    until a year in the release's own .nfo or mediainfo agrees with the show's."""
+    until a year in the release's own .nfo or mediainfo agrees with the show's. So too a country only one
+    side states ("Show.US" for a show whose country nobody says); two countries are two shows."""
     nk, ny = show_title(nas.title)
     ck, cy = show_title(cand.title)
     ny, cy = nas.year or ny, cand.year or cy
-    if nk != ck or (ny and cy and ny != cy):
+    foreign = False
+    if nk != ck:
+        (nk, mine), (ck, theirs) = _country(nas.title), _country(cand.title)
+        mine = nas.country or mine
+        if nk != ck or (mine and theirs and mine != theirs):
+            return False
+        foreign = not (mine and theirs)
+    if ny and cy and ny != cy:
         return False
-    own = dict(i.split(":", 1) for i in getattr(nas, "show_ids", ()) if ":" in i)
-    said = {k: str((evidence or {}).get(k) or "").strip().lower() for k in ("imdb", "tvdb")}
-    common = [k for k, v in said.items() if v and own.get(k)]
-    if any(said[k] != own[k].strip().lower() for k in common):
+    named = _own_ids(nas, evidence)
+    if named is False:
         return False                    # its own .nfo or mediainfo names another show
-    if ny and cy or getattr(nas, "shared_title", False) is False:
+    if ny and cy or (getattr(nas, "shared_title", False) is False and not foreign):
         return True
-    if common:
+    if named:
         states["identity"] = "evidenced"
         return True
-    try:
-        said = int(str((evidence or {}).get("year", "")).strip())
-    except ValueError:
-        said = None
+    said = _own_year(evidence)
     if said is not None and ny:
         if said != ny:
             return False
@@ -211,6 +237,36 @@ def _same_show(nas, cand, evidence, states):
         return True
     states["identity"] = "unknown"
     return True
+
+
+SAME_RUNTIME_S = 120    # two files this close in length are one film's (the hub, 12-22)
+
+
+def _same_film(nas, cand, evidence, nas_runtime, cand_runtime, states):
+    """What rules a film out by its name ("title", "year"), else None. The full title with the year one off or
+    missing, or a shorter title (short_titles) with the same year, is identity unknown: kept, ranked last, and
+    gating nothing until an IMDb id, the year in its own files or a runtime within SAME_RUNTIME_S settles it.
+    Two gaps at once are refused, as is an id or a year that names another film."""
+    full = title_key(nas.title) == title_key(cand.title)
+    if not full and title_key(cand.title) not in {title_key(t) for t in short_titles(nas.title)}:
+        return "title"
+    known = nas.year is not None and cand.year is not None
+    if known and abs(nas.year - cand.year) > (1 if full else 0):
+        return "year"
+    if nas.year is not None and cand.year is None and not (full and _film(cand)):
+        return "year"
+    named = _own_ids(nas, evidence)
+    if named is False:
+        return "title"
+    if full and (nas.year is None or cand.year == nas.year):
+        return None
+    said = _own_year(evidence)
+    if said is not None and nas.year is not None and abs(said - nas.year) > 1:
+        return "year"
+    close = bool(nas_runtime and cand_runtime) and abs(nas_runtime - cand_runtime) <= SAME_RUNTIME_S
+    settled = named or close or (full and said is not None and said == nas.year)
+    states["identity"] = "evidenced" if settled else "unknown"
+    return None
 
 
 def _header_hdr(evidence):
@@ -235,24 +291,27 @@ def _fps_high(v):
         return None
 
 
-def _frame_rate(nas, cand, cand_name, evidence, states):
+def _frame_rate(nas, cand, cand_name, evidence, states, stand_in):
     """The frame-rate class must match (the hub's A33, A38). The NAS file's class is its measured
     rate when known, else its name's; a file made here (RIFE, AI-Enhanced) is its original's regular
     one. The candidate's is its name's fps word, else evidence. Interlacing on either side leaves
     the class unknown, as does a high original against a name with no fps word: ranked lower,
-    never refused."""
+    never refused. Only a master (stand_in) was made here: a 60fps file he downloaded, RIFE or not, matches its
+    own class."""
     ev = evidence or {}
     if (nas.scan == "interlaced" or INTERLACED.search(cand_name or "")
             or str(ev.get("scan", "")).strip().lower() in ("interlaced", "mbaff")):
         states["fps"] = "unknown"
         return True
-    if set(nas.specials) & MADE_HERE:
+    if stand_in and set(nas.specials) & MADE_HERE:
         have = False
     else:
         measured = _fps_high(nas.fps)
         have = measured if measured is not None else _high_fps(nas)
     if _high_fps(cand, cand_name):
         said, how = True, "stated"
+    elif REGULAR_FPS.search(cand_name or ""):
+        said, how = False, "stated"
     else:
         said, how = _fps_high(ev.get("fps")), "evidenced"
     if said is None:
@@ -415,6 +474,23 @@ def _files_clear(mine, files) -> bool:
     return seen > 0
 
 
+def _best_track(nas, cand, vals):
+    """A name that lists two tracks or more offers the best for the NAS file: one that is as good as its own, the
+    same one first; else the most lossless, then the most channels. Each track has the channels said after it."""
+    listed = tracks(cand) if vals["audio"][1] == "stated" else []
+    if len(listed) < 2:
+        return
+
+    def order(t):
+        codec, ch = t
+        good = ((nas.audio not in LOSSLESS or codec in LOSSLESS)
+                and (nas.channels is None or ch is None or float(ch) >= float(nas.channels)))
+        return good, codec == nas.audio and ch == nas.channels, codec in LOSSLESS, float(ch or 0)
+    codec, ch = max(listed, key=order)
+    vals["audio"] = (codec, "stated")
+    vals["channels"] = (ch, "stated") if ch else (None, "unknown")
+
+
 def _audio(nas, vals, states):
     """False when a known candidate value is worse: lossless needs lossless, channels equal or
     more, Atmos when the NAS has it. An unknown one is recorded and never refuses."""
@@ -471,6 +547,8 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     cand_name, the candidate's full name, is where a frame-rate word or a DV profile the parse
     keeps no field for is read (rank passes it)."""
     states = {}
+    if cand_runtime is None and str((evidence or {}).get("runtime") or "").strip().isdigit():
+        cand_runtime = int(str(evidence["runtime"]).strip())     # the release's own, summed (P3)
     if nas.version:
         cand = _version(nas, cand, cand_name)
         if cand is None:
@@ -478,26 +556,30 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     if _is_tv(nas):
         if not _same_show(nas, cand, evidence, states):
             return _refused(states, "title")
-    elif _key(nas.title) != _key(cand.title):
-        return _refused(states, "title")
-    elif nas.year is not None and cand.year is not None and nas.year != cand.year:
-        return _refused(states, "year")
-    elif nas.year is not None and cand.year is None:
-        return _refused(states, "year")
-    drop = (_LOCAL_KEYS if stand_in else set()) | _FPS_KEYS       # frame rate is its class, below
-    if not _edition(nas, cand, drop, states):
+    else:
+        why = _same_film(nas, cand, evidence, nas_runtime, cand_runtime, states)
+        if why:
+            return _refused(states, why)
+    if bad_source(cand):
+        return _refused(states, "bad source")
+    if is_3d(nas) != is_3d(cand):
+        return _refused(states, "3D")
+    if upscaled(cand) and (stand_in or not upscaled(nas)):
+        return _refused(states, "upscaled")
+    if not _edition(nas, cand, states):
         return _refused(states, "edition")
     if not _language(nas, cand, states, evidence):
         return _refused(states, "language")
-    if not _frame_rate(nas, cand, cand_name, evidence, states):
+    if not _frame_rate(nas, cand, cand_name, evidence, states, stand_in):
         return _refused(states, "fps")
+    if _is_tv(nas) and cand_name and names_no_unit(cand, cand_name):
+        states["coverage"] = "unknown"
     vals = _values(cand, cand_name, evidence, learned)
     if vals["hdr"][1] == "unknown":
         got = _header_hdr(evidence)             # a header can't show HDR10+: no verdict against one
         if got is not None and not (got == "HDR10" and nas.hdr == "HDR10+"):
             vals["hdr"] = (got, "evidenced")
-    if cand_runtime is None and str((evidence or {}).get("runtime") or "").strip().isdigit():
-        cand_runtime = int(str(evidence["runtime"]).strip())     # the release's own, summed (P3)
+    _best_track(nas, cand, vals)
     if stand_in:
         if nas.source is not None:
             v, states["source"] = vals["source"]
@@ -530,16 +612,19 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
             return _refused(states, "dv")
     elif dv:
         equal = False                                   # DV the NAS file lacks: better
-    hdr = vals["hdr"][0]
-    offered = hdr if hdr not in (None, "none") else ""
-    if _hdr(nas):
+    have, offered = _hdr(nas.hdr), _hdr(vals["hdr"][0])
+    if have:
         states["hdr"] = vals["hdr"][1]
-        if hdr is not None:
-            if nas.hdr == "HDR10+" and offered != "HDR10+":
+        if vals["hdr"][0] is not None:
+            proved = _hdr(str((evidence or {}).get("hdr") or "").strip())
+            if have == "HDR10+" and offered == "HDR10" and proved == "HDR10+":
+                states["hdr"] = "evidenced"
+            elif have == "HDR10+" and offered == "HDR10" and not proved:
+                states["hdr"] = "unknown"       # a name rarely says the plus: only evidence refuses (the hub, 12-22)
+            elif not offered or have == "HDR10+" != offered:
                 return _refused(states, "hdr")
-            if not offered:
-                return _refused(states, "hdr")
-            equal &= _hdr(nas) == offered
+            else:
+                equal &= have == offered
     elif offered:
         equal = False
     if not _audio(nas, vals, states):
@@ -578,10 +663,10 @@ def _same_size(cand, nas_size):
 def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, floor=True, nas_runtime=None,
          runtime_of=None, source_size=None, season=None):
     """The candidates that match, best first: same size as the NAS file, then the tier (stated
-    or evidenced, inferred, unconfirmed), then same group, then exact before better before
-    source-unverified, then seeders. Better ones are dropped when an exact one with nothing
-    unknown exists; duplicates by infohash keep the most seeders. evidence_of(cand) gives a
-    candidate's evidence ({attr: value}, or None).
+    or evidenced, inferred, unconfirmed), then a better one after the tier's others (the hub, 12-22:
+    a backup, never the first choice while an exact one lives), then same group, then exact before
+    source-unverified, then seeders. Duplicates by infohash keep the most seeders. evidence_of(cand)
+    gives a candidate's evidence ({attr: value}, or None).
 
     stand_in: a master's sources (see match_detail), best first: the tier, the master's group,
     then the highest SOURCE_RANK, then the highest resolution, then seeders. The master's size
@@ -606,10 +691,7 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, f
         held = best.get(c.infohash)
         if held is None or c.seeders > held[0].seeders:
             best[c.infohash] = (c, r, kind, tier(states))
-    kept = list(best.values())
-    if any(k == "exact" and t < 2 for _, _, k, t in kept):
-        kept = [x for x in kept if x[2] != "better"]
-    group = (nas.group or "").lower()
+    group =(nas.group or "").lower()
 
     def same_group(r):
         return bool(group) and (r.group or "").lower() == group
@@ -619,6 +701,6 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, f
         if stand_in:
             return (t, c.seeders < HEALTHY_SEEDERS, not same_group(r), -SOURCE_RANK.get(r.source, 0),
                     -RESOLUTION_RANK.get(r.resolution, 0), -c.seeders)
-        return (not _same_size(c, nas_size), t, c.seeders < HEALTHY_SEEDERS, not same_group(r), KIND_ORDER[kind],
-                -c.seeders)
-    return [c for c, _, _, _ in sorted(kept, key=order)]
+        return (not _same_size(c, nas_size), t, kind == "better", c.seeders < HEALTHY_SEEDERS, not same_group(r),
+                KIND_ORDER[kind], -c.seeders)
+    return [c for c, _, _, _ in sorted(best.values(), key=order)]

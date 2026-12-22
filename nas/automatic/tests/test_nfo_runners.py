@@ -644,7 +644,7 @@ def movie_doc(links=(), search_state=None, redownload=None, history=()):
                     links=list(links), history=list(history))
 
 
-class SearchRunnerTest(unittest.TestCase):
+class SearchFixture(unittest.TestCase):
     def setUp(self):
         self.ctx = FakeCtx()
         self.ctx.docs[MOVIE] = movie_doc()
@@ -662,6 +662,8 @@ class SearchRunnerTest(unittest.TestCase):
         return [{"query": query, "site": "apibay", "error": error, "results": results}] + \
                [{"query": query, "site": s, "error": error or "", "results": []} for s in ("knaben", "eztv")]
 
+
+class SearchRunnerTest(SearchFixture):
     def test_a_master_with_an_unknown_source_gets_a_stand_in_link(self):
         master = "Example Film (2017) [2160p BluRay HEVC 10bit DTS-HD MA 5.1]-GRP HDR10 DV upscaled.mkv"
         self.ctx.docs[MOVIE] = MovieDoc(title="Example Film", year=2017, ids=[UniqueId("imdb", "tt0000001")],

@@ -1,0 +1,223 @@
+"""The hub's list (2026-12-22) on the search side: which copy a unit is searched for, which results are kept as
+backups, what a name that says little still leaves open, and what counts. Made-up names; the real match rule."""
+import unittest
+
+from automatic.nfo import check, search
+from automatic.nfo.doc import Episode, Link, MadeFrom, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version
+from automatic.nfo.match import match_detail, rank, unconfirmed
+from automatic.nfo.release import parse_release
+from automatic.nfo.search import _names_unit, pick
+from automatic.nfo.types import Check
+from test_nfo_runners import MOVIE, NOW, SHOW, FakeChecker, FakeCtx, SearchFixture, ago, hx, link_obj, movie_doc, res, row
+from test_nfo_search import WEB, FakeSonarr, cand, link, web
+
+SIXTY = "Example Film (2017) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos AI-Enhanced RIFE]-GRP.mkv"
+MASTER = "Example Film (2017) [2160p BluRay HEVC 10bit DTS-HD MA 5.1]-GRP HDR10 DV upscaled.mkv"
+UHD = "Example.Film.2017.2160p.UHD.BluRay.{}TrueHD.7.1.Atmos.x265-{}"
+
+
+def bluray(group, n, seeders=300):
+    return cand(f"Example.Film.2017.1080p.BluRay.DDP5.1.x264-{group}", n, seeders)
+
+
+class MadeHere(SearchFixture):
+    """step1 marks every 60fps or RIFE file "ai"; only one named as a master, or with a pairing record, was made here."""
+
+    def film(self, file, by="ai", release=""):
+        d = MovieDoc(title="Example Film", year=2017, ids=[UniqueId("imdb", "tt0000001")], versions=[
+            Version(file=file, size=2000, quality=Quality(fps="59.940"), made_from=MadeFrom(release=release, by=by))])
+        self.ctx.docs[MOVIE] = d
+        return d
+
+    def target(self, *a, **kw):
+        [t] = search.backfill_targets(search._items(MOVIE, self.film(*a, **kw)), NOW, 5)
+        return t["stand_in"], t["resolution"], search._unit(self.ctx.docs[MOVIE], "", "movie", a[0])[5]
+
+    def test_a_downloaded_60fps_film_is_searched_as_itself(self):
+        self.assertEqual(self.target(SIXTY), (False, "2160p", False))
+        q = "Example Film 2017 2160p"
+        self.pending("srch-1", {q: [[MOVIE, "", "movie", SIXTY]]})
+        self.put_result("srch-1", self.site_rows([res(5, UHD.format("60fps.AI-Enhanced.RIFE.", "GRP")),
+                                                  res(6, UHD.format("23.976fps.", "OTHER"))], query=q))
+        search.tick(self.ctx)
+        self.assertEqual([(r[3]["link"]["infohash"], r[3]["link"]["match"]) for r in self.ctx.kinds("link")], [(hx(5), "exact")])
+
+    def test_a_master_and_a_paired_file_are_still_made_here(self):
+        self.assertEqual(self.target(MASTER, by="visionary"), (True, None, True))
+        self.assertEqual(self.target(MASTER, by="ai"), (True, None, True))
+        self.assertEqual(self.target(SIXTY, release="Example.Film.2017.1080p.BluRay.x264.DTS.5.1-GRP"), (False, "1080p", False))
+
+    def test_a_downloaded_60fps_episode_counts_in_its_seasons_size(self):
+        e = Episode(key="S01E01", file="Season 01/Example Show - S01E01 [1080p WEB-DL RIFE 60fps]-GRP.mkv", size=5,
+                    made_from=MadeFrom(by="ai"))
+        self.assertFalse(search._master(e))
+        self.assertTrue(search._master(Episode(key="S01E01", file=e.file, size=5, made_from=MadeFrom(by="visionary"))))
+
+
+class Backups(unittest.TestCase):
+    NAS = parse_release(WEB)
+
+    def names(self, p):
+        return [(c.name.rsplit("-", 1)[1], k) for c, k in p.adds]
+
+    def test_better_links_fill_the_places_exact_ones_leave(self):
+        strong = [bluray(f"G{n}", n) for n in range(2, 7)]
+        p = pick(self.NAS, None, [], [web("ONE", 1, seeders=2)] + strong, set())
+        self.assertEqual(self.names(p), [("ONE", "exact")] + [(f"G{n}", "better") for n in range(2, 6)])
+        held = [link("L1", web("ONE", 1))]
+        self.assertEqual(len(pick(self.NAS, None, held, strong, set()).adds), 4)
+
+    def test_a_better_link_never_takes_a_living_exact_links_place(self):
+        held = [link(f"L{n}", web(g, n, 2)) for n, g in enumerate("ABCDE", 1)]
+        self.assertEqual(pick(self.NAS, None, held, [bluray("G9", 9)], set()).adds, ())
+        held[2]["alive"] = False
+        p = pick(self.NAS, None, held, [bluray("G9", 9)], set())
+        self.assertEqual((self.names(p), p.displaced), ([("G9", "better")], ("L3",)), "a dead one's, yes")
+
+    def test_an_exact_link_takes_a_better_ones_place(self):
+        held = [link(f"L{n}", web(g, n, 20)) for n, g in enumerate("ABCD", 1)] + [link("L5", bluray("G5", 5), kind="better")]
+        p = pick(self.NAS, None, held, [web("NEW", 9, 5)], set())
+        self.assertEqual((self.names(p), p.displaced), ([("NEW", "exact")], ("L5",)))
+
+    def test_a_better_link_ranks_after_the_exact_ones_of_its_tier(self):
+        got = rank(self.NAS, None, [bluray("G2", 2, 900), web("ONE", 1, 6)])
+        self.assertEqual([c.infohash for c in got], [web("ONE", 1).infohash, bluray("G2", 2).infohash])
+        silent = cand("Example.Film.2017.1080p.WEB-DL.x264-ONE", 1, 900)
+        self.assertEqual([c.infohash for c in rank(self.NAS, None, [silent, bluray("G2", 2, 6)])],
+                         [bluray("G2", 2).infohash, silent.infohash], "an unconfirmed one still goes last")
+
+
+class Seasons(SearchFixture):
+    def test_extras_and_bonus_discs_are_not_the_season(self):
+        for name in ("Show.S01.Extras.1080p.BluRay.x264-GRP", "Show.S01.Bonus.Disc.1080p.BluRay.x264-GRP",
+                     "Show.S01.Featurettes.1080p-GRP", "Show.S01.Deleted.Scenes.1080p-GRP", "Show.Specials.1080p.WEB.x264-GRP",
+                     "Show.Season.1.Extras.1080p-GRP"):
+            self.assertIs(_names_unit(name, "S01"), False, name)
+        for name in ("Show.S01.1080p.BluRay.x264-GRP", "Show.S01.Complete.+.Extras.1080p-GRP", "Show.S01.with.Bonus.Disc.1080p-GRP",
+                     "Show.S01.1080p.BluRay.incl.Extras.x264-GRP", "Extras.S01.1080p.WEB.x264-GRP", "Show.S01-S04.Complete.Extras.1080p-GRP"):
+            self.assertIs(_names_unit(name, "S01"), True, name)
+        self.assertIs(_names_unit("Show.S01E05.The.Bonus.1080p.WEB.x264-GRP", "S01E05"), True, "an episode's title")
+        self.assertIsNot(_names_unit("Show.Specials.1080p.WEB.x264-GRP", "S00"), False)
+
+    def test_a_name_that_says_no_season_is_unknown_until_its_files_are_read(self):
+        nas = parse_release("Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv")
+        states = lambda name: unconfirmed(match_detail(nas, parse_release(name), cand_name=name)[1])
+        self.assertEqual(states("Example.Show.COMPLETE.1080p.WEB-DL.x264.DDP5.1-AAA"), ["coverage"])
+        for said in ("S01", "S01-S03", "Seasons.1-3", "S01E01"):
+            self.assertEqual(states(f"Example.Show.{said}.1080p.WEB-DL.x264.DDP5.1-AAA"), [], said)
+        doc = self.show(4)
+        ln = Link(id="L1", kind="season-pack", covers="S01", name="Example.Show.COMPLETE.1080p.WEB-DL.x264.DDP5.1-AAA", infohash=hx(1))
+        self.assertIn("coverage", check.link_unknowns(doc, ln, gating=True))
+        self.assertNotIn("coverage", check.link_unknowns(doc, ln, gating=True, files=[["a.mkv", 5]] * 4))
+        self.assertNotIn("coverage", check.link_unknowns(doc, ln), "no text would settle it")
+
+    def show(self, n):
+        eps = [Episode(key=f"S01E0{i}", file=f"Season 01/Example Show - S01E0{i} [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=9)
+               for i in range(1, n + 1)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps)])
+        return self.ctx.docs[SHOW]
+
+    def verdict(self, name, files, covers="S01"):
+        self.setUp()
+        self.show(4)
+        self.ctx.store.links = [dict(row(SHOW, "L1", 1, covers=covers), name=name)]
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": files}]))
+        return [r[3]["reason"] for r in self.ctx.kinds("abandon")]
+
+    def test_a_silent_pack_with_fewer_videos_than_the_season_is_wrong(self):
+        silent = "Example.Show.COMPLETE.1080p.WEB-DL.x264-AAA"
+        plain = [[f"Example Show - {i:02d}.mkv", 500] for i in range(1, 5)]
+        self.assertEqual(self.verdict(silent, plain), [])
+        self.assertEqual(self.verdict(silent, plain[:3]), ["wrong"])
+        self.assertEqual(self.verdict(silent, plain[:3] + [["Sample/sample.mkv", 5], ["info.nfo", 1]]), ["wrong"], "a sample is no episode")
+        keyed = [[f"Example.Show.S0{s}E0{e}.mkv", 500] for s in (1, 2) for e in (1, 2)]
+        self.assertEqual(self.verdict(silent, keyed), ["wrong"], "only two of its four are season 1")
+        self.assertEqual(self.verdict(silent, [["Example.Show.S01E01-E04.mkv", 900]]), [], "one file, four episodes")
+        self.assertEqual(self.verdict("Example.Show.S01.1080p.WEB-DL.x264-AAA", plain[:3]), [], "its name says the season")
+
+
+class Identity(SearchFixture):
+    OFF = "Example.Film.2018.1080p.WEB-DL.x264.DDP5.1-AAA"
+
+    def link(self, name=OFF, ids=""):
+        return Link(id="L1", kind="movie", name=name, size=2000, infohash=hx(1), status="alive", ids=ids,
+                    quality=Quality.from_release(parse_release(name)))
+
+    def test_a_films_own_ids_reach_the_match_rule(self):
+        self.assertEqual(search._unit(movie_doc(), "", "movie", movie_doc().versions[0].file)[0].show_ids, ("imdb:tt0000001",))
+
+    def test_an_unknown_identity_is_reported_until_the_release_says_who_it_is(self):
+        self.assertEqual(check.link_unknowns(movie_doc(), self.link()), ["identity"], "its own text may say")
+        self.assertIn("identity", check.link_unknowns(movie_doc(), self.link(), gating=True))
+        self.assertEqual(check.link_unknowns(movie_doc(), self.link(ids="imdb:tt0000001")), [])
+        cut = self.link("Example.Film.2017.Zebra.Edition.1080p.WEB-DL.x264.DDP5.1-AAA")
+        self.assertIn("edition", check.link_unknowns(movie_doc(), cut, gating=True), "nor does a delete wait on a guess")
+
+
+class ShorterTitle(SearchFixture):
+    FILE = "Big Saga - The Example (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"
+    FULL = "Big Saga - The Example 2017 1080p"
+    SHORT = ("Big Saga 2017 1080p", "The Example 2017 1080p")
+
+    def setUp(self):
+        super().setUp()
+        self.ctx.docs[MOVIE] = MovieDoc(title="Big Saga - The Example", year=2017, ids=[UniqueId("imdb", "tt0000001")],
+                                        versions=[Version(file=self.FILE, size=2000)])
+        self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": None}]
+        [self.full] = [search.query_for(t) for t in search.backfill_targets(search._items(MOVIE, self.ctx.docs[MOVIE]), NOW, 1)]
+
+    def answer(self, job, results):
+        """Every query of a job answered: results is {query: [rows]}."""
+        jobs = self.ctx.store.get(search.SEARCH_JOBS_KEY)
+        self.put_result(job, [r for q in jobs[job]["queries"] for r in self.site_rows(results.get(q, []), query=q)])
+        search.tick(self.ctx)
+
+    def job(self):
+        [(jid, j)] = [(k, v) for k, v in (self.ctx.store.get(search.SEARCH_JOBS_KEY) or {}).items() if not v.get("saved")]
+        return jid, sorted(j["queries"])
+
+    def test_nothing_under_the_full_title_is_searched_once_more_by_the_shorter_ones(self):
+        search.tick(self.ctx)
+        jid, asked = self.job()
+        self.assertEqual(asked, [self.full])
+        self.answer(jid, {})
+        self.assertEqual((self.ctx.kinds("search"), search._live_items(self.ctx.store)), ([], {}), "not a miss yet")
+        jid, asked = self.job()
+        self.assertEqual(asked, sorted(self.SHORT))
+        self.answer(jid, {self.SHORT[1]: [res(5, "The.Example.2017.1080p.WEB-DL.x264.DDP5.1-AAA")]})
+        self.assertEqual([r[3]["link"]["infohash"] for r in self.ctx.kinds("link")], [hx(5)])
+        self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["matched"])
+        self.assertEqual(search._live_items(self.ctx.store), {}, "the other shorter title's miss queues nothing")
+
+    def test_a_miss_by_every_title_is_recorded_once_and_queued_by_its_full_title(self):
+        search.tick(self.ctx)
+        self.answer(self.job()[0], {})
+        self.answer(self.job()[0], {})
+        self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["no-match"])
+        self.assertEqual([v["query"] for v in search._live_items(self.ctx.store).values()], [self.full])
+        self.assertEqual(self.ctx.store.get(search.SHORT_KEY), {}, "and it is not asked a third time")
+
+    def test_a_film_found_by_its_full_title_is_not_searched_again(self):
+        search.tick(self.ctx)
+        self.answer(self.job()[0], {self.full: [res(5, "Big.Saga.The.Example.2017.1080p.WEB-DL.x264.DDP5.1-AAA")]})
+        self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["matched"])
+        self.assertFalse(self.ctx.store.get(search.SHORT_KEY))
+
+
+class Country(unittest.TestCase):
+    def test_a_shows_country_comes_from_sonarrs_title_for_its_own_id(self):
+        store = FakeCtx().store
+        doc = ShowDoc(title="Example Show", ids=[UniqueId("tvdb", "100001")], seasons=[Season(number=1, episodes=[
+            Episode(key="S01E01", file="Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=9)])])
+        unit = lambda: search._unit(doc, "S01", "season", None, store=store)[0]
+        self.assertEqual(unit().country, "")
+        hits = [{"title": "Example Show (US)", "tvdbId": 100001}, {"title": "Example Show (UK)", "tvdbId": 100002}]
+        search.look_up_title(store, FakeSonarr(hits), "Example Show", NOW)
+        self.assertEqual(unit().country, "us")
+        kind = lambda name: match_detail(unit(), parse_release(name), cand_name=name)[0]
+        self.assertEqual(kind("Example.Show.US.S01.1080p.WEB-DL.x264.DDP5.1-AAA"), "exact")
+        self.assertIsNone(kind("Example.Show.UK.S01.1080p.WEB-DL.x264.DDP5.1-AAA"))
+
+
+if __name__ == "__main__":
+    unittest.main()

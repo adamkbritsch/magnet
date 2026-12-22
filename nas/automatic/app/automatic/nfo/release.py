@@ -3,7 +3,7 @@
 packs included. The scene rules are a port of the library renamers' shared name parsing,
 so a name means here what it meant to them."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .constants import VIDEO_EXTS
 
@@ -32,8 +32,10 @@ class Release:
     fps: str = ""                 # measured (the .nfo's, from Plex), never from a name; "" unknown
     scan: str = ""                # measured: progressive | interlaced | ""
     shared_title: bool | None = False   # a NAS show's: TVDB knows another show by its title; None not looked up
-    show_ids: tuple = ()                # a NAS show's own ids ("imdb:tt...", "tvdb:..."), from its .nfo
+    show_ids: tuple = ()                # a NAS title's own ids ("imdb:tt...", "tvdb:..."), from its .nfo
     version: str = ""                   # a NAS show's special version ("Superfan Episodes"), from its .nfo; "" the usual one
+    country: str = ""                   # a NAS show's, when only Sonarr's or Plex's title says it ("us")
+    tags: str = field(default="", compare=False, repr=False)    # the words after the year or key, less the group
 
 
 # Vocabulary of canonical bracket tokens, as the renamers write them.
@@ -268,11 +270,11 @@ def _scene(tail, edition):
     audio = []
     if "truehd" in nl:
         audio.append("TrueHD")
-    if "dts-hd.ma" in nl or "dts-hd ma" in nl or "dtshd ma" in nl:
+    if re.search(r'dts[\s._-]?hd[\s._-]*ma(?:ster)?(?![a-z])', nl):     # "DTS-HDMA5.1" and "DTSHD.MA" too
         audio.append("DTS-HD MA")
     elif "dts-hd" in nl or "dtshd" in nl:
         audio.append("DTS-HD")
-    elif "dts-x" in nl or "dts.x" in nl or "dtsx" in nl:
+    elif re.search(r'dts[\s._:-]?x(?![a-z]|[\s._]?26[45])', nl):        # "DTS.x264" is no DTS:X
         audio.append("DTS-X")
     elif re.search(r'(?<![a-z0-9])dts(?![a-z])', nl):
         audio.append("DTS")
@@ -402,13 +404,23 @@ def _tv_title(s):
     return re.sub(r'\s+', ' ', s.replace('.', ' ').replace('_', ' ')).strip(" -") or None
 
 
-def _release(title, year, edition, f, group, season=None, episodes=(), air_date=None, pack=None):
+_NO_GROUP_TAG = {"ts", "tc", "cam", "sbs", "ou"}       # "HD-TS", "H-SBS" at a name's end: a tag, not a group
+
+
+def _tags(tail, edition, group):
+    """The words a name's tags are in, for the match rule: its edition and its tail, less its group."""
+    if group and group.lower() not in _NO_GROUP_TAG:
+        tail = re.sub(r'(?:-' + group + r'|\[' + group + r'\])(?=(?:\s*\[[^\]]*\]|\s*\([^)]*\))?\s*$)', '', tail)
+    return f"{edition} {tail}".strip()
+
+
+def _release(title, year, edition, f, group, season=None, episodes=(), air_date=None, pack=None, tail=""):
     return Release(title=title, year=year, edition=edition or "", resolution=f.get("resolution"),
                    source=f.get("source"), hdr=f.get("hdr", ""), dv=True if f.get("dv") else None, codec=f.get("codec"),
                    bitdepth=f.get("bitdepth"), audio=f.get("audio"), channels=f.get("channels"),
                    atmos=True if f.get("atmos") else None, specials=tuple(f.get("specials") or ()), group=group,
                    season=season, episodes=tuple(episodes), air_date=air_date, pack=pack,
-                   languages=tuple(f.get("languages") or ()))
+                   languages=tuple(f.get("languages") or ()), tags=_tags(tail, edition or "", group))
 
 
 def format_movie_name(r, ext):
@@ -436,7 +448,8 @@ def parse_release(name):
     m = CANONICAL.match(base)
     if m and not (EP_KEY.search(m.group("t")) or XEP_KEY.search(m.group("t"))):
         f = _bracket(m.group("s") or "")
-        return _release(m.group("t").strip(), int(m.group("y")), (m.group("e") or "").strip(), f, m.group("g"))
+        return _release(m.group("t").strip(), int(m.group("y")), (m.group("e") or "").strip(), f, m.group("g"),
+                        tail=m.group("s") or "")
 
     edition = ""
     em = re.search(r'\{edition-([^}]+)\}', base)
@@ -460,25 +473,25 @@ def parse_release(name):
         tail = base[k.end():]
         f = _scene(tail, edition)
         return _release(_tv_title(base[:k.start()]), None, edition, f, _scene_group(tail, f, leading),
-                        season=int(k.group(1)), episodes=eps)
+                        season=int(k.group(1)), episodes=eps, tail=tail)
     d = DAILY.search(base)
     if d:
         tail = base[d.end():]
         f = _scene(tail, edition)
         return _release(_tv_title(base[:d.start()]), None, edition, f, _scene_group(tail, f, leading),
-                        air_date=f"{d.group(1)}-{d.group(2)}-{d.group(3)}")
+                        air_date=f"{d.group(1)}-{d.group(2)}-{d.group(3)}", tail=tail)
     s = SEASONS.search(base)
     if s:
         tail = base[s.end():]
         f = _scene(tail, edition)
         return _release(_tv_title(base[:s.start()]), None, edition, f, _scene_group(tail, f, leading),
-                        season=int(s.group(1)), pack="multi-season" if s.group(2) else "season-pack")
+                        season=int(s.group(1)), pack="multi-season" if s.group(2) else "season-pack", tail=tail)
     c = COMPLETE.search(base)
     if c:
         tail = base[c.end():]
         f = _scene(tail, edition)
         return _release(_tv_title(base[:c.start()]), None, edition, f, _scene_group(tail, f, leading),
-                        pack="complete-series")
+                        pack="complete-series", tail=tail)
 
     # A movie: the year, else the first quality word, ends the title.
     ym = find_year(base)
@@ -492,4 +505,4 @@ def parse_release(name):
         tail, year = base[cut:], None
     title = title.strip(" -([") or None
     f = _scene(tail, edition)
-    return _release(title, year, edition, f, _scene_group(tail, f, leading))
+    return _release(title, year, edition, f, _scene_group(tail, f, leading), tail=tail)

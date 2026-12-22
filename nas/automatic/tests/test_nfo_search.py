@@ -139,11 +139,11 @@ class PickTest(unittest.TestCase):
         p = pick(nas, None, [], [cand("Example.Film.2017.1080p.BluRay.x264.DTS-GRP", 1, seeders=500)], set())
         self.assertEqual(p, Pick((), ()))
 
-    def test_better_dropped_when_exact_exists(self):
+    def test_better_ones_come_after_the_exact_one(self):
         nas = parse_release(WEB)
         bluray = cand("Example.Film.2017.1080p.BluRay.x264.DDP5.1-ABC", 2, seeders=90)
-        self.assertEqual(pick(nas, None, [link("L1", web("GRP", 1))], [bluray], set()).adds, ())
-        self.assertEqual(pick(nas, None, [], [bluray, web("XYZ", 3)], set()).adds, ((web("XYZ", 3), "exact"),))
+        self.assertEqual(pick(nas, None, [link("L1", web("GRP", 1))], [bluray], set()).adds, ((bluray, "better"),))
+        self.assertEqual(pick(nas, None, [], [bluray, web("XYZ", 3)], set()).adds, ((web("XYZ", 3), "exact"), (bluray, "better")))
         self.assertEqual(pick(nas, None, [], [bluray], set()).adds, ((bluray, "better"),))   # no exact anywhere
         self.assertEqual(pick(nas, None, [], [web("XYZ", 4, seeders=1)], set()).adds, ())    # under ALIVE_MIN_SEEDERS
 
@@ -222,7 +222,7 @@ class BackfillTest(unittest.TestCase):
     def test_made_from_version_searches_its_source_release(self):
         source = "Example.Film.2017.1080p.BluRay.x264.DTS-GRP"
         master = item("master", release=REMUX, made_from={"release": source, "by": "visionary"})
-        unknown = item("unknown", release=REMUX, made_from={"release": "", "by": "ai"})
+        unknown = item("unknown", release=REMUX, made_from={"release": "", "by": "visionary"})
         out = {t["id"]: t for t in backfill_targets([master, unknown], NOW, 10)}
         t = out["master"]
         self.assertEqual((t["release"], t["resolution"], t["stand_in"]), (source, "1080p", False))

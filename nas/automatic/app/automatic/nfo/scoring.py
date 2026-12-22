@@ -1,5 +1,6 @@
 """The re-download number of a .nfo (design 11b), from its links' odds. The hub's rules (12-22): a link that is
-unconfirmed, or whose files nobody has read, counts half; one whose identity is unknown counts nothing."""
+unconfirmed, or whose files nobody has read, counts half; one whose identity is unknown counts nothing, nor does
+one whose name says no season or episode until its file list is read."""
 from .constants import LOW_SCORE
 from .doc import MovieDoc
 from .evidence import learned_rules, link_evidence
@@ -29,12 +30,15 @@ def _weight(doc, ln, unit, kind, file, store, target):
     got = search._unit(doc, unit, kind, file, target=target, store=store)
     if got is None:
         return 0.5
+    stored = store.get(META_FILES_PREFIX + (ln.infohash or "").lower())
     how, states = match_detail(got[0], parse_release(ln.name or ""), stand_in=got[5], cand_name=ln.name,
                                evidence=link_evidence(ln), learned=learned_rules(store), nas_size=got[1],
-                               cand_size=ln.size, season=got[6])
-    if how is None or states.get("identity") == "unknown":
+                               cand_size=ln.size, season=got[6], cand_files=(stored or {}).get("files"))
+    read = stored is not None
+    if read:
+        states.pop("coverage", None)        # the file list settled it (check._lacks_episodes)
+    if how is None or "unknown" in (states.get("identity"), states.get("coverage")):
         return 0.0
-    read = store.get(META_FILES_PREFIX + (ln.infohash or "").lower()) is not None
     return 1.0 if read and not unconfirmed(states) else 0.5
 
 

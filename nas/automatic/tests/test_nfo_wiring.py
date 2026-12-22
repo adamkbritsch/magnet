@@ -72,6 +72,23 @@ class Numbers(unittest.TestCase):
         self.assertEqual(self.rate(doc), "")
         self.assertEqual((doc.versions[0].redownload, doc.summary.redownload), (80, 80))
 
+    def test_a_pack_that_names_no_season_counts_only_once_its_files_are_read(self):
+        doc = show({1: 2}, link(1, "Example.Show.COMPLETE.1080p.WEB-DL.AAC2.0.x264-GRP", 0.8, "search", "S01", "season-pack"))
+        self.store.put(search.TITLE_LOOKUP_KEY, {"exampleshow": {"n": 1, "at": "2026-12-22T00:00:00+00:00"}})
+        self.rate(doc)
+        self.assertEqual(doc.summary.redownload, 0)
+        self.rate(doc, H1)
+        self.assertEqual(doc.summary.redownload, 40, "half: its size per minute is still open")
+
+    def test_a_season_link_counts_in_full_once_its_files_are_big_enough(self):
+        doc = show({1: 2}, pack(1, 1, how="search"))
+        self.store.put(search.TITLE_LOOKUP_KEY, {"exampleshow": {"n": 1, "at": "2026-12-22T00:00:00+00:00"}})
+        for size, want in ((900_000_000, 80), (600_000_000, 40)):
+            files = [[f"Example.Show.S01E0{e}.1080p.WEB-DL.AAC2.0.x264-GRP.mkv", size] for e in (1, 2)]
+            self.store.put(META_FILES_PREFIX + H1, {"at": "2026-12-22", "verdict": "ok", "files": files})
+            self.rate(doc)
+            self.assertEqual(doc.seasons[0].redownload, want, size)
+
     def test_an_unread_link_counts_half_until_its_files_are_read(self):
         doc = film(link(1, OTHER, 0.8))
         self.assertEqual((self.rate(doc), doc.summary.redownload), ("low odds", 40))

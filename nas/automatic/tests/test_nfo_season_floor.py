@@ -151,7 +151,7 @@ class PerEpisodeSeason(unittest.TestCase):
 class States(unittest.TestCase):
     def test_bitrate_is_a_state_not_a_floor_attribute(self):
         self.assertNotIn("bitrate", FLOOR_ATTRS)
-        self.assertEqual(STATE_ATTRS[-1], "bitrate")
+        self.assertIn("bitrate", STATE_ATTRS)
         self.assertEqual(parse_states("bitrate:unknown, atmos:stated"), {"bitrate": "unknown", "atmos": "stated"})
         self.assertEqual(format_states({"bitrate": "unknown", "atmos": "stated"}), "atmos:stated, bitrate:unknown")
 

@@ -1,10 +1,11 @@
 """match / rank: the equal-or-better rule and link ordering (made-up titles only)."""
 import unittest
 
-from automatic.nfo.match import (BITRATE_FLOOR, EDITION_LIKE, FLOOR_ATTRS, KIND_ORDER, LEARN_MIN, LOCAL_SPECIALS,
+from automatic.nfo.match import (BITRATE_FLOOR, FLOOR_ATTRS, KIND_ORDER, LEARN_MIN, LOCAL_SPECIALS,
                                  STATES, learned_key, match, match_detail, rank, tier, unconfirmed)
 from dataclasses import replace
 
+from automatic.nfo.names import SPECIAL_CUTS, SPECIAL_LABELS
 from automatic.nfo.release import SPECIALS_ORDER, parse_release
 from automatic.nfo.types import Candidate
 
@@ -97,9 +98,9 @@ class Match(unittest.TestCase):
         self.assertEqual((kind, unconfirmed(states)), ("exact", ["fps"]),
                          "a 60fps file's link with no fps word: unknown, never refused (the hub's A33)")
         made = "Quiet Bay (2015) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos AI-Enhanced RIFE 60fps]-GRP.mkv"
-        self.assertEqual(plain(made, "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos-GRP"), "exact",
-                         "made here: its link is its original's regular release")
-        self.assertIsNone(plain(made, "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos.60fps-GRP"))
+        self.assertIsNone(plain(made, "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos.24fps-GRP"),
+                          "a download, not made here: the regular release is not its own (the hub, 12-22)")
+        self.assertEqual(plain(made, "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos.60fps-GRP"), "exact")
         rated = [cand(SAME.format("GRP").replace("Atmos", "Atmos.60fps"), "high", 900, 1),
                  cand(SAME.format("GRP"), "regular", 5, 1)]
         self.assertEqual([c.infohash for c in rank(NAS, None, rated)], ["regular"], "rank reads the names")
@@ -206,8 +207,10 @@ class Match(unittest.TestCase):
         self.assertEqual((kind, "fps" in states), ("exact", False), "regular against regular, as now")
         made = replace(parse_release("Quiet Bay (2015) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos "
                                      "AI-Enhanced RIFE 60fps]-GRP.mkv"), fps="59.940")
-        self.assertEqual(match(made, parse_release("Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos-GRP"),
-                               None, None), "exact", "made here: its original is regular, whatever it measures")
+        regular = "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos.24fps-GRP"
+        self.assertEqual(match(made, parse_release(regular), None, None, stand_in=True, cand_name=regular), "stand-in",
+                         "made here: its original is regular, whatever it measures")
+        self.assertIsNone(match(made, parse_release(regular), None, None, cand_name=regular), "a download matches its own class")
 
     def test_an_interlaced_side_leaves_the_frame_rate_class_unknown(self):
         # The hub's A38: an interlaced stream's rate does not say whether its motion is film or video.
@@ -255,7 +258,7 @@ class Match(unittest.TestCase):
 
     def test_title_and_year_must_agree(self):
         self.assertIsNone(match(NAS, parse_release(SAME.format("GRP").replace("Quiet", "Loud")), None, None))
-        self.assertIsNone(match(NAS, parse_release(SAME.format("GRP").replace("2015", "2016")), None, None))
+        self.assertIsNone(match(NAS, parse_release(SAME.format("GRP").replace("2015", "2017")), None, None))
 
     def test_a_nas_web_needs_web_dl_and_a_candidate_web_counts_as_webrip(self):
         web = parse_release("Quiet Bay (2015) [1080p WEB x264 AAC 2.0].mkv")
@@ -446,7 +449,6 @@ class Refused(unittest.TestCase):
     def test_each_refusal_names_the_first_thing_that_was_worse(self):
         for name, want in (("Other.Film.2017.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "title"),
                            ("Example.Film.1999.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "year"),
-                           ("Example.Film.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "year"),
                            ("Example.Film.2017.Extended.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "edition"),
                            ("Example.Film.2017.HFR.1080p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "fps"),
                            ("Example.Film.2017.720p.BluRay.REMUX.HDR.HEVC.DTS-HD.MA.5.1-AAA", "resolution"),
@@ -464,13 +466,13 @@ class Refused(unittest.TestCase):
 
 
 class Rank(unittest.TestCase):
-    def test_rank_orders_size_then_group_then_exact_then_seeders_and_hides_better_when_exact_exists(self):
+    def test_rank_orders_size_then_group_then_exact_then_seeders_and_puts_better_last(self):
         cands = [cand(SAME.format("BBB"), "exact", 50, 3000),
                  cand(SAME.format("GRP"), "group", 5, 2000),
                  cand(SAME.format("AAA"), "size", 5, 1000),
                  cand("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10+.DV.HEVC.TrueHD.7.1.Atmos-CCC", "better", 99, 4000),
                  cand("Quiet.Bay.2015.1080p.BluRay.x264-DDD", "worse", 100, 1000)]
-        self.assertEqual([c.infohash for c in rank(NAS, 1000, cands)], ["size", "group", "exact"])
+        self.assertEqual([c.infohash for c in rank(NAS, 1000, cands)], ["size", "group", "exact", "better"])
 
     def test_better_is_kept_when_no_exact_exists(self):
         cands = [cand("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10+.DV.HEVC.TrueHD.7.1.Atmos-CCC", "better", 9, 4000)]
@@ -538,7 +540,7 @@ class StandIn(unittest.TestCase):
                          "silent on the edition: unknown, never refused (the hub's P1)")
         # Every special besides the made-here ones and REPACK/PROPER is edition-like, so the edition
         # rule is what requires them; a new special has to be placed in one group or the other.
-        self.assertEqual(set(SPECIALS_ORDER) - EDITION_LIKE - set(LOCAL_SPECIALS), {"REPACK", "PROPER"})
+        self.assertEqual(set(SPECIALS_ORDER) - set(SPECIAL_CUTS) - set(SPECIAL_LABELS) - set(LOCAL_SPECIALS), {"REPACK", "PROPER"})
 
     def test_a_stand_in_is_never_a_high_frame_rate_release(self):
         made = "Quiet Bay (2015) {edition-60 FPS} [1080p BluRay x264 DTS 5.1 RIFE 60fps]-GRP HDR10 DV upscaled.mkv"
@@ -561,7 +563,7 @@ class StandIn(unittest.TestCase):
         for name in ("Quiet.Bay.2015.720p.WEBRip.x264.AAC-GRP", "Quiet.Bay.2015.480p.DVDRip.XviD-GRP",
                      "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.TrueHD.7.1.Atmos-OTHER"):
             self.assertEqual(stand_in(master, name), "stand-in", name)
-        for name in ("Quiet.Bay.2016.1080p.BluRay.x264-GRP", "Quiet.Harbor.2015.1080p.BluRay.x264-GRP",
+        for name in ("Quiet.Bay.2017.1080p.BluRay.x264-GRP", "Quiet.Harbor.2015.1080p.BluRay.x264-GRP",
                      "Quiet.Bay.2015.Extended.1080p.BluRay.x264-GRP"):
             self.assertIsNone(stand_in(master, name), name)
 

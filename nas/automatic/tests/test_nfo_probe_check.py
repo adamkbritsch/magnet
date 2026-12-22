@@ -21,6 +21,7 @@ from automatic.torrents import Torrents
 from test_nfo_metadata import QB, _Handler, form, h, magnet
 from test_nfo_runners import MOVIE, NOW, SHOW, FakeChecker, FakeCtx, ago, hx, link_obj, movie_doc, row
 from automatic.nfo.doc import Episode, Quality, Season, ShowDoc
+from test_nfo_search import FakeSonarr
 
 E01, E02 = "Example.Show.S01/Example.Show.S01E01.mkv", "Example.Show.S01/Example.Show.S01E02.mkv"
 FILES = [(E01, 3_000_000_000), (E02, 3_500_000_000), ("Example.Show.S01/Example.Show.S01.nfo", 6000),
@@ -563,8 +564,17 @@ class ProbeRunnerTest(unittest.TestCase):
         # only a probe's runtime settles it (Automatic, 12-22): the set's own .nfo is not read for it
         self.setup_cut(files=EPISODES + [["Example.Show.S01/Example.Show.S01.nfo", 6000]])
         self.ctx.docs[SHOW].links[0].quality = Quality(fps="23.976", language="en")
+        self.ctx.sonarr = FakeSonarr([{"title": "Example Show"}])
         checker = self.tick()
         self.assertEqual((checker.texts, checker.probe_modes), ([], {hx(1): "all"}))
+
+    def test_a_show_nobody_looked_up_is_looked_up_before_its_links_are_weighed(self):
+        # else its identity stays unknown, and a delete would wait on a question nobody asked
+        self.setup_cut(files=EPISODES + [["Example.Show.S01/Example.Show.S01.nfo", 6000]])
+        self.ctx.docs[SHOW].links[0].quality = Quality(fps="23.976", language="en")
+        self.ctx.sonarr = FakeSonarr([{"title": "Example Show", "year": 1999}, {"title": "Example Show", "year": 2016}])
+        self.assertEqual(self.tick().texts, [hx(1)], "two shows by that title: its own text may say which")
+        self.assertEqual(self.ctx.sonarr.calls, 1)
 
     def test_a_cut_of_unknown_size_is_probed_once(self):
         self.setup_cut(cut=0)
