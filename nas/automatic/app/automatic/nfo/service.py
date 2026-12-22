@@ -1,0 +1,258 @@
+"""The .nfo service: the context its runners share (W1's writer and watcher, W4's link checks
+and searches), and what the /v1/nfo endpoints do."""
+import importlib
+import os
+import time
+from urllib.parse import quote
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from . import queue
+from .constants import NFO_MOVIE, NFO_SHOW
+from .doc import MovieDoc, read_doc
+from .match import match
+from .release import parse_release
+from .watch import NfoHooks
+from .writer import _all_entries, _link_units, attention_clear, attention_post
+
+NOTE_FIELDS = {"moved": ("from", "to"), "arrived": ("path",), "removed": ("path",),
+               "expect": ("src", "dest_dir", "hash")}
+PROCESS_REASONS = ("watcher", "backfill", "manual")
+PROCESS_MAX = 500                 # paths per /v1/nfo/process call (W2 sends batches)
+WEAK_BELOW = 60
+NOT_BUILT = "live search is not built on this NAS yet"
+
+
+
+def _magnet(row, infohash, name):
+    """The row's own magnet, or one made from its hash, name and trackers (W4's records keep
+    trackers, not always a magnet). No hash: no magnet."""
+    if row.get("magnet") or not infohash:
+        return str(row.get("magnet") or "")
+    trackers = [t for t in row.get("trackers") or [] if isinstance(t, str) and t]
+    return f"magnet:?xt=urn:btih:{infohash}&dn={quote(name, safe='')}" + "".join(
+        f"&tr={quote(t, safe='')}" for t in trackers)
+
+class NotBuilt(Exception):
+    """W4's search module is not on this NAS yet: the live routes answer 404."""
+
+
+@dataclass
+class NfoContext:
+    """What a runner gets. Runners read .nfo files through read() and change them only by
+    queueing rows (enqueue); only W1's writer writes .nfo files."""
+    store: Any                       # automatic.store.Store
+    relay: Any                       # the Magnet relay client (call/enqueue/stat/...)
+    qbit: Any                        # the seedbox qBittorrent client
+    paths: Any                       # nfo.paths.Paths: relay <-> container <-> Sonarr paths
+    roots: Callable[[], Any]         # -> nfo.paths.Roots, the library's Movies and TV roots now
+    plex: Any                        # nfo.plexinfo.PlexLibrary, or None
+    log: Callable[[str], None]
+    streaming: Callable[[], bool]    # someone is watching on Plex now
+    clock: Callable[[], float]
+    torrents: Any = None             # api's Torrents (W4's metadata-only adds), or None
+
+    def read(self, target):
+        """The target folder's MovieDoc or ShowDoc, or None when it has no .nfo yet.
+        Raises nfo.doc.NfoUnreadable for a .nfo that can't be read (the writer reports it)."""
+        host = self.paths.to_disk(target) if self.paths else target
+        for name in (NFO_MOVIE, NFO_SHOW):
+            p = os.path.join(host, name)
+            if os.path.isfile(p):
+                return read_doc(p)
+        return None
+
+    def enqueue(self, row):
+        """A row from nfo.queue's builders. False when the same row is already queued."""
+        return self.store.nfo_enqueue(*row)
+
+    def attention(self, key, title, detail):
+        attention_post(self.store, key, title, detail, self.clock)
+
+    def attention_clear(self, key):
+        attention_clear(self.store, key)
+
+
+class Nfo:
+    """What the /v1/nfo endpoints do. Everything here queues rows; only the writer writes."""
+
+    def __init__(self, ctx, env_rename, hooks=None, series_imdb=None):
+        self.ctx, self.env_rename = ctx, bool(env_rename)
+        self.hooks = hooks or NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
+        self.series_imdb = series_imdb     # show folder -> "tt..." from Sonarr's series record, or None
+
+    # -- settings ------------------------------------------------------------------------
+    def settings(self):
+        stored = self.ctx.store.get("nfo.rename")
+        return {"rename": self.env_rename if stored is None else bool(stored)}
+
+    def set_settings(self, body):
+        rename = (body or {}).get("rename")
+        if not isinstance(rename, bool):
+            raise ValueError("rename must be true or false")
+        self.ctx.store.put("nfo.rename", rename)
+        if rename and self.ctx.store.get("nfo.rename.halted") is not None:
+            self.ctx.store.put("nfo.rename.halted", None)      # switched on again: the halt is over
+        return self.settings()
+
+    # -- what Files and W2 tell it -------------------------------------------------------
+    def notes(self, body):
+        notes = (body or {}).get("notes")
+        if not isinstance(notes, list):
+            raise ValueError("notes must be a list")
+        # The whole batch is checked first: a refused batch queues nothing.
+        for n in notes:
+            op = n.get("op") if isinstance(n, dict) else None
+            if op not in NOTE_FIELDS:
+                raise ValueError(f"unknown note op {op!r}")
+            missing = [k for k in NOTE_FIELDS[op] if not isinstance(n.get(k), str) or not n.get(k)]
+            if missing:
+                raise ValueError(f"a {op} note needs {', '.join(missing)}")
+        queued = 0
+        for n in notes:
+            op = n["op"]
+            if op == "arrived":
+                queued += self.hooks.arrived(n["path"], str(n.get("via") or "mac"), replaced=bool(n.get("replaced")))
+            elif op == "moved":
+                queued += self.hooks.moved(n["from"], n["to"], bool(n.get("is_dir")), bool(n.get("replaced")))
+            elif op == "removed":
+                queued += self.hooks.removed(n["path"])
+            else:
+                queued += self.hooks.expect(n["src"], n["dest_dir"], str(n.get("dest_name") or ""), n["hash"].lower())
+        return {"queued": queued}
+
+    def process(self, body):
+        reason, paths = (body or {}).get("reason"), (body or {}).get("paths")
+        if reason not in PROCESS_REASONS:
+            raise ValueError(f"reason must be one of {', '.join(PROCESS_REASONS)}")
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise ValueError("paths must be a list of relay paths")
+        if len(paths) > PROCESS_MAX:
+            raise ValueError(f"at most {PROCESS_MAX} paths per call")
+        return {"queued": sum(self.hooks.process(p, reason) for p in paths)}
+
+    # -- known records (W4's import, I3) ------------------------------------------------
+    def known(self, body):
+        rows = (body or {}).get("rows")
+        if not isinstance(rows, list):
+            raise ValueError("rows must be a list")
+        attached = unmatched = 0
+        masters = None
+        for r in rows:
+            got = None
+            made = r.get("made_from") if isinstance(r, dict) and isinstance(r.get("made_from"), dict) else None
+            # A made_from row may have no torrent (P9): it sets the master's made_from and adds no link.
+            if isinstance(r, dict) and r.get("name") and (r.get("infohash") or made) and r.get("nas_path"):
+                if made and "/" not in str(r["nas_path"]):
+                    # A master's file name alone: found in the index, never guessed.
+                    masters = self._by_basename() if masters is None else masters
+                    hits = masters.get(str(r["nas_path"]), [])
+                    got = hits[0] if len(hits) == 1 else None
+                else:
+                    got = self._entry(str(r["nas_path"]))
+            if got is None or not self._attach(r, *got):
+                unmatched += 1
+            else:
+                attached += 1
+        return {"attached": attached, "unmatched": unmatched}
+
+    def _read(self, target):
+        try:
+            return self.ctx.read(target)
+        except Exception as e:
+            self.ctx.log(f"nfo: cannot read {target}'s .nfo: {e}")
+            return None
+
+    def _entry(self, nas_path):
+        where = self.hooks._where(nas_path)
+        if where is None or where[1]:
+            return None                     # outside the library, or loose (no .nfo yet)
+        doc = self._read(where[0])
+        rel = nas_path[len(where[0]) + 1:]
+        entry = next((e for e in _all_entries(doc) if e.file == rel), None) if doc else None
+        return (where[0], doc, entry) if entry else None
+
+    def _by_basename(self):
+        out = {}
+        for item in self.ctx.store.nfo_items():
+            doc = self._read(item["path"])
+            for e in _all_entries(doc) if doc else []:
+                if e.file:
+                    out.setdefault(os.path.basename(e.file), []).append((item["path"], doc, e))
+        return out
+
+    def _attach(self, r, target, doc, entry):
+        name, infohash = str(r["name"]), str(r.get("infohash") or "").lower()
+        made = r.get("made_from") if isinstance(r.get("made_from"), dict) else None
+        is_show = not isinstance(doc, MovieDoc)
+        if made:
+            mine = parse_release(str(made.get("release") or ""))
+        else:
+            mine = entry.quality.to_release(title=doc.title, year=None if is_show else doc.year,
+                                            edition=getattr(entry, "edition", ""))
+        how = match(mine, parse_release(name), entry.size, None, cand_name=name)
+        if how is None:
+            return False
+        kind, covers, _ = _link_units(name, is_show, getattr(entry, "key", ""))
+        link = {"infohash": infohash, "uri": _magnet(r, infohash, name), "name": name, "size": r.get("size"),
+                "kind": kind, "covers": covers, "covers_from": "name", "status": "unchecked", "match": how,
+                "found": {"how": "known-record", "at": str(r.get("first_seen") or "")}}
+        if made:
+            link.update(made_from={"release": str(made.get("release") or ""), "by": str(made.get("by") or "")},
+                        for_file=entry.file)
+        self.ctx.enqueue(queue.link(target, covers, link))
+        return True
+
+    # -- the score's weak items (W2's redownload list) ----------------------------------
+    def weak(self, below=WEAK_BELOW):
+        return [{k: i[k] for k in ("path", "kind", "redownload", "reason")} for i in self.ctx.store.nfo_items()
+                if i["redownload"] is not None and i["redownload"] < below]
+
+    # -- the Mac's live searches (W4's search module, W5's queue) ------------------------
+    def _search(self):
+        try:
+            return importlib.import_module(".search", __package__)
+        except ModuleNotFoundError as e:
+            if e.name != f"{__package__}.search":
+                raise
+            raise NotBuilt(NOT_BUILT) from None
+
+    def live_next(self, site, limit):
+        got = self._search().live_next(self.ctx.store, site, limit)
+        reply = dict(got) if isinstance(got, dict) else {"items": list(got or [])}
+        reply["items"] = [self._with_imdb(i) for i in reply.get("items") or []]
+        return reply
+
+    def live_result(self, body):
+        return self._search().live_result(self.ctx.store, body)
+
+    def _with_imdb(self, item):
+        """The item's IMDb id, for the Mac's search: the .nfo's (Plex's guid), else Sonarr's."""
+        target = item.get("nfo_target") if isinstance(item, dict) else None
+        if not target or item.get("imdb"):
+            return item
+        doc = self._read(target)
+        imdb = next((u.value for u in doc.ids if u.type == "imdb" and u.value), "") if doc else ""
+        if not imdb and self.series_imdb:
+            try:
+                imdb = self.series_imdb(target) or ""
+            except Exception as e:
+                self.ctx.log(f"nfo: Sonarr's IMDb id for {target}: {e}")
+        return dict(item, imdb=imdb) if imdb else item
+
+
+def sonarr_imdb(sonarr, paths, clock=time.time, ttl=600):
+    """show folder (relay path) -> Sonarr's imdbId for it, "" when it has none; the series list
+    is read at most once every `ttl` seconds."""
+    cache = {"at": None, "by": {}}
+
+    def look(target):
+        if cache["at"] is None or clock() - cache["at"] > ttl:
+            by = {}
+            for s in sonarr.get("series") or []:
+                relay = paths.from_sonarr(s.get("path") or "") if s.get("path") else None
+                if relay:
+                    by[relay.rstrip("/")] = s.get("imdbId") or ""
+            cache.update(at=clock(), by=by)
+        return cache["by"].get(target.rstrip("/"), "")
+    return look

@@ -1,0 +1,147 @@
+"""parse_release: one parser for canonical bracket names and scene names (made-up titles only)."""
+import unittest
+
+from automatic.nfo.release import (parse_release as P, parse_release, is_visionary_master, leave_alone,
+                                   SPECIALS_ORDER, Release as R, format_movie_name, SOURCE_RANK)
+
+
+class Release(unittest.TestCase):
+    def test_canonical_bracket_name(self):
+        r = P("Harbor Lights (2019) {edition-IMAX} [2160p UHD BluRay REMUX HDR10 DV HEVC 10bit TrueHD 7.1 Atmos Remastered]-GROUP.mkv")
+        self.assertEqual((r.title, r.year, r.edition, r.resolution, r.source, r.hdr, r.dv, r.codec, r.bitdepth,
+                          r.audio, r.channels, r.atmos, r.specials, r.group),
+                         ("Harbor Lights", 2019, "IMAX", "2160p", "UHD BluRay REMUX", "HDR10", True, "HEVC", 10,
+                          "TrueHD", "7.1", True, ("Remastered",), "GROUP"))
+
+    def test_scene_name_reads_tokens_only_after_the_year(self):
+        r = P("An.Extended.Evening.2011.1080p.BluRay.x264.DTS-GRP.mkv")
+        self.assertEqual((r.title, r.year, r.source, r.specials, r.group),
+                         ("An Extended Evening", 2011, "BluRay", (), "GRP"))
+
+    def test_hyphenated_title_word_is_not_a_group(self):
+        self.assertIsNone(P("Sky-Hook (1999) [1080p BluRay x264 AC3 5.1].mkv").group)
+
+    def test_last_year_in_parentheses_is_the_year(self):
+        r = P("Night Train (1984) (2020) [1080p WEB-DL x264 AAC 2.0].mkv")
+        self.assertEqual((r.title, r.year), ("Night Train (1984)", 2020))
+
+    def test_bare_web_and_remux_are_kept(self):          # question 2
+        self.assertEqual(P("Quiet Bay (2015) [1080p WEB x264 AAC 2.0].mkv").source, "WEB")
+        self.assertEqual(P("Quiet Bay (2015) [1080p REMUX AVC DTS-HD MA 5.1].mkv").source, "REMUX")
+
+    def test_tv_keys_and_packs(self):
+        self.assertEqual(P("Example.Show.S01E02-E03.1080p.WEB-DL.DDP5.1-GRP.mkv").episodes, (2, 3))
+        self.assertEqual(P("Example Show S01E100 720p HDTV.mkv").episodes, (100,))
+        self.assertEqual(P("Example.Show.2024.01.05.720p.WEB.mkv").air_date, "2024-01-05")
+        self.assertEqual(P("Example.Show.S02.1080p.BluRay.x264-GRP").pack, "season-pack")
+        self.assertEqual(P("Example.Show.S01-S05.1080p.WEB-DL-GRP").pack, "multi-season")
+        self.assertEqual(P("Example Show Complete Series 1080p BluRay").pack, "complete-series")
+
+    def test_tv_title_season_and_tokens_come_from_around_the_key(self):
+        r = P("Example.Show.S01E02-E03.1080p.WEB-DL.DDP5.1-GRP.mkv")
+        self.assertEqual((r.title, r.season, r.resolution, r.source, r.audio, r.channels, r.group, r.pack),
+                         ("Example Show", 1, "1080p", "WEB-DL", "DDP", "5.1", "GRP", None))
+
+    def test_defaults(self):
+        r = P("Quiet Bay (2015) [1080p WEB-DL x264 AAC 2.0].mkv")
+        self.assertEqual((r.hdr, r.dv, r.edition, r.specials, r.episodes, r.season, r.air_date, r.pack, r.atmos),
+                         ("", None, "", (), (), None, None, None, None), "a name can't say a token is absent")
+
+    def test_visionary_masters_stacks_and_extras(self):
+        self.assertTrue(is_visionary_master("Quiet Bay (2015) [2160p ...] HDR10 DV upscaled.mkv"))
+        self.assertTrue(is_visionary_master("Quiet Bay (2015) SDR Upscaled.mkv"))
+        self.assertFalse(is_visionary_master("Quiet Bay (2015) [1080p BluRay x264].mkv"))
+        self.assertTrue(leave_alone("Quiet Bay (2015) - cd1.avi", "Quiet Bay"))
+        self.assertTrue(leave_alone("Trailer.mkv", "Quiet Bay"))
+        self.assertFalse(leave_alone("Quiet Bay (2015) [1080p BluRay x264].mkv", "Quiet Bay"))
+
+    def test_a_channel_count_written_with_a_space_is_read_after_its_audio(self):
+        for name, audio, ch in (("Example Show S01 2160p DSNP WEB-DL DDP5 1 DV HEVC-GRP", "DDP", "5.1"),
+                                ("Example Show S01 1080p WEB-DL AAC2 0 H 264-GRP", "AAC", "2.0"),
+                                ("Quiet Bay 2015 1080p BluRay DTS-HD MA 7 1-GRP", "DTS-HD MA", "7.1"),
+                                ("Quiet Bay 2015 1080p BluRay DD5 1 x264-GRP", "AC3", "5.1"),
+                                ("Quiet Bay 2015 1080p WEB-DL TrueHD 7 1 Atmos x265-GRP", "TrueHD", "7.1")):
+            r = parse_release(name)
+            self.assertEqual((r.audio, r.channels), (audio, ch), name)
+        for name in ("Example Show S05 1080p WEB-DL x264-GRP", "Example Show S01E05 1 080p WEB x264-GRP",
+                     "Quiet Bay 2015 Part 2 0 1080p WEB-DL x264-GRP", "Quiet Bay 2015 1080p BluRay x264 Redd 2 0-GRP"):
+            self.assertIsNone(parse_release(name).channels, f"no audio word before the digits: {name}")
+
+    def test_scene_audio_glued_to_its_channels_is_read(self):
+        for name, audio, ch in (("Quiet.Bay.2015.1080p.WEB-DL.x264.AAC2.0-X", "AAC", "2.0"),
+                                ("Quiet.Bay.2015.1080p.BluRay.x264.DTS5.1-X", "DTS", "5.1"),
+                                ("Quiet.Bay.2015.1080p.WEB-DL.DD5.1.H.264-X", "AC3", "5.1"),
+                                ("Quiet Bay 2015 UHD BluRay 2160p HEVC LPCM 2.0 x265-X", "PCM", "2.0"),
+                                ("Quiet.Bay.2015.1080p.WEB-DL.DDP5.1.H.264-X", "DDP", "5.1")):
+            r = P(name)
+            self.assertEqual((r.audio, r.channels), (audio, ch), name)
+
+    def test_specials_order_is_the_old_renamers(self):
+        self.assertEqual(SPECIALS_ORDER, ("AI-Enhanced", "60fps", "RIFE", "OpenMatte", "Remastered", "REPACK",
+                                          "PROPER", "IMAX", "Extended", "Final Cut", "Directors Cut",
+                                          "Collectors Cut", "Theatrical", "Unrated"))
+
+
+EDGE_TITLES = ["Fox & Hound Redux", "Caf\u00e9 M\u00fcller", "Station 2049", "Night Train (1984)",
+               "Extended Stay", "IMAX Pioneers", "Harbor Lights - The Long Cut"]
+
+# (resolution, source, hdr, dv, codec, bitdepth, audio, channels, atmos, specials, group, edition)
+TOKEN_GRID = [
+    ("2160p", "UHD BluRay REMUX", "HDR10", True, "HEVC", 10, "TrueHD", "7.1", True, (), "GRP", ""),
+    ("2160p", "BluRay REMUX", "HDR10+", None, "HEVC", 10, "DTS-HD MA", "5.1", None, (), "GRP", ""),
+    ("1080p", "REMUX", "", None, "x264", None, "DTS-HD MA", "5.1", None, (), None, ""),
+    ("2160p", "UHD BluRay", "HDR", True, "HEVC", 10, "DDP", "5.1", True, ("Remastered",), "Grp2", "IMAX"),
+    ("1080p", "BluRay", "", None, "x264", None, "DTS", "5.1", None, ("Directors Cut",), "GRP", ""),
+    ("2160p", "WEB-DL", "HDR10", True, "HEVC", 10, "DDP", "5.1", True, ("REPACK",), "GRP", ""),
+    ("1080p", "WEBRip", "", None, "x265", None, "AAC", "2.0", None, (), "GRP", ""),
+    ("1080p", "WEB", "", None, "x264", None, "AAC", "2.0", None, (), None, ""),
+    ("720p", "HDTV", "", None, "x264", None, "AC3", "5.1", None, (), "GRP", ""),
+    ("480p", "DVD", "", None, "MPEG2", None, "AC3", "2.0", None, (), None, ""),
+    ("576p", "DVDRip", "", None, "MPEG4", None, "MP3", "2.0", None, (), "GRP", ""),
+    ("2160p", "UHD BluRay", "", None, "HEVC", 10, "TrueHD", "7.1", True,
+     ("AI-Enhanced", "60fps", "RIFE"), "GRP", "60 FPS"),
+    ("2160p", "WEB-DL", "", None, "HEVC", 10, "FLAC", "7.1", None, ("OpenMatte",), "GRP", "OpenMatte"),
+    ("1080p", "BluRay", "", None, "x264", None, "DTS-HD MA", None, None,
+     ("PROPER", "Final Cut", "Collectors Cut"), "GRP", "Long Night Cut"),
+    ("2160p", "UHD BluRay REMUX", "HDR10", True, "HEVC", 10, None, "7.1", None, (), None, ""),
+    (None, None, "", None, None, None, None, None, None, (), None, ""),
+    (None, None, "", None, None, None, None, None, None, (), "GRP", "Extended"),
+    ("1080p", "WEB-DL", "", None, "AV1", None, "Opus", "5.1", None, ("Theatrical", "Unrated"), "GRP", ""),
+    ("2160p", "WEB-DL", "HDR10+", True, None, None, None, None, None, (), None, ""),
+    ("1080p", "BluRay", "", None, "VC1", None, "PCM", "1.0", None, ("Extended", "IMAX"), "GRP", ""),
+]
+
+
+def releases():
+    """A grid of formattable movie releases: every edge title x a spread of token sets."""
+    for t in EDGE_TITLES:
+        for res, src, hdr, dv, codec, bd, audio, ch, atmos, spec, grp, ed in TOKEN_GRID:
+            yield R(t, 2001, ed, res, src, hdr, dv, codec, bd, audio, ch, atmos, spec, grp,
+                    None, (), None, None)
+
+
+class RoundTrip(unittest.TestCase):
+    def test_roundtrip_property_edge_names(self):
+        for r in releases():
+            name = format_movie_name(r, ".mkv")
+            self.assertEqual(parse_release(name), r, name)
+
+    def test_token_order_is_todays(self):
+        r = parse_release("Quiet Bay (2015) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1 Atmos REPACK]-GRP.mkv")
+        self.assertEqual(format_movie_name(r, ".mkv"),
+                         "Quiet Bay (2015) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1 Atmos REPACK]-GRP.mkv")
+
+    def test_no_tokens_and_no_group_write_neither(self):
+        r = parse_release("Quiet Bay (2015).mkv")
+        self.assertEqual(format_movie_name(r, ".mkv"), "Quiet Bay (2015).mkv")
+
+    def test_source_rank_is_best_first(self):
+        order = ["UHD BluRay REMUX", "BluRay REMUX", "UHD BluRay", "BluRay", "WEB-DL", "WEBRip", "HDTV", "DVD",
+                 "DVDRip"]
+        self.assertEqual(sorted(order, key=SOURCE_RANK.get, reverse=True), order)
+        self.assertEqual(SOURCE_RANK["REMUX"], SOURCE_RANK["BluRay REMUX"])
+        self.assertEqual(SOURCE_RANK["WEB"], SOURCE_RANK["WEBRip"])
+
+
+if __name__ == "__main__":
+    unittest.main()

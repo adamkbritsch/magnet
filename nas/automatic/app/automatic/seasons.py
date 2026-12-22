@@ -163,6 +163,7 @@ class Seasons:
         self.data_dir = data_dir
         self.now = clock
         self._lock = threading.Lock()
+        self.nfo = None                 # nfo.watch.NfoHooks: each file moved queued for its .nfo
 
     def enabled(self):
         return bool(self.library.roots)
@@ -416,6 +417,8 @@ class Seasons:
         moved = dict(job["done"])
         job["now"] = moved.get(job["path"], job["path"])
         self._prune({os.path.dirname(s) for s in moved}, show)
+        if self.nfo and moved:
+            self.nfo.season_moved(moved.items())
         if moved:
             for old, new, n in job.get("renamed", []):
                 self.store.event("season", "", f"{job['title']}: {old or 'the show folder'} -> {new}"

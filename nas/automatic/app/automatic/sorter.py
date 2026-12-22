@@ -49,6 +49,7 @@ import urllib.request
 from . import qbstate, rules
 from .plexmatch import MatchUnavailable
 from .qbit import AuthRejected, UpstreamError
+from .nfo.constants import CHECK_CATEGORY, EXTRA_NAME, EXTRAS_DIRS, SAMPLE
 from .seasons import PADDED, VIDEO, season_of_dir, standard_name
 from .sonarr import SonarrError
 
@@ -60,12 +61,7 @@ SEASON = re.compile(r"(?i)(?:^|[^a-z0-9])(?:s(\d{1,2})(?![ ._-]?e\d)(?:[^a-z0-9]
 YEAR = re.compile(r"(?:^|[^0-9])((?:19|20)\d{2})(?:[^0-9]|$)")
 QUALITY = re.compile(r"(?i)\b(?:480p|576p|720p|1080p|2160p|4k|uhd|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdrip|"
                      r"dvdrip|remux|hdr|x264|x265|h\.?264|h\.?265|hevc)\b")
-SAMPLE = re.compile(r"(?i)(?:^|[^a-z])sample(?:[^a-z]|$)")
-# Extras that come with a show: folders named like Plex's extras folders, and Plex's
-# "-featurette" style name endings. Never episodes.
-EXTRAS_DIRS = {"behind the scenes", "deleted scenes", "featurettes", "featurette", "interviews",
-               "trailers", "extras", "bonus", "samples", "sample"}
-EXTRA_NAME = re.compile(r"(?i)-(?:behindthescenes|deleted|featurette|interview|scene|short|trailer|other)$")
+# Extras that come with a show (EXTRAS_DIRS, EXTRA_NAME, SAMPLE: nfo/constants.py) are never episodes.
 # qBittorrent's name for a file it has not finished ("Append .!qB extension").
 UNFINISHED = re.compile(r"(?i)\.!qb$")
 HASH = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -100,6 +96,31 @@ class Relay:
         except (urllib.error.URLError, OSError) as e:
             raise RelayError(f"the Files relay is not answering: {getattr(e, 'reason', e)}") from None
         return json.loads(raw) if raw else {}
+
+    def _raw(self, method, path, params, data=None, limit=None):
+        url = f"{self.base}/{path.lstrip('/')}?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, data=data, method=method,
+                                     headers={"Authorization": f"Bearer {self.token}",
+                                              "Content-Type": "application/octet-stream"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                raw = r.read() if limit is None else r.read(limit + 1)
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:300].decode("utf-8", "replace") if e.fp else ""
+            raise RelayError(f"{method} {path}: {e.code} {detail}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise RelayError(f"the Files relay is not answering: {getattr(e, 'reason', e)}") from None
+        if limit is not None and len(raw) > limit:
+            raise RelayError(f"{params.get('path')}: larger than {limit} bytes")
+        return raw
+
+    def upload(self, path, data):
+        """Writes `data` (bytes) as the file `path`, on the NAS or the seedbox."""
+        self._raw("POST", "v1/upload", {"path": path}, data=bytes(data))
+
+    def fetch(self, path, limit=4 * 1024 * 1024):
+        """The bytes of the file `path`. Raises RelayError when it is missing or over `limit`."""
+        return self._raw("GET", "v1/fetch", {"path": path}, limit=limit)
 
     def free(self):
         """{"/queue/<name>": free bytes} for each real drop target."""
@@ -311,6 +332,17 @@ SEEDING = "Seeding"
 # qBittorrent pane lists it under this category alone, like Seeding. It is still its own
 # category's to the NAS (the one it had before), so it is copied when it finishes.
 HIDDEN = "Hidden"
+# The metadata check's own torrents (Automatic's link checks) and the seedbox worker's job
+# folder. The sorter never sorts, superseeds, parks or copies either, and never names a path
+# inside the worker's folder.
+CHECK = CHECK_CATEGORY
+COLLECTION_DEPTH = 3      # how deep a film's folder is looked for inside collection folders
+WORKER = "/.magnet-worker"
+
+
+def _reserved(t):
+    return (t.get("category") or "") == CHECK or WORKER in (t.get("content_path") or "") \
+        or WORKER in (t.get("save_path") or "")
 
 
 def _span(secs):
@@ -383,6 +415,7 @@ class Sorter:
         self._automatic = set()   # Automatic's own torrents this pass (the gate's decisions)
         self._review_lock = threading.RLock()
         self.space = None         # space.SeedboxSpace: the plan's real room, for superseeding to give way
+        self.nfo = None           # nfo.watch.NfoHooks: every copy queued for its .nfo; None = off
         self.reserve = 0          # bytes kept free on the seedbox (the gate's floor)
         # Whether Automatic is finished with one of its own (in the library), so it can
         # wait in Seeding. Set by the API; until then Automatic's stay in their category.
@@ -480,6 +513,8 @@ class Sorter:
         name once the torrent it belongs to is complete -- at once if it already is."""
         if not src.startswith("/seedbox/") or not dest_dir.startswith("/queue/"):
             raise ValueError("only seedbox items can wait to be copied to the NAS")
+        if WORKER in src:
+            raise ValueError("the seedbox worker's own files stay on the seedbox")
         final = self._finished_name(src)
         item = {"id": uuid.uuid4().hex, "src": final, "dest_dir": dest_dir.rstrip("/"),
                 "dest_name": self._finished_name(dest_name) if dest_name else None,
@@ -499,6 +534,22 @@ class Sorter:
                 "message": (f"{name} copies to the NAS once qBittorrent finishes it" if waiting
                             else f"{name} is finished; copying it to the NAS")}
 
+    def torrent_for(self, src):
+        """The torrent whose files hold this seedbox path (a relay job's source), or None."""
+        if not src or not src.startswith("/seedbox/") or WORKER in src:
+            return None
+        try:
+            torrents = self.qbit.get_json("/api/v2/torrents/info") or []
+        except (UpstreamError, AuthRejected):
+            return None
+        for t in torrents:
+            root = None if _reserved(t) else self._seedbox_path(t)
+            if root:
+                root = self._finished_name(root)
+                if src == root or src.startswith(root + "/"):
+                    return t
+        return None
+
     @staticmethod
     def _finished_name(path):
         return UNFINISHED.sub("", path)
@@ -517,6 +568,10 @@ class Sorter:
         keep = []
         for p in pending:
             src = p["src"]
+            if WORKER in src:
+                self.store.event("copy_waiting", "", f"{os.path.basename(src)}: not copied -- the seedbox "
+                                                     "worker's own files stay on the seedbox")
+                continue
             owner = next((t for r, t in roots if src == r or src.startswith(r + "/")), None)
             ready = qbstate.is_finished(owner) if owner else None
             try:
@@ -822,7 +877,7 @@ class Sorter:
                 changed = True
                 self.store.event("category", "", f"category {c['name']} was deleted on the seedbox")
         for name in sorted(have - names):
-            if name in (self.automatic_category(), SEEDING, HIDDEN) or not name or "/" in name or "\\" in name:
+            if name in (self.automatic_category(), SEEDING, HIDDEN, CHECK) or not name or "/" in name or "\\" in name:
                 continue
             cats.append({"name": name, "kind": CUSTOM, "folders": [], "remove_after": True, "check_files": True})
             names.add(name)
@@ -852,7 +907,7 @@ class Sorter:
         if self.store.get("paused", False):
             # Nothing is copied while paused, but a program is still kept off the seedbox.
             try:
-                torrents = self.qbit.get_json("/api/v2/torrents/info") or []
+                torrents = [t for t in self.qbit.get_json("/api/v2/torrents/info") or [] if not _reserved(t)]
             except (UpstreamError, AuthRejected):
                 return
             state = self.store.get("sorter.torrents", {})
@@ -865,8 +920,8 @@ class Sorter:
             self.store.put("sorter.since", started)
         cats = {c["name"]: c for c in self.categories()}
         try:
-            torrents = self.qbit.get_json("/api/v2/torrents/info") or []
-            have = set((self.qbit.get_json("/api/v2/torrents/categories") or {}).keys())
+            torrents = [t for t in self.qbit.get_json("/api/v2/torrents/info") or [] if not _reserved(t)]
+            have = set((self.qbit.get_json("/api/v2/torrents/categories") or {}).keys()) - {CHECK}
         except (UpstreamError, AuthRejected) as e:
             self.log(f"sorter: seedbox not answering: {e}")
             return
@@ -1258,6 +1313,10 @@ class Sorter:
                 where += (f"; {old} was kept because the copy did not check out" if kept
                           else f" in place of {old}")
             self.store.event("sorted", h, where)
+            if self.nfo:
+                # Before the delete below: the torrent row is the only place the magnet is.
+                self.nfo.sorter_done(t, [j for j in mine if j], bool(replace) and not beside
+                                     and not any(j and j.get("replace_path") for j in mine))
             self._tell_plex(entry["dests"])
             if cat and cat.get("remove_after", True):
                 if self._still_superseeding(h, cat):
@@ -1682,20 +1741,10 @@ class Sorter:
             # Every film has a folder of its own: the one the library has for it already
             # (another version of it), on whichever volume, else a new one.
             name = self._film_name(t, cat, files)
-            if not FILM_FOLDER.match(name):
-                # No year to name its folder by: the renamers would not take a folder
-                # without one for a film's, so it lands where they look, as it always did.
-                dest = self._roomiest(cat["folders"], size)
-                if not dest:
-                    return self._no_room(cat, size)
-            elif dest := self._film_folder(cat, name):
-                if self._free(dest) - size < self.floor:
-                    return f"the volume {dest} is on has less than {self.floor // 1000 ** 3} GB free"
-            else:
-                movies = self._roomiest(cat["folders"], size)
-                if not movies:
-                    return self._no_room(cat, size)
-                dest = self.relay.mkdir(movies, name) if make else f"{movies}/{name}"
+            got = self._movie_dest(cat, name, size, make=make)
+            if isinstance(got, str):
+                return got
+            dest = got[0]
             as_name = self._copy_as(t, cat)
             if as_name:
                 names = renamed([n for n, _ in keep], [n for n, _ in subs], as_name)
@@ -1716,16 +1765,48 @@ class Sorter:
                 return display_title(n)
         return safe_folder(t.get("name") or t["hash"])
 
+    def _movie_dest(self, cat, name, size, volume=None, make=True):
+        """(folder, loose) for a film called `name`, or a string saying why not. The copy
+        plan and Files' place both choose here, so they never disagree:
+        - no year to name a folder by: loose in a Movies root, where the renamers look;
+        - the library's folder for the film, on whichever volume (inside a collection folder
+          too), when it has one;
+        - else a new "Title (Year)" folder directly in a Movies root.
+        The root is `volume`'s Movies folder when it has one (a move within a volume adds
+        nothing), else the one with the most room. `make` False only says where."""
+        same = (lambda p: volume is not None and p.split("/")[:3] == volume.rstrip("/").split("/")[:3])
+        root = next((f for f in cat["folders"] if same(f)), None)
+        if not FILM_FOLDER.match(name):
+            # The renamers would not take a folder without a year for a film's.
+            root = root or self._roomiest(cat["folders"], size)
+            return (root, True) if root else self._no_room(cat, size)
+        if dest := self._film_folder(cat, name):
+            if not same(dest) and self._free(dest) - size < self.floor:
+                return f"the volume {dest} is on has less than {self.floor // 1000 ** 3} GB free"
+            return dest, False
+        root = root or self._roomiest(cat["folders"], size)
+        if not root:
+            return self._no_room(cat, size)
+        return (self.relay.mkdir(root, name) if make else f"{root}/{name}"), False
+
     def _film_folder(self, cat, name):
         """The library's folder for the film `name` names, if it has one: a folder of that
         very name first, else a "Title (Year)" one of the same title and year ("Mission
-        Impossible (1996)"). A folder under a release name is not a film's folder: the
-        library's renamers never look inside one."""
+        Impossible (1996)"). Collection folders (a folder that is no film's, holding film
+        folders) are looked inside, a few levels deep. A folder under a release name is not a
+        film's folder: the library's renamers never look inside one."""
         want = title_year(name)
         alike = None
-        for folder in cat["folders"]:
+        todo = [(folder, 0) for folder in cat["folders"]]
+        while todo:
+            folder, depth = todo.pop(0)
             for e in self._browse(folder):
-                if not e.get("is_dir") or not FILM_FOLDER.match(e["name"]):
+                if not e.get("is_dir"):
+                    continue
+                if not FILM_FOLDER.match(e["name"]):
+                    if depth < COLLECTION_DEPTH and not e["name"].startswith(".") and \
+                            e["name"].lower() not in EXTRAS_DIRS:
+                        todo.append((e["path"], depth + 1))
                     continue
                 if e["name"] == name:
                     return e["path"]
@@ -1787,10 +1868,21 @@ class Sorter:
         cat = next((c for c in self.categories() if c["name"] == body.get("category")), None)
         if cat is None:
             raise ValueError(f"no category called {body.get('category')}")
-        if cat["kind"] != TV:
-            raise ValueError(f"{cat['name']} is not placed episode by episode")
         name = str(body.get("name") or "")
         files = [(str(f["path"]), int(f.get("size") or 0)) for f in body.get("files") or []]
+        if cat["kind"] == MOVIES:
+            if not files:
+                raise ValueError("nothing in it to place")
+            # Every file Files sends (it picks the film and its subtitles) goes to one folder.
+            got = self._movie_dest(cat, display_title(name) if _title_parts(name)[0] else safe_folder(name),
+                                   sum(z for _, z in files), body.get("volume") or None,
+                                   make=not body.get("dry"))
+            if isinstance(got, str):
+                raise ValueError(got.removeprefix("refused: "))
+            folder, loose = got
+            return {"folder": folder, "loose": loose, "places": [{"path": n, "dest": folder} for n, _ in files]}
+        if cat["kind"] != TV:
+            raise ValueError(f"{cat['name']} is not placed episode by episode")
         placed = self.place_tv(name, cat, episodes(name, files), body.get("volume") or None,
                                dry=bool(body.get("dry")))
         if isinstance(placed, str):

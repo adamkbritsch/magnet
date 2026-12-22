@@ -1,0 +1,837 @@
+"""The single .nfo writer: the `nfo` thread. Producers only add queue rows (queue.py); this is the
+one place that reads, changes and writes movie.nfo / tvshow.nfo.
+
+Each tick takes the due rows folder by folder, applies them in order to that folder's document,
+derives the computed parts, and writes the file only when its bytes change. Plex is never waited
+on: a file Plex has not analysed yet goes back to the queue with a later due time, and after the
+last wait it is described from its name alone."""
+import hashlib
+import json
+import os
+import re
+import time
+from dataclasses import fields
+from datetime import datetime, timezone
+
+from .constants import CHECKS_KEPT, EXTRAS_DIRS, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video
+from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
+                  UniqueId, Version, derive, read_doc, render)
+from .release import SEASONS, parse_release
+from .step1 import describe
+from .types import Check
+from .units import episode_key
+
+# Minutes before each new look at a file Plex has not analysed; after the last, the name alone.
+READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)
+EXPECT_DAYS = 7
+LOOSE_WAIT_S = 86400
+WRITE_RETRY_S = 60
+UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
+KEEP_WRITTEN_DAYS = 7
+TMP_SUFFIX = ".magnet-tmp"
+PLEX_KINDS = ("arrival", "process")
+BACKLOG_REASONS = ("sweep", "backfill")    # process rows that wait while someone is watching on Plex
+
+
+# ---- posted attention items (kv "attention.posted"; GET /v1/activity lists them) ----------------
+def attention_post(store, key, title, detail, clock=time.time):
+    item = {"key": key, "title": title, "detail": detail, "at": clock()}
+    store.update("attention.posted", lambda posted: {**(posted or {}), key: item})
+
+
+def attention_clear(store, key):
+    store.update("attention.posted", lambda posted: {k: v for k, v in (posted or {}).items() if k != key})
+
+
+# ---- small helpers ---------------------------------------------------------------------------
+def _iso_local(t):
+    return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
+
+
+def _iso_utc(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rel(target, path):
+    base = target.rstrip("/") + "/"
+    return path[len(base):] if path.startswith(base) else path
+
+
+def _dir(rel):
+    return rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def _base(path):
+    return path.rsplit("/", 1)[-1]
+
+
+def _link_num(ln):
+    return int(ln.id[1:]) if ln.id[1:].isdigit() else 0
+
+
+def _next_id(doc):
+    return f"L{max((_link_num(ln) for ln in doc.links + doc.history), default=0) + 1}"
+
+
+def _all_entries(doc):
+    if isinstance(doc, MovieDoc):
+        return list(doc.versions)
+    return [e for s in doc.seasons for e in s.episodes] + list(doc.extras)
+
+
+def _used_streams(d):
+    """Whether describe applied Plex's streams: not to a stack part, an extra, or a file Plex
+    has not matched (no year), whose fields stay what the name says."""
+    return d.keep_name not in ("stack", "extra", "no-plex")
+
+
+def _quality_from(d, plex_used, streams=None):
+    q = Quality.from_release(d.release, source_from=d.source_from, width=str(d.width or ""))
+    if plex_used:
+        # Plex's streams say so: SDR and no Dolby Vision are known, not unknown.
+        q.hdr = d.release.hdr or "none"
+        q.dv = "true" if d.release.dv else "false"
+        if streams is not None:
+            # A plain frame rate; whether it is interlaced is its own attribute.
+            q.fps = streams.frame_rate or ""
+            q.scan = streams.scan_type if streams.scan_type in ("progressive", "interlaced") else ""
+    return q
+
+
+def _fill_unknown(q, known):
+    """A link's quality is what its name says; what the name leaves unknown is the file's, since
+    the file came from that torrent."""
+    for f in fields(Quality):
+        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in ("source_from", "width", "fps"):
+            setattr(q, f.name, getattr(known, f.name))
+    if q.source_from == "unknown" and q.source:
+        q.source_from = known.source_from
+
+
+def _link_units(name, is_show, entry_key):
+    """(kind, covers, grows) from a torrent name. `grows`: the name does not say what it holds,
+    so covers gains each file that arrives from it."""
+    if not is_show:
+        return "movie", "", False
+    r = parse_release(name)
+    if r.episodes or r.air_date:
+        return "episode", episode_key(r.season or 0, r.episodes, r.air_date), False
+    if r.pack == "multi-season":
+        m = SEASONS.search(name)
+        return "multi-season", f"S{int(m.group(1)):02d}-S{int(m.group(2)):02d}", False
+    if r.pack == "season-pack" and r.season is not None:
+        return "season-pack", f"S{r.season:02d}", False
+    if r.pack == "complete-series":
+        return "complete-series", "", True
+    return "episode", "", True
+
+
+def _grow(covers, unit):
+    parts = [p for p in covers.split(",") if p.strip()]
+    if unit and unit not in parts:
+        parts.append(unit)
+    return ",".join(parts)
+
+
+class _Open:
+    """One .nfo read for this tick: its document, where it lives, and what is on disk now."""
+
+    def __init__(self, target, kind, disk, doc, on_disk):
+        self.target, self.kind, self.disk, self.doc, self.on_disk = target, kind, disk, doc, on_disk
+        self.touched = False
+
+    @property
+    def nfo(self):
+        return os.path.join(self.disk, NFO_SHOW if self.kind == "show" else NFO_MOVIE)
+
+
+class _Defer(Exception):
+    """The row cannot be applied now; (state, due) says when to try again."""
+
+    def __init__(self, state, due, bump=True):
+        super().__init__(state)
+        self.state, self.due, self.bump = state, due, bump    # bump: the wait counts as one of its tries
+
+
+class _Missing(Exception):
+    """The .nfo's folder is not on the NAS (its volume is): its rows wait a while, then fail."""
+
+
+class _Fail(Exception):
+    pass
+
+
+
+def _film_key(name):
+    r = parse_release(name)
+    return re.sub(r"[^a-z0-9]+", " ", (r.title or "").lower()).strip(), r.year
+
+
+def film_state(host_dir):
+    """"film" (its own videos are one film), "several", "collection" (it holds a folder with
+    videos, so its own videos are loose), or "empty". Folder listings and names only."""
+    try:
+        with os.scandir(host_dir) as it:
+            entries = list(it)
+    except OSError:
+        return "empty"
+    videos = [e.name for e in entries if e.is_file() and e.name.lower().endswith(VIDEO_EXTS)
+              and not is_extra_video(e.name)]
+    for e in entries:
+        if e.is_dir() and not e.name.startswith(".") and e.name.lower() not in EXTRAS_DIRS:
+            for _, _, files in os.walk(e.path):
+                if any(f.lower().endswith(VIDEO_EXTS) and not is_extra_video(f) for f in files):
+                    return "collection"
+    if not videos:
+        return "empty"
+    keys = [_film_key(v) for v in videos]
+    titles = {t for t, _ in keys}
+    years = {y for _, y in keys if y}
+    return "film" if len(titles) == 1 and len(years) <= 1 else "several"
+
+
+def _ts(iso):
+    """An ISO time as a timestamp; 0 for empty or unreadable."""
+    try:
+        return datetime.fromisoformat(iso).timestamp() if iso else 0.0
+    except ValueError:
+        return 0.0
+
+class NfoWriter:
+    def __init__(self, store, roots, plex, qbit, log, clock=time.time, batch_folders=20, plex_calls=40, rename=None,
+                 paths=None, streaming=None, created_log=None):
+        self.store, self.roots, self.plex, self.qbit, self.log = store, roots, plex, qbit, log
+        # G1's rollback list: every .nfo this writer creates, as JSON lines {"at", "path"} (the
+        # relay path), each written before its file is made. Never pruned. None: no list.
+        self.created_log = created_log
+        self.streaming = streaming      # someone is watching on Plex: the backlog's writes wait
+        self.clock, self.batch_folders, self.plex_calls, self.rename = clock, batch_folders, plex_calls, rename
+        self.paths = paths              # relay path -> the container's path; None: they are the same
+        self._gone = set()
+
+    # ---- the loop ----------------------------------------------------------------------------
+    def run(self, interval=60):
+        while True:
+            try:
+                self.tick()
+                self.store.nfo_prune(self.clock() - KEEP_WRITTEN_DAYS * 86400)
+            except Exception as e:      # the thread must outlive any one bad folder
+                self.log(f"nfo: tick failed: {e}")
+            time.sleep(interval)
+
+    def tick(self):
+        if self.store.get("paused", False):
+            return 0
+        now = self.clock()
+        self._prune_expect(now)
+        self._budget = self.plex_calls
+        self._gone = set()              # rows a move absorbed this tick: no other folder applies them
+        folders = {}
+        quiet = self._streaming()
+        for row in self.store.nfo_due(now, self.batch_folders * 50):
+            if quiet and row["kind"] == "process" and row["body"].get("reason") in BACKLOG_REASONS:
+                continue                # each write makes Plex scan its folder: not during a stream
+            if row["target"] in folders or len(folders) < self.batch_folders:
+                folders.setdefault(row["target"], []).append(row)
+        written = 0
+        for target, rows in folders.items():
+            written += self._folder(target, sorted(rows, key=lambda r: r["id"]), now)
+        return written
+
+    def _streaming(self):
+        try:
+            return bool(self.streaming and self.streaming())
+        except Exception as e:
+            self.log(f"nfo: the stream check failed: {e}")
+            return False
+
+    # ---- one folder --------------------------------------------------------------------------
+    def _folder(self, target, rows, now):
+        rows = [r for r in rows if r["id"] not in self._gone]
+        loose = [r for r in rows if r["body"].get("loose")]
+        if loose:
+            # Waiting for W2 to put it in a folder is not a try: Plex's tries start after.
+            self.store.nfo_mark([r["id"] for r in loose], "waiting", due=now + LOOSE_WAIT_S, bump=False)
+            rows = [r for r in rows if not r["body"].get("loose")]
+        rest, moved = [], False
+        for r in rows:
+            b = r["body"]
+            if r["kind"] == "moved" and b.get("is_dir") and b.get("src", "").rstrip("/") == target.rstrip("/"):
+                self._move_folder(r, target.rstrip("/"), b["dest"].rstrip("/"))
+                moved = True
+            else:
+                rest.append(r)
+        if not rest or moved:
+            return 0                            # after a folder move its other rows follow it (nfo_repath)
+        if self._needs_folder(target, now):
+            self.store.nfo_mark([r["id"] for r in rest], "waiting", due=now + LOOSE_WAIT_S, bump=False)
+            return 0
+        self._open, self._absorbed = {}, set()
+        try:
+            here = self._doc(target)
+        except _Defer as d:                     # an unreadable .nfo, or the volume is not mounted
+            self.store.nfo_mark([r["id"] for r in rest], d.state, due=d.due, bump=d.bump)
+            return 0
+        except _Missing:
+            for r in rest:                      # a move may still say where it went
+                if r["tries"] < len(READY_WAITS_MIN):
+                    self.store.nfo_mark([r["id"]], "waiting", due=now + READY_WAITS_MIN[r["tries"]] * 60)
+                else:
+                    self.store.nfo_mark([r["id"]], "failed")
+            return 0
+        except _Fail:
+            self.store.nfo_mark([r["id"] for r in rest], "failed")
+            return 0
+        done, later, failed = [], [], []
+        blocked = False
+        for r in rest:
+            if blocked:
+                break
+            try:
+                self._apply(here, r, now)
+                done.append(r)
+            except _Defer as d:
+                later.append((r, d))
+                if d.state == "queued":         # out of Plex calls: keep this folder's order
+                    blocked = True
+            except Exception as e:                 # _Fail, or a row no code expected: it fails alone
+                self.log(f"nfo: {r['kind']} for {target}: {type(e).__name__}: {e}")
+                failed.append(r)
+        written = 0
+        try:
+            for o in self._open.values():
+                if o.touched or o is here and done:
+                    written += self._save(o, now, index_only=not o.touched and
+                                          all(r["kind"] == "reread" for r in done))
+        except OSError as e:
+            self.log(f"nfo: could not write {here.nfo}: {e}")
+            self.store.nfo_mark([r["id"] for r in done], "queued", due=now + WRITE_RETRY_S)
+            done = []
+        if done:
+            self.store.nfo_mark(sorted(self._absorbed), "written")
+            self._gone |= self._absorbed
+        self.store.nfo_mark([r["id"] for r in done if r["id"] not in self._absorbed], "written")
+        self.store.nfo_mark([r["id"] for r in failed if r["id"] not in self._absorbed], "failed")
+        for r, d in later:
+            if d.state != "queued" and r["id"] not in self._absorbed:
+                self.store.nfo_mark([r["id"]], d.state, due=d.due, bump=d.bump)
+        return written
+
+    def _disk(self, relay):
+        return self.paths.to_disk(relay) if self.paths else relay
+
+    def _doc(self, target):
+        """The document for this folder, read once per tick; _Fail when it cannot be read."""
+        if target in self._open:
+            return self._open[target]
+        got = self.roots().target(target.rstrip("/") + "/" + NFO_MOVIE)
+        disk = self._disk(target)
+        if not got or got[0] != target.rstrip("/") or not disk:
+            raise _Fail(f"{target} is not a library folder")
+        kind = got[1]
+        if not os.path.isdir(disk):
+            roots = self.roots()
+            root = next((r for r in list(roots.movies) + list(roots.tv) if target.startswith(r.rstrip("/") + "/")),
+                        None)
+            if root is None or not os.path.isdir(self._disk(root) or ""):
+                raise _Defer("waiting", self.clock() + UNREADABLE_WAIT_S, bump=False)   # not mounted
+            raise _Missing(target)              # never made here: a .nfo is written only into its folder
+        nfo = os.path.join(disk, NFO_SHOW if kind == "show" else NFO_MOVIE)
+        key = "nfo-unreadable-" + hashlib.sha1(target.encode()).hexdigest()[:8]
+        try:
+            doc = read_doc(nfo)
+        except NfoUnreadable as e:
+            self.store.event("nfo_unreadable", "", f"{target}: {e}")
+            attention_post(self.store, key, f"Magnet cannot read {_base(target)}'s .nfo",
+                           f"{nfo} is not valid XML. Magnet leaves it alone until it is fixed or removed.",
+                           self.clock)
+            # Its rows (and their magnets) wait for the fix; waiting is not one of their tries.
+            raise _Defer("waiting", self.clock() + UNREADABLE_WAIT_S, bump=False)
+        attention_clear(self.store, key)
+        on_disk = None
+        if doc is not None:
+            with open(nfo, "rb") as f:
+                on_disk = f.read()
+        else:
+            doc = ShowDoc() if kind == "show" else MovieDoc()
+        o = self._open[target] = _Open(target.rstrip("/"), kind, disk, doc, on_disk)
+        return o
+
+    def _list_created(self, relay_nfo, now):
+        line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "path": relay_nfo})
+        fd = os.open(self.created_log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        try:
+            os.write(fd, (line + "\n").encode())      # one write per line: lines never interleave
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _save(self, o, now, index_only=False):
+        """Derive, render, and write when the bytes change. Returns 1 when the file was written."""
+        if o.on_disk is None and not _all_entries(o.doc) and not o.doc.links and not o.doc.history:
+            return 0
+        wrote = 0
+        if not index_only or o.on_disk is None:
+            derive(o.doc)
+            if self.rename:
+                self.rename(o.target, o.doc)
+            old = o.doc.written
+            if render(o.doc) != o.on_disk:
+                o.doc.written = _iso_local(now)
+                data = render(o.doc)
+                tmp = o.nfo + TMP_SUFFIX
+                if o.on_disk is None and self.created_log:
+                    self._list_created(o.target.rstrip("/") + "/" + os.path.basename(o.nfo), now)
+                try:
+                    with open(tmp, "wb") as f:
+                        f.write(data)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, o.nfo)
+                except OSError:
+                    o.doc.written = old
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                    raise
+                o.on_disk, wrote = data, 1
+        st = os.stat(o.nfo)
+        self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, "", st.st_size, st.st_mtime)
+        self.store.nfo_links_set(o.target, self._link_rows(o.doc))
+        return wrote
+
+    def _plex_had_its_chance(self, path, disk, is_show, now):
+        """A file on the NAS for more than a day that Plex's full index does not list: waiting
+        longer would only delay its entry (a backfill's extras, episodes Plex never matched).
+        A copy that kept its old mtime landed when its ctime says."""
+        absent = getattr(self.plex, "known_absent", None)
+        try:
+            st = os.stat(disk)
+            return bool(absent) and max(st.st_mtime, st.st_ctime) < now - 86400 and \
+                absent(path, "show" if is_show else "movie")
+        except Exception as e:
+            self.log(f"nfo: Plex index for {path} failed: {e}")
+            return False
+
+    def _needs_folder(self, target, now):
+        """A Movies target that is not one film's folder (several films, or a collection
+        folder holding film folders) gets no movie.nfo: its rows wait like loose ones, and it is
+        counted once in kv nfo.needs_folder until it is sorted into folders."""
+        got = self.roots().target(target.rstrip("/") + "/" + NFO_MOVIE)
+        if not got or got[1] != "movie":
+            return False
+        state = film_state(self._disk(target))
+        need = dict(self.store.get("nfo.needs_folder", {}) or {})
+        if state in ("film", "empty"):
+            if target in need:
+                need.pop(target)
+                self.store.put("nfo.needs_folder", need)
+            return False
+        if target not in need:
+            need[target] = now
+            self.store.put("nfo.needs_folder", need)
+            what = "holds several films" if state == "several" else "holds film folders and loose films"
+            self.store.event("nfo_needs_folder", "", f"{target}: {what}; no movie.nfo until each film has its "
+                                                     "own folder")
+        return True
+
+    def _link_rows(self, doc):
+        """The index: the live links, plus links abandoned as dead-a-month that W4 still
+        rechecks (status "dead-a-month") until their recheck_until."""
+        now = self.clock()
+        return [self._link_row(ln) for ln in doc.links] + [
+            dict(self._link_row(ln), status="dead-a-month") for ln in doc.history
+            if ln.reason == "dead-a-month" and _ts(ln.recheck_until) > now]
+
+    @staticmethod
+    def _link_row(ln):
+        newest = max((c.at for c in ln.checks), default="")
+        return {"link_id": ln.id, "kind": ln.kind, "covers": ln.covers, "infohash": ln.infohash, "uri": ln.uri,
+                "name": ln.name, "size": ln.size, "status": ln.status, "odds": ln.odds, "checked": newest,
+                "since": ln.since, "recheck_until": ln.recheck_until}
+
+    def _move_folder(self, row, src, dest):
+        """A whole .nfo folder (or a collection folder of them) moved: the files inside are
+        unchanged; the index follows them, and so do the rows still waiting in them."""
+        olds = [i["path"] for i in self.store.nfo_items() if i["path"] == src or i["path"].startswith(src + "/")]
+        for old in sorted(set(olds) | {src}):
+            new = dest + old[len(src):]
+            got = self.roots().target(new + "/" + NFO_MOVIE)
+            disk = self._disk(new)
+            if got and got[0] == new and disk:
+                nfo = os.path.join(disk, NFO_SHOW if got[1] == "show" else NFO_MOVIE)
+                try:
+                    doc = read_doc(nfo)
+                except NfoUnreadable:
+                    doc = None
+                if doc is not None:
+                    st = os.stat(nfo)
+                    self.store.nfo_index(new, got[1], doc.summary.redownload, "", st.st_size, st.st_mtime)
+                    self.store.nfo_links_set(new, self._link_rows(doc))
+            self.store.nfo_links_set(old, [])
+            self.store.nfo_unindex(old)
+        self.store.nfo_mark([row["id"]], "written")
+        self.store.nfo_repath(src, dest, skip=row["id"])
+
+    # ---- rows --------------------------------------------------------------------------------
+    def _apply(self, o, row, now):
+        b, kind = row["body"], row["kind"]
+        if kind in PLEX_KINDS:
+            path = b.get("file") or b.get("path") or ""
+            if _base(path) in (NFO_MOVIE, NFO_SHOW):
+                return                          # our own write, seen by the watcher: the doc is the truth
+            if not path.lower().endswith(VIDEO_EXTS):
+                return
+            self._describe_into(o, row, path, now)
+        elif kind == "moved":
+            self._moved(o, row, now)
+        elif kind == "removed":
+            self._removed(o, b["path"])
+        elif kind == "expect":
+            dest = b["dest_dir"].rstrip("/") + "/" + (b.get("dest_name") or _base(b["src"]))
+            expect = self.store.get("nfo.expect", {}) or {}
+            expect[dest] = {"infohash": b["infohash"], "at": now}
+            self.store.put("nfo.expect", expect)
+        elif kind == "reread":
+            return
+        elif kind == "link":
+            self._add_link(o, b)
+        elif kind == "check":
+            ln = self._link(o.doc, b["infohash"])
+            old = None if ln is not None else next(
+                (h for h in o.doc.history if h.infohash == b["infohash"].lower()), None)
+            if ln is not None:
+                ln.checks = sorted([Check(**b["check"])] + list(ln.checks), key=lambda c: c.at,
+                                   reverse=True)[:CHECKS_KEPT]
+                ln.status, ln.odds = b.get("status") or ln.status, b.get("odds")
+                o.touched = True
+            elif old is not None:
+                # W4's monthly recheck of an abandoned link. W4 decides a revival (REVIVE_CHECKS
+                # in a row) and says so with status "alive": the link comes back.
+                old.checks = sorted([Check(**b["check"])] + list(old.checks), key=lambda c: c.at,
+                                    reverse=True)[:CHECKS_KEPT]
+                if b.get("status") == "alive":
+                    o.doc.history.remove(old)
+                    old.status, old.odds = "alive", b.get("odds")
+                    old.reason = old.since = old.recheck_until = ""
+                    o.doc.links.append(old)
+                o.touched = True
+        elif kind == "abandon":
+            ln = self._link(o.doc, b["infohash"])
+            if ln is not None:
+                o.doc.links.remove(ln)
+                ln.status, ln.reason = "abandoned", b.get("reason", "")
+                ln.since, ln.recheck_until = b.get("since", ""), b.get("recheck_until", "")
+                o.doc.history.append(ln)
+                o.touched = True
+        elif kind == "search":
+            s = Search(last=b.get("last", ""), result=b.get("result", ""), next=b.get("next", ""))
+            for e in _all_entries(o.doc):
+                if (e.key if isinstance(e, Episode) else "") == b.get("unit", ""):
+                    e.search = s
+                    o.touched = True
+        else:
+            raise _Fail(f"unknown row kind {kind}")
+
+    def _describe_into(self, o, row, path, now):
+        disk = self._disk(path)
+        if not disk or not os.path.isfile(disk):
+            if row["tries"] < len(READY_WAITS_MIN):
+                # Moved before it was written: the move's row takes this one's magnet over.
+                raise _Defer("waiting", now + READY_WAITS_MIN[row["tries"]] * 60)
+            self.store.event("nfo_missing", "", path)
+            raise _Fail(f"{path} is not on the NAS")
+        is_show = o.kind == "show"
+        rel = _rel(o.target, path)
+        in_extras = any(d.lower() in EXTRAS_DIRS for d in rel.split("/")[:-1])
+        if (in_extras or is_extra_video(rel)) and not is_show:
+            return                              # a film's sample or extra: not one of its versions
+        folder = _base(_dir(path))
+        body = row["body"]
+        infohash = (body.get("infohash") or self._expected(path) or "").lower()
+        if infohash:
+            # The magnet is recorded now: it must not wait on Plex, and the seedbox copy may go.
+            self._original_link(o, infohash, body, None, now)
+        streams, plex_used = None, False
+        if self.plex is not None and not in_extras:    # Plex lists no extras-folder file as such
+            tries = row["tries"]
+            if tries < len(READY_WAITS_MIN):
+                if self._budget <= 0:
+                    raise _Defer("queued", 0)
+                self._budget -= 1
+                try:
+                    streams = self.plex.find(path, "show" if is_show else "movie")
+                except Exception as e:
+                    self.log(f"nfo: Plex lookup for {path} failed: {e}")
+                    streams = None
+                if streams is None and self._plex_had_its_chance(path, disk, is_show, now):
+                    pass                        # Plex does not list an old file at all: its name now
+                elif streams is None or not streams.ready:
+                    raise _Defer("waiting", now + READY_WAITS_MIN[tries] * 60)
+                else:
+                    plex_used = True
+            else:
+                self.store.event("nfo_no_plex", infohash, path)
+        d = describe(_base(path), folder, streams, "show" if is_show else "movie",
+                     release_name=body.get("release") or None)
+        st = os.stat(disk)
+        quality = _quality_from(d, plex_used and _used_streams(d), streams)
+        made = MadeFrom(release=d.made_from[0], by=d.made_from[1]) if d.made_from else None
+        doc = o.doc
+        if is_show:
+            entry = Episode(key="", on_nas=True, file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime),
+                            quality=quality, release=d.release_name, made_from=made)
+            r = d.release
+            if (r.episodes or r.air_date) and not in_extras:
+                entry.key = episode_key(r.season or 0, r.episodes, r.air_date)
+                self._seat(doc, r.season or 0, _dir(rel), entry)
+            else:
+                doc.extras = [e for e in doc.extras if e.file != rel] + [entry]
+            if not doc.title:
+                show = parse_release(_base(o.target) + " S01E01.mkv")
+                doc.title, doc.year = show.title or _base(o.target), show.year
+        else:
+            entry = Version(file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime), quality=quality,
+                            release=d.release_name, made_from=made, edition=d.release.edition or "")
+            old = next((v for v in doc.versions if v.file == rel), None)
+            if old is not None:
+                entry.search = old.search
+                doc.versions[doc.versions.index(old)] = entry
+            else:
+                doc.versions.append(entry)
+            if not doc.title:
+                doc.title = (streams.title if streams else "") or d.release.title or ""
+                doc.year = (streams.year if streams else None) or d.release.year
+            if streams and not doc.ids:
+                for i, g in enumerate(gd for gd in streams.guids if "://" in gd):
+                    t, v = g.split("://", 1)
+                    doc.ids.append(UniqueId(t, v, "true" if i == 0 else ""))
+        o.touched = True
+        if infohash:
+            self._original_link(o, infohash, body, entry, now)
+
+    def _seat(self, doc, number, folder, entry):
+        season = next((s for s in doc.seasons if s.number == number), None)
+        if season is None:
+            season = Season(number=number, folder=folder)
+            doc.seasons.append(season)
+            doc.seasons.sort(key=lambda s: s.number)
+        season.folder = folder
+        old = next((e for e in season.episodes if e.key == entry.key), None)
+        if old is not None:
+            entry.search = entry.search or old.search
+            season.episodes[season.episodes.index(old)] = entry
+        else:
+            season.episodes.append(entry)
+            season.episodes.sort(key=lambda e: e.key)
+
+    def _expected(self, path):
+        for dest, e in (self.store.get("nfo.expect", {}) or {}).items():
+            if path == dest or path.startswith(dest + "/"):
+                return e.get("infohash", "")
+        return ""
+
+    def _prune_expect(self, now):
+        expect = self.store.get("nfo.expect", {}) or {}
+        kept = {k: v for k, v in expect.items() if now - v.get("at", 0) < EXPECT_DAYS * 86400}
+        if kept != expect:
+            self.store.put("nfo.expect", kept)
+
+    @staticmethod
+    def _link(doc, infohash):
+        return next((ln for ln in doc.links if ln.infohash == infohash.lower()), None)
+
+    def _original_link(self, o, infohash, body, entry, now):
+        doc, is_show = o.doc, o.kind == "show"
+        unit = getattr(entry, "key", "") if entry is not None else ""
+        ln = self._link(doc, infohash)
+        if ln is not None:
+            if entry is None:
+                return
+            if ln.found.how == "original-download":
+                _fill_unknown(ln.quality, entry.quality)
+            if is_show and ln.covers_from != "file-list":
+                kind, covers, grows = _link_units(ln.name, True, unit)
+                if grows and unit:
+                    ln.covers = _grow(ln.covers, unit if kind == "episode" else unit[:3])
+            o.touched = True
+            return
+        qb = self._qb(infohash) or {}
+        name = qb.get("name") or body.get("release") or _base(body.get("file") or body.get("path") or
+                                                               "").rsplit(".", 1)[0]
+        uri = body.get("magnet") or qb.get("magnet_uri") or f"magnet:?xt=urn:btih:{infohash}"
+        kind, covers, grows = _link_units(name, is_show, unit)
+        if grows:
+            covers = (unit if kind == "episode" else unit[:3]) if unit else ""
+        quality = Quality.from_release(parse_release(name), source_from="name")
+        if entry is not None:
+            _fill_unknown(quality, entry.quality)
+        doc.links.append(Link(id=_next_id(doc), kind=kind, covers=covers, covers_from="name", status="unchecked",
+                              uri=uri, infohash=infohash, name=name, size=qb.get("size"), quality=quality,
+                              found=Found(how="original-download", via=body.get("via", ""), at=_iso_local(now))))
+        o.touched = True
+
+    def _qb(self, infohash):
+        if self.qbit is None:
+            return None
+        try:
+            rows = self.qbit.get_json("/api/v2/torrents/info", {"hashes": infohash})
+        except Exception as e:
+            self.log(f"nfo: qBittorrent lookup for {infohash} failed: {e}")
+            return None
+        return rows[0] if rows else None
+
+    def _add_link(self, o, b):
+        d = dict(b.get("link") or {})
+        infohash = (d.get("infohash") or "").lower()
+        made = d.get("made_from") if isinstance(d.get("made_from"), dict) else None
+        if made and d.get("for_file"):
+            # A known record of a master's source (N2): the master is made from it.
+            for e in _all_entries(o.doc):
+                if e.file == d["for_file"]:
+                    e.made_from = MadeFrom(release=str(made.get("release") or ""), by=str(made.get("by") or ""))
+                    o.touched = True
+        if not infohash or self._link(o.doc, infohash) is not None:
+            return
+        q = Quality(**{k: v for k, v in (d.get("quality") or {}).items() if k in Quality.__dataclass_fields__})
+        if not d.get("quality") and d.get("name"):
+            q = Quality.from_release(parse_release(d["name"]), source_from="name")
+        f = Found(**{k: v for k, v in (d.get("found") or {}).items() if k in Found.__dataclass_fields__})
+        o.doc.links.append(Link(id=_next_id(o.doc), kind=d.get("kind", ""), covers=d.get("covers", b.get("unit", "")),
+                                covers_from=d.get("covers_from", "name"), status=d.get("status", "unchecked"),
+                                odds=d.get("odds"), uri=d.get("uri", ""), infohash=infohash, name=d.get("name", ""),
+                                size=d.get("size"), quality=q, found=f, match=d.get("match", "")))
+        o.touched = True
+
+    def _removed(self, o, path):
+        rel = _rel(o.target, path.rstrip("/"))
+        doc = o.doc
+        gone = lambda f: f == rel or f.startswith(rel + "/")     # a file, or a folder of them
+        if isinstance(doc, MovieDoc):
+            doc.versions = [v for v in doc.versions if not gone(v.file)]
+        else:
+            doc.extras = [e for e in doc.extras if not gone(e.file)]
+            for e in _all_entries(doc):
+                if e.file and gone(e.file):
+                    e.on_nas, e.file, e.size, e.mtime = False, "", None, ""
+        o.touched = True
+
+    def _moved(self, o, row, now):
+        b = row["body"]
+        src, dest = b["src"].rstrip("/"), b["dest"].rstrip("/")
+        if b.get("is_dir"):
+            # A folder inside this .nfo's folder (a season folder renamed): its files' paths follow.
+            old, new = _rel(o.target, src), _rel(o.target, dest)
+            for e in _all_entries(o.doc):
+                if e.file.startswith(old + "/"):
+                    e.file = new + e.file[len(old):]
+            for s in getattr(o.doc, "seasons", []):
+                if s.folder == old:
+                    s.folder = new
+            o.touched = True
+            self.store.nfo_repath(src, dest, skip=row["id"])
+            return
+        src_t, dest_t = self.roots().target(src), self.roots().target(dest)
+        try:
+            so = self._doc(src_t[0]) if src_t else None
+        except _Missing:
+            so = None                           # the folder it came from is gone: nothing to carry
+        if so is None or not any(e.file == _rel(so.target, src) for e in _all_entries(so.doc)):
+            if dest_t and dest.lower().endswith(VIDEO_EXTS):
+                self._arrive_moved(row, src, dest, dest_t, now)
+            return
+        if dest_t and dest_t[0] == o.target and _dir(src) == _dir(dest):
+            self._rename_in_place(o, _rel(o.target, src), _rel(o.target, dest))
+        elif dest_t and src_t and dest_t[0] == src_t[0]:
+            self._move_within(self._doc(src_t[0]), _rel(src_t[0], src), _rel(src_t[0], dest))
+        else:
+            self._move_across(src_t, dest_t, src, dest)
+
+    def _arrive_moved(self, row, src, dest, dest_t, now):
+        """A file moved before its .nfo entry was made (Plex had not read it yet, or a loose movie
+        was put in its folder): describe it at its new path, with the waiting arrival's magnet."""
+        pending = [p for p in self.store.nfo_pending_for(src) if p["id"] != row["id"]]
+        body = {"file": dest, "via": "moved"}
+        for p in pending:
+            for k in ("infohash", "magnet", "release", "via"):
+                if p["body"].get(k):
+                    body[k] = p["body"][k]
+        self._describe_into(self._doc(dest_t[0]), {**row, "body": body}, dest, now)
+        self._absorbed.update(p["id"] for p in pending)
+
+    def _rename_in_place(self, o, old_rel, new_rel):
+        """The owner renamed the file: every field the new name carries is the new truth."""
+        entry = next((e for e in _all_entries(o.doc) if e.file == old_rel), None)
+        if entry is None:
+            return
+        r = parse_release(_base(new_rel))
+        named = Quality.from_release(r, source_from="name")
+        for f in fields(Quality):
+            if f.name not in ("source_from", "width", "fps") and getattr(named, f.name):
+                setattr(entry.quality, f.name, getattr(named, f.name))
+        if r.source:
+            entry.quality.source_from = "name"
+        entry.file = new_rel
+        if isinstance(entry, Version) and r.edition:
+            entry.edition = r.edition
+        if isinstance(entry, Episode) and (r.episodes or r.air_date):
+            key = episode_key(r.season or 0, r.episodes, r.air_date)
+            if key != entry.key:
+                for s in o.doc.seasons:
+                    if entry in s.episodes:
+                        s.episodes.remove(entry)
+                entry.key = key
+                self._seat(o.doc, r.season or 0, _dir(new_rel), entry)
+        o.touched = True
+
+    def _move_within(self, o, old_rel, new_rel):
+        entry = next((e for e in _all_entries(o.doc) if e.file == old_rel), None)
+        if entry is None:
+            return
+        entry.file = new_rel
+        if isinstance(entry, Episode):
+            for s in o.doc.seasons:
+                if entry in s.episodes:
+                    s.folder = _dir(new_rel)
+        o.touched = True
+
+    def _move_across(self, src_t, dest_t, src, dest):
+        """A file moved to another .nfo folder: its entry goes with it. Links that covered only it
+        move; links other entries share are copied."""
+        if not src_t:
+            return
+        so = self._doc(src_t[0])
+        derive(so.doc)
+        rel = _rel(so.target, src)
+        entry = next((e for e in _all_entries(so.doc) if e.file == rel), None)
+        if entry is None:
+            return
+        mine = set(entry.covered_by.split())
+        others = {i for e in _all_entries(so.doc) if e is not entry for i in e.covered_by.split()}
+        carried = [ln for ln in so.doc.links if ln.id in mine]
+        so.doc.links = [ln for ln in so.doc.links if ln.id not in mine or ln.id in others]
+        if isinstance(so.doc, MovieDoc):
+            so.doc.versions.remove(entry)
+        else:
+            for s in so.doc.seasons:
+                if entry in s.episodes:
+                    s.episodes.remove(entry)
+            if entry in so.doc.extras:
+                so.doc.extras.remove(entry)
+        so.touched = True
+        if not dest_t or dest_t[1] != so.kind:
+            return
+        do = self._doc(dest_t[0])
+        entry.file = _rel(do.target, dest)
+        if isinstance(do.doc, MovieDoc):
+            do.doc.versions.append(entry)
+            if not do.doc.title:
+                do.doc.title, do.doc.year = so.doc.title, so.doc.year
+        elif isinstance(entry, Episode) and entry.key:
+            self._seat(do.doc, int(entry.key[1:3]) if entry.key[:1] == "S" else 0, _dir(entry.file), entry)
+        else:
+            do.doc.extras.append(entry)
+        for ln in carried:
+            if self._link(do.doc, ln.infohash) is None:
+                ln.id = _next_id(do.doc)
+                do.doc.links.append(ln)
+        do.touched = True

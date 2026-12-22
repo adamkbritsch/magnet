@@ -28,6 +28,8 @@ import urllib.request
 from . import match as matching
 from . import qbstate, rules
 from .qbit import AuthRejected, UpstreamError
+from .nfo.service import WEAK_BELOW, NotBuilt
+from .nfo.writer import attention_clear, attention_post
 from .sonarr import SonarrError
 
 VERSION = "1.3.0"
@@ -83,6 +85,8 @@ class API:
             # Automatic's own wait out their superseeding in Seeding once they are in the library.
             sorter.automatic_done = self._finished_with
         self.seasons = seasons    # Seasons, or None: Sonarr's own folder is kept
+        self.nfo = None          # nfo.watch.NfoHooks: each import queued for its .nfo; None = off
+        self.nfo_api = None      # nfo.service.Nfo: the /v1/nfo routes; None = off (they answer 404)
         self._transfer_lock = threading.Lock()
         self._episodes = {}       # episode id -> (when, episode record), for naming seedbox rows
         self.sources = sources    # SourceSync, or None when Prowlarr is not configured
@@ -552,7 +556,23 @@ class API:
                 name = (self.gate.known.get(h) or {}).get("name") or h
                 items.append({"key": f"copy-{h}", "title": f"Could not copy {name} to the NAS",
                               "detail": message or "Bring it to the NAS by hand from the Seedbox tab."})
+        # Then what other parts posted (the poster guard, the .nfo writer), oldest first.
+        posted = sorted((self.store.get("attention.posted") or {}).values(), key=lambda p: p.get("at") or 0)
+        items += [{"key": p["key"], "title": p.get("title", ""), "detail": p.get("detail", "")} for p in posted]
         return items
+
+    def post_attention(self, body):
+        """{key, title, detail} adds or replaces an item; {key, clear: true} removes it."""
+        key = str((body or {}).get("key") or "")
+        if not key:
+            raise ValueError("an attention item needs a key")
+        if body.get("clear"):
+            attention_clear(self.store, key)
+        else:
+            if not body.get("title"):
+                raise ValueError("an attention item needs a title")
+            attention_post(self.store, key, str(body["title"]), str(body.get("detail") or ""))
+        return {"ok": True}
 
     # -- a show ------------------------------------------------------------------
     def show(self, series_id):
@@ -726,6 +746,8 @@ class API:
                     if self.seasons and self.seasons.enabled():
                         for eid, path in landed.items():
                             self.seasons.queue(ov["series"], path, [eid])
+                    if self.nfo:
+                        self.nfo.sonarr_done(tr["hash"], list(landed.values()))
                     self.store.update_transfer(tr["id"], "done", next(iter(landed.values())))
                     self.store.event("transferred", tr["hash"], f"{tr['name']}: on the NAS -- imported although "
                                                                 f"Sonarr scored its file's name lower ({ov['why']})")
@@ -745,6 +767,8 @@ class API:
                 if f:
                     if self.seasons and self.seasons.enabled() and f.get("path"):
                         self.seasons.queue(order["series"], f["path"], [order["episodeId"]])
+                    if self.nfo and f.get("path"):
+                        self.nfo.sonarr_done(tr["hash"], [f["path"]])
                     self.store.update_transfer(tr["id"], "done", f.get("path") or "imported")
                     self.store.event("transferred", tr["hash"], f"{tr['name']}: on the NAS, in place of the old file")
                 else:
@@ -775,6 +799,10 @@ class API:
                 if self.seasons and self.seasons.enabled():
                     for (series, p), eps in paths.items():
                         self.seasons.queue(series, p, eps)
+                if self.nfo and paths:
+                    # Each pass, done or not: a pack Sonarr only partly took still has these
+                    # files on the NAS, and the torrent's magnet is only certain while it is here.
+                    self.nfo.sonarr_done(tr["hash"], [p for _, p in paths])
                 if status == "done":
                     self.store.update_transfer(tr["id"], "done", next(iter(paths), (None, "imported"))[1])
                     self.store.event("transferred", tr["hash"], f"{tr['name']}: on the NAS")
@@ -1194,7 +1222,34 @@ def make_handler(api):
                     return self._json(200, api.activity(int(q.get("limit", 300)), int(q.get("since", 0))))
                 if method == "GET" and path == "/v1/show":
                     return self._json(200, api.show(int(q["id"])))
-                body = self._body() if method == "POST" else {}
+                body = self._body() if method in ("POST", "PUT") else {}
+                if path.startswith("/v1/nfo/"):
+                    n = api.nfo_api
+                    if n is None:
+                        # Off, or the volumes are not mounted: the Mac reads this as an older NAS.
+                        return self._json(404, {"error": "no such endpoint"})
+                    if path == "/v1/nfo/settings" and method == "GET":
+                        return self._json(200, n.settings())
+                    if path == "/v1/nfo/settings" and method == "PUT":
+                        return self._json(200, n.set_settings(body))
+                    if path == "/v1/nfo/notes" and method == "POST":
+                        return self._json(200, n.notes(body))
+                    if path == "/v1/nfo/process" and method == "POST":
+                        return self._json(200, n.process(body))
+                    if path == "/v1/nfo/known" and method == "POST":
+                        return self._json(200, n.known(body))
+                    if path == "/v1/nfo/weak" and method == "GET":
+                        return self._json(200, n.weak(int(q.get("below") or WEAK_BELOW)))
+                    try:
+                        if path == "/v1/nfo/live/next" and method == "GET":
+                            return self._json(200, n.live_next(str(q.get("site") or ""), int(q.get("limit") or 10)))
+                        if path == "/v1/nfo/live/result" and method == "POST":
+                            return self._json(200, n.live_result(body))
+                    except NotBuilt as e:
+                        return self._json(404, {"error": str(e)})
+                    return self._json(404, {"error": "no such endpoint"})
+                if method == "POST" and path == "/v1/attention":
+                    return self._json(200, api.post_attention(body))
                 if method == "GET" and path == "/v1/library":
                     return self._json(200, api.library())
                 if method == "POST" and path == "/v1/follow":
@@ -1325,5 +1380,8 @@ def make_handler(api):
 
         def do_POST(self):
             self._route("POST")
+
+        def do_PUT(self):
+            self._route("PUT")
 
     return Handler

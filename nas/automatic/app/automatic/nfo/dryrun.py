@@ -1,0 +1,148 @@
+"""G1's dry run (W1 Task 12): what step 1 would do to every movie file in the library. It writes
+nothing to the library: only its plan, in the service's data folder, and with --capture the Plex
+streams of each file, which the golden runner (nfo_golden.py) reads on the Mac.
+
+    docker exec magnet-automatic python3 -m automatic.nfo.dryrun movies [--capture PATH]
+
+Plex is asked at most PLEX_PER_S times a second, and the run waits while someone is watching."""
+import json
+import os
+import sys
+import time
+from dataclasses import asdict
+
+from .constants import EXTRAS_DIRS, VIDEO_EXTS, is_extra_video
+from .step1 import describe
+
+PLEX_PER_S = 4
+STREAM_WAIT_S = 60          # a stream is going: look again in a minute
+STREAM_CHECK_S = 30         # how often it asks whether someone is watching
+
+
+def _base(path):
+    return path.rstrip("/").rsplit("/", 1)[-1]
+
+
+def _dir(path):
+    return path.rstrip("/").rsplit("/", 1)[0]
+
+
+def movie_files(roots, paths):
+    """Every movie file under the Movies roots (relay paths), sorted: no samples, no extras, nothing
+    in a hidden folder."""
+    out = []
+    for root in roots:
+        host = paths.to_disk(root) if paths else root
+        if not host or not os.path.isdir(host):
+            continue
+        for here, dirs, files in os.walk(host):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in EXTRAS_DIRS)
+            for f in files:
+                if f.lower().endswith(VIDEO_EXTS) and not is_extra_video(f):
+                    rel = os.path.relpath(os.path.join(here, f), host)
+                    out.append(root.rstrip("/") + "/" + rel.replace(os.sep, "/"))
+    return sorted(out)
+
+
+def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None):
+    """(summary, plan). find(relay file) -> PlexStreams or None; capture, when a dict, gains
+    {file name: {"folder", "streams"}} for each file Plex lists."""
+    summary = {"files": 0, "would_rename": 0, "keep_name": {}, "no_plex": 0}
+    plan = []
+    last_call = last_check = float("-inf")
+    for f in files:
+        if clock() - last_check >= STREAM_CHECK_S:
+            while streaming():
+                sleep(STREAM_WAIT_S)
+            last_check = clock()
+        wait = last_call + 1 / PLEX_PER_S - clock()
+        if wait > 0:
+            sleep(wait)
+        last_call = clock()
+        streams = find(f)
+        name, folder = _base(f), _base(_dir(f))
+        if streams is None:
+            summary["no_plex"] += 1
+        elif capture is not None:
+            capture[name] = {"folder": folder, "streams": asdict(streams)}
+        d = describe(name, folder, streams, "movie")
+        summary["files"] += 1
+        if d.keep_name:
+            summary["keep_name"][d.keep_name] = summary["keep_name"].get(d.keep_name, 0) + 1
+        elif d.planned_name and d.planned_name != name:
+            summary["would_rename"] += 1
+            plan.append({"file": f, "planned": d.planned_name})
+    return summary, plan
+
+
+def report(files, find, streaming, data_dir, capture_path, day, sleep=time.sleep, clock=time.monotonic):
+    """Runs the dry run, writes /data/nfo-dryrun-<day>.json (and the capture), returns the
+    summary line."""
+    capture = {} if capture_path else None
+    summary, plan = run(files, find, streaming, sleep=sleep, clock=clock, capture=capture)
+    _write(os.path.join(data_dir, f"nfo-dryrun-{day}.json"), {"summary": summary, "plan": plan})
+    if capture_path:
+        _write(capture_path, capture)
+    return json.dumps(summary, sort_keys=True)
+
+
+def _write(path, value):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(value, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def movie_categories(db):
+    """The sorter's categories, read without writing: the service may be running on this file."""
+    import sqlite3
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT value FROM kv WHERE key='sorter.categories'").fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row else []
+
+
+def _from_env():
+    """The service's own Movies folders, path maps and Plex, as __main__ sets them up."""
+    from ..__main__ import plex_access
+    from ..plays import plex_sessions
+    from ..seasons import LibraryMap, Plex
+    from .paths import Paths
+    from .plexinfo import PlexLibrary
+
+    def pairs(spec):
+        return dict(p.split("=", 1) for p in (spec or "").split("|") if "=" in p)
+    data = os.environ.get("DATA_DIR", "/data")
+    library = LibraryMap(os.environ.get("LIBRARY_MAP", ""))      # as __main__ builds them
+    paths = Paths(pairs(os.environ.get("RELAY_MAP")), pairs(os.environ.get("PLEX_MAP")),
+                  library if library.roots else None, on_disk_at_relay=True)
+    cats = movie_categories(os.path.join(data, "automatic.db"))
+    roots = [f for c in cats if c.get("kind") == "movies" for f in c.get("folders") or []]
+    px = plex_access()
+    if not px:
+        raise SystemExit("no Plex: PLEX_URL and PLEX_PREFS are needed")
+    plex = PlexLibrary(Plex(*px, timeout=10), paths)
+    sessions = plex_sessions(*px)
+
+    def streaming():
+        try:
+            return int((sessions().get("MediaContainer") or {}).get("size", 0)) > 0
+        except Exception:
+            return False
+    return data, movie_files(roots, paths), (lambda f: plex.find(f, "movie")), streaming
+
+
+def main(argv):
+    if not argv or argv[0] != "movies":
+        print("usage: python3 -m automatic.nfo.dryrun movies [--capture PATH]", file=sys.stderr)
+        return 2
+    capture = argv[argv.index("--capture") + 1] if "--capture" in argv else None
+    data, files, find, streaming = _from_env()
+    print(report(files, find, streaming, data, capture, time.strftime("%Y%m%d")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

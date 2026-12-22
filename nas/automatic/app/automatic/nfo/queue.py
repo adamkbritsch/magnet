@@ -1,0 +1,82 @@
+"""Builders for the .nfo queue's rows. Each returns (target, kind, hash, body); producers pass it to
+Store.nfo_enqueue, and only the writer acts on the rows.
+
+The target is the .nfo's folder: a movie's `Title (Year)` folder or a show's folder (Roots works
+it out). A loose movie file has none: its rows use the file's own folder, with body["loose"] = True.
+
+A file row (arrival, process, moved, removed) is keyed by the file, not the torrent: a season
+pack's files are separate rows, and the sorter, the relay watcher and a Mac note about one file
+are one row. A retry of the same file is no new row; a replaced file (new size or mtime) is."""
+import hashlib
+from dataclasses import asdict
+
+
+def file_key(relpath, size, mtime):
+    return hashlib.sha1(f"{relpath}|{size}|{mtime}".encode()).hexdigest()[:16]
+
+
+def _rel(target, path):
+    base = target.rstrip("/") + "/"
+    return path[len(base):] if path.startswith(base) else path
+
+
+def _body(loose, **fields):
+    if loose:
+        fields["loose"] = True
+    return fields
+
+
+# ---- W1 kinds ----------------------------------------------------------------------------
+def arrival(target, file, infohash, magnet, release, via, replaced=False, size=0, mtime=0, loose=False):
+    return target, "arrival", file_key(_rel(target, file), size, mtime), _body(
+        loose, file=file, infohash=infohash or "", magnet=magnet or "", release=release or "", via=via,
+        replaced=replaced, size=size, mtime=mtime)
+
+
+def moved(target, src, dest, is_dir, replaced=False, size=0, mtime=0, loose=False):
+    # Keyed by both ends, so moving a file back to where it was is a new row.
+    key = file_key(f"{_rel(target, src)}>{_rel(target, dest)}", size, mtime)
+    return target, "moved", key, _body(loose, src=src, dest=dest, is_dir=is_dir, replaced=replaced, size=size,
+                                       mtime=mtime)
+
+
+def removed(target, path, size=0, mtime=0, loose=False):
+    return target, "removed", file_key(_rel(target, path), size, mtime), _body(loose, path=path, size=size,
+                                                                               mtime=mtime)
+
+
+def expect(target, src, dest_dir, dest_name, infohash):
+    return target, "expect", infohash, {"src": src, "dest_dir": dest_dir, "dest_name": dest_name or "",
+                                        "infohash": infohash}
+
+
+def process(target, path, reason, size=0, mtime=0, loose=False):
+    return target, "process", file_key(_rel(target, path), size, mtime), _body(loose, path=path, reason=reason,
+                                                                               size=size, mtime=mtime)
+
+
+def reread(target, nfo_path, size=0, mtime=0):
+    return target, "reread", file_key(_rel(target, nfo_path), size, mtime), {"path": nfo_path, "size": size,
+                                                                             "mtime": mtime}
+
+
+# ---- W4 kinds ----------------------------------------------------------------------------
+def link(target, unit, link):
+    # A known record of a master's source with no torrent (P9) has no infohash: keyed by its file,
+    # so two of them in one folder are two rows.
+    key = link.get("infohash", "") or f"made_from:{link.get('for_file', '')}"
+    return target, "link", key, {"unit": unit, "link": link}
+
+
+def check(target, infohash, check, status, odds):
+    return target, "check", f"{infohash}@{check.at}", {"infohash": infohash, "check": asdict(check),
+                                                        "status": status, "odds": odds}
+
+
+def abandon(target, infohash, reason, since, recheck_until):
+    return target, "abandon", f"{infohash}@{since}", {"infohash": infohash, "reason": reason, "since": since,
+                                                       "recheck_until": recheck_until}
+
+
+def search(target, unit, last, result, next):
+    return target, "search", f"{unit}@{last}", {"unit": unit, "last": last, "result": result, "next": next}

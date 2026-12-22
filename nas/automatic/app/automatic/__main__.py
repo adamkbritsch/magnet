@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 from .api import API, make_handler as api_handler
 from .gate import Gate, make_handler as gate_handler
@@ -17,6 +18,7 @@ from .space import SeedboxSpace
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
 from .plexmatch import PlexMatch
+from .plays import PlayLog, plex_sessions
 from .sonarr import Sonarr, read_api_key
 from .sources import Prowlarr, ProwlarrError, SourceSync, read_api_key as prowlarr_key
 from .store import Store
@@ -44,6 +46,46 @@ def plex_access():
         return (url.rstrip("/"), m.group(1)) if m else None
     except OSError:
         return None
+
+
+def nfo_enabled():
+    """The .nfo writer runs only when NFO_WRITE=true is set: missing or empty means off."""
+    return os.environ.get("NFO_WRITE", "").strip().lower() == "true"
+
+
+def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
+    """The .nfo files beside every film and show: one writer thread, fed by the sorter, Sonarr's
+    imports, the mover, the season tidy, Files' notes, the relay's finished jobs and a sweep.
+    Returns the context W4's runners share."""
+    from .nfo.paths import Paths, Roots
+    from .nfo.plexinfo import PlexLibrary
+    from .nfo.service import Nfo, NfoContext, sonarr_imdb
+    from .nfo.watch import NfoHooks, watch_run
+    from .nfo.writer import NfoWriter
+    from .sorter import MOVIES, TV
+    # The volumes are mounted at their relay paths (the mover's), so that is where files open.
+    paths = Paths(sorter.relay_map, sorter.plex_map, library if library.roots else None, on_disk_at_relay=True)
+
+    def roots():
+        cats = sorter.categories()
+        return Roots([f for c in cats if c["kind"] == MOVIES for f in c["folders"]],
+                     [f for c in cats if c["kind"] == TV for f in c["folders"]])
+    px = plex_access()
+    plex = PlexLibrary(Plex(*px, timeout=10), paths) if px else None
+    ctx = NfoContext(store=store, relay=sorter.relay, qbit=qbit, paths=paths, roots=roots, plex=plex, log=log,
+                     streaming=api.streaming, clock=time.time, torrents=api.torrents)
+    hooks = NfoHooks(store, roots, paths, log)
+    sorter.nfo = api.nfo = api.mover.nfo = hooks
+    if seasons:
+        seasons.nfo = hooks
+    rename = os.environ.get("NFO_RENAME", "0").strip().lower() in ("1", "true", "yes")
+    api.nfo_api = Nfo(ctx, env_rename=rename, hooks=hooks, series_imdb=sonarr_imdb(sonarr, paths))
+    writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming,
+                       created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"))
+    threading.Thread(target=writer.run, name="nfo", daemon=True).start()
+    threading.Thread(target=watch_run, args=(ctx,), kwargs={"finder": sorter.torrent_for}, name="nfo-watch",
+                     daemon=True).start()
+    return ctx
 
 
 def main():
@@ -141,15 +183,25 @@ def main():
                               streaming_mbps=float(env("MOVE_STREAMING_MBPS", "20")))
             threading.Thread(target=api.mover.run, name="mover", daemon=True).start()
     threading.Thread(target=space.run, name="space", daemon=True).start()
+    # The .nfo files need the sorter (its categories are the library's roots) and the volumes
+    # mounted at their relay paths (the mover's), where the files can be read. Off: /v1/nfo is 404.
+    nfo = None
+    if nfo_enabled() and sorter and api.mover:
+        nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
+    # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
+    px = plex_access()
+    if px:
+        threading.Thread(target=PlayLog(store, plex_sessions(*px), log=log).run, name="plays", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
     api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))
     threading.Thread(target=gate_srv.serve_forever, name="gate", daemon=True).start()
     log(f"magnet-automatic: gate on :{gate_srv.server_address[1]}, API on :{api_srv.server_address[1]};"
         f" seedbox login {'present' if qbit.configured else 'NOT SET'};"
         f" season folders {'on, ' + str(len(library.roots)) + ' library folders' if seasons else 'off'};"
-        f" moves between volumes {'on, ' + str(len(api.mover.roots)) + ' volumes' if api.mover else 'off'}")
+        f" moves between volumes {'on, ' + str(len(api.mover.roots)) + ' volumes' if api.mover else 'off'};"
+        f" .nfo files {'on' if nfo else 'off'}")
     api_srv.serve_forever()
 
 

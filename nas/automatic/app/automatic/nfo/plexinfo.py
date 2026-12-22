@@ -1,0 +1,144 @@
+"""What Plex knows about one file: its item, ids and streams.
+
+Plex calls use the client's own timeout (the nfo thread builds its client with timeout=10).
+Errors from Plex propagate: the writer treats them like "not ready yet" and tries again later."""
+import time
+from dataclasses import dataclass
+
+PAGE = 50
+MAX_PAGES = 4
+INDEX_PAGE = 500              # the full walk's page size
+INDEX_TTL_S = 3600            # how long a section's full index is reused
+LIST_TYPE = {"movie": 1, "show": 4}
+
+
+def _text(v):
+    """A Plex value as text: 23.976 stays "23.976", None is ""."""
+    return "" if v is None else str(v)
+
+
+@dataclass(frozen=True)
+class PlexStreams:
+    rating_key: str
+    title: str
+    year: int | None
+    edition: str
+    guids: tuple
+    width: int | None
+    video_resolution: str
+    video_codec: str
+    video_profile: str
+    bitrate: int | None
+    audio_codec: str
+    audio_channels: int | None
+    dovi: bool
+    display_title: str            # the video stream's
+    color_trc: str
+    ready: bool                   # the Part carries streams: Plex has analysed the file
+    extended_display_title: str = ""   # the video stream's; today's HDR10+ detection reads it too
+    frame_rate: str = ""               # the video stream's frameRate as Plex gives it, "" while unknown
+    scan_type: str = ""                # the video stream's scanType: progressive | interlaced | ""
+
+
+def _parts(meta):
+    for m in meta.get("Media") or []:
+        if m.get("proxyType"):        # an optimized version is a Media of its own
+            continue
+        for p in m.get("Part") or []:
+            yield m, p
+
+
+class PlexLibrary:
+    def __init__(self, plex, paths, clock=time.time):
+        self.plex = plex
+        self.paths = paths
+        self.clock = clock
+        self._sections = (float("-inf"), [])
+        self._index = {}              # (section, kind) -> (built at, {Plex part file: ratingKey})
+
+    def section_for(self, plex_path):
+        """The section whose folders hold this Plex path. The section list is cached an hour."""
+        if not plex_path:
+            return None
+        when, sections = self._sections
+        if self.clock() - when > 3600 or not sections:
+            data = self.plex.get("/library/sections") or {}
+            sections = [(d.get("key"), [loc.get("path", "").rstrip("/") for loc in d.get("Location") or []])
+                        for d in data.get("Directory") or []]
+            self._sections = (self.clock(), sections)
+        return next((k for k, locs in sections
+                     if any(p and (plex_path == p or plex_path.startswith(p + "/")) for p in locs)), None)
+
+    def refresh(self, relay_path):
+        """Ask Plex to scan only this path."""
+        plex_path = self.paths.to_plex(relay_path)
+        section = self.section_for(plex_path)
+        if section:
+            self.plex.refresh(section, plex_path)
+
+    def find(self, relay_file, kind):
+        """The Plex item and streams for this file, or None when Plex does not list it. The
+        newest MAX_PAGES pages of its section first (new arrivals), then the section's full
+        index (a backfill of old files)."""
+        plex_path = self.paths.to_plex(relay_file)
+        section = self.section_for(plex_path)
+        if not section:
+            return None
+        for page in range(MAX_PAGES):
+            data = self.plex.get(f"/library/sections/{section}/all?type={LIST_TYPE[kind]}&sort=addedAt:desc"
+                                 f"&X-Plex-Container-Start={page * PAGE}&X-Plex-Container-Size={PAGE}") or {}
+            items = data.get("Metadata") or []
+            for meta in items:
+                if any(p.get("file") == plex_path for _, p in _parts(meta)):
+                    return self._streams(meta.get("ratingKey"), plex_path)
+            if len(items) < PAGE:
+                return None
+        rating_key = self._full_index(section, kind).get(plex_path)
+        return self._streams(rating_key, plex_path) if rating_key else None
+
+    def known_absent(self, relay_file, kind):
+        """True when the section's full index (at most an hour old) has no Part for this file:
+        Plex does not list it at all, as against not having scanned it yet."""
+        plex_path = self.paths.to_plex(relay_file)
+        section = self.section_for(plex_path)
+        return bool(section) and plex_path not in self._full_index(section, kind)
+
+    def _full_index(self, section, kind):
+        when, index = self._index.get((section, kind), (float("-inf"), None))
+        if index is not None and self.clock() - when <= INDEX_TTL_S:
+            return index
+        index, start = {}, 0
+        while True:
+            data = self.plex.get(f"/library/sections/{section}/all?type={LIST_TYPE[kind]}"
+                                 f"&X-Plex-Container-Start={start}&X-Plex-Container-Size={INDEX_PAGE}") or {}
+            items = data.get("Metadata") or []
+            for meta in items:
+                for _, p in _parts(meta):
+                    if p.get("file"):
+                        index[p["file"]] = meta.get("ratingKey")
+            if len(items) < INDEX_PAGE:
+                break
+            start += INDEX_PAGE
+        self._index[(section, kind)] = (self.clock(), index)
+        return index
+
+    def _streams(self, rating_key, plex_path):
+        found = (self.plex.get(f"/library/metadata/{rating_key}") or {}).get("Metadata") or []
+        meta = found[0] if found else {}
+        for media, part in _parts(meta):
+            if part.get("file") != plex_path:
+                continue
+            streams = part.get("Stream") or []
+            video = next((s for s in streams if s.get("streamType") == 1), {})
+            return PlexStreams(
+                rating_key=str(meta.get("ratingKey", rating_key)), title=meta.get("title", ""),
+                year=meta.get("year"), edition=meta.get("editionTitle", "") or "",
+                guids=tuple(g.get("id", "") for g in meta.get("Guid") or []), width=media.get("width"),
+                video_resolution=str(media.get("videoResolution", "") or ""),
+                video_codec=media.get("videoCodec", "") or "", video_profile=media.get("videoProfile", "") or "",
+                bitrate=media.get("bitrate"), audio_codec=media.get("audioCodec", "") or "",
+                audio_channels=media.get("audioChannels"), dovi=bool(video.get("DOVIPresent")),
+                display_title=video.get("displayTitle", "") or "", color_trc=video.get("colorTrc", "") or "",
+                ready=bool(streams), extended_display_title=video.get("extendedDisplayTitle", "") or "",
+                frame_rate=_text(video.get("frameRate")), scan_type=_text(video.get("scanType")))
+        return None

@@ -39,6 +39,49 @@ CREATE TABLE IF NOT EXISTS events (
     hash TEXT NOT NULL DEFAULT '',
     message TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS nfo_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,            -- the .nfo's folder, as a relay path
+    kind TEXT NOT NULL,
+    hash TEXT NOT NULL DEFAULT '',   -- infohash, or the entry key (nfo/queue.py)
+    body TEXT NOT NULL DEFAULT '{}',
+    state TEXT NOT NULL DEFAULT 'queued',   -- queued | written | waiting | failed
+    tries INTEGER NOT NULL DEFAULT 0,
+    due REAL NOT NULL DEFAULT 0,
+    created REAL NOT NULL, updated REAL NOT NULL,
+    UNIQUE (target, kind, hash)
+);
+CREATE TABLE IF NOT EXISTS plays (       -- every play Plex reported; never pruned
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,                    -- when this poll first saw it
+    session TEXT NOT NULL DEFAULT '', rating_key TEXT NOT NULL DEFAULT '',
+    file TEXT NOT NULL DEFAULT '',       -- the Part file being played
+    product TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT '',
+    account TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS nfo_items (
+    path TEXT PRIMARY KEY,           -- the .nfo file, relay path
+    kind TEXT NOT NULL,              -- movie | show
+    redownload INTEGER,              -- NULL until scored
+    reason TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0, mtime REAL NOT NULL DEFAULT 0,   -- of the file as last written
+    written REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS nfo_links (     -- the writer's index of every link, rebuilt per .nfo on each write
+    target TEXT NOT NULL, link_id TEXT NOT NULL,
+    kind TEXT NOT NULL, covers TEXT NOT NULL DEFAULT '',
+    infohash TEXT NOT NULL DEFAULT '', uri TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
+    size INTEGER, status TEXT NOT NULL DEFAULT '', odds REAL,
+    checked TEXT NOT NULL DEFAULT '', since TEXT NOT NULL DEFAULT '', recheck_until TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (target, link_id)
+);
+CREATE TABLE IF NOT EXISTS nfo_checks (    -- the check log: every result, never pruned
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded REAL NOT NULL,
+    target TEXT NOT NULL, link_id TEXT NOT NULL, infohash TEXT NOT NULL DEFAULT '', units TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL, seeders INTEGER NOT NULL, leechers INTEGER NOT NULL, completed INTEGER NOT NULL,
+    trackers INTEGER NOT NULL, method TEXT NOT NULL, confirmed INTEGER NOT NULL
+);
 """
 
 
@@ -140,6 +183,16 @@ class Store:
         self._exec("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (key, json.dumps(value)))
 
+    def update(self, key, fn):
+        """Read, change and write one key under the lock: fn(old value or None) -> new value."""
+        with self._lock:
+            rows = self._db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchall()
+            value = fn(json.loads(rows[0]["value"]) if rows else None)
+            self._db.execute("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET "
+                             "value=excluded.value", (key, json.dumps(value)))
+            self._db.commit()
+            return value
+
     # -- events ------------------------------------------------------------------
     def event(self, kind, h, message):
         self._exec("INSERT INTO events (at, kind, hash, message) VALUES (?,?,?,?)", (time.time(), kind, h, message))
@@ -147,3 +200,163 @@ class Store:
 
     def events(self, limit=200):
         return self._rows("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
+
+
+    # -- the .nfo queue: producers add rows, only the writer acts on them --------------
+    def nfo_enqueue(self, target, kind, hash, body, due=0):
+        now = time.time()
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO nfo_queue (target, kind, hash, body, due, created, updated) "
+                "VALUES (?,?,?,?,?,?,?)", (target, kind, hash, json.dumps(body), due, now, now))
+            self._db.commit()
+            return cur.rowcount == 1
+
+    def nfo_due(self, now, limit):
+        rows = self._rows("SELECT * FROM nfo_queue WHERE state IN ('queued','waiting') AND due <= ? "
+                          "ORDER BY created, id LIMIT ?", (now, limit))
+        for r in rows:
+            r["body"] = json.loads(r["body"])
+        return rows
+
+    def nfo_add_magnet(self, target, kind, hash, body):
+        """A second report of a queued file that knows its torrent: the row gains the magnet.
+        A row already written goes back to the writer, which then adds the link."""
+        with self._lock:
+            rows = self._db.execute("SELECT id, body, state FROM nfo_queue WHERE target=? AND kind=? AND hash=?",
+                                    (target, kind, hash)).fetchall()
+            if not rows:
+                return False
+            rid, old, state = rows[0]["id"], json.loads(rows[0]["body"]), rows[0]["state"]
+            if old.get("infohash") or not body.get("infohash"):
+                return False
+            for k in ("infohash", "magnet", "release", "via"):
+                if body.get(k):
+                    old[k] = body[k]
+            back = ", state='queued', due=0, tries=0" if state == "written" else ""
+            self._db.execute(f"UPDATE nfo_queue SET body=?, updated=?{back} WHERE id=?",
+                             (json.dumps(old), time.time(), rid))
+            self._db.commit()
+            return True
+
+    def nfo_pending_for(self, path):
+        """The arrival / process rows still waiting for this file (a move takes their magnet over)."""
+        rows = self._rows("SELECT * FROM nfo_queue WHERE state IN ('queued','waiting') AND kind IN "
+                          "('arrival','process') AND (json_extract(body,'$.file')=? OR json_extract(body,'$.path')=?) "
+                          "ORDER BY id", (path, path))
+        for r in rows:
+            r["body"] = json.loads(r["body"])
+        return rows
+
+    def nfo_mark(self, ids, state, due=0, bump=None):
+        """bump: whether this counts as one of the rows' tries (waiting and failed do, unless told)."""
+        if not ids:
+            return
+        bump = int(state in ("waiting", "failed") if bump is None else bool(bump))
+        marks = ",".join("?" * len(ids))
+        self._exec(f"UPDATE nfo_queue SET state=?, due=?, tries=tries+?, updated=? WHERE id IN ({marks})",
+                   (state, due, bump, time.time(), *ids))
+
+    _PATH_FIELDS = ("file", "path", "src", "dest", "dest_dir")
+
+    def nfo_repath(self, old, new, skip=None):
+        """A folder moved from old to new: the rows still to do under it (their target and their
+        paths) follow it. A row that lands on one already there gives it its magnet and goes."""
+        old, new = old.rstrip("/"), new.rstrip("/")
+
+        def moved(p):
+            return new + p[len(old):] if isinstance(p, str) and (p == old or p.startswith(old + "/")) else p
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM nfo_queue WHERE state IN ('queued','waiting')").fetchall()
+            for r in rows:
+                body = json.loads(r["body"])
+                target, changed = moved(r["target"]), {k: moved(body[k]) for k in self._PATH_FIELDS if k in body}
+                if r["id"] == skip or (target == r["target"] and all(body[k] == v for k, v in changed.items())):
+                    continue
+                body.update(changed)
+                try:
+                    self._db.execute("UPDATE nfo_queue SET target=?, body=?, updated=? WHERE id=?",
+                                     (target, json.dumps(body), time.time(), r["id"]))
+                except sqlite3.IntegrityError:
+                    there = self._db.execute("SELECT id, body FROM nfo_queue WHERE target=? AND kind=? AND hash=?",
+                                             (target, r["kind"], r["hash"])).fetchone()
+                    have = json.loads(there["body"])
+                    if body.get("infohash") and not have.get("infohash"):
+                        have.update({k: body[k] for k in ("infohash", "magnet", "release") if body.get(k)})
+                        self._db.execute("UPDATE nfo_queue SET body=?, state='queued', due=0, updated=? WHERE id=?",
+                                         (json.dumps(have), time.time(), there["id"]))
+                    self._db.execute("DELETE FROM nfo_queue WHERE id=?", (r["id"],))
+            self._db.commit()
+
+    def nfo_prune(self, older_than):
+        with self._lock:
+            cur = self._db.execute("DELETE FROM nfo_queue WHERE state='written' AND updated < ?", (older_than,))
+            self._db.commit()
+            return cur.rowcount
+
+    # -- the .nfo index ------------------------------------------------------------------
+    def nfo_item(self, path):
+        rows = self._rows("SELECT * FROM nfo_items WHERE path=?", (path,))
+        return rows[0] if rows else None
+
+    def nfo_index(self, path, kind, redownload, reason, size, mtime):
+        self._exec("INSERT INTO nfo_items (path, kind, redownload, reason, size, mtime, written) "
+                   "VALUES (?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET kind=excluded.kind, "
+                   "redownload=excluded.redownload, reason=excluded.reason, size=excluded.size, "
+                   "mtime=excluded.mtime, written=excluded.written",
+                   (path, kind, redownload, reason, size, mtime, time.time()))
+
+    def nfo_unindex(self, path):
+        """A folder that moved or went: its index row goes (its links: nfo_links_set(path, []))."""
+        self._exec("DELETE FROM nfo_items WHERE path=?", (path,))
+
+    def nfo_items(self, kind=None):
+        if kind is None:
+            return self._rows("SELECT * FROM nfo_items ORDER BY path")
+        return self._rows("SELECT * FROM nfo_items WHERE kind=? ORDER BY path", (kind,))
+
+    _LINK_COLS = ("link_id", "kind", "covers", "infohash", "uri", "name", "size", "status", "odds", "checked",
+                  "since", "recheck_until")
+    _LINK_DEFAULTS = {"covers": "", "infohash": "", "uri": "", "name": "", "size": None, "status": "",
+                      "odds": None, "checked": "", "since": "", "recheck_until": ""}
+
+    def nfo_links_set(self, target, links):
+        """Replace this target's links in one transaction (the writer, after each write)."""
+        rows = [(target, *(ln.get(c, self._LINK_DEFAULTS.get(c)) for c in self._LINK_COLS)) for ln in links]
+        with self._lock:
+            with self._db:
+                self._db.execute("DELETE FROM nfo_links WHERE target=?", (target,))
+                self._db.executemany(f"INSERT INTO nfo_links (target, {', '.join(self._LINK_COLS)}) "
+                                     f"VALUES ({','.join('?' * (len(self._LINK_COLS) + 1))})", rows)
+
+    def nfo_links(self, kind=None, target=None):
+        where, args = [], []
+        if kind is not None:
+            where.append("kind=?")
+            args.append(kind)
+        if target is not None:
+            where.append("target=?")
+            args.append(target)
+        sql = "SELECT * FROM nfo_links" + (" WHERE " + " AND ".join(where) if where else "")
+        return self._rows(sql + " ORDER BY target, link_id", args)
+
+    # -- the check log: every result, never pruned -----------------------------------------
+    # -- the play log (never pruned) -----------------------------------------------------
+    def play_add(self, at, session, rating_key, file, product, platform, device, account):
+        self._exec("INSERT INTO plays (at, session, rating_key, file, product, platform, device, account) "
+                   "VALUES (?,?,?,?,?,?,?,?)", (at, session, rating_key, file, product, platform, device, account))
+
+    def plays(self, since=0):
+        return self._rows("SELECT * FROM plays WHERE at>=? ORDER BY id", (since,))
+
+    def nfo_check_log(self, target, link_id, infohash, units, check):
+        self._exec("INSERT INTO nfo_checks (recorded, target, link_id, infohash, units, at, seeders, leechers, "
+                   "completed, trackers, method, confirmed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (time.time(), target, link_id, infohash, json.dumps(list(units)), check.at, check.seeders,
+                    check.leechers, check.completed, check.trackers, check.method, check.confirmed))
+
+    def nfo_check_history(self, target, link_id):
+        rows = self._rows("SELECT * FROM nfo_checks WHERE target=? AND link_id=? ORDER BY id", (target, link_id))
+        for r in rows:
+            r["units"] = json.loads(r["units"]) if r["units"] else []
+        return rows

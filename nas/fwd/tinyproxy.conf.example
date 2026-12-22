@@ -19,7 +19,7 @@ ConnectPort 563
 # IP. Source-IP allowlisting is useless here because Docker SNATs published ports
 # to the bridge gateway, so authenticate instead.
 # The real file (gitignored) carries the generated password.
-BasicAuth adam CHANGE_ME
+BasicAuth owner CHANGE_ME
 
 DisableViaHeader Yes
 LogLevel Warning

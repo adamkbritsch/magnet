@@ -223,6 +223,95 @@ class Sorting(unittest.TestCase):
     def kinds(self, n=20):
         return [e["kind"] for e in self.store.events(n)]
 
+    # -- Files' place: Movies (W1 Task 10a) ------------------------------------------------------
+    def place_movie(self, name, files, **kw):
+        return self.s.place(dict({"category": "Movies", "name": name,
+                                  "files": [{"path": p, "size": z} for p, z in files]}, **kw))
+
+    FILM = [("/queue/Media/Inbox/q.mkv", 5 * GB), ("/queue/Media/Inbox/q.en.srt", 1000)]
+
+    def test_place_movies_joins_the_existing_title_year_folder_on_any_volume(self):
+        self.relay.listing = {"/queue/Disk3/Movies": [{"name": "Quiet Bay (2015)", "is_dir": True,
+                                                       "path": "/queue/Disk3/Movies/Quiet Bay (2015)"}]}
+        got = self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM, volume="/queue/Media")
+        folder = "/queue/Disk3/Movies/Quiet Bay (2015)"
+        self.assertEqual(got, {"folder": folder, "loose": False,
+                               "places": [{"path": p, "dest": folder} for p, _ in self.FILM]})
+        self.assertEqual(self.relay.made, [], "the folder is there already")
+
+    def test_place_movies_joins_a_film_folder_inside_a_collection_folder(self):
+        self.relay.listing = {
+            "/queue/Disk2/Movies": [{"name": "Bay Collection", "is_dir": True, "path": "/queue/Disk2/Movies/Bay Collection"}],
+            "/queue/Disk2/Movies/Bay Collection": [{"name": "Quiet Bay (2015)", "is_dir": True,
+                                                    "path": "/queue/Disk2/Movies/Bay Collection/Quiet Bay (2015)"}]}
+        got = self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)
+        self.assertEqual(got["folder"], "/queue/Disk2/Movies/Bay Collection/Quiet Bay (2015)")
+
+    def test_place_movies_makes_a_new_folder_on_the_roomiest_volume_or_the_one_given(self):
+        got = self.place_movie("Sky-Hook (2011) [1080p WEB-DL x264 AAC 2.0]", self.FILM)
+        self.assertEqual((got["folder"], got["loose"]), ("/queue/Disk2/Movies/Sky-Hook (2011)", False))
+        self.assertEqual(self.relay.made, ["/queue/Disk2/Movies/Sky-Hook (2011)"])
+        got = self.place_movie("Sky-Hook (2011) [1080p WEB-DL x264 AAC 2.0]", self.FILM, volume="/queue/Media")
+        self.assertEqual(got["folder"], "/queue/Media/Movies/Sky-Hook (2011)")
+
+    def test_place_movies_without_a_year_is_loose_in_the_root(self):
+        got = self.place_movie("Untitled Home Video", self.FILM)
+        self.assertEqual((got["folder"], got["loose"]), ("/queue/Disk2/Movies", True))
+        self.assertEqual(self.place_movie("Untitled Home Video", self.FILM, volume="/queue/Media")["folder"],
+                         "/queue/Media/Movies")
+        self.assertEqual(self.relay.made, [])
+
+    def test_place_movies_dry_creates_nothing(self):
+        got = self.place_movie("Sky-Hook (2011)", self.FILM, dry=True)
+        self.assertEqual(got["folder"], "/queue/Disk2/Movies/Sky-Hook (2011)")
+        self.assertEqual(self.relay.made, [])
+        with self.assertRaises(ValueError):                       # no room anywhere: the sorter's reason
+            self.place_movie("Sky-Hook (2011)", [("/queue/Media/Inbox/q.mkv", 2000 * GB)], dry=True)
+
+    def test_place_tv_reply_is_unchanged(self):
+        got = self.s.place({"category": "TV", "name": "Example.Show.S01E01.1080p.WEB-DL-GRP", "dry": True,
+                            "files": [{"path": "/queue/Media/Inbox/Example.Show.S01E01.1080p.WEB-DL-GRP.mkv",
+                                       "size": GB}]})
+        self.assertEqual(set(got), {"show", "places"})
+        self.qb.cats["Other"] = {"savePath": "/downloads/Other"}
+        self.s.tick()
+        with self.assertRaisesRegex(ValueError, "is not placed episode by episode"):
+            self.s.place({"category": "Other", "name": "x", "files": []})
+
+    # -- W4's reserved category and worker folder ----------------------------------------------
+    def test_check_category_is_reserved(self):
+        h = "c" * 40
+        self.qb.cats["magnet-check"] = {}
+        self.qb.torrents.append({"hash": h, "name": "Probe Film 2015 1080p BluRay", "category": "magnet-check",
+                                 "added_on": T0 + 10, "progress": 1.0, "state": "stoppedUP", "amount_left": 0,
+                                 "content_path": "/downloads/magnet-check/Probe Film 2015 1080p BluRay"})
+        self.qb.file_lists[h] = [{"name": "Probe Film 2015 1080p BluRay/p.mkv", "size": GB}]
+        for _ in range(3):
+            self.s.tick()
+        self.assertNotIn("magnet-check", {c["name"] for c in self.s.categories()})
+        self.assertEqual(self.relay.jobs, [])
+        self.assertEqual([p for p in self.qb.posts if p[1].get("hashes") == h], [], "no superseed, no parking")
+        self.assertEqual(self.qb.deleted, [])
+
+    def test_sorter_never_touches_worker_folder(self):
+        named = []
+        for m in ("exists", "stat", "enqueue", "mkdir", "move"):
+            real = getattr(self.relay, m)
+            setattr(self.relay, m, lambda *a, _real=real, **k: (named.extend(str(x) for x in a), _real(*a, **k))[1])
+        real_call = self.relay.call
+        self.relay.call = lambda method, path, params=None, body=None: (
+            named.extend([path, str(params), str(body)]), real_call(method, path, params, body))[1]
+        self.torrent("d" * 40, "Worker Job 2015 1080p", [("Worker Job 2015 1080p/w.mkv", GB)], category="Movies")
+        self.qb.torrents[-1]["content_path"] = "/downloads/.magnet-worker/Worker Job 2015 1080p"
+        with self.assertRaises(ValueError):
+            self.s.copy_when_done("/seedbox/downloads/.magnet-worker/job.json", "/queue/Disk2/Movies")
+        self.store.put("sorter.pending", [{"id": "old", "src": "/seedbox/downloads/.magnet-worker/job.json",
+                                           "dest_dir": "/queue/Disk2/Movies", "dest_name": None,
+                                           "on_conflict": None, "at": T0}])
+        for _ in range(3):
+            self.s.tick()
+        self.assertEqual([n for n in named if "/.magnet-worker" in n], [])
+
     # -- will Plex match it? --------------------------------------------------------------
     def test_a_movie_plex_matches_by_its_file_name_is_copied_as_it_is(self):
         self.s.matcher = FakeMatcher({"movie": [("Film", 2011)]})
@@ -628,8 +717,11 @@ class Sorting(unittest.TestCase):
     def test_placing_refuses_what_has_no_episode_or_is_not_tv(self):
         with self.assertRaisesRegex(ValueError, "no episode"):
             self.s.place({"category": "TV", "name": "Notes", "files": [{"path": "/queue/Media/x/readme.txt", "size": 1}]})
-        with self.assertRaisesRegex(ValueError, "not placed"):
+        with self.assertRaisesRegex(ValueError, "nothing in it to place"):
             self.s.place({"category": "Movies", "name": "Film.2020", "files": []})
+        self.s.change({"action": "add", "name": "Audiobooks", "folders": ["/queue/Disk2/Books"]})
+        with self.assertRaisesRegex(ValueError, "Audiobooks is not placed episode by episode"):
+            self.s.place({"category": "Audiobooks", "name": "Book", "files": []})
 
     # -- the check every category gets -------------------------------------------------
     def held(self):

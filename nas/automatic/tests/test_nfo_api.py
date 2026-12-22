@@ -1,0 +1,405 @@
+"""The .nfo service's context and endpoints (made-up titles only)."""
+import http.server
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import types
+import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
+
+from automatic.nfo import queue
+from automatic.nfo.doc import MovieDoc
+from automatic.nfo.paths import Paths, Roots
+from automatic.api import API, make_handler
+from automatic.nfo.doc import MadeFrom, read_doc
+from automatic.nfo.service import Nfo, NfoContext, sonarr_imdb
+from automatic.nfo.watch import NfoHooks
+from automatic.nfo.writer import NfoWriter
+from automatic.seasons import LibraryMap
+from automatic.store import Store
+from test_nfo_writer import FakeLibrary, streams
+
+MOVIES, TV = "/queue/Disk2/Movies", "/queue/Disk2/TV-Shows"
+FILM = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+
+
+class Context(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        disk = os.path.join(self.tmp, "Disk2")
+        os.makedirs(os.path.join(disk, "Movies", "Quiet Bay (2015)"))
+        os.makedirs(os.path.join(disk, "Movies", "Empty Film (2001)"))
+        with open(os.path.join(disk, "Movies", "Quiet Bay (2015)", FILM), "wb") as f:
+            f.write(b"x" * 10)
+        self.store = Store(os.path.join(self.tmp, "s.db"))
+        paths = Paths({"/queue/Disk2": disk}, {}, LibraryMap(""))
+        roots = lambda: Roots([MOVIES], [TV])
+        self.ctx = NfoContext(store=self.store, relay=None, qbit=None, paths=paths, roots=roots, plex=None,
+                              log=lambda m: None, streaming=lambda: False, clock=lambda: 1_800_000_000.0)
+        NfoHooks(self.store, roots, paths, lambda m: None).arrived(f"{MOVIES}/Quiet Bay (2015)/{FILM}", via="mac")
+        NfoWriter(self.store, roots, FakeLibrary({FILM: streams()}), None, lambda m: None, paths=paths).tick()
+
+    def test_read_gives_the_targets_doc_or_none(self):
+        doc = self.ctx.read(f"{MOVIES}/Quiet Bay (2015)")
+        self.assertIsInstance(doc, MovieDoc)
+        self.assertEqual([v.file for v in doc.versions], [FILM])
+        self.assertIsNone(self.ctx.read(f"{MOVIES}/Empty Film (2001)"))
+        self.assertIsNone(self.ctx.torrents, "optional: W4's metadata check passes its Torrents")
+
+    def test_enqueue_takes_a_builders_row(self):
+        row = queue.abandon(f"{MOVIES}/Quiet Bay (2015)", "a" * 40, "displaced", 1_800_000_000.0, "")
+        self.assertTrue(self.ctx.enqueue(row))
+        self.assertFalse(self.ctx.enqueue(row), "the same row twice is one row")
+
+    def test_attention_posts_and_clears_by_key(self):
+        self.ctx.attention("nfo-worker-stale", "The seedbox worker stopped", "no results for 30 min")
+        self.assertEqual(self.store.get("attention.posted")["nfo-worker-stale"]["at"], 1_800_000_000.0)
+        self.ctx.attention_clear("nfo-worker-stale")
+        self.assertNotIn("nfo-worker-stale", self.store.get("attention.posted") or {})
+
+
+MASTER = "Example Movie (2001) [2160p BluRay AI-Enhanced x265 10bit HDR10 DTS 5.1].mkv"
+SOURCE = "Example.Movie.2001.1080p.BluRay.x264.DTS.5.1-GRP"
+
+
+class Endpoints(unittest.TestCase):
+    """The real handler on a free port, as the other API tests run it."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.disk = os.path.join(self.tmp, "Disk2")
+        os.makedirs(os.path.join(self.disk, "Movies"))
+        os.makedirs(os.path.join(self.disk, "TV-Shows"))
+        self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.paths = Paths({"/queue/Disk2": self.disk}, {}, LibraryMap(""))
+        self.roots = lambda: Roots([MOVIES], [TV])
+        self.ctx = NfoContext(store=self.store, relay=None, qbit=None, paths=self.paths, roots=self.roots,
+                              plex=None, log=lambda m: None, streaming=lambda: False,
+                              clock=lambda: 1_800_000_000.0)
+        self.lib = FakeLibrary()
+        self.writer = NfoWriter(self.store, self.roots, None, None, lambda m: None, paths=self.paths)
+        self.imdb = {}
+        self.nfo = Nfo(self.ctx, env_rename=False, series_imdb=lambda target: self.imdb.get(target, ""))
+        gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""),
+                                     known={})
+        self.api = API(gate, None, self.store, "tok", ("/downloads/", "/seedbox/downloads/"), log=lambda m: None)
+        self.api.nfo_api = self.nfo
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.api))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def call(self, method, path, body=None, token="tok"):
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(self.url + path, data=data, method=method)
+        if token:
+            r.add_header("Authorization", f"Bearer {token}")
+        if data is not None:
+            r.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def file(self, relay, size=10):
+        host = self.paths.to_host(relay)
+        os.makedirs(os.path.dirname(host), exist_ok=True)
+        with open(host, "wb") as f:
+            f.write(b"x" * size)
+        return relay
+
+    def written(self, relay):
+        self.file(relay)
+        NfoHooks(self.store, self.roots, self.paths, lambda m: None).arrived(relay, via="mac")
+        self.writer.tick()
+        return relay
+
+    def rows(self):
+        return [(r["kind"], r["state"]) for r in self.store._rows("SELECT kind, state FROM nfo_queue ORDER BY id")]
+
+    def doc(self, target):
+        return self.ctx.read(target)
+
+    # -- settings ------------------------------------------------------------------------
+    def test_settings_default_from_env_and_put_persists(self):
+        self.assertEqual(self.call("GET", "/v1/nfo/settings"), (200, {"rename": False}))
+        fresh = NfoContext(**{**self.ctx.__dict__, "store": Store(os.path.join(self.tmp, "t.db"))})
+        self.assertEqual(Nfo(fresh, env_rename=True).settings(), {"rename": True}, "a fresh NAS: its env")
+        self.store.put("nfo.rename.halted", {"key": "poster-guard-missing"})
+        self.assertEqual(self.call("PUT", "/v1/nfo/settings", {"rename": True}), (200, {"rename": True}))
+        self.assertIsNone(self.store.get("nfo.rename.halted"), "switching it on clears a halt")
+        self.assertEqual(Nfo(self.ctx, env_rename=False).settings(), {"rename": True}, "kept in the store")
+        self.assertEqual(self.call("PUT", "/v1/nfo/settings", {"rename": False}), (200, {"rename": False}))
+
+    def test_settings_put_rejects_a_non_bool(self):
+        for body in ({"rename": "yes"}, {"rename": 1}, {}):
+            status, _ = self.call("PUT", "/v1/nfo/settings", body)
+            self.assertEqual(status, 400, body)
+        self.assertEqual(self.nfo.settings(), {"rename": False})
+
+    # -- notes and process ---------------------------------------------------------------
+    def test_notes_queue_each_kind_and_reject_an_unknown_op_whole(self):
+        show = f"{TV}/Example Show"
+        self.file(f"{show}/Season 01/Example Show - S01E01.mkv")
+        self.file(f"{show}/Season 01/Example Show - S01E02.mkv")
+        film = self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        before = len(self.rows())
+        bad = {"notes": [{"op": "arrived", "path": show, "is_dir": True, "via": "mac"}, {"op": "renamed", "path": film}]}
+        self.assertEqual(self.call("POST", "/v1/nfo/notes", bad), (400, {"error": "unknown note op 'renamed'"}))
+        self.assertEqual(self.call("POST", "/v1/nfo/notes", {"notes": [{"op": "moved", "to": film}]})[0], 400)
+        self.assertEqual(len(self.rows()), before, "nothing queued from a refused batch")
+        notes = {"notes": [
+            {"op": "arrived", "path": show, "is_dir": True, "via": "mac"},
+            {"op": "moved", "from": film, "to": f"{MOVIES}/Quiet Bay (2015)/Quiet Bay (2015).mkv", "is_dir": False},
+            {"op": "removed", "path": f"{show}/Season 01/Example Show - S01E09.mkv"},
+            {"op": "expect", "src": "/seedbox/downloads/Movies/Sky-Hook.2011.1080p.WEB-DL-GRP",
+             "dest_dir": MOVIES, "dest_name": "Sky-Hook (2011)", "hash": "b" * 40}]}
+        self.assertEqual(self.call("POST", "/v1/nfo/notes", notes), (200, {"queued": 5}))
+        self.assertEqual(sorted(k for k, s in self.rows()[before:]), ["arrival", "arrival", "expect", "moved", "removed"])
+
+    def test_a_removed_folder_note_drops_its_entries_and_a_gone_folder_its_index(self):
+        show = f"{TV}/Example Show"
+        self.written(f"{show}/Season 01/Example Show - S01E01.mkv")
+        self.written(f"{show}/Season 02/Example Show - S02E01.mkv")
+        gone = self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        shutil.rmtree(self.paths.to_host(f"{show}/Season 01"))
+        shutil.rmtree(self.paths.to_host(f"{MOVIES}/Quiet Bay (2015)"))
+        got = self.call("POST", "/v1/nfo/notes", {"notes": [{"op": "removed", "path": f"{show}/Season 01"},
+                                                           {"op": "removed", "path": f"{MOVIES}/Quiet Bay (2015)"}]})
+        self.assertEqual(got, (200, {"queued": 2}))
+        self.writer.tick()
+        files = [e.file for s in self.doc(show).seasons for e in s.episodes if e.on_nas]
+        self.assertEqual(files, ["Season 02/Example Show - S02E01.mkv"])
+        self.assertIsNotNone(self.store.nfo_item(show))
+        self.assertIsNone(self.store.nfo_item(f"{MOVIES}/Quiet Bay (2015)"), gone)
+        self.assertEqual(self.store.nfo_links(target=f"{MOVIES}/Quiet Bay (2015)"), [])
+
+    def test_process_rejects_an_unknown_reason_and_more_than_500_paths(self):
+        film = self.file(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        self.assertEqual(self.call("POST", "/v1/nfo/process", {"paths": [film], "reason": "sweep"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/nfo/process", {"paths": [film] * 501, "reason": "backfill"})[0], 400)
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.call("POST", "/v1/nfo/process", {"paths": [film, "/queue/Disk2/Other/x.mkv"],
+                                                               "reason": "backfill"}), (200, {"queued": 1}))
+        self.assertEqual(self.rows(), [("process", "queued")])
+
+    # -- known records -------------------------------------------------------------------
+    def row(self, h, name, nas_path, **kw):
+        return dict({"infohash": h * 40, "name": name, "nas_path": nas_path, "sources": ["sorter"],
+                     "first_seen": "2026-01-02T03:04:05Z", "trackers": [], "magnet": f"magnet:?xt=urn:btih:{h * 40}"}, **kw)
+
+    def test_known_attaches_matching_rows_and_counts_the_rest(self):
+        film = self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        rows = [self.row("c", "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP", film),
+                self.row("d", "Quiet.Bay.2015.720p.WEB-DL.DD5.1-GRP", film),
+                self.row("e", "Other.Film.2001.1080p.BluRay-GRP", f"{MOVIES}/Other Film (2001)/x.mkv")]
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": rows}), (200, {"attached": 1, "unmatched": 2}))
+        self.writer.tick()
+        doc = self.doc(f"{MOVIES}/Quiet Bay (2015)")
+        known = [ln for ln in doc.links if ln.infohash == "c" * 40]
+        self.assertEqual([(ln.found.how, ln.found.at, ln.uri) for ln in known],
+                         [("known-record", "2026-01-02T03:04:05Z", "magnet:?xt=urn:btih:" + "c" * 40)])
+        self.assertIn(known[0].id, doc.versions[0].covered_by.split())
+        self.assertFalse(any(ln.infohash == "d" * 40 for ln in doc.links), "a worse release is never the link")
+
+    def test_known_made_from_row_attaches_by_basename_and_matches_the_source(self):
+        self.written(f"{MOVIES}/Example Movie (2001)/{MASTER}")
+        row = self.row("f", SOURCE, MASTER, made_from={"release": SOURCE, "by": "visionary"})
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": [row]}), (200, {"attached": 1, "unmatched": 0}))
+        self.writer.tick()
+        doc = self.doc(f"{MOVIES}/Example Movie (2001)")
+        self.assertEqual(doc.versions[0].made_from, MadeFrom(SOURCE, "visionary"))
+        link = next(ln for ln in doc.links if ln.infohash == "f" * 40)
+        self.assertEqual(doc.versions[0].covered_by, link.id, "the 1080p source covers its 4K master")
+
+    def test_known_row_with_no_magnet_gets_one_with_its_trackers(self):
+        film = self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        row = self.row("c", "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP", film, magnet="",
+                       trackers=["udp://tracker.example:1337/announce", "https://t.example/a?x=1&y=2"])
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": [row]})[1]["attached"], 1)
+        self.writer.tick()
+        uri = next(ln.uri for ln in self.doc(f"{MOVIES}/Quiet Bay (2015)").links if ln.infohash == "c" * 40)
+        self.assertEqual(uri, "magnet:?xt=urn:btih:" + "c" * 40 + "&dn=Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP"
+                              "&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce&tr=https%3A%2F%2Ft.example%2Fa%3Fx%3D1%26y%3D2")
+
+    def test_known_made_from_rows_with_no_hash_set_made_from_and_add_no_link(self):
+        other = "Example Movie (2001) [1080p BluRay AI-Enhanced x264 DTS 5.1].mkv"
+        self.written(f"{MOVIES}/Example Movie (2001)/{MASTER}")
+        self.written(f"{MOVIES}/Example Movie (2001)/{other}")
+        rows = [dict(self.row("f", SOURCE, MASTER, made_from={"release": SOURCE, "by": "visionary"}), infohash="",
+                     magnet=""),
+                dict(self.row("g", SOURCE, other, made_from={"release": SOURCE, "by": "ai"}), infohash="", magnet="")]
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": rows}), (200, {"attached": 2, "unmatched": 0}))
+        self.writer.tick()
+        doc = self.doc(f"{MOVIES}/Example Movie (2001)")
+        self.assertEqual(sorted((v.file, v.made_from) for v in doc.versions),
+                         sorted([(MASTER, MadeFrom(SOURCE, "visionary")), (other, MadeFrom(SOURCE, "ai"))]),
+                         "both rows land: one folder, two files")
+        self.assertEqual([ln for ln in doc.links if ln.found.how == "known-record"], [], "no link: it is searched")
+
+    def test_known_made_from_basename_on_two_files_is_unmatched(self):
+        self.written(f"{MOVIES}/Example Movie (2001)/{MASTER}")
+        self.written(f"{MOVIES}/Example Movie (2001) Copy/Example Movie (2001)/{MASTER}")
+        rows = [self.row("f", SOURCE, MASTER, made_from={"release": SOURCE, "by": "visionary"}),
+                self.row("a", SOURCE, "No Such Master.mkv", made_from={"release": SOURCE, "by": "ai"})]
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": rows}), (200, {"attached": 0, "unmatched": 2}))
+        self.assertNotIn("link", [k for k, _ in self.rows()])
+
+    # -- weak, live, attention -----------------------------------------------------------
+    def test_weak_lists_scored_items_below_the_threshold(self):
+        self.store.nfo_index(f"{MOVIES}/A (2001)", "movie", 40, "one seeder", 1, 1)
+        self.store.nfo_index(f"{MOVIES}/B (2002)", "movie", 80, "", 1, 1)
+        self.store.nfo_index(f"{TV}/C", "show", None, "", 1, 1)
+        want = [{"path": f"{MOVIES}/A (2001)", "kind": "movie", "redownload": 40, "reason": "one seeder"}]
+        self.assertEqual(self.call("GET", "/v1/nfo/weak?below=60"), (200, want))
+        self.assertEqual(self.call("GET", "/v1/nfo/weak"), (200, want), "60 unless said")
+        self.assertEqual(len(self.call("GET", "/v1/nfo/weak?below=90")[1]), 2)
+
+    def test_live_endpoints_say_not_built_until_w4(self):
+        self.enterContext(mock.patch.dict(sys.modules, {"automatic.nfo.search": None}))   # as if not on disk
+        for method, path, body in (("GET", "/v1/nfo/live/next?site=example&limit=5", None),
+                                   ("POST", "/v1/nfo/live/result", {"id": "j1", "outcome": "no-results", "results": []})):
+            self.assertEqual(self.call(method, path, body),
+                             (404, {"error": "live search is not built on this NAS yet"}))
+
+    def stub_search(self, items, remaining=None):
+        stub = types.ModuleType("automatic.nfo.search")
+        seen = {}
+
+        def live_next(store, site, limit):
+            seen["next"] = (site, limit)
+            return {"items": items, "remaining": remaining} if remaining is not None else items
+
+        def live_result(store, body):
+            seen["result"] = body
+            return {"ok": True}
+        stub.live_next, stub.live_result = live_next, live_result
+        sys.modules["automatic.nfo.search"] = stub
+        self.addCleanup(sys.modules.pop, "automatic.nfo.search", None)
+        return seen
+
+    def test_live_next_passes_page_and_remaining_through(self):
+        item = {"id": "j1", "query": "Quiet Bay 2015", "target": "movie", "min_seeders": 2,
+                "page": "https://example.invalid/torrent/1/"}
+        seen = self.stub_search([item], remaining=7)
+        self.assertEqual(self.call("GET", "/v1/nfo/live/next?site=example&limit=5"), (200, {"items": [item], "remaining": 7}))
+        self.assertEqual(seen["next"], ("example", 5))
+        self.stub_search([item])
+        self.assertEqual(self.call("GET", "/v1/nfo/live/next?site=example"), (200, {"items": [item]}))
+        body = {"id": "j1", "outcome": "no-results", "results": []}
+        self.assertEqual(self.call("POST", "/v1/nfo/live/result", body), (200, {"ok": True}))
+
+    def test_live_items_carry_imdb_from_the_nfo_or_sonarr(self):
+        self.writer.plex = FakeLibrary({FILM: streams()})
+        self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        self.written(f"{TV}/Example Show/Season 01/Example Show - S01E01.mkv")
+        self.imdb[f"{TV}/Example Show"] = "tt0000002"
+        items = [{"id": "m", "query": "Quiet Bay 2015", "target": "movie", "min_seeders": 2,
+                  "nfo_target": f"{MOVIES}/Quiet Bay (2015)"},
+                 {"id": "s", "query": "Example Show S01", "target": "season", "min_seeders": 2,
+                  "nfo_target": f"{TV}/Example Show"},
+                 {"id": "x", "query": "Elsewhere", "target": "movie", "min_seeders": 2}]
+        self.stub_search(items)
+        got = self.call("GET", "/v1/nfo/live/next?site=example&limit=5")[1]["items"]
+        self.assertEqual([i.get("imdb") for i in got], ["tt0000001", "tt0000002", None])
+
+    def test_sonarr_imdb_finds_the_series_by_its_folder_and_caches(self):
+        calls = []
+
+        class FakeSonarr:
+            def get(self, path, **params):
+                calls.append(path)
+                return [{"path": "/tv/Example Show", "imdbId": "tt0000002"}, {"path": "/tv/Other", "imdbId": ""}]
+        paths = types.SimpleNamespace(from_sonarr=lambda p: p.replace("/tv/", f"{TV}/"))
+        look = sonarr_imdb(FakeSonarr(), paths, clock=lambda: 0.0)
+        self.assertEqual((look(f"{TV}/Example Show"), look(f"{TV}/Other"), look(f"{TV}/Missing")), ("tt0000002", "", ""))
+        self.assertEqual(calls, ["series"], "one series list per 10 minutes")
+
+    def test_posted_attention_items_show_and_clear(self):
+        self.assertEqual(self.call("POST", "/v1/attention", {"key": "poster-guard-missing", "title": "Posters missing",
+                                                             "detail": "3 films"}), (200, {"ok": True}))
+        self.assertEqual(self.api.attention()[-1],
+                         {"key": "poster-guard-missing", "title": "Posters missing", "detail": "3 films"})
+        self.assertEqual(self.call("POST", "/v1/attention", {"title": "no key"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/attention", {"key": "poster-guard-missing", "clear": True}),
+                         (200, {"ok": True}))
+        self.assertEqual(self.api.attention(), [])
+        self.api.nfo_api = None
+        self.assertEqual(self.call("POST", "/v1/attention", {"key": "k", "title": "t"}), (200, {"ok": True}),
+                         "not an /v1/nfo route: on whether or not the writer is")
+
+    # -- off, and the token --------------------------------------------------------------
+    def test_nfo_routes_are_404_when_the_writer_is_off(self):
+        self.api.nfo_api = None
+        for method, path, body in (("GET", "/v1/nfo/settings", None), ("PUT", "/v1/nfo/settings", {"rename": True}),
+                                   ("POST", "/v1/nfo/notes", {"notes": []}), ("GET", "/v1/nfo/weak", None),
+                                   ("GET", "/v1/nfo/live/next?site=x", None)):
+            self.assertEqual(self.call(method, path, body), (404, {"error": "no such endpoint"}), path)
+
+    def test_put_needs_the_token_like_every_v1_route(self):
+        self.assertEqual(self.call("PUT", "/v1/nfo/settings", {"rename": True}, token=None)[0], 401)
+        self.assertEqual(self.call("PUT", "/v1/nfo/settings", {"rename": True}, token="wrong")[0], 401)
+        self.assertEqual(self.call("PUT", "/v1/overview", {}), (404, {"error": "no such endpoint"}))
+        self.assertEqual(self.nfo.settings(), {"rename": False})
+
+
+class Startup(unittest.TestCase):
+    def test_the_nfo_writer_is_off_unless_nfo_write_is_set(self):
+        from unittest import mock
+        import automatic.__main__ as main
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NFO_WRITE", None)
+            self.assertFalse(main.nfo_enabled())
+        for value, on in (("true", True), ("TRUE", True), ("false", False), ("", False), ("yes", False)):
+            with mock.patch.dict(os.environ, {"NFO_WRITE": value}):
+                self.assertEqual(main.nfo_enabled(), on, value)
+
+    def test_start_nfo_wires_every_hook_and_starts_both_threads(self):
+        from unittest import mock
+        import automatic.__main__ as main
+        started = []
+
+        class Thread:
+            def __init__(self, target=None, args=(), kwargs=None, name="", daemon=False):
+                self.name, self.kwargs, self.target = name, kwargs or {}, target
+
+            def start(self):
+                started.append((self.name, self.kwargs))
+                targets.append(self.target)
+        targets = []
+        sorter = types.SimpleNamespace(relay_map={"/queue/Disk2": "/vol/Disk2"}, plex_map={}, relay=object(), nfo=None,
+                                       torrent_for=lambda src: None,
+                                       categories=lambda: [{"kind": "tv", "folders": [TV]},
+                                                           {"kind": "movies", "folders": [MOVIES]}])
+        api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None,
+                                    mover=types.SimpleNamespace(nfo=None))
+        seasons = types.SimpleNamespace(nfo=None)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        with mock.patch.object(main.threading, "Thread", Thread), \
+                mock.patch.dict(os.environ, {"NFO_RENAME": "1", "DATA_DIR": tmp}), \
+                mock.patch.object(main, "plex_access", lambda: None):
+            ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, seasons, LibraryMap(""), None)
+        self.assertIs(sorter.nfo, api.nfo)
+        self.assertIs(api.mover.nfo, api.nfo)
+        self.assertIs(seasons.nfo, api.nfo)
+        self.assertEqual(api.nfo_api.settings(), {"rename": True})
+        self.assertEqual(ctx.roots().movies, [MOVIES])
+        self.assertEqual(ctx.paths.to_disk(f"{MOVIES}/x.mkv"), f"{MOVIES}/x.mkv")
+        self.assertEqual([n for n, _ in started], ["nfo", "nfo-watch"])
+        self.assertIs(started[1][1]["finder"], sorter.torrent_for)
+        self.assertEqual(targets[0].__self__.created_log, os.path.join(tmp, "nfo-created.jsonl"), "G1's rollback list")
+
+
+if __name__ == "__main__":
+    unittest.main()

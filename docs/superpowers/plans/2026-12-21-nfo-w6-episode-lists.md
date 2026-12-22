@@ -36,7 +36,9 @@
 - Nothing gets downloaded without the owner's pick. The report lists; it never grabs. Picks go through the normal path (seedbox, then the sorter).
 - TV episodes are never renamed.
 - Uncertain "missing" episodes are marked `missing="unconfirmed"` and kept out of the number until confirmed. The owner can correct one by hand in the file.
+- A show can span the manual TV root and `tv-automated` (W8, owner 12-21). Each root's show folder has its own `tvshow.nfo`, listing only its own files. Missing episodes are worked out over the show's files in every root, matched by the show's ids (tvdb, else imdb), so an episode in the other root is never reported missing.
 - NAS work: check Plex sessions before deploying; Sonarr calls use the patient client with short retries, because stream-guard freezes Sonarr while someone streams.
+- Deploys (the owner, 12-21): ssh deploys are allowed once made reliable (short calls; long steps detached with a log; every step verified; a dropped call is UNKNOWN until checked). Stream-guard first, then the NAS lock (`~/nas-lock` with `--chat "Magnet: Automatic"`). Tell the hub when a deploy starts and again when it is verified.
 - TVmaze pacing: at most 1 call a second (its documented limit is 20 per 10 s). Stop that run on a 429.
 - Only the Automatic chat deploys `nas/automatic`.
 
@@ -47,6 +49,7 @@
 3. A multi-episode file (`S01E02-E03`) satisfies both listed episodes. Test: Task 2 `test_a_multi_episode_file_covers_both_listed_episodes`.
 4. A failed lookup (Sonarr frozen, TVmaze 429 or unreachable) keeps the last list. A show never loses its missing entries because one lookup failed, and the writer never waits on a lookup. Test: Task 3 `test_a_failed_lookup_keeps_the_last_list`.
 5. The owner confirms an `unconfirmed` entry by hand (sets `missing=""`): a later refresh keeps that value. Test: Task 3 `test_a_hand_confirmed_entry_survives_a_refresh`.
+6. A show in both the manual TV root and `tv-automated`: an episode in either root is never missing, and the show is one row in the report. Tests: Task 2 `test_an_episode_in_the_other_root_is_never_missing`; Task 3 `test_a_show_in_both_tv_roots_is_matched_by_its_ids`; Task 4 `test_a_show_in_two_roots_is_one_row`.
 
 ---
 
@@ -141,11 +144,12 @@ git commit -m "NFO: a show's real episodes from Sonarr, else TVmaze"
 
 **Interfaces:**
 - Consumes: W1's `ShowDoc`, `Season`, `Episode`, `Quality` (`doc.py`) and `units.key_parts`; Task 1's `EpisodeList`.
-- Produces: `apply_list(doc: ShowDoc, lst: EpisodeList | None, today: str, pins: dict[str, str]) -> None` (it mutates `doc`).
+- Produces: `apply_list(doc: ShowDoc, lst: EpisodeList | None, today: str, pins: dict[str, str], others: tuple[ShowDoc, ...] = (), carries_missing: bool = True) -> None` (it mutates `doc` only). `others` are the same show's docs in the other TV roots (Task 3 finds them by ids).
 
 Rules:
 - `doc.episode_list` is `lst.source`, or `"none"` when `lst` is None. With no list, nothing else changes, and existing missing entries stay as they are.
-- **A listed episode is on the NAS** when any on-NAS entry's key covers its season and number. A multi-episode file covers each of its numbers; date keys match by date.
+- **A listed episode is on the NAS** when any on-NAS entry's key, in `doc` or in any of `others`, covers its season and number. A multi-episode file covers each of its numbers; date keys match by date.
+- **A show in two roots** (owner, 12-21: `tv-automated`, W8). Each doc lists only its own files. Only one doc holds the show's missing entries (`carries_missing`), so they are counted and searched once. That is the manual root's doc, where picks land, since TV placement never picks an automated folder. A show only in `tv-automated` holds its own. A doc with `carries_missing=False` drops its missing entries, and the carrying doc works them out again.
 - **On-NAS entries get the list's `title` and `aired` when empty.** An on-NAS file whose listed `kind` is `extra` moves to `doc.extras`. On-NAS files never become unconfirmed: a file on the NAS is always a unit.
 - **A listed `regular` or `special` episode, aired on or before `today` and not on the NAS, becomes a missing entry:**
   - in its season's block (a new `Season` when none exists, `folder=""`), with `on_nas="false"` and empty `file`, `size` and `mtime`;
@@ -169,6 +173,9 @@ def test_an_entry_the_list_dropped_is_kept_unconfirmed(self):
 def test_pins_win(self):
 def test_no_list_changes_nothing_but_episode_list(self):
 def test_daily_show_keys_by_air_date(self):
+def test_an_episode_in_the_other_root_is_never_missing(self):
+    # "Example Show" S01E01-E02 in the manual root, S01E03 in tv-automated; list S01E01-E04
+    # -> the manual doc's missing is S01E04 only; the tv-automated doc (carries_missing=False) has none
 ```
 
 After `apply_list`, W1's `derive(doc)` must give `missing` = the confirmed missing count, and the summary's `<missing>` must list those keys (", "-separated, I1). One test asserts this through `derive`.
@@ -206,11 +213,12 @@ CREATE TABLE IF NOT EXISTS nfo_lists (
 );
 ```
 
-  - **The `nfo_items` migration** (`Store._migrate()`, run from `__init__`; `ALTER TABLE ... ADD COLUMN` only when `PRAGMA table_info` lacks it): `missing INTEGER NOT NULL DEFAULT 0`, `missing_linked INTEGER NOT NULL DEFAULT 0`, `missing_bytes INTEGER NOT NULL DEFAULT 0`.
+  - **The `nfo_items` migration** (`Store._migrate()`, run from `__init__`; `ALTER TABLE ... ADD COLUMN` only when `PRAGMA table_info` lacks it): `missing INTEGER NOT NULL DEFAULT 0`, `missing_linked INTEGER NOT NULL DEFAULT 0`, `missing_bytes INTEGER NOT NULL DEFAULT 0`, and `show_ids TEXT NOT NULL DEFAULT ''` (the show's `uniqueid`s as `tvdb:<id> imdb:<id>`, for finding the same show in another TV root).
   - **`Lists(ctx, sonarr, tvmaze: TVMaze, clock=time.time, every_days=CHECK_EVERY_DAYS)`:**
     - `get(target) -> tuple[EpisodeList | None, dict]` (the list and the pins);
     - `save_derived(target, doc)` stores `derived`;
     - `pin_hand_edits(target, doc)` sets a pin for each entry whose `missing` differs from `derived`;
+    - `siblings(target) -> tuple[str, ...]`: the same show's folders in other TV roots, by ids (rules below);
     - `tick() -> int` refreshes up to 20 stale shows a tick (older than `every_days`, or flagged), oldest first;
     - `run(interval=300)`.
   - **Queue kind `episodes`:** target = the show folder; hash = the list's fetch time. A refresh queues one; the writer applies the new list on its next pass.
@@ -221,10 +229,15 @@ Rules:
 - **A flagged show.** An arrival in a show whose new key is not on its list flags that show (kv `nfo.lists.flag`) for the next tick.
 - **The writer** (one hook in its per-folder loop, for show docs, after the rows are applied and before `derive`): `apply_list(doc, *lists.get(target), today=<today's date on the NAS>)`, then `derive`, write, then `lists.save_derived(target, doc)`.
   - A `reread` row for a show calls `lists.pin_hand_edits(target, doc)` first.
+  - **The same show in another TV root** (owner, 12-21; W8's `tv-automated`). `Lists.siblings(target) -> tuple[str, ...]` gives the other show folders whose `show_ids` share this show's tvdb id, or, with no tvdb id, its imdb id, each under a different TV root.
+    - The writer reads them with `ctx.read` and passes them to `apply_list` as `others`.
+    - `carries_missing` is False when this folder is under `tv-automated` and a sibling is in a manual root.
+    - After writing a show that has siblings, it queues an `episodes` row for each one (hash `sibling:<this doc's written>`). A file that lands in one root then leaves the other folder's missing entries on that folder's next pass.
   - After `derive`, `nfo_index` also stores:
     - `missing`: confirmed missing entries;
     - `missing_linked`: those with a non-empty `covered_by`;
-    - `missing_bytes`, worked out per missing entry from the links in its `covered_by`: an episode link's size; else a pack's size divided by the number of units it covers, the smallest of those estimates.
+    - `missing_bytes`, worked out per missing entry from the links in its `covered_by`: an episode link's size; else a pack's size divided by the number of units it covers, the smallest of those estimates;
+    - `show_ids`, from the doc's `uniqueid`s.
 - **`__main__`** starts the `nfo-lists` thread when W1's `nfo` thread runs.
 
 - [ ] **Step 1: Write the failing tests**
@@ -238,7 +251,10 @@ def test_stale_lists_refresh_and_queue_an_episodes_row(self):
 def test_sonarr_is_skipped_while_streaming(self):
 def test_an_arrival_off_the_list_flags_its_show(self):
 def test_index_carries_missing_counts_and_bytes(self):
-def test_migration_adds_columns_once(self):             # an old DB file gains the 3 columns; a second open changes nothing
+def test_migration_adds_columns_once(self):             # an old DB file gains the 4 columns; a second open changes nothing
+def test_a_show_in_both_tv_roots_is_matched_by_its_ids(self):
+    # "Example Show" (tvdb 100001) in the manual root and in tv-automated under another folder name -> siblings;
+    # "Other Show" with another tvdb id -> not; a write in one root queues an episodes row for the other
 ```
 
 - [ ] **Step 2: Run them.** Expected: ERROR / FAIL.
@@ -267,6 +283,7 @@ git commit -m "NFO: episode lists cached, refreshed weekly and applied by the wr
     - `volume` is the relay volume root (`/queue/<Vol>`);
     - `volume_free_bytes` comes from `os.statvfs` on that root.
   - Only shows with `missing_real > 0` are listed, most missing first. Same auth as every `/v1/*`; 404 when the writer is off (W1 Task 11).
+  - A show in two TV roots is one row: only the carrying folder (Task 2) has missing entries, so the other folder never appears. `show` and `volume` are the carrying folder's.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -274,6 +291,7 @@ git commit -m "NFO: episode lists cached, refreshed weekly and applied by the wr
 def test_missing_lists_shows_with_missing_episodes_most_first(self):
 def test_free_space_is_the_shows_own_volume(self):        # two made-up volumes Disk2 / Disk3 in temp dirs
 def test_missing_is_404_when_the_writer_is_off(self):
+def test_a_show_in_two_roots_is_one_row(self):            # "Example Show" in the manual root and tv-automated -> one row, the manual folder's
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL (404 on the route).
@@ -288,10 +306,12 @@ git commit -m "NFO: the missing-episodes report endpoint"
 
 ### Task 5: Deploy and gate G5
 
-- [ ] **Step 1: Deploy.**
+- [ ] **Step 1: Deploy** (the deploy rules in Global Constraints).
   - Pull, run the full suite and push.
-  - Check Plex sessions (the stream-guard ACTIVE flag absent), then `bash nas/automatic/deploy.sh`.
+  - Tell the hub the deploy is starting.
+  - Check Plex sessions (the stream-guard ACTIVE flag absent), and take the NAS lock with `--chat "Magnet: Automatic"`. Then run `bash nas/automatic/deploy.sh` as short ssh calls, any long step detached with a log, each step verified.
   - Expected: `Up (healthy)`, and the log line lists `nfo-lists`.
+  - Tell the hub the deploy is verified.
 - [ ] **Step 2: Let one refresh cycle run.** Every show's list is fetched within about (shows / 20) ticks of 5 min.
   - Spot-check 3 shows' `tvshow.nfo`: one Sonarr show, one TVmaze show, one with specials. Expected: `episode_list` set, missing entries present, extras outside the summary counts.
   - Read the TVmaze shows' `unconfirmed` counts.

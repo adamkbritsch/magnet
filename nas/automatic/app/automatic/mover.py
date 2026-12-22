@@ -121,6 +121,7 @@ class Mover:
         self._saved = 0.0
         self._streams = (0.0, False)
         self._pace0 = None
+        self.nfo = None                 # nfo.watch.NfoHooks: each finished move queued for its .nfo
 
     # -- paths -----------------------------------------------------------------
     def volume(self, path):
@@ -273,6 +274,8 @@ class Mover:
             msg = f"{name}: {'copy' if job.get('keep') else 'move'} to {vol} stopped"
         self.store.event("move", "", msg)
         self.log("mover: " + msg)
+        if state == "done" and self.nfo:
+            self.nfo.mover_done(job)
 
     # -- the work --------------------------------------------------------------
     def run(self):

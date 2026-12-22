@@ -1,0 +1,200 @@
+"""Where a file's .nfo lives, path mapping, and reading Plex (made-up paths and titles only)."""
+import unittest
+
+from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.plexinfo import PlexLibrary
+from automatic.seasons import LibraryMap
+
+RELAY = {"/queue/Disk2": "/vol/Disk2"}
+PLEX = {"/vol/Disk2": "/data/disk2"}
+MOVIES, TV = "/queue/Disk2/Movies", "/queue/Disk2/TV-Shows"
+SECTIONS = {"Directory": [{"key": "1", "type": "movie", "Location": [{"path": "/data/disk2/Movies"}]},
+                          {"key": "2", "type": "show", "Location": [{"path": "/data/disk2/TV-Shows"}]}]}
+
+
+def listing(section, kind, page):
+    t = 1 if kind == "movie" else 4
+    return (f"/library/sections/{section}/all?type={t}&sort=addedAt:desc"
+            f"&X-Plex-Container-Start={page * 50}&X-Plex-Container-Size=50")
+
+
+def index_page(section, kind, page):
+    t = 1 if kind == "movie" else 4
+    return (f"/library/sections/{section}/all?type={t}"
+            f"&X-Plex-Container-Start={page * 500}&X-Plex-Container-Size=500")
+
+
+def part(file, streams=True, dovi=False):
+    p = {"file": file}
+    if streams:
+        p["Stream"] = [{"streamType": 1, "displayTitle": "4K DoVi/HDR10 (HEVC Main 10)" if dovi else "1080p (H.264)",
+                        "extendedDisplayTitle": "4K DoVi/HDR10+ (HEVC Main 10)" if dovi else "1080p (H.264)",
+                        "colorTrc": "smpte2084" if dovi else "", "DOVIPresent": dovi,
+                        "frameRate": 23.976, "scanType": "progressive"},
+                       {"streamType": 2, "displayTitle": "English (TRUEHD 7.1)"}]
+    return p
+
+
+def media(file, width=1920, res="1080", codec="h264", streams=True, dovi=False):
+    return {"width": width, "videoResolution": res, "videoCodec": codec, "videoProfile": "main", "bitrate": 9000,
+            "audioCodec": "truehd", "audioChannels": 8, "Part": [part(file, streams, dovi)]}
+
+
+def item(rk, *medias, title="Quiet Bay", year=2015, edition=""):
+    return {"ratingKey": rk, "title": title, "year": year, "editionTitle": edition,
+            "Guid": [{"id": "imdb://tt0000001"}, {"id": "tmdb://100002"}], "Media": list(medias)}
+
+
+class StubPlex:
+    def __init__(self, data):
+        self.data = {"/library/sections": SECTIONS, **data}
+        self.calls, self.refreshed = [], []
+
+    def get(self, path):
+        self.calls.append(path)
+        return self.data.get(path, {})
+
+    def refresh(self, section, path):
+        self.refreshed.append((section, path))
+
+
+class PathsAndRoots(unittest.TestCase):
+    def test_paths_round_trip_relay_host_plex(self):
+        lib = LibraryMap("/vol/Disk2/TV-Shows>/tv2>/data/disk2/TV-Shows")
+        p = Paths(RELAY, PLEX, lib)
+        relay = "/queue/Disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015).mkv"
+        self.assertEqual(p.to_host(relay), "/vol/Disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015).mkv")
+        self.assertEqual(p.to_plex(relay), "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015).mkv")
+        self.assertEqual(p.from_plex(p.to_plex(relay)), relay)
+        self.assertEqual(p.to_relay(p.to_host(relay)), relay)
+        self.assertEqual(p.from_sonarr("/tv2/Example Show/Season 01/e01.mkv"),
+                         "/queue/Disk2/TV-Shows/Example Show/Season 01/e01.mkv")
+        self.assertIsNone(p.to_host("/queue/Other/x.mkv"))
+        self.assertIsNone(p.from_plex("/elsewhere/x.mkv"))
+        self.assertIsNone(Paths(RELAY, PLEX, None).from_sonarr("/tv2/x.mkv"))
+
+    def test_in_the_container_a_relay_path_is_the_files_own_path(self):
+        lib = LibraryMap("/vol/Disk2/TV-Shows>/tv2>/data/disk2/TV-Shows")
+        relay = "/queue/Disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015).mkv"
+        here = Paths(RELAY, PLEX, lib, on_disk_at_relay=True)
+        self.assertEqual(here.to_disk(relay), relay, "deploy.sh mounts each volume at its relay path")
+        self.assertEqual(here.to_plex(relay), "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015).mkv")
+        self.assertEqual(here.from_disk(relay), relay, "the mover's own paths are relay paths")
+        self.assertEqual(here.from_disk("/tv2/Example Show/Season 01/e01.mkv"),
+                         "/queue/Disk2/TV-Shows/Example Show/Season 01/e01.mkv", "the season tidy's are Sonarr's")
+        self.assertIsNone(here.from_disk("/elsewhere/x.mkv"))
+        tests = Paths(RELAY, PLEX, lib)
+        self.assertEqual(tests.to_disk(relay), tests.to_host(relay), "elsewhere: the files are at the host path")
+        self.assertEqual(tests.from_disk(tests.to_host(relay)), relay)
+
+    def test_a_longer_prefix_wins_and_a_lookalike_prefix_does_not_match(self):
+        p = Paths({"/queue/Disk2": "/vol/Disk2", "/queue/Disk20": "/vol/Disk20"}, {}, None)
+        self.assertEqual(p.to_host("/queue/Disk20/a"), "/vol/Disk20/a")
+
+    def test_loose_movie_has_no_target_and_a_film_folder_does(self):
+        r = Roots([MOVIES], [TV])
+        self.assertIsNone(r.target(f"{MOVIES}/Home Video.mkv"))
+        self.assertEqual(r.target(f"{MOVIES}/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"),
+                         (f"{MOVIES}/Quiet Bay (2015)", "movie"))
+        self.assertEqual(r.target(f"{MOVIES}/Quiet Bay (2015)/Featurettes/x.mkv"),
+                         (f"{MOVIES}/Quiet Bay (2015)", "movie"))
+        self.assertIsNone(r.target("/queue/Disk2/Other/x.mkv"))
+        # film folders at any depth (collection folders); an extras folder belongs to its film
+        self.assertEqual(r.target(f"{MOVIES}/Bay Collection/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"),
+                         (f"{MOVIES}/Bay Collection/Quiet Bay (2015)", "movie"))
+        self.assertEqual(r.target(f"{MOVIES}/Bay Collection/Quiet Bay (2015)/Deleted Scenes/x.mkv"),
+                         (f"{MOVIES}/Bay Collection/Quiet Bay (2015)", "movie"))
+        self.assertEqual(r.target(f"{MOVIES}/Bay Collection/Sky-Hook (2011).mkv"),
+                         (f"{MOVIES}/Bay Collection", "movie"), "a candidate; the writer finds it holds films")
+        self.assertIsNone(r.target(f"{MOVIES}/Extras/x.mkv"), "an extras folder in the root is no film folder")
+
+    def test_tv_target_is_the_show_folder_even_inside_a_release_subfolder(self):
+        r = Roots([MOVIES], [TV])
+        self.assertEqual(r.target(f"{TV}/Example Show/Season 01/Example.Show.S01.1080p-GRP/e01.mkv"),
+                         (f"{TV}/Example Show", "show"))
+        self.assertIsNone(r.target(f"{TV}/loose.mkv"))
+
+    def test_roots_from_categories(self):
+        r = Roots.roots_from([{"name": "TV", "kind": "tv", "folders": [TV]},
+                              {"name": "Movies", "kind": "movies", "folders": [MOVIES]},
+                              {"name": "Other", "kind": "custom", "folders": ["/queue/Disk2/Other"]}])
+        self.assertEqual((r.movies, r.tv), ([MOVIES], [TV]))
+
+
+class Library(unittest.TestCase):
+    FILE = f"{MOVIES}/Quiet Bay (2015)/Quiet Bay (2015) {{edition-IMAX}} [2160p].mkv"
+    PLEX_FILE = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) {edition-IMAX} [2160p].mkv"
+
+    def lib(self, data):
+        self.plex = StubPlex(data)
+        return PlexLibrary(self.plex, Paths(RELAY, PLEX, None), clock=lambda: 1000.0)
+
+    def test_find_returns_the_part_with_this_file_among_two_versions(self):
+        other = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"
+        both = item("77", media(other), media(self.PLEX_FILE, 3840, "4k", "hevc", dovi=True), edition="IMAX")
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [item("5", media("/data/disk2/Movies/a.mkv")), both]},
+                        "/library/metadata/77": {"Metadata": [both]}})
+        s = lib.find(self.FILE, "movie")
+        self.assertEqual((s.rating_key, s.title, s.year, s.edition, s.width, s.video_resolution, s.video_codec,
+                          s.audio_codec, s.audio_channels, s.dovi, s.color_trc, s.ready),
+                         ("77", "Quiet Bay", 2015, "IMAX", 3840, "4k", "hevc", "truehd", 8, True, "smpte2084", True))
+        self.assertEqual(s.guids, ("imdb://tt0000001", "tmdb://100002"))
+        self.assertIn("DoVi", s.display_title)
+        self.assertIn("HDR10+", s.extended_display_title)     # today's HDR10+ detection reads both titles
+        self.assertEqual((s.frame_rate, s.scan_type), ("23.976", "progressive"))
+
+    def test_an_item_without_streams_is_not_ready(self):
+        bare = item("78", media(self.PLEX_FILE, streams=False))
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [bare]}, "/library/metadata/78": {"Metadata": [bare]}})
+        s = lib.find(self.FILE, "movie")
+        self.assertEqual((s.rating_key, s.ready, s.dovi, s.display_title), ("78", False, False, ""))
+
+    def test_find_gives_up_after_four_pages_and_the_full_index(self):
+        full = {"Metadata": [item(str(i), media(f"/data/disk2/Movies/{i}.mkv")) for i in range(50)]}
+        lib = self.lib({listing("1", "movie", n): full for n in range(10)})
+        self.assertIsNone(lib.find(self.FILE, "movie"))
+        self.assertEqual(sum(1 for c in self.plex.calls if "sort=addedAt" in c), 4)
+        self.assertTrue(lib.known_absent(self.FILE, "movie"))
+        walks = sum(1 for c in self.plex.calls if "sort=addedAt" not in c and "/all?" in c)
+        self.assertIsNone(lib.find(self.FILE, "movie"))
+        self.assertEqual(sum(1 for c in self.plex.calls if "sort=addedAt" not in c and "/all?" in c), walks,
+                         "the index is cached an hour")
+
+    def test_find_locates_an_item_older_than_the_newest_200(self):
+        full = {"Metadata": [item(str(i), media(f"/data/disk2/Movies/{i}.mkv")) for i in range(50)]}
+        old = item("88", media(self.PLEX_FILE, 3840, "4k", "hevc"))
+        data = {listing("1", "movie", n): full for n in range(4)}
+        data[index_page("1", "movie", 0)] = {"Metadata": full["Metadata"] + [old]}
+        data["/library/metadata/88"] = {"Metadata": [old]}
+        lib = self.lib(data)
+        self.assertEqual(lib.find(self.FILE, "movie").rating_key, "88")
+        self.assertFalse(lib.known_absent(self.FILE, "movie"))
+
+    def test_a_short_page_ends_the_search(self):
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [item("5", media("/data/disk2/Movies/a.mkv"))]}})
+        self.assertIsNone(lib.find(self.FILE, "movie"))
+        self.assertEqual(sum(1 for c in self.plex.calls if "/all?" in c), 1)
+
+    def test_episodes_are_listed_as_type_4_in_the_show_section(self):
+        ep = f"{TV}/Example Show/Season 01/e01.mkv"
+        e = item("90", media("/data/disk2/TV-Shows/Example Show/Season 01/e01.mkv"), title="Pilot", year=2008)
+        lib = self.lib({listing("2", "show", 0): {"Metadata": [e]}, "/library/metadata/90": {"Metadata": [e]}})
+        self.assertEqual(lib.find(ep, "show").title, "Pilot")
+
+    def test_section_is_cached_and_refresh_names_only_that_path(self):
+        lib = self.lib({})
+        lib.refresh(self.FILE)
+        lib.refresh(self.FILE)
+        self.assertEqual(self.plex.refreshed, [("1", self.PLEX_FILE)] * 2)
+        self.assertEqual(self.plex.calls.count("/library/sections"), 1)
+        self.assertIsNone(lib.section_for("/elsewhere/x.mkv"))
+
+    def test_a_file_plex_cannot_see_is_none(self):
+        lib = self.lib({})
+        self.assertIsNone(lib.find("/queue/Other/x.mkv", "movie"))
+        lib.refresh("/queue/Other/x.mkv")
+        self.assertEqual(self.plex.refreshed, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
