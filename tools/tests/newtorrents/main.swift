@@ -78,6 +78,8 @@ check("Seeding is never offered: the NAS puts torrents there itself",
       !NewTorrentQueue.categories(Data(#"{"Seeding":{"name":"Seeding"},"TV":{"name":"TV"}}"#.utf8)).contains("Seeding"))
 check("Hidden is not offered for a new torrent: one with no category has nothing to be copied as",
       !NewTorrentQueue.categories(Data(#"{"Hidden":{"name":"Hidden"},"TV":{"name":"TV"}}"#.utf8)).contains("Hidden"))
+check("magnet-check is not offered as a category: the NAS's link checks use it",
+      !NewTorrentQueue.categories(Data(#"{"magnet-check":{"name":"magnet-check"},"TV":{"name":"TV"}}"#.utf8)).contains("magnet-check"))
 check("an unreadable answer gives no categories", NewTorrentQueue.categories(Data("nope".utf8)).isEmpty)
 
 // MARK: - Replacing something on the NAS (the row's right-click)

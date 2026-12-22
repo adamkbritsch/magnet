@@ -110,6 +110,7 @@ check("another page behind the proxy is skipped, not counted", {
     if case .unavailable = QBPaneAuthScript.interpret("path-mismatch") { return true }; return false }())
 check("origin with a port", QBPaneController.origin(of: URL(string: "http://10.0.0.5:8890/")!) == "http://10.0.0.5:8890")
 check("base path always ends in a slash", QBPaneController.basePath(of: URL(string: "http://h:1/qb")!) == "/qb/")
+check("magnet-check rows are apart like Hidden", QBApart.categories.contains("magnet-check"), "\(QBApart.categories)")
 
 // MARK: - The script itself, in a real page
 

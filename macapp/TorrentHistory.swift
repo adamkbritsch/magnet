@@ -102,6 +102,9 @@ struct TorrentHistoryLog: Codable, Equatable {
             let completed = (f["completion_on"] as? NSNumber)?.doubleValue ?? 0
             let state = f["state"] as? String ?? ""
             let category = f["category"] as? String ?? ""
+            // The NAS's link checks fetch file lists in magnet-check and remove the torrent after:
+            // nothing there was asked for, so none of it is news.
+            if category == "magnet-check" { continue }
             let problem: String? = switch state {
             case "error": "qBittorrent stopped it with an error"
             case "missingFiles": "qBittorrent can't find its files"

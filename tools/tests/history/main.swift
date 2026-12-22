@@ -89,6 +89,9 @@ check("as downloaded, in its category", entry(q, "11")?.text == "Downloaded to t
 check("dated when it finished", entry(q, "11")?.at == Date(timeIntervalSince1970: 1_800_000_500))
 check("nothing changed is nothing changed",
       !q.observe(qb: ["11": qb("Some App", completed: 1_800_000_500, category: "Apps")], now: t0))
+q.observe(qb: ["mc": qb("Example Check", completed: 1_800_000_600, category: "magnet-check"),
+              "md": qb("Example Check 2", state: "error", category: "magnet-check")], now: t0)
+check("a magnet-check torrent never enters the bell", entry(q, "mc") == nil && entry(q, "md") == nil)
 q.observe(qb: ["22": qb("Broken", state: "error")], now: t0)
 check("an error before it finished is a failure", entry(q, "22")?.outcome == .failed)
 check("saying qBittorrent stopped it", entry(q, "22")?.text == "qBittorrent stopped it with an error")

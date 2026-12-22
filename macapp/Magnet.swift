@@ -220,9 +220,15 @@ enum QBHidden {
     static let category = "Hidden"
 }
 
+/// The category the NAS's link checks use to fetch a torrent's file list. Only the checker
+/// puts torrents there, and it removes them. Never offered.
+enum QBCheck {
+    static let category = "magnet-check"
+}
+
 /// The categories qBittorrent's pane lists only under themselves, never under All.
 enum QBApart {
-    static let categories = [QBSeeding.category, QBHidden.category]
+    static let categories = [QBSeeding.category, QBHidden.category, QBCheck.category]
 }
 
 extension Notification.Name {
