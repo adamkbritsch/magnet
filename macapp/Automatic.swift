@@ -224,6 +224,8 @@ struct AutoCategory: Codable, Hashable, Identifiable {
     let checkFiles: Bool?
     /// Superseeds once downloaded, always, for this long (a week unless set).
     let superseedSeconds: Int?
+    /// movies-automated and tv-automated: chosen only by hand, placed only in their own folders.
+    let automated: Bool?
     var id: String { name }
     var checks: Bool { checkFiles ?? true }
     var superseedFor: Int { superseedSeconds ?? 7 * 86400 }
@@ -233,6 +235,7 @@ struct AutoCategory: Codable, Hashable, Identifiable {
         case removeAfter = "remove_after"
         case checkFiles = "check_files"
         case superseedSeconds = "superseed_seconds"
+        case automated
     }
 }
 

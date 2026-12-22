@@ -196,6 +196,10 @@ do {
     check("categories decode with their folders and choices", c.categories.map(\.name) == ["TV", "Audiobooks"]
           && c.categories[0].removeAfter && !c.categories[1].removeAfter && c.categories[0].folders.count == 1)
     check("free space by volume decodes", c.free["/queue/Media"] == 1243191480320 && c.floor == 53687091200)
+    let auto = #"{"categories": [{"name": "movies-automated", "kind": "movies", "automated": true, "folders": [], "remove_after": true}], "free": {}, "floor": 0, "torrents": {}}"#
+    let a = try JSONDecoder().decode(AutoCategories.self, from: Data(auto.utf8))
+    check("an automated category says so; the others are not automated",
+          a.categories[0].automated == true && c.categories[0].automated == nil)
 } catch {
     check("categories decode", false, "\(error)")
 }

@@ -154,6 +154,13 @@ struct CategoriesTab: View {
             return "Programs are not refused: the whole download is copied as it is, folder and all, to the "
                 + "folder with the most free space."
         }
+        if cat.automated == true {
+            return cat.kind == "tv"
+                ? "Only given by hand. Each episode goes into its show\u{2019}s season folder in this category\u{2019}s own "
+                    + "folders; TV never places anything there."
+                : "Only given by hand. Each movie goes to this category\u{2019}s own folder with the most free space; "
+                    + "Movies never places anything there."
+        }
         switch cat.kind {
         case "tv":
             return "Given to new torrents by themselves. Each episode goes into its show's season folder, on the "

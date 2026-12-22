@@ -81,6 +81,12 @@ check("Hidden is not offered for a new torrent: one with no category has nothing
 check("magnet-check is not offered as a category: the NAS's link checks use it",
       !NewTorrentQueue.categories(Data(#"{"magnet-check":{"name":"magnet-check"},"TV":{"name":"TV"}}"#.utf8)).contains("magnet-check"))
 check("an unreadable answer gives no categories", NewTorrentQueue.categories(Data("nope".utf8)).isEmpty)
+let automated = NewTorrentQueue.categories(Data("""
+{"TV":{"name":"TV","savePath":""},"tv-automated":{"name":"tv-automated","savePath":""},
+ "Movies":{"name":"Movies","savePath":""},"movies-automated":{"name":"movies-automated","savePath":""}}
+""".utf8))
+check("the automated categories are offered, each right after its own: they are chosen by hand",
+      automated == ["Movies", "movies-automated", "TV", "tv-automated"], "\(automated)")
 
 // MARK: - Replacing something on the NAS (the row's right-click)
 
