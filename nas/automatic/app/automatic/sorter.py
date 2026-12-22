@@ -311,6 +311,14 @@ def display_title(name):
 
 # A film's own folder, as the library's renamers recognise one: "Title (Year)".
 FILM_FOLDER = re.compile(r"^(.+?) \((?:19|20)\d{2}\)$")
+_ENDS_WITH_YEAR = re.compile(r"\(\d{4}\)$")
+
+
+def with_year(title, year):
+    """"Title (Year)", the way Sonarr's {Series TitleYear} writes it: a title that already
+    ends in "(year)" (TVDB's "Example Show (2021)") is kept as it is, whatever the year."""
+    t = str(title).strip()
+    return t if not year or _ENDS_WITH_YEAR.search(t) else f"{t} ({year})"
 
 
 def film_folder(title, year):
@@ -318,7 +326,7 @@ def film_folder(title, year):
     hold is written the way the library's renamer writes it: "Mission - Impossible (1996)"."""
     t = str(title).replace("/", " ").replace(":", " -")
     t = re.sub(r"\s+", " ", re.sub(r'[<>"\\|?*]', "", t)).strip()
-    return f"{t} ({year})" if year else t
+    return with_year(t, year)
 
 
 def renamed(videos, subs, as_name):
@@ -1999,8 +2007,7 @@ class Sorter:
             try:
                 hits = self.sonarr.get("series/lookup", term=title) or []
                 if hits and norm(hits[0].get("title") or "") == norm(title):
-                    year = hits[0].get("year")
-                    return f"{hits[0]['title']} ({year})" if year else hits[0]["title"]
+                    return with_year(hits[0]["title"], hits[0].get("year"))
             except SonarrError:
                 pass
         return title

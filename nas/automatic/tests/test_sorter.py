@@ -650,6 +650,7 @@ class Sorting(unittest.TestCase):
         self.assertEqual(so.film_folder("Face/Off", 1997), "Face Off (1997)")
         self.assertEqual(so.film_folder('What "Is" It? <Cut|1>*', 2005), "What Is It Cut1 (2005)")
         self.assertEqual(so.film_folder("Untitled", None), "Untitled")
+        self.assertEqual(so.film_folder("Example Film (2021)", 2021), "Example Film (2021)", "never twice")
 
     def test_with_no_word_from_plex_the_folder_is_the_title_and_year_in_its_name(self):
         self.s.matcher = FakeMatcher()
@@ -761,6 +762,19 @@ class Sorting(unittest.TestCase):
         self.torrent("a" * 40, "Severance.S02E01.2160p.WEB", [("Severance.S02E01.2160p.WEB.mkv", 6 * GB)])
         self.s.tick()
         self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Severance (2022)/Season 2")
+
+    def test_a_show_whose_sonarr_title_ends_with_its_year_gets_the_year_once(self):
+        # Sonarr's {Series TitleYear}: a title already ending in "(year)" is kept as it is.
+        self.sonarr.lookups["Example Show"] = [{"title": "Example Show (2021)", "year": 2021}]
+        self.torrent("a" * 40, "Example.Show.2021.S01E01.1080p.WEB", [("Example.Show.2021.S01E01.1080p.WEB.mkv", GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Example Show (2021)/Season 1")
+
+    def test_a_title_year_that_differs_from_sonarrs_year_is_still_kept(self):
+        self.sonarr.lookups["Example Show"] = [{"title": "Example Show (2023)", "year": 2024}]
+        self.torrent("a" * 40, "Example.Show.S01E01.1080p.WEB", [("Example.Show.S01E01.1080p.WEB.mkv", GB)])
+        self.s.tick()
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Example Show (2023)/Season 1")
 
     def test_a_season_pack_is_split_by_episode_and_its_samples_left(self):
         os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
