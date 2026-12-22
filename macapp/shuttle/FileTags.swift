@@ -495,7 +495,7 @@ final class FileTags: ObservableObject {
     func payload(_ e: Entry, for c: Category, into folder: String, volume: String? = nil,
                  on backend: FileBackend, dry: Bool = false) async -> Result<Plan, Refusal> {
         // The automated folders never take a Visionary master, whatever the check says.
-        if c.automated, let no = await Self.master(in: [e], on: backend) { return .failure(no) }
+        if let no = await Self.refusal(giving: c, to: e, on: backend) { return .failure(no) }
         // A category of its own, or one with its check off, takes the item as it is.
         guard c.checkFiles, c.kind == "movies" || c.kind == "tv" else {
             return .success(Plan(moves: [.init(entry: e, dest: folder)]))
@@ -595,6 +595,12 @@ final class FileTags: ObservableObject {
             }
         }
         return nil
+    }
+
+    /// Why `e` may not be given `c`, or nil: an automated category never takes a Visionary
+    /// master, wherever the item is (the seedbox's menu asks this before qBittorrent moves it).
+    static func refusal(giving c: Category, to e: Entry, on backend: FileBackend) async -> Refusal? {
+        c.automated ? await master(in: [e], on: backend) : nil
     }
 
     /// The NAS's refusal, with the item's name in front unless it already says which.

@@ -520,6 +520,64 @@ MainActor.assumeIsolated {
     tags.setLibrary(keptLibrary)
     try? FileManager.default.removeItem(at: adir)
 
+    // One movies-automated and one tv-automated on each NAS media volume (the owner,
+    // 2026-12-21), each listed by the NAS; movies-offloaded and tv-offloaded beside them are
+    // plain folders, not in Plex and in no category.
+    let autoMoviesEach = FileTags.Category(name: "movies-automated", kind: "movies",
+                                           folders: ["/queue/Disk2/movies-automated", "/queue/Disk3/movies-automated"],
+                                           removeAfter: true, automated: true)
+    let autoTVEach = FileTags.Category(name: "tv-automated", kind: "tv",
+                                       folders: ["/queue/Disk2/tv-automated", "/queue/Disk3/tv-automated"],
+                                       removeAfter: true, automated: true)
+    let keptLibrary2 = tags.library
+    tags.setLibrary(.init(categories: [tv, movies, autoTVEach, autoMoviesEach], shows: [], automatic: "tv-sonarr",
+                          free: ["/queue/Disk2": 10, "/queue/Disk3": 900], copies: [:]))
+    check("every volume's automated folder is automated, and nothing in an offloaded one is",
+          tags.isAutomated("/queue/Disk2/movies-automated/Film (2020)") && tags.isAutomated("/queue/Disk3/movies-automated")
+              && tags.isAutomated("/queue/Disk2/tv-automated/Show") && tags.isAutomated("/queue/Disk3/tv-automated")
+              && !tags.isAutomated("/queue/Disk2/movies-offloaded") && !tags.isAutomated("/queue/Disk2/movies-offloaded/Film (2020)")
+              && !tags.isAutomated("/queue/Disk3/tv-offloaded/Show"))
+    check("on the NAS an automated category is its folder on the item's own volume",
+          FileTags.sameVolume(autoMoviesEach, as: "/queue/Disk2/In/Film (2020)") == "/queue/Disk2/movies-automated"
+              && FileTags.sameVolume(autoTVEach, as: "/queue/Disk3/In/Show") == "/queue/Disk3/tv-automated")
+    check("from the Mac it is the roomiest volume's", tags.roomiest(autoMoviesEach) == "/queue/Disk3/movies-automated")
+    check("what is in any volume's automated folder is tagged with its category",
+          tags.tag(for: e("/queue/Disk2/movies-automated/Film (2020)"), on: .nas)?.label == "movies-automated"
+              && tags.tag(for: e("/queue/Disk3/tv-automated/Show"), on: .nas)?.label == "tv-automated")
+    check("an offloaded folder is not tagged as automated",
+          tags.tag(for: e("/queue/Disk2/movies-offloaded/Film (2020)"), on: .nas)?.category?.automated != true
+              && tags.tag(for: e("/queue/Disk3/tv-offloaded/Show"), on: .nas)?.category?.automated != true)
+    final class Each { var disk2: String?, offloaded: String??, giving: String?, manual: String??, done = false }
+    let gdir = URL(fileURLWithPath: String(cString: realpath(FileManager.default.temporaryDirectory.path, nil)))
+        .appendingPathComponent("giving-\(getpid())/Film (2020)")
+    try? FileManager.default.createDirectory(at: gdir, withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: gdir.appendingPathComponent("Film (2020) SDR upscaled.mkv").path, contents: Data(count: 8))
+    let gEntry = Entry(name: "Film (2020)", path: gdir.path, isDir: true, size: nil, mtime: nil)
+    let each = Each()
+    let mfile = Entry(name: "Film (2020) HDR10 DV upscaled.mkv", path: "/queue/Disk2/In/Film (2020) HDR10 DV upscaled.mkv",
+                      isDir: false, size: 64, mtime: nil)
+    Task { @MainActor in
+        let backend = LocalBackend()
+        each.disk2 = await tags.refusesMasters([mfile], into: "/queue/Disk2/movies-automated", on: backend)?.message
+        each.offloaded = .some(await tags.refusesMasters([mfile], into: "/queue/Disk2/movies-offloaded", on: backend)?.message)
+        // The seedbox's Category menu sets the category in qBittorrent: the same question first.
+        each.giving = await FileTags.refusal(giving: autoMoviesEach, to: gEntry, on: backend)?.message
+        each.manual = .some(await FileTags.refusal(giving: movies, to: gEntry, on: backend)?.message)
+        each.done = true
+    }
+    let edeadline = Date().addingTimeInterval(10)
+    while !each.done && Date() < edeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("a master is refused every volume's automated folder, and not an offloaded one",
+          each.disk2 == "Film (2020) HDR10 DV upscaled.mkv is a Visionary master; masters stay in the manual folders"
+              && each.offloaded == .some(nil),
+          "\(String(describing: each.disk2)) / \(String(describing: each.offloaded))")
+    check("giving a folder that holds a master an automated category is refused, a manual one is not",
+          each.giving == "Film (2020) SDR upscaled.mkv is a Visionary master; masters stay in the manual folders"
+              && each.manual == .some(nil),
+          "\(String(describing: each.giving)) / \(String(describing: each.manual))")
+    tags.setLibrary(keptLibrary2)
+    try? FileManager.default.removeItem(at: gdir.deletingLastPathComponent())
+
     // What the Move question says of a movie's own folder.
     let rel = Entry(name: "Film (2020) [1080p]", path: "/queue/Disk2/In/Film (2020) [1080p]", isDir: true, size: nil, mtime: nil)
     let mkv = Entry(name: "Film (2020).mkv", path: rel.path + "/Film (2020).mkv", isDir: false, size: 4096, mtime: nil)

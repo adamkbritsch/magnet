@@ -960,6 +960,10 @@ struct ShuttleView: View {
                 return
             }
             Task {
+                if let no = await FileTags.refusal(giving: c, to: e, on: pane.backend) {
+                    store.show(no.message, isError: true)
+                    return
+                }
                 guard await set(t.hash, c.name) else {
                     store.show("qBittorrent did not take the category \(c.name)", isError: true)
                     return
