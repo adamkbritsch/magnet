@@ -89,6 +89,11 @@ def _hex_hash(raw):
     return None
 
 
+def _btih(magnet):
+    m = re.search(r"xt=urn:btih:([0-9A-Za-z]{32,40})", str(magnet or ""))
+    return m.group(1) if m else None
+
+
 def _magnet(h, name):
     tr = "".join("&tr=" + urllib.parse.quote(t, safe="") for t in DEFAULT_TRACKERS)
     return f"magnet:?xt=urn:btih:{h}&dn={urllib.parse.quote(name, safe='')}{tr}"
@@ -109,7 +114,7 @@ def candidates(items: list[dict]) -> list[Candidate]:
         if not isinstance(it, dict) or it.get("error"):
             continue
         for r in it.get("results") or []:
-            h = _hex_hash(r.get("infohash")) if isinstance(r, dict) else None
+            h = (_hex_hash(r.get("infohash")) or _hex_hash(_btih(r.get("magnet")))) if isinstance(r, dict) else None
             if h is None:
                 continue
             m = merged.get(h)
@@ -381,3 +386,253 @@ def take_live_results(store) -> list[dict]:
         kept = store.get(LIVE_RESULTS_KEY, [])
         store.put(LIVE_RESULTS_KEY, [])
         return kept if isinstance(kept, list) else []
+
+
+
+# The search runner (Task 16). One search job in flight: the next goes up as soon as the last is saved.
+# Search jobs reach only the search sites (through the seedbox worker), never trackers.
+SEARCH_TICK_S = 300
+SEARCH_JOBS_KEY = "nfo.search.jobs"
+SCAN_IDLE_KEY = "nfo.search.idle_until"
+SCAN_IDLE_S = 3600          # a full scan that found nothing due: the next scan waits an hour
+_KIND_LINK = {"movie": "movie", "season": "season-pack", "episode": "episode"}
+_EP_KEY = re.compile(r"S(\d+)E(\d+)((?:-?E\d+)*)", re.I)
+_SEASON_TERM = re.compile(r"S(\d+)(?:-S(\d+))?", re.I)
+
+
+def _covers(link, unit):
+    """Does this link stand for the unit? The same term, or a season term (or range) over its season."""
+    terms = [t.strip() for t in str(getattr(link, "covers", "") or "").split(",") if t.strip()]
+    if unit == "":
+        return True
+    if unit in terms:
+        return True
+    m = _EP_KEY.fullmatch(unit) or _SEASON_TERM.fullmatch(unit)
+    if not m:
+        return False
+    n = int(m.group(1))
+    for t in terms:
+        sm = _SEASON_TERM.fullmatch(t)
+        if sm and int(sm.group(1)) <= n <= int(sm.group(2) or sm.group(1)):
+            return True
+    return False
+
+
+def _held(link):
+    seeders = link.checks[0].seeders if link.checks else 0
+    return {"id": link.id, "infohash": (link.infohash or "").lower(), "match": link.match,
+            "alive": link.status == "alive",
+            "candidate": Candidate(link.name, (link.infohash or "").lower(), link.uri, seeders, 0, link.size,
+                                   link.found.page or None, link.found.site, 0)}
+
+
+def _unit(doc, unit, kind, file):
+    """(NAS release, its size, existing links, excluded hashes, units to record the search on), or None."""
+    excluded = {(h.infohash or "").lower() for h in getattr(doc, "history", [])}
+    if kind == "movie":
+        v = next((v for v in getattr(doc, "versions", []) if v.file == file), None)
+        if v is None:
+            return None
+        made = v.made_from.release if v.made_from and v.made_from.release else ""
+        nas = parse_release(made or v.release or v.file)
+        size = None if made else v.size
+        existing = [_held(l) for l in doc.links if l.name and match(nas, parse_release(l.name), size, l.size) is not None]
+        return nas, size, existing, excluded, [""]
+    seasons = getattr(doc, "seasons", [])
+    if kind == "season":
+        m = _SEASON_TERM.fullmatch(unit)
+        season = next((x for x in seasons if m and x.number == int(m.group(1))), None)
+        eps = [e for e in season.episodes if e.on_nas] if season else []
+        rel = next((e.release or e.file for e in eps if e.release or e.file), "")
+        if not eps or not rel:
+            return None
+        return parse_release(rel), None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps]
+    e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
+    if e is None or not (e.release or e.file):
+        return None
+    return (parse_release(e.release or e.file), e.size, [_held(l) for l in doc.links if _covers(l, unit)],
+            excluded, [e.key])
+
+
+def _link_row(c, kind_match, kind, unit, now_iso, via):
+    return {"infohash": c.infohash, "name": c.name, "uri": c.magnet, "size": c.size, "kind": _KIND_LINK[kind],
+            "covers": unit, "covers_from": "name", "match": kind_match, "status": "unchecked",
+            "found": {"how": "search", "site": c.site, "via": via, "at": now_iso, "page": c.page or ""}}
+
+
+def _handle(ctx, query, rows, units, now, live):
+    """One query's rows (every site) for the targets that asked it."""
+    from . import check, queue as nfoqueue
+    if not searched(rows):
+        return
+    cands = candidates(rows)
+    now_iso = check._iso(now)
+    unmatched = []
+    for target, unit, kind, file in units:
+        try:
+            doc = ctx.read(target)
+        except Exception as e:
+            ctx.log(f"nfo: search results for {target} skipped: {e}")
+            continue
+        info = _unit(doc, unit, kind, file) if doc is not None else None
+        if info is None:
+            continue
+        nas, size, existing, excluded, record = info
+        p = pick(nas, size, existing, cands, excluded)
+        matched = any(c.infohash not in excluded and c.seeders >= ALIVE_MIN_SEEDERS
+                      and match(nas, parse_release(c.name), size, c.size) is not None for c in cands)
+        for c, kind_match in p.adds:
+            ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso, "mac" if live else "seedbox")))
+        by_id = {e["id"]: e["infohash"] for e in existing}
+        for lid in p.displaced:
+            ctx.enqueue(nfoqueue.abandon(target, by_id[lid], "displaced", now_iso, ""))
+        nxt = next_search(matched, now)
+        for u in record:
+            ctx.enqueue(nfoqueue.search(target, u, now_iso, "matched" if matched else "no-match", nxt))
+        if not matched and not live:
+            unmatched.append([target, unit, kind, file])
+    if unmatched:
+        add_live(ctx.store, query, unmatched[0][2], unmatched, now)
+
+
+def _imdb(doc):
+    return next((i.value for i in getattr(doc, "ids", []) if getattr(i, "type", "") == "imdb" and i.value), None)
+
+
+def _asdict(x):
+    return None if x is None else {k: getattr(x, k) for k in x.__dataclass_fields__}
+
+
+def _items(target, doc):
+    """A doc's backfill items (see backfill_targets), each with its target, unit and version file."""
+    out = []
+    imdb = _imdb(doc)
+    if hasattr(doc, "versions"):
+        alive = sum(1 for l in doc.links if l.status == "alive")
+        for v in doc.versions:
+            score = v.redownload if v.redownload is not None else doc.summary.redownload
+            out.append({"id": f"{target}|{v.file}", "kind": "movie", "title": doc.title, "year": doc.year,
+                        "release": v.release or v.file, "made_from": _asdict(v.made_from), "search": _asdict(v.search),
+                        "score": score, "alive_links": alive, "season": None, "episodes": (), "air_date": None,
+                        "imdb": imdb, "covered": False, "_where": [target, "", "movie", v.file]})
+        return out
+    for season in getattr(doc, "seasons", []):
+        eps = [e for e in season.episodes if e.on_nas]
+        if not eps:
+            continue
+        unit = f"S{season.number:02d}"
+        states = [e.search for e in eps]
+        state = None if any(x is None or not x.last for x in states) else min(states, key=lambda x: x.last)
+        alive = sum(1 for l in doc.links if l.status == "alive" and _covers(l, unit))
+        out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None,
+                    "release": next((e.release for e in eps if e.release), ""), "made_from": None,
+                    "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
+                    "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""]})
+        for e in eps:
+            m = _EP_KEY.fullmatch(e.key)
+            date = e.key if re.fullmatch(r"\d{4}-\d{2}-\d{2}", e.key) else None
+            if not m and not date:
+                continue
+            nums = (int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3))) if m else ()
+            out.append({"id": f"{target}|{e.key}", "kind": "episode", "title": doc.title, "year": None,
+                        "release": e.release or e.file, "made_from": _asdict(e.made_from), "search": _asdict(e.search),
+                        "score": season.redownload, "alive_links": 0, "season": int(m.group(1)) if m else None,
+                        "episodes": nums, "air_date": date, "imdb": imdb, "covered": bool(e.covered_by),
+                        "_where": [target, e.key, "episode", ""]})
+    return out
+
+
+def _target_of(path):
+    from .constants import NFO_MOVIE, NFO_SHOW
+    import os
+    return os.path.dirname(path) if os.path.basename(path) in (NFO_MOVIE, NFO_SHOW) else path
+
+
+def _targets(ctx, now):
+    """Up to SEARCH_JOB_MAX backfill targets, reading docs lowest redownload first; each target carries
+    "where" = [target, unit, kind, file]."""
+    from . import check
+    idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
+    if idle is not None and now < idle:
+        return []
+    rows = sorted(ctx.store.nfo_items() or [],
+                  key=lambda r: (r.get("redownload") is not None, r.get("redownload") or 0, r.get("path") or ""))
+    items, found = {}, []
+    for r in rows:
+        target = _target_of(r.get("path") or "")
+        try:
+            doc = ctx.read(target)
+        except Exception as e:
+            ctx.log(f"nfo: backfill skipped {target}: {e}")
+            continue
+        if doc is None:
+            continue
+        for it in _items(target, doc):
+            items[it["id"]] = it
+        found = backfill_targets(list(items.values()), now, SEARCH_JOB_MAX)
+        if len(found) >= SEARCH_JOB_MAX:
+            break
+    if not found:
+        ctx.store.put(SCAN_IDLE_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))
+    for t in found:
+        t["where"] = items[t["id"]]["_where"]
+    return found
+
+
+def tick(ctx) -> float:
+    from . import check
+    if ctx.streaming():
+        return check.STREAM_WAIT_S
+    now = check.now_of(ctx)
+    jobs = ctx.store.get(SEARCH_JOBS_KEY, {}) or {}
+    for jid, job in list(jobs.items()):
+        if job.get("saved"):
+            continue
+        result = check.fetch_result(ctx, jid)
+        if result is None:
+            continue
+        if result.get("error"):
+            ctx.log(f"nfo: the worker could not run search job {jid}: {result['error']}")
+        by_query = {}
+        for it in result.get("items") or []:
+            if isinstance(it, dict):
+                by_query.setdefault(it.get("query"), []).append(it)
+        for query, units in (job.get("queries") or {}).items():
+            _handle(ctx, query, by_query.get(query, []), units, now, live=False)
+        job["saved"] = True
+        ctx.store.put(SEARCH_JOBS_KEY, jobs)
+        check.result_saved(ctx, now)
+    check.finish_saved(ctx, SEARCH_JOBS_KEY, jobs)
+    taken = take_live_results(ctx.store)
+    for i, lr in enumerate(taken):
+        try:
+            rows = [{"query": lr.get("query"), "site": lr.get("site"), "error": "", "results": lr.get("results") or []}]
+            _handle(ctx, lr.get("query"), rows, [list(u) + [""] * (4 - len(u)) for u in lr.get("units") or []], now, live=True)
+        except Exception:
+            with _LIVE_LOCK:                      # keep what wasn't handled (those pages may have cost a bot check)
+                kept = ctx.store.get(LIVE_RESULTS_KEY, []) or []
+                ctx.store.put(LIVE_RESULTS_KEY, taken[i:] + kept)
+            raise
+    if check.drop_stale_and_watch(ctx, SEARCH_JOBS_KEY, jobs, now):
+        ctx.store.put(SEARCH_JOBS_KEY, jobs)
+    if not any(not j.get("saved") for j in jobs.values()):
+        targets = _targets(ctx, now)
+        built = search_jobs(targets, lambda: check.new_job_id("srch"))
+        if built:
+            job = built[0]
+            asked = {it["query"] for it in job["items"]}
+            queries = {}
+            for t in targets:
+                q = query_for(t)
+                if q in asked and t["where"] not in queries.setdefault(q, []):
+                    queries[q].append(t["where"])
+            check.put_job(ctx, job)
+            jobs[job["id"]] = {"at": check._iso(now), "queries": queries}
+            ctx.store.put(SEARCH_JOBS_KEY, jobs)
+    return SEARCH_TICK_S
+
+
+def run(ctx, sleep=None, tick_fn=None) -> None:
+    from . import check
+    import time
+    check.run(ctx, sleep=sleep or time.sleep, tick=tick_fn or tick)

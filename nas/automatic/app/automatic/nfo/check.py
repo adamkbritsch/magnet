@@ -4,13 +4,19 @@ A tracker that gave no answer says nothing: it is never read as zero seeders. A 
 dead only when every tracker that did answer says zero.
 """
 import calendar
+import dataclasses
 import datetime
+import json
 import os
 import re
 import time
+import urllib.parse
+import uuid
 
+from . import queue as nfoqueue
 from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS,
-                        METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS)
+                        METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
+                        WORKER_ROOT)
 from .types import Check
 
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
@@ -355,3 +361,251 @@ class MetadataChecker:
             del st["active"][h]
         self.store.put(METACHECK_KEY, st)
         return done
+
+
+# Part 4: the runner (Task 16). It runs on the NAS and contacts no tracker: scrape jobs go to the seedbox
+# worker as files through the relay, and the results come back the same way. Only W1's writer writes
+# .nfo files; this queues rows for it.
+
+TICK_S = 3600               # a check tick: at most one scrape job (2000 hashes) an hour reaches trackers
+STREAM_WAIT_S = 60          # while someone watches on Plex, look again in a minute and do nothing else
+JOB_STALE_S = 2 * 86400     # a job with no result by then is dropped, so its links are due again
+WORKER_STALE_S = 1800       # no result from the worker for this long, with a job waiting: attention
+JOBS_KEY = "nfo.check.jobs"
+LAST_RESULT_KEY = "nfo.worker.last_result"
+STALE_KEY = "nfo-worker-stale"
+_JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_CHECK_FIELDS = {f.name for f in dataclasses.fields(Check)}
+
+
+def now_of(ctx) -> datetime.datetime:
+    return datetime.datetime.fromtimestamp(ctx.clock(), datetime.timezone.utc)
+
+
+def _iso(t):
+    return t.isoformat(timespec="seconds")
+
+
+def new_job_id(prefix):
+    return f"{prefix}-{uuid.uuid4().hex[:16]}"
+
+
+def put_job(ctx, job) -> None:
+    """Up as jobs/<id>.json.part, then renamed: the worker never reads half a file."""
+    part = f"{WORKER_ROOT}/jobs/{job['id']}.json.part"
+    ctx.relay.upload(part, json.dumps(job).encode())
+    ctx.relay.call("POST", "v1/rename", body={"path": part, "new_name": f"{job['id']}.json"})
+
+
+def fetch_result(ctx, job_id):
+    """The worker's result for one of our jobs, or None while there is none (or it can't be read yet)."""
+    try:
+        raw = ctx.relay.fetch(f"{WORKER_ROOT}/results/{job_id}.json")
+    except Exception:
+        return None                 # not there yet, or the relay is away: the next tick looks again
+    try:
+        out = json.loads(raw)
+    except ValueError:
+        return None
+    return out if isinstance(out, dict) else None
+
+
+def delete_result(ctx, key: str, job_id) -> bool:
+    """Deletes results/<job_id>.json on the seedbox, and nothing else (the owner's yes, Task 5): only an id
+    of the right shape, recorded under this runner's store key with "saved": true; the path is built here."""
+    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+        ctx.log(f"nfo: refused to delete a worker result for the id {job_id!r}: not a job id")
+        return False
+    job = (ctx.store.get(key, {}) or {}).get(job_id)
+    if not isinstance(job, dict) or job.get("saved") is not True:
+        ctx.log(f"nfo: refused to delete the worker result {job_id}: not a saved job of {key}")
+        return False
+    try:
+        ctx.relay.call("POST", "v1/delete", body={"path": f"{WORKER_ROOT}/results/{job_id}.json"})
+    except Exception as e:
+        ctx.log(f"nfo: deleting the worker result {job_id} failed: {e}")
+        return False
+    return True
+
+
+def result_saved(ctx, now) -> None:
+    ctx.store.put(LAST_RESULT_KEY, _iso(now))
+    ctx.attention_clear(STALE_KEY)
+
+
+def drop_stale_and_watch(ctx, key, jobs, now) -> bool:
+    """Drops jobs past JOB_STALE_S (returns whether any went) and posts the worker-stale attention when a
+    job has waited past WORKER_STALE_S and no result at all has come back for as long."""
+    dropped = False
+    waiting = False
+    for jid, job in list(jobs.items()):
+        if job.get("saved"):
+            continue
+        at = _when(job.get("at") or "")
+        if at is None or now - at >= datetime.timedelta(seconds=JOB_STALE_S):
+            del jobs[jid]
+            dropped = True
+        elif now - at >= datetime.timedelta(seconds=WORKER_STALE_S):
+            waiting = True
+    last = _when(ctx.store.get(LAST_RESULT_KEY, "") or "")
+    if waiting and (last is None or now - last >= datetime.timedelta(seconds=WORKER_STALE_S)):
+        ctx.attention(STALE_KEY, "The seedbox worker has stopped answering",
+                      "No result has come back from the seedbox worker for 30 minutes while jobs wait. "
+                      "A restart there may have stopped its screen loop.")
+    return dropped
+
+
+def finish_saved(ctx, key, jobs) -> None:
+    """Deletes the result files of saved jobs and drops their ids (a failed delete is tried next tick)."""
+    for jid in [j for j, job in jobs.items() if job.get("saved")]:
+        if delete_result(ctx, key, jid):
+            del jobs[jid]
+    ctx.store.put(key, jobs)
+
+
+def run(ctx, sleep=time.sleep, tick=None) -> None:
+    """Forever: tick, then sleep as long as it says. An exception is logged and the runner waits TICK_S."""
+    tick = tick or globals()["tick"]
+    while True:
+        try:
+            wait = tick(ctx)
+        except Exception as e:
+            ctx.log(f"nfo: {getattr(tick, '__module__', 'runner')} tick failed: {type(e).__name__}: {e}")
+            wait = TICK_S
+        sleep(wait)
+
+
+def trackers_of(uri: str) -> list[str]:
+    try:
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(uri or "").query).get("tr", [])
+    except ValueError:
+        return []
+
+
+def units_of(covers) -> list[str]:
+    if isinstance(covers, (list, tuple)):
+        return [str(u) for u in covers if u]
+    return [u.strip() for u in str(covers or "").split(",") if u.strip()]
+
+
+def _history(ctx, target, link_id) -> list[Check]:
+    rows = ctx.store.nfo_check_history(target, link_id) or []
+    out = [Check(**{k: v for k, v in r.items() if k in _CHECK_FIELDS}) for r in rows]
+    return sorted(out, key=lambda c: c.at, reverse=True)
+
+
+def _state(ctx, row) -> dict:
+    gone = None
+    if row.get("status") == "dead-a-month":
+        gone = {"reason": "dead-a-month", "since": row.get("since") or "", "recheck_until": row.get("recheck_until") or ""}
+    return {"checks": _history(ctx, row["target"], row["link_id"]), "status": row.get("status") or "",
+            "abandoned": gone, "last_check": row.get("checked") or ""}
+
+
+def _nas_size(ctx, target, name):
+    """The NAS copy's size for a movie link's metadata check: the one version the link's release matches;
+    None (no size check) when it isn't a movie, can't be read, or the match isn't one version."""
+    from .match import match
+    from .release import parse_release
+    try:
+        doc = ctx.read(target)
+    except Exception:
+        return None
+    versions = getattr(doc, "versions", None)
+    if not versions:
+        return None
+    cand = parse_release(name or "")
+    hits = [v for v in versions if v.release and match(parse_release(v.release), cand, v.size, None) is not None]
+    if len(hits) == 1:
+        return hits[0].size
+    return versions[0].size if len(versions) == 1 else None
+
+
+def _save_scrape(ctx, job, result, checker, now):
+    if result.get("error"):
+        ctx.log(f"nfo: the worker could not run scrape job {result.get('id')}: {result['error']}")
+    at = result.get("finished") or _iso(now)
+    found = {}
+    for it in result.get("items") or []:
+        if isinstance(it, dict) and isinstance(it.get("infohash"), str):
+            found[it["infohash"].lower()] = interpret(it.get("per_tracker") or [], at)
+    rows = {(r["target"], r["link_id"]): r for r in ctx.store.nfo_links()}
+    for target, link_id, infohash, units in job.get("links") or []:
+        c, r = found.get(infohash), rows.get((target, link_id))
+        if c is None or r is None or (r.get("infohash") or "").lower() != infohash:
+            continue                # not answered, or the link went (or changed) while the job was out
+        st = _state(ctx, r)
+        out = apply_result(st, c, now)
+        ctx.store.nfo_check_log(target, link_id, infohash, units, c)
+        from .score import link_odds
+        ctx.enqueue(nfoqueue.check(target, infohash, c, "alive" if out["revive"] else out["status"],
+                                   link_odds(out["checks"], c.trackers, None)))
+        if out["needs_metadata"] and checker is not None:
+            checker.queue(infohash, r.get("uri") or "", units, _nas_size(ctx, target, r.get("name")))
+
+
+def _metadata(ctx, checker, now):
+    if checker is None:
+        return
+    for done in checker.tick() or []:
+        h = str(done.get("infohash") or "").lower()
+        for r in ctx.store.nfo_links():
+            if (r.get("infohash") or "").lower() != h or r.get("status") == "dead-a-month":
+                continue
+            ab = abandon(_history(ctx, r["target"], r["link_id"]), done.get("verdict"), now)
+            if ab is not None:
+                ctx.enqueue(nfoqueue.abandon(r["target"], h, ab[0], _iso(now), ab[1]))
+        if done.get("left"):
+            ctx.attention(f"nfo-check-left-{h[:8]}", "A link check left a torrent in qBittorrent",
+                          f"The metadata check of {h} left its torrent in qBittorrent: it was moved out of "
+                          f"{CHECK_CATEGORY}, or it had written data. Its files were kept.")
+
+
+def _checker(ctx):
+    if getattr(ctx, "torrents", None) is None or getattr(ctx, "qbit", None) is None:
+        return None             # no qB on this NAS: no metadata checks (a fresh zero stays a zero)
+    return MetadataChecker(ctx.torrents, ctx.qbit, ctx.store, ctx.clock)
+
+
+def tick(ctx, checker=None) -> float:
+    if ctx.streaming():
+        return STREAM_WAIT_S
+    now = now_of(ctx)
+    checker = checker if checker is not None else _checker(ctx)
+    jobs = ctx.store.get(JOBS_KEY, {}) or {}
+    for jid, job in list(jobs.items()):
+        if job.get("saved"):
+            continue
+        result = fetch_result(ctx, jid)
+        if result is None:
+            continue
+        _save_scrape(ctx, job, result, checker, now)
+        job["saved"] = True
+        ctx.store.put(JOBS_KEY, jobs)
+        result_saved(ctx, now)
+    finish_saved(ctx, JOBS_KEY, jobs)
+    if drop_stale_and_watch(ctx, JOBS_KEY, jobs, now):
+        ctx.store.put(JOBS_KEY, jobs)
+    _metadata(ctx, checker, now)
+    pending = {l[2] for job in jobs.values() if not job.get("saved") for l in job.get("links") or []}
+    due_rows = []
+    for r in ctx.store.nfo_links():
+        h = (r.get("infohash") or "").lower()
+        if h and h not in pending and due(_state_for_due(r), now):
+            due_rows.append(dict(r, infohash=h, trackers=trackers_of(r.get("uri"))))
+    built = scrape_jobs(due_rows, lambda: new_job_id("chk"))
+    if built:
+        job = built[0]
+        hashes = {it["infohash"] for it in job["items"]}
+        put_job(ctx, job)
+        jobs[job["id"]] = {"at": _iso(now), "links": [[r["target"], r["link_id"], r["infohash"], units_of(r.get("covers"))]
+                                                      for r in due_rows if r["infohash"] in hashes]}
+        ctx.store.put(JOBS_KEY, jobs)
+    return TICK_S
+
+
+def _state_for_due(r):
+    gone = None
+    if r.get("status") == "dead-a-month":
+        gone = {"reason": "dead-a-month", "since": r.get("since") or "", "recheck_until": r.get("recheck_until") or ""}
+    return {"abandoned": gone, "last_check": r.get("checked") or ""}

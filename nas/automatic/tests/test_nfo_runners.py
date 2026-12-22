@@ -1,0 +1,488 @@
+"""W4 Task 16: the check and search runners, on a fake NfoContext. Made-up names and hashes only."""
+import datetime
+import json
+import unittest
+
+from automatic.nfo import check, queue, search
+from automatic.nfo.check import JOBS_KEY, LAST_RESULT_KEY, STALE_KEY, delete_result
+from automatic.nfo.constants import WORKER_ROOT
+from automatic.nfo.doc import Episode, Found, Link, MovieDoc, Search, Season, ShowDoc, UniqueId, Version
+from automatic.nfo.types import Check
+from automatic.sorter import RelayError
+
+UTC = datetime.timezone.utc
+NOW = datetime.datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+MOVIE = "/queue/Vol/Movies/Example Film (2017)"
+OTHER = "/queue/Vol/Movies/Other Film (2019)"
+WEB = "Example Film (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"
+
+
+def hx(n):
+    return "%040x" % (0xbeef0000 + n)
+
+
+def ago(**kw):
+    return (NOW - datetime.timedelta(**kw)).isoformat(timespec="seconds")
+
+
+def uri(n, *trackers):
+    return "magnet:?xt=urn:btih:" + hx(n) + "".join("&tr=" + t for t in trackers)
+
+
+def row(target, link_id, n, checked="", status="alive", covers="", since="", until="", u=None):
+    return {"target": target, "link_id": link_id, "kind": "movie", "covers": covers, "infohash": hx(n),
+            "uri": u if u is not None else uri(n), "name": "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP",
+            "size": 2000, "status": status, "odds": None, "checked": checked, "since": since,
+            "recheck_until": until}
+
+
+class FakeStore:
+    def __init__(self):
+        self.kv, self.links, self.items, self.log, self.history = {}, [], [], [], {}
+
+    def get(self, key, default=None):
+        v = self.kv.get(key, default)
+        return json.loads(json.dumps(v))                  # a copy, as the real store's JSON is
+
+    def put(self, key, value):
+        self.kv[key] = json.loads(json.dumps(value))
+
+    def nfo_links(self, kind=None, target=None):
+        return [dict(r) for r in self.links if (kind is None or r["kind"] == kind)
+                and (target is None or r["target"] == target)]
+
+    def nfo_items(self, kind=None):
+        return [dict(r) for r in self.items if kind is None or r["kind"] == kind]
+
+    def nfo_check_log(self, target, link_id, infohash, units, c):
+        self.log.append((target, link_id, infohash, list(units), c))
+        self.history.setdefault((target, link_id), []).append(dict(c.__dict__, units=list(units)))
+
+    def nfo_check_history(self, target, link_id):
+        return [dict(r) for r in self.history.get((target, link_id), [])]
+
+
+class FakeRelay:
+    def __init__(self):
+        self.files, self.calls = {}, []
+
+    def upload(self, path, data):
+        self.calls.append(("upload", path))
+        self.files[path] = bytes(data)
+
+    def fetch(self, path, limit=4 * 1024 * 1024):
+        self.calls.append(("fetch", path))
+        if path not in self.files:
+            raise RelayError(f"GET v1/fetch: 404 {path}")
+        return self.files[path]
+
+    def call(self, method, path, params=None, body=None):
+        self.calls.append((path, (body or params or {}).get("path")))
+        if path == "v1/rename":
+            src = body["path"]
+            self.files[src.rsplit("/", 1)[0] + "/" + body["new_name"]] = self.files.pop(src)
+        elif path == "v1/delete":
+            self.files.pop(body["path"], None)
+        return {}
+
+    def job_files(self):
+        return {p: json.loads(b) for p, b in self.files.items() if p.startswith(WORKER_ROOT + "/jobs/")}
+
+
+class FakeCtx:
+    def __init__(self):
+        self.store, self.relay = FakeStore(), FakeRelay()
+        self.qbit = self.torrents = None
+        self.rows, self.attn, self.logs, self.docs = [], {}, [], {}
+        self.watching, self.now = False, NOW
+
+    def log(self, msg):
+        self.logs.append(msg)
+
+    def streaming(self):
+        return self.watching
+
+    def clock(self):
+        return self.now.timestamp()
+
+    def read(self, target):
+        return self.docs.get(target)
+
+    def enqueue(self, r):
+        self.rows.append(r)
+        return True
+
+    def attention(self, key, title, detail):
+        self.attn[key] = (title, detail)
+
+    def attention_clear(self, key):
+        self.attn.pop(key, None)
+
+    def kinds(self, kind):
+        return [r for r in self.rows if r[1] == kind]
+
+
+def zero(at, trackers=3):
+    return Check(at, 0, 0, 0, trackers, "scrape", 0)
+
+
+class FakeChecker:
+    def __init__(self, done=()):
+        self.queued, self.done = [], list(done)
+
+    def queue(self, infohash, magnet, covers, nas_size):
+        self.queued.append((infohash, magnet, covers, nas_size))
+
+    def tick(self):
+        out, self.done = self.done, []
+        return out
+
+
+def pt(seeders, ok=True):
+    return {"tracker": "udp://t.example.invalid:1337/announce", "ok": ok, "seeders": seeders, "leechers": 1,
+            "completed": 5} if ok else {"tracker": "udp://t.example.invalid:1/announce", "ok": False}
+
+
+class CheckRunnerTest(unittest.TestCase):
+    def setUp(self):
+        self.ctx = FakeCtx()
+
+    def put_result(self, job_id, items, finished=None):
+        body = {"id": job_id, "items": items, "finished": finished or ago(minutes=5)}
+        self.ctx.relay.files[f"{WORKER_ROOT}/results/{job_id}.json"] = json.dumps(body).encode()
+
+    def pending(self, job_id, links, at=None):
+        jobs = self.ctx.store.get(JOBS_KEY, {})
+        jobs[job_id] = {"at": at or ago(minutes=10), "links": links}
+        self.ctx.store.put(JOBS_KEY, jobs)
+
+    def test_ticks_do_nothing_while_streaming(self):
+        self.ctx.watching = True
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        self.assertEqual(check.tick(self.ctx), 60)
+        self.assertEqual(search.tick(self.ctx), 60)
+        self.assertEqual((self.ctx.relay.calls, self.ctx.rows), ([], []))
+
+    def test_due_links_go_up_as_part_files_then_renamed(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8), u=uri(1, "udp://a.example.invalid:80")),
+                                row(MOVIE, "L2", 2, checked=ago(days=1)),
+                                row(OTHER, "L1", 1, checked="", covers="")]
+        self.assertEqual(check.tick(self.ctx), check.TICK_S)
+        uploads = [p for k, p in self.ctx.relay.calls if k == "upload"]
+        self.assertEqual(len(uploads), 1)
+        self.assertTrue(uploads[0].startswith(WORKER_ROOT + "/jobs/") and uploads[0].endswith(".json.part"))
+        [(path, job)] = self.ctx.relay.job_files().items()
+        self.assertEqual(path, uploads[0][:-len(".part")])
+        self.assertEqual(job["kind"], "scrape")
+        self.assertEqual(job["items"], [{"infohash": hx(1), "trackers": ["udp://a.example.invalid:80"]}])
+        jobs = self.ctx.store.get(JOBS_KEY)
+        self.assertEqual(sorted(l[:3] for l in jobs[job["id"]]["links"]), [[MOVIE, "L1", hx(1)], [OTHER, "L1", hx(1)]])
+        check.tick(self.ctx)                                   # pending: not sent again
+        self.assertEqual(len([1 for k, _ in self.ctx.relay.calls if k == "upload"]), 1)
+
+    def test_scrape_result_is_logged_enqueued_and_deleted(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8)), row(OTHER, "L3", 1, checked=ago(days=8))]
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []], [OTHER, "L3", hx(1), []]])
+        self.put_result("chk-1", [{"infohash": hx(1), "per_tracker": [pt(9), pt(3), pt(0, ok=False)]}])
+        check.tick(self.ctx)
+        self.assertEqual([(t, l) for t, l, *_ in self.ctx.store.log], [(MOVIE, "L1"), (OTHER, "L3")])
+        rows = self.ctx.kinds("check")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[0][3]["status"], rows[0][3]["check"]["seeders"], rows[0][3]["check"]["trackers"]),
+                         ("alive", 9, 2))
+        self.assertGreater(rows[0][3]["odds"], 0.5)
+        self.assertIn(("v1/delete", f"{WORKER_ROOT}/results/chk-1.json"), self.ctx.relay.calls)
+        self.assertNotIn("chk-1", self.ctx.store.get(JOBS_KEY))
+        self.assertEqual(self.ctx.store.get(LAST_RESULT_KEY), NOW.isoformat(timespec="seconds"))
+
+    def test_result_files_not_ours_are_left_alone(self):
+        self.ctx.relay.files[f"{WORKER_ROOT}/results/x.json"] = b'{"id": "x", "items": []}'
+        check.tick(self.ctx)
+        search.tick(self.ctx)
+        touched = [p for _, p in self.ctx.relay.calls]
+        self.assertNotIn(f"{WORKER_ROOT}/results/x.json", touched)
+        self.assertIn(f"{WORKER_ROOT}/results/x.json", self.ctx.relay.files)
+
+    def test_stale_job_is_dropped_and_its_links_are_due_again(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8))]
+        self.pending("chk-old", [[MOVIE, "L1", hx(1), []]], at=ago(days=2, minutes=1))
+        check.tick(self.ctx)
+        jobs = self.ctx.store.get(JOBS_KEY)
+        self.assertNotIn("chk-old", jobs)
+        self.assertEqual(len(jobs), 1)                         # the link went up again in a new job
+        self.assertNotIn(("v1/delete", f"{WORKER_ROOT}/jobs/chk-old.json"), self.ctx.relay.calls)
+
+    def test_result_delete_refuses_anything_else(self):
+        self.pending("chk-1", [])
+        jobs = self.ctx.store.get(JOBS_KEY)
+        jobs["saved-1"] = {"at": ago(minutes=1), "links": [], "saved": True}
+        self.ctx.store.put(JOBS_KEY, jobs)
+        for bad in ("../x", "a/b", ".x.json.tmp", "chk-1", "not-ours", "", "x" * 65, None):
+            self.assertFalse(delete_result(self.ctx, JOBS_KEY, bad), bad)
+        self.assertEqual([c for c in self.ctx.relay.calls if c[0] == "v1/delete"], [])
+        self.assertEqual(len(self.ctx.logs), 8)
+        self.assertTrue(delete_result(self.ctx, JOBS_KEY, "saved-1"))
+        self.assertEqual([c for c in self.ctx.relay.calls if c[0] == "v1/delete"],
+                         [("v1/delete", f"{WORKER_ROOT}/results/saved-1.json")])
+        self.assertFalse(delete_result(self.ctx, "nfo.other.jobs", "saved-1"))   # another runner's key: not recorded there
+
+    def test_worker_stale_posts_then_clears_attention(self):
+        self.ctx.store.put(LAST_RESULT_KEY, ago(minutes=31))
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]], at=ago(minutes=31))
+        check.tick(self.ctx)
+        self.assertIn(STALE_KEY, self.ctx.attn)
+        self.assertIn("30 minutes", self.ctx.attn[STALE_KEY][1])
+        self.put_result("chk-1", [{"infohash": hx(1), "per_tracker": [pt(4)]}])
+        check.tick(self.ctx)
+        self.assertNotIn(STALE_KEY, self.ctx.attn)
+
+    def test_a_fresh_job_does_not_post_stale(self):
+        self.ctx.store.put(LAST_RESULT_KEY, ago(hours=5))
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]], at=ago(minutes=29))
+        check.tick(self.ctx)
+        self.assertNotIn(STALE_KEY, self.ctx.attn)
+
+    def test_one_scrape_job_per_tick(self):
+        self.ctx.store.links = [row(MOVIE, f"L{n}", n) for n in range(4500)]
+        check.tick(self.ctx)
+        [job] = self.ctx.relay.job_files().values()
+        self.assertEqual(len(job["items"]), check.SCRAPE_JOB_MAX)
+        check.tick(self.ctx)
+        self.assertEqual(sorted(len(j["items"]) for j in self.ctx.relay.job_files().values()), [2000, 2000])
+
+    def test_dead_verdict_abandons_and_left_posts_attention(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=1))]
+        self.ctx.store.history[(MOVIE, "L1")] = [zero(ago(days=d)).__dict__ for d in (28, 21, 14, 7)]
+        checker = FakeChecker([{"infohash": hx(1), "verdict": "dead", "left": True},
+                               {"infohash": hx(2), "verdict": "ok"}])
+        check.tick(self.ctx, checker=checker)
+        [ab] = self.ctx.kinds("abandon")
+        self.assertEqual((ab[0], ab[3]["infohash"], ab[3]["reason"]), (MOVIE, hx(1), "dead-a-month"))
+        self.assertTrue(ab[3]["recheck_until"].startswith("2027-06-21"))
+        self.assertIn("nfo-check-left-" + hx(1)[:8], self.ctx.attn)
+
+    def test_wrong_verdict_abandons_as_wrong(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=1))]
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "wrong"}]))
+        [ab] = self.ctx.kinds("abandon")
+        self.assertEqual((ab[3]["reason"], ab[3]["recheck_until"]), ("wrong", ""))
+
+    def test_fourth_zero_week_queues_a_metadata_check(self):
+        self.ctx.docs[MOVIE] = MovieDoc(title="Example Film", year=2017, versions=[Version(file=WEB, size=2100, release=WEB)])
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8))]
+        self.ctx.store.history[(MOVIE, "L1")] = [zero(ago(days=d)).__dict__ for d in (22, 15, 8)]
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]])
+        self.put_result("chk-1", [{"infohash": hx(1), "per_tracker": [pt(0), pt(0)]}])
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.queued, [(hx(1), uri(1), [], 2100)])
+        self.assertEqual(self.ctx.kinds("check")[0][3]["status"], "no-seeders")
+
+    def test_dead_a_month_link_is_rechecked_monthly(self):
+        until = (NOW + datetime.timedelta(days=150)).isoformat(timespec="seconds")
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=29), status="dead-a-month", since=ago(days=40), until=until)]
+        check.tick(self.ctx)
+        self.assertEqual(self.ctx.relay.job_files(), {})
+        self.ctx.store.links[0]["checked"] = ago(days=30)
+        check.tick(self.ctx)
+        self.assertEqual(len(self.ctx.relay.job_files()), 1)
+        self.ctx.store.links[0]["recheck_until"] = ago(days=1)          # past recheck_until: never again
+        self.ctx.store.put(JOBS_KEY, {})
+        self.ctx.relay.files.clear()
+        check.tick(self.ctx)
+        self.assertEqual(self.ctx.relay.job_files(), {})
+
+    def test_dead_a_month_link_revives_on_two_good_checks(self):
+        until = (NOW + datetime.timedelta(days=150)).isoformat(timespec="seconds")
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=31), status="dead-a-month", since=ago(days=62), until=until)]
+        self.ctx.store.history[(MOVIE, "L1")] = [Check(ago(days=31), 3, 0, 0, 2, "scrape", 2).__dict__]
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]])
+        self.put_result("chk-1", [{"infohash": hx(1), "per_tracker": [pt(4), pt(2)]}])
+        check.tick(self.ctx)
+        self.assertEqual(self.ctx.kinds("check")[0][3]["status"], "alive")
+
+    def test_run_logs_an_exception_and_keeps_going(self):
+        calls, waits = [], []
+
+        def tick(ctx):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("boom")
+            return 5
+
+        def sleep(s):
+            waits.append(s)
+            if len(waits) == 2:
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            check.run(self.ctx, sleep=sleep, tick=tick)
+        self.assertEqual(waits, [check.TICK_S, 5])
+        self.assertTrue(any("boom" in m for m in self.ctx.logs))
+
+
+SHOW = "/queue/Vol/TV/Example Show"
+QUERY = "Example Film 2017 1080p"
+
+
+def web_name(group):
+    return f"Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-{group}"
+
+
+def res(n, name, seeders=30, size=2000, magnet=None):
+    return {"name": name, "infohash": hx(n) if magnet is None else "", "magnet": magnet or "", "seeders": seeders,
+            "leechers": 1, "size": size, "size_tol": 0, "page": f"https://example.invalid/t/{n}"}
+
+
+def link_obj(lid, n, group, seeders, match="exact", status="alive"):
+    return Link(id=lid, kind="movie", covers="", match=match, status=status, uri=uri(n), infohash=hx(n),
+                name=web_name(group), size=2000, found=Found(how="known-record"),
+                checks=[Check(ago(days=2), seeders, 0, 0, 2, "scrape", 2)])
+
+
+def movie_doc(links=(), search_state=None, redownload=None, history=()):
+    return MovieDoc(title="Example Film", year=2017, ids=[UniqueId("imdb", "tt0000001")],
+                    versions=[Version(file=WEB, size=2000, release=WEB, search=search_state, redownload=redownload)],
+                    links=list(links), history=list(history))
+
+
+class SearchRunnerTest(unittest.TestCase):
+    def setUp(self):
+        self.ctx = FakeCtx()
+        self.ctx.docs[MOVIE] = movie_doc()
+
+    def pending(self, job_id, queries):
+        jobs = self.ctx.store.get(search.SEARCH_JOBS_KEY, {})
+        jobs[job_id] = {"at": ago(minutes=10), "queries": queries}
+        self.ctx.store.put(search.SEARCH_JOBS_KEY, jobs)
+
+    def put_result(self, job_id, rows):
+        self.ctx.relay.files[f"{WORKER_ROOT}/results/{job_id}.json"] = json.dumps(
+            {"id": job_id, "items": rows, "finished": ago(minutes=1)}).encode()
+
+    def site_rows(self, results, error="", query=QUERY):
+        return [{"query": query, "site": "apibay", "error": error, "results": results}] + \
+               [{"query": query, "site": s, "error": error or "", "results": []} for s in ("knaben", "eztv")]
+
+    def test_search_result_adds_links_and_records_the_search(self):
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(5, web_name("AAA")), res(6, "Example.Film.2017.720p.WEB-DL.x264-BBB")]))
+        self.assertEqual(search.tick(self.ctx), search.SEARCH_TICK_S)
+        [ln] = self.ctx.kinds("link")
+        body = ln[3]["link"]
+        self.assertEqual((ln[0], ln[3]["unit"], body["infohash"], body["match"], body["kind"]), (MOVIE, "", hx(5), "exact", "movie"))
+        self.assertEqual((body["found"]["how"], body["found"]["site"], body["status"]), ("search", "apibay", "unchecked"))
+        [sr] = self.ctx.kinds("search")
+        self.assertEqual((sr[0], sr[3]["unit"], sr[3]["result"], sr[3]["next"]), (MOVIE, "", "matched", ""))
+        self.assertIn(("v1/delete", f"{WORKER_ROOT}/results/srch-1.json"), self.ctx.relay.calls)
+        self.assertEqual(search._live_items(self.ctx.store), {})
+
+    def test_all_sites_failed_records_nothing(self):
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([], error="network"))
+        search.tick(self.ctx)
+        self.assertEqual((self.ctx.kinds("link"), self.ctx.kinds("search")), ([], []))
+        self.assertEqual(search._live_items(self.ctx.store), {})
+        self.assertIn(("v1/delete", f"{WORKER_ROOT}/results/srch-1.json"), self.ctx.relay.calls)
+
+    def test_displaced_link_is_abandoned_as_displaced(self):
+        held = [link_obj(f"L{i}", i, g, s) for i, (g, s) in enumerate([("GRP", 90), ("AAA", 80), ("BBB", 70),
+                                                                        ("CCC", 60), ("DDD", 3)], 1)]
+        self.ctx.docs[MOVIE] = movie_doc(held)
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(9, web_name("EEE"), seeders=40)]))
+        search.tick(self.ctx)
+        self.assertEqual([r[3]["link"]["infohash"] for r in self.ctx.kinds("link")], [hx(9)])
+        [ab] = self.ctx.kinds("abandon")
+        self.assertEqual((ab[3]["infohash"], ab[3]["reason"], ab[3]["recheck_until"]), (hx(5), "displaced", ""))
+
+    def test_excluded_hash_from_history_never_returns(self):
+        gone = link_obj("L1", 5, "AAA", 0, status="abandoned")
+        gone.reason = "wrong"
+        self.ctx.docs[MOVIE] = movie_doc(history=[gone])
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(5, web_name("AAA"))]))
+        search.tick(self.ctx)
+        self.assertEqual(self.ctx.kinds("link"), [])
+
+    def test_no_box_match_queues_a_live_item_per_live_site(self):
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(6, "Example.Film.2017.720p.WEB-DL.x264-BBB")]))
+        search.tick(self.ctx)
+        [sr] = self.ctx.kinds("search")
+        self.assertEqual((sr[3]["result"], sr[3]["next"]), ("no-match", "2027-01-20T12:00:00+00:00"))
+        items = list(search._live_items(self.ctx.store).values())
+        self.assertEqual([(i["site"], i["query"], i["target"], i["units"]) for i in items],
+                         [("1337x", QUERY, "movie", [[MOVIE, "", "movie", WEB]])])
+
+    def test_live_result_is_picked_on_the_next_tick(self):
+        search.add_live(self.ctx.store, QUERY, "movie", [[MOVIE, "", "movie", WEB]], NOW)
+        [item] = search.live_next(self.ctx.store, "1337x", 25, now=NOW)["items"]
+        magnet = "magnet:?xt=urn:btih:" + hx(7).upper() + "&dn=x"
+        body = {"id": item["id"], "outcome": "results", "results": [res(7, web_name("LIV"), magnet=magnet)]}
+        self.assertEqual(search.live_result(self.ctx.store, body, now=NOW), {"queued": 1})
+        search.tick(self.ctx)
+        [ln] = self.ctx.kinds("link")
+        self.assertEqual((ln[3]["link"]["infohash"], ln[3]["link"]["found"]["site"], ln[3]["link"]["found"]["via"]),
+                         (hx(7), "1337x", "mac"))
+        self.assertEqual(self.ctx.kinds("search")[0][3]["result"], "matched")
+        self.assertEqual(search.take_live_results(self.ctx.store), [])
+
+    def test_live_no_results_records_no_match_without_a_new_live_item(self):
+        search.add_live(self.ctx.store, QUERY, "movie", [[MOVIE, "", "movie", WEB]], NOW)
+        [item] = search.live_next(self.ctx.store, "1337x", 25, now=NOW)["items"]
+        search.live_result(self.ctx.store, {"id": item["id"], "outcome": "no-results", "results": []}, now=NOW)
+        search.tick(self.ctx)
+        self.assertEqual(self.ctx.kinds("search")[0][3]["result"], "no-match")
+        self.assertEqual(search._live_items(self.ctx.store), {})
+
+    def test_next_search_job_goes_up_once_the_last_is_saved(self):
+        self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": None, "reason": ""}]
+        search.tick(self.ctx)
+        [(path, job)] = self.ctx.relay.job_files().items()
+        self.assertEqual(job["kind"], "search")
+        self.assertEqual(job["items"][0]["query"], QUERY)
+        self.assertEqual(job["items"][0]["imdb"], "tt0000001")
+        jobs = self.ctx.store.get(search.SEARCH_JOBS_KEY)
+        self.assertEqual(jobs[job["id"]]["queries"], {QUERY: [[MOVIE, "", "movie", WEB]]})
+        search.tick(self.ctx)
+        self.assertEqual(len(self.ctx.relay.job_files()), 1)           # one in flight: nothing new
+        self.ctx.relay.files.pop(path)                                # the worker took it ...
+        self.put_result(job["id"], self.site_rows([res(5, web_name("AAA"))]))   # ... and answered
+        search.tick(self.ctx)
+        self.assertEqual(len(self.ctx.relay.job_files()), 1)           # saved, and the next went up this tick
+        self.assertNotIn(job["id"], self.ctx.store.get(search.SEARCH_JOBS_KEY))
+
+    def test_season_search_records_each_episode(self):
+        eps = [Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n}.mkv", size=900,
+                       release="Example.Show.S01E01.1080p.WEB-DL.x264-GRP") for n in (1, 2)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps)])
+        q = "Example Show S01"
+        self.pending("srch-1", {q: [[SHOW, "S01", "season", ""]]})
+        self.put_result("srch-1", self.site_rows([], query=q))
+        search.tick(self.ctx)
+        self.assertEqual(sorted((r[3]["unit"], r[3]["result"]) for r in self.ctx.kinds("search")),
+                         [("S01E01", "no-match"), ("S01E02", "no-match")])
+
+    def test_backfill_idles_for_an_hour_when_nothing_is_due(self):
+        self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=ago(days=1), result="matched"), redownload=90)
+        self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": 90, "reason": ""}]
+        reads = []
+        real = self.ctx.read
+        self.ctx.read = lambda t: reads.append(t) or real(t)
+        search.tick(self.ctx)
+        search.tick(self.ctx)
+        self.assertEqual((reads, self.ctx.relay.job_files()), ([MOVIE], {}))
+        self.ctx.now = NOW + datetime.timedelta(seconds=search.SCAN_IDLE_S)
+        search.tick(self.ctx)
+        self.assertEqual(reads, [MOVIE, MOVIE])
+
+    def test_candidates_take_the_hash_from_a_magnet(self):
+        rows = [{"query": QUERY, "site": "1337x", "error": "",
+                 "results": [res(7, web_name("LIV"), magnet="magnet:?xt=urn:btih:" + hx(7) + "&dn=x")]}]
+        [c] = search.candidates(rows)
+        self.assertEqual(c.infohash, hx(7))
+
+
+if __name__ == "__main__":
+    unittest.main()
