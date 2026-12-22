@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import queue
+from .check import META_FIRST_KEY
 from .constants import NFO_MOVIE, NFO_SHOW
 from .doc import MovieDoc, read_doc
 from .match import match
@@ -20,6 +21,7 @@ NOTE_FIELDS = {"moved": ("from", "to"), "arrived": ("path",), "removed": ("path"
 PROCESS_REASONS = ("watcher", "backfill", "manual")
 PROCESS_MAX = 500                 # paths per /v1/nfo/process call (W2 sends batches)
 WEAK_BELOW = 60
+FIRST_MAX = 500                   # targets in nfo.meta.first (PUT /v1/nfo/first)
 NOT_BUILT = "live search is not built on this NAS yet"
 
 
@@ -94,6 +96,16 @@ class Nfo:
         if rename and self.ctx.store.get("nfo.rename.halted") is not None:
             self.ctx.store.put("nfo.rename.halted", None)      # switched on again: the halt is over
         return self.settings()
+
+    # -- the links that gate an action (W4 reads them first) ------------------------------
+    def set_first(self, targets):
+        """Replaces nfo.meta.first, the targets whose links W4 checks before the rest: relay
+        paths, deduplicated in order, at most FIRST_MAX. Anything else changes nothing."""
+        if not isinstance(targets, list) or not all(isinstance(t, str) and t.startswith("/queue/") for t in targets):
+            raise ValueError("targets must be a list of relay paths (/queue/...)")
+        kept = list(dict.fromkeys(targets))[:FIRST_MAX]
+        self.ctx.store.put(META_FIRST_KEY, kept)
+        return {"targets": kept}
 
     # -- what Files and W2 tell it -------------------------------------------------------
     def notes(self, body):

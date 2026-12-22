@@ -17,7 +17,8 @@ from automatic.nfo.doc import MovieDoc
 from automatic.nfo.paths import Paths, Roots
 from automatic.api import API, make_handler
 from automatic.nfo.doc import MadeFrom, read_doc
-from automatic.nfo.service import Nfo, NfoContext, sonarr_imdb
+from automatic.nfo.check import META_FIRST_KEY
+from automatic.nfo.service import FIRST_MAX, Nfo, NfoContext, sonarr_imdb
 from automatic.nfo.watch import NfoHooks
 from automatic.nfo.writer import NfoWriter
 from automatic.seasons import LibraryMap
@@ -146,6 +147,30 @@ class Endpoints(unittest.TestCase):
             status, _ = self.call("PUT", "/v1/nfo/settings", body)
             self.assertEqual(status, 400, body)
         self.assertEqual(self.nfo.settings(), {"rename": False})
+
+    # -- the links that gate an action (W1 Task 16) ----------------------------------------
+    def test_put_first_replaces_the_list(self):
+        a, b = f"{TV}/Example Show", f"{MOVIES}/Quiet Bay (2015)"
+        self.assertEqual(self.call("PUT", "/v1/nfo/first", {"targets": [a, b]}), (200, {"targets": [a, b]}))
+        self.assertEqual(self.store.get(META_FIRST_KEY), [a, b], "where W4 reads it")
+        self.assertEqual(self.call("PUT", "/v1/nfo/first", {"targets": [b]}), (200, {"targets": [b]}))
+        self.assertEqual(self.store.get(META_FIRST_KEY), [b], "replaced, not added to")
+
+    def test_put_first_refuses_a_path_outside_the_relay(self):
+        self.store.put(META_FIRST_KEY, [f"{TV}/Example Show"])
+        for body in ({"targets": ["/etc/passwd"]}, {"targets": [f"{TV}/ok", 7]}, {"targets": "x"}, {}):
+            self.assertEqual(self.call("PUT", "/v1/nfo/first", body)[0], 400, body)
+        self.assertEqual(self.store.get(META_FIRST_KEY), [f"{TV}/Example Show"], "nothing changed")
+
+    def test_put_first_needs_the_token(self):
+        self.assertEqual(self.call("PUT", "/v1/nfo/first", {"targets": []}, token=None)[0], 401)
+        self.assertIsNone(self.store.get(META_FIRST_KEY))
+
+    def test_put_first_dedupes_and_caps(self):
+        many = [f"{TV}/Show {i}" for i in range(FIRST_MAX + 5)]
+        status, body = self.call("PUT", "/v1/nfo/first", {"targets": [many[0]] + many})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["targets"], many[:FIRST_MAX], "the first one once, then cut at the cap")
 
     # -- notes and process ---------------------------------------------------------------
     def test_notes_queue_each_kind_and_reject_an_unknown_op_whole(self):

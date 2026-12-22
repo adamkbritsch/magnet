@@ -1233,6 +1233,8 @@ def make_handler(api):
                         return self._json(200, n.settings())
                     if path == "/v1/nfo/settings" and method == "PUT":
                         return self._json(200, n.set_settings(body))
+                    if path == "/v1/nfo/first" and method == "PUT":
+                        return self._json(200, n.set_first((body or {}).get("targets")))
                     if path == "/v1/nfo/notes" and method == "POST":
                         return self._json(200, n.notes(body))
                     if path == "/v1/nfo/process" and method == "POST":
