@@ -1045,7 +1045,7 @@ private struct AutomaticTab: View {
                     }
                     if let nfo {
                         SettingRow(label: "Rename files to match the .nfo",
-                                   hint: "The .nfo is written either way. On, new and replaced files are named from it: title, year, edition and quality. Off, they keep the names they arrived with, so Plex shows an edition only when a name already has {edition-...}, and Visionary finds only the bracketed tokens a name already has.") {
+                                   hint: "The .nfo is written either way. Off: file names stay as downloaded, so Plex and Visionary only see the edition and quality tags a name already has.") {
                             VStack(alignment: .leading, spacing: 6) {
                                 Toggle("Rename files to match the .nfo",
                                        isOn: Binding(get: { nfo.rename }, set: { setNfoRename($0) }))
