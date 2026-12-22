@@ -25,6 +25,8 @@ struct RootView: View {
     @State private var homeURL: URL?
     /// Where the divider is while it is being dragged; nil otherwise.
     @State private var dragFraction: CGFloat?
+    /// The search queue, made once at launch (it needs the tab store).
+    @State private var liveQueue: LiveQueue?
 
     /// Hooks between the app's parts, set once at launch: Files and qBittorrent (each
     /// hears and asks the other), Files and the NAS, and Automatic's notifications.
@@ -97,6 +99,20 @@ struct RootView: View {
             }
         }
         FileTagsFeed.shared.connect(automatic: automatic)
+        // The search queue works behind, in its own tab, and never takes focus: only a click on its
+        // pause notice brings Magnet forward on that tab.
+        let routes = self.routes
+        let queue = LiveQueue(tabs: tabs, mirror: {
+            guard case .live = routes.status else { return nil }
+            return MirrorDirectory.shared.resolve(LiveQueueConstants.home)
+        })
+        queue.notify = { id, title, body in AutoNotifier.shared.post(id: id, title: title, body: body, show: nil) }
+        liveQueue = queue
+        AutoNotifier.shared.onOpenQueue = {
+            NSApp.activate(ignoringOtherApps: true)
+            NotificationCenter.default.post(name: .qbModeManual, object: nil)
+            if let id = tabs.liveQueueID { tabs.select(id) }
+        }
         AutoNotifier.shared.start()
     }
 
@@ -358,10 +374,14 @@ struct RootView: View {
                             Task { await routes.resolve(); applyRoute() }
                         }, onDismiss: { routes.dismissNote() })
                     }
+                    if tabs.selected.isLiveQueue, let liveQueue {
+                        LiveQueueBar(queue: liveQueue)
+                    }
                     ZStack {
                         WebPane(controller: tabs.selected, generation: tabs.generation)
                             .modifier(PageTranslationHost(translator: tabs.selected.translator, settings: settings))
-                        if tabs.selected.isChallenged {
+                        // Not over the queue's tab: a check there is the owner's to see and clear.
+                        if tabs.selected.isChallenged && !tabs.selected.isLiveQueue {
                             Theme.surface
                             VStack(spacing: 12) {
                                 ProgressView().controlSize(.small)
@@ -427,6 +447,8 @@ struct RootView: View {
     private func applyRoute() {
         tabs.rebuildAll(proxies: routes.proxyConfigurations(), ruleLists: blocker.ruleLists, home: homeURL,
                         check: routes.checks)
+        // The queue starts by itself once the route is live; its own timer keeps checking after that.
+        if case .live = routes.status { liveQueue?.startIfWork() }
     }
 
     private func goHome() { if let homeURL { tabs.load(homeURL) } }

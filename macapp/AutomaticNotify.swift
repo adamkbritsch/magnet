@@ -13,6 +13,8 @@ final class AutoNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Opens Automatic, at the show a notification is about when it has one.
     var onOpen: ((Int?) -> Void)?
+    /// Shows the search queue's tab: a click on its pause notice.
+    var onOpenQueue: (() -> Void)?
     /// What needs a person, as of the last look.
     var onAttention: (([AutoAttention]) -> Void)?
 
@@ -93,7 +95,7 @@ final class AutoNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func post(id: String, title: String, body: String, show: Int?) {
+    func post(id: String, title: String, body: String, show: Int?) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -111,8 +113,9 @@ final class AutoNotifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let show = response.notification.request.content.userInfo["show"] as? Int
+        let id = response.notification.request.identifier
         Task { @MainActor in
-            self.onOpen?(show)
+            if id == LiveQueue.notificationID { self.onOpenQueue?() } else { self.onOpen?(show) }
             completionHandler()
         }
     }

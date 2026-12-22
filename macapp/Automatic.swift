@@ -623,7 +623,7 @@ struct AutoClient: Sendable {
         return URLSession(configuration: c)
     }()
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [],
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = [],
                          body: [String: Any]? = nil, timeout: TimeInterval = 30) async throws -> Data {
         var comps = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
@@ -658,7 +658,7 @@ struct AutoClient: Sendable {
         return data
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         try JSONDecoder().decode(type, from: data)
     }
 

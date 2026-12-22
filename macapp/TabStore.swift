@@ -23,6 +23,8 @@ final class TabStore: ObservableObject {
     private var controllers: [UUID: WebController] = [:]
     /// The search queue's tab, while it is open.
     private(set) var liveQueueID: UUID?
+    /// The queue is paused on something only the owner can clear: its tab shows a warning.
+    @Published var liveQueueNeedsYou = false
     /// Its X (or Close Other Tabs) closed it: the queue stops until the next launch.
     var onLiveQueueClosed: (() -> Void)?
     private var proxies: [ProxyConfiguration] = []

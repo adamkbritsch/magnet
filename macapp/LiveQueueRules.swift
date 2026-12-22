@@ -142,6 +142,8 @@ enum PageClassifier {
 
 enum LiveQueueConstants {
     static let site = "1337x"
+    /// Where the queue searches before MirrorDirectory's remembered replacement is applied.
+    static let home = URL(string: "https://1337x.to/")!
     static let pageGap: TimeInterval = 18            // fixed, no jitter
     static let detailPagesPerItem = 2
     static let batchSize = 100                       // pages between 5-minute rests

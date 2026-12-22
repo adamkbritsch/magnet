@@ -159,6 +159,7 @@ struct TabStrip: View {
         HStack(spacing: Self.spacing) {
             ForEach(records) { record in
                 TabItem(record: record, selected: record.id == tabs.list.current.id, width: width, home: home,
+                        needsYou: record.role == .liveQueue && tabs.liveQueueNeedsYou,
                         onSelect: { tabs.select(record.id) },
                         onClose: { tabs.close(record.id) },
                         onCloseOthers: { tabs.closeOthers(than: record.id) },
@@ -177,6 +178,8 @@ private struct TabItem: View {
     let selected: Bool
     let width: CGFloat
     let home: URL?
+    /// The search queue's tab, paused on something only the owner can clear.
+    let needsYou: Bool
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -185,6 +188,7 @@ private struct TabItem: View {
     @State private var hovering = false
 
     private var title: String {
+        if record.role == .liveQueue { return LiveQueueBar.title }
         if !record.title.isEmpty { return record.title }
         if let host = record.url?.host { return host }
         return "New Tab"
@@ -228,7 +232,12 @@ private struct TabItem: View {
 
     @ViewBuilder
     private var icon: some View {
-        if let url = record.url ?? home {
+        if record.role == .liveQueue {
+            Image(systemName: needsYou ? "exclamationmark.circle.fill" : "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(needsYou ? Theme.orange : Color.secondary)
+                .frame(width: 14, height: 14)
+        } else if let url = record.url ?? home {
             SiteIconView(url: url, size: 14)
         } else {
             Image(systemName: "globe")
