@@ -14,7 +14,8 @@ from dataclasses import fields
 from datetime import datetime, timezone
 
 from .constants import CHECKS_KEPT, EXTRAS_DIRS, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video
-from .evidence import EVIDENCE_SOURCES, LEARNED_KEY, add_finding, format_states, parse_states
+from .evidence import (EVIDENCE_SOURCES, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
+                       parse_states)
 from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render)
@@ -809,6 +810,11 @@ class NfoWriter:
         for a, item in (b.get("attrs") or {}).items():
             value = str((item or {}).get("value", "")).strip()
             if not value or (item or {}).get("source") not in EVIDENCE_SOURCES:
+                continue
+            if a in IDENTITY:                           # the release's own year and ids: kept, never learned
+                ids = parse_ids(ln.ids)
+                ids.setdefault(a, value)
+                ln.ids = format_ids(ids)
                 continue
             if a in RECORDED_EVIDENCE:                  # kept, never learned: the table is the floor's
                 if not getattr(ln.quality, a):

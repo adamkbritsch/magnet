@@ -157,7 +157,15 @@ def _same_show(nas, cand, evidence, states):
     ny, cy = nas.year or ny, cand.year or cy
     if nk != ck or (ny and cy and ny != cy):
         return False
+    own = dict(i.split(":", 1) for i in getattr(nas, "show_ids", ()) if ":" in i)
+    said = {k: str((evidence or {}).get(k) or "").strip().lower() for k in ("imdb", "tvdb")}
+    common = [k for k, v in said.items() if v and own.get(k)]
+    if any(said[k] != own[k].strip().lower() for k in common):
+        return False                    # its own .nfo or mediainfo names another show
     if ny and cy or getattr(nas, "shared_title", False) is False:
+        return True
+    if common:
+        states["identity"] = "evidenced"
         return True
     try:
         said = int(str((evidence or {}).get("year", "")).strip())

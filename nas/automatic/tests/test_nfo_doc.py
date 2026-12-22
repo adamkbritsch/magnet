@@ -141,6 +141,12 @@ class Document(unittest.TestCase):
         d = movie_doc(links=[link(states="resolution:stated, hdr:inferred, atmos:evidenced")])
         self.assertEqual(read_doc(write(d)).links[0].states, "resolution:stated, hdr:inferred, atmos:evidenced")
 
+    def test_link_ids_round_trip_and_are_written_only_when_set(self):
+        # The hub's A35: what a release's own .nfo or MediaInfo says it is (Torrents' Task 21).
+        d = movie_doc(links=[link(ids="year:2016, imdb:tt0000001, tvdb:100001")])
+        self.assertEqual(read_doc(write(d)).links[0].ids, "year:2016, imdb:tt0000001, tvdb:100001")
+        self.assertNotIn(b" ids=", render(movie_doc(links=[link()])))
+
     def test_an_old_link_reads_without_states(self):
         d = movie_doc(links=[link(states="atmos:unknown")])
         raw = render(d).replace(b' states="atmos:unknown"', b"")

@@ -32,6 +32,7 @@ class Release:
     fps: str = ""                 # measured (the .nfo's, from Plex), never from a name; "" unknown
     scan: str = ""                # measured: progressive | interlaced | ""
     shared_title: bool | None = False   # a NAS show's: TVDB knows another show by its title; None not looked up
+    show_ids: tuple = ()                # a NAS show's own ids ("imdb:tt...", "tvdb:..."), from its .nfo
 
 
 # Vocabulary of canonical bracket tokens, as the renamers write them.

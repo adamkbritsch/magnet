@@ -349,6 +349,8 @@ class ShowIdentityTest(unittest.TestCase):
         self.assertEqual(search._unit(self.doc(None), "S01", "season", None, target=folder)[0].year, 2016,
                          "else the folder's last (YYYY)")
         self.assertIsNone(search._unit(self.doc(None), "S01", "season", None)[0].year)
+        self.assertEqual(search._unit(self.doc(), "S01", "season", None)[0].show_ids, ("tvdb:100001",),
+                         "and its own ids, for a release's own .nfo to be checked against")
 
     def test_a_shared_title_comes_from_a_cached_sonarr_lookup(self):
         unit = lambda: search._unit(self.doc(), "S01", "season", None, store=self.store)[0].shared_title

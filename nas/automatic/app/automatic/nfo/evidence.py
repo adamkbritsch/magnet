@@ -20,12 +20,29 @@ def format_states(states):
     return ", ".join(f"{a}:{states[a]}" for a in STATE_ATTRS if states.get(a) in STATES)
 
 
+IDENTITY = ("year", "imdb", "tvdb")      # a release's own word on what it is (the hub's A35)
+
+
+def parse_ids(s):
+    out = {}
+    for part in str(s or "").split(","):
+        k, _, v = part.strip().partition(":")
+        if k in IDENTITY and v.strip():
+            out[k] = v.strip()
+    return out
+
+
+def format_ids(d):
+    return ", ".join(f"{k}:{d[k]}" for k in IDENTITY if d.get(k))
+
+
 def link_evidence(link):
     """{attr: value} for the link's evidenced attributes, as match_detail's evidence."""
     out = {a: getattr(link.quality, a, "") for a, s in parse_states(link.states).items()
            if s == "evidenced" and getattr(link.quality, a, "")}
     if getattr(link.quality, "scan", ""):
         out["scan"] = link.quality.scan          # recorded only (no state); interlacing leaves the class unknown
+    out.update(parse_ids(getattr(link, "ids", "")))
     return out
 
 

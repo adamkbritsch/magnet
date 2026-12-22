@@ -171,6 +171,7 @@ class Link:
     since: str = ""
     recheck_until: str = ""
     states: str = ""                # ", "-separated attr:state for the floor attributes (W1 Task 18)
+    ids: str = ""                   # what the release's own .nfo or MediaInfo says it is: year, imdb, tvdb (A35)
 
 
 @dataclass
@@ -255,6 +256,8 @@ def _link(parent, ln, in_history):
         attrs += [("reason", ln.reason), ("since", ln.since), ("recheck_until", ln.recheck_until)]
     if ln.states:
         attrs.append(("states", ln.states))
+    if ln.ids:
+        attrs.append(("ids", ln.ids))
     e = _el(parent, "link", attrs)
     _el(e, "uri", text=ln.uri)
     _el(e, "infohash", text=ln.infohash)
@@ -391,7 +394,7 @@ def _read_link(e):
                 found=Found(*(f.get(a, "") for a in ("how", "site", "via", "at", "page"))) if f is not None
                 else Found(),
                 checks=checks, reason=e.get("reason", ""), since=e.get("since", ""),
-                recheck_until=e.get("recheck_until", ""), states=e.get("states", ""))
+                recheck_until=e.get("recheck_until", ""), states=e.get("states", ""), ids=e.get("ids", ""))
 
 
 def _read_episode(e):

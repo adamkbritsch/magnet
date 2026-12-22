@@ -30,6 +30,10 @@ class Evidence(unittest.TestCase):
                   states="fps:evidenced, language:evidenced, edition:unknown")
         self.assertEqual(link_evidence(ln), {"fps": "50.000", "language": "fr,en", "scan": "interlaced"})
 
+    def test_link_evidence_carries_the_releases_year_and_ids(self):
+        ln = Link(quality=Quality(), ids="year:2016, tvdb:100001")
+        self.assertEqual(link_evidence(ln), {"year": "2016", "tvdb": "100001"})
+
     def test_learned_rules_reads_the_table(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)

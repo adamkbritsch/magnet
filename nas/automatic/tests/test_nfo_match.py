@@ -126,6 +126,20 @@ class Match(unittest.TestCase):
         self.assertIsNone(match_detail(replace(nas, year=None), parse_release(old), cand_name=old)[0],
                           "the NAS name's own (2016) counts when the .nfo has no year")
 
+    def test_a_releases_own_show_id_confirms_or_refuses_its_identity(self):
+        twin = replace(parse_release(EX_EP), year=2016, shared_title=True, show_ids=("imdb:tt0000001", "tvdb:100001"))
+        plain = "Example.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        kind, states = match_detail(twin, parse_release(plain), cand_name=plain, evidence={"tvdb": "100001"})
+        self.assertEqual((kind is not None, states.get("identity")), (True, "evidenced"))
+        self.assertIsNone(match_detail(twin, parse_release(plain), cand_name=plain, evidence={"imdb": "tt0000002"})[0],
+                          "its own .nfo names another show")
+        kind, states = match_detail(replace(twin, show_ids=()), parse_release(plain), cand_name=plain,
+                                    evidence={"tvdb": "100001"})
+        self.assertEqual(states.get("identity"), "unknown", "the show's own ids unknown: nothing to compare")
+        dated = "Example.Show.2016.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        self.assertIsNone(match_detail(twin, parse_release(dated), cand_name=dated, evidence={"tvdb": "100002"})[0],
+                          "years agree, but its own .nfo names another show")
+
     def test_a_yearless_tv_match_is_unknown_identity_when_the_title_is_shared(self):
         nas = replace(parse_release(EX_EP), year=2016)
         plain = "Example.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"

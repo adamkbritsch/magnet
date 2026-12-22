@@ -560,6 +560,14 @@ class Writer(unittest.TestCase):
         self.assertEqual(ln.states, "resolution:stated, audio:unknown, atmos:unknown, language:evidenced, fps:evidenced")
         self.assertEqual(self.store.get("nfo.learned") or {}, {}, "the learned table is the floor's only")
 
+    def test_a_releases_own_year_and_ids_are_kept_never_learned(self):
+        t = self.with_search_link()
+        ln = self.evidence(t, {"year": "2016", "imdb": "tt0000001", "tvdb": "100001"})
+        self.assertEqual(ln.ids, "year:2016, imdb:tt0000001, tvdb:100001")
+        ln = self.evidence(t, {"year": "1985", "tvdb": "100002"}, at="2026-12-22T10:00:00-07:00")
+        self.assertEqual(ln.ids, "year:2016, imdb:tt0000001, tvdb:100001", "the first finding stands")
+        self.assertEqual(self.store.get("nfo.learned") or {}, {})
+
     def test_metadata_name_replaces_a_cut_site_title(self):
         t = self.with_search_link()
         full = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-HD.MA.7.1-OTHER"

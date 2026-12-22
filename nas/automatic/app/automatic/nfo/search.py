@@ -526,7 +526,8 @@ def _unit(doc, unit, kind, file, *, target="", store=None):
     got = _unit_of(doc, unit, kind, file)
     if got is None or kind == "movie":
         return got
-    nas = replace(got[0], year=_show_year(doc, target), shared_title=_shared_title(store, doc.title))
+    ids = tuple(f"{i.type}:{i.value}" for i in getattr(doc, "ids", []) if i.type in ("imdb", "tvdb") and i.value)
+    nas = replace(got[0], year=_show_year(doc, target), shared_title=_shared_title(store, doc.title), show_ids=ids)
     return (nas,) + tuple(got[1:])
 
 
