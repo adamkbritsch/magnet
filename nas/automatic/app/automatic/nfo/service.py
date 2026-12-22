@@ -3,7 +3,6 @@ and searches), and what the /v1/nfo endpoints do."""
 import importlib
 import os
 import time
-from urllib.parse import quote
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -11,6 +10,7 @@ from . import queue
 from .check import META_FIRST_KEY
 from .constants import NFO_MOVIE, NFO_SHOW
 from .doc import MovieDoc, read_doc
+from .magnets import public_magnet
 from .match import match
 from .release import parse_release
 from .watch import NfoHooks
@@ -24,16 +24,6 @@ WEAK_BELOW = 60
 FIRST_MAX = 500                   # targets in nfo.meta.first (PUT /v1/nfo/first)
 NOT_BUILT = "live search is not built on this NAS yet"
 
-
-
-def _magnet(row, infohash, name):
-    """The row's own magnet, or one made from its hash, name and trackers (W4's records keep
-    trackers, not always a magnet). No hash: no magnet."""
-    if row.get("magnet") or not infohash:
-        return str(row.get("magnet") or "")
-    trackers = [t for t in row.get("trackers") or [] if isinstance(t, str) and t]
-    return f"magnet:?xt=urn:btih:{infohash}&dn={quote(name, safe='')}" + "".join(
-        f"&tr={quote(t, safe='')}" for t in trackers)
 
 class NotBuilt(Exception):
     """W4's search module is not on this NAS yet: the live routes answer 404."""
@@ -127,7 +117,11 @@ class Nfo:
             if op == "arrived":
                 queued += self.hooks.arrived(n["path"], str(n.get("via") or "mac"), replaced=bool(n.get("replaced")))
             elif op == "moved":
-                queued += self.hooks.moved(n["from"], n["to"], bool(n.get("is_dir")), bool(n.get("replaced")))
+                got = self.hooks.moved(n["from"], n["to"], bool(n.get("is_dir")), bool(n.get("replaced")))
+                queued += got
+                if not got and (self.hooks._where_any(n["from"]) or self.hooks._where_any(n["to"])):
+                    self.ctx.store.event("nfo_note_unused", "", f"a move note queued nothing: {n['from']} to {n['to']}"
+                                                                f" (is_dir {bool(n.get('is_dir'))})")
             elif op == "removed":
                 queued += self.hooks.removed(n["path"])
             else:
@@ -207,7 +201,7 @@ class Nfo:
         if how is None:
             return False
         kind, covers, _ = _link_units(name, is_show, getattr(entry, "key", ""))
-        link = {"infohash": infohash, "uri": _magnet(r, infohash, name), "name": name, "size": r.get("size"),
+        link = {"infohash": infohash, "uri": public_magnet(infohash, name, r.get("magnet"), r.get("trackers")), "name": name, "size": r.get("size"),
                 "kind": kind, "covers": covers, "covers_from": "name", "status": "unchecked", "match": how,
                 "found": {"how": "known-record", "at": str(r.get("first_seen") or "")}}
         if made:

@@ -13,6 +13,7 @@ import urllib.request
 from unittest import mock
 
 from automatic.nfo import queue
+from automatic.nfo.magnets import public_magnet
 from automatic.nfo.doc import MovieDoc
 from automatic.nfo.paths import Paths, Roots
 from automatic.api import API, make_handler
@@ -192,6 +193,19 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/nfo/notes", notes), (200, {"queued": 5}))
         self.assertEqual(sorted(k for k, s in self.rows()[before:]), ["arrival", "arrival", "expect", "moved", "removed"])
 
+    def test_a_move_note_in_the_library_that_queues_nothing_is_logged(self):
+        film = self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        inside = {"op": "moved", "from": film, "to": film.replace("Quiet", "Quieter"), "is_dir": False}
+        outside = {"op": "moved", "from": "/queue/Disk2/Downloads/a", "to": "/queue/Disk2/Downloads/b", "is_dir": True}
+
+        def logged():
+            return [e["message"] for e in self.store.events(500) if e["kind"] == "nfo_note_unused"]
+        self.assertEqual(self.call("POST", "/v1/nfo/notes", {"notes": [inside, outside]}), (200, {"queued": 1}))
+        self.assertEqual(logged(), [])
+        self.assertEqual(self.call("POST", "/v1/nfo/notes", {"notes": [inside]}), (200, {"queued": 0}))
+        self.assertEqual(len(logged()), 1)
+        self.assertIn(inside["to"], logged()[0])
+
     def test_a_removed_folder_note_drops_its_entries_and_a_gone_folder_its_index(self):
         show = f"{TV}/Example Show"
         self.written(f"{show}/Season 01/Example Show - S01E01.mkv")
@@ -233,7 +247,7 @@ class Endpoints(unittest.TestCase):
         doc = self.doc(f"{MOVIES}/Quiet Bay (2015)")
         known = [ln for ln in doc.links if ln.infohash == "c" * 40]
         self.assertEqual([(ln.found.how, ln.found.at, ln.uri) for ln in known],
-                         [("known-record", "2026-01-02T03:04:05Z", "magnet:?xt=urn:btih:" + "c" * 40)])
+                         [("known-record", "2026-01-02T03:04:05Z", public_magnet("c" * 40, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP"))])
         self.assertIn(known[0].id, doc.versions[0].covered_by.split())
         self.assertFalse(any(ln.infohash == "d" * 40 for ln in doc.links), "a worse release is never the link")
 
@@ -254,8 +268,10 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": [row]})[1]["attached"], 1)
         self.writer.tick()
         uri = next(ln.uri for ln in self.doc(f"{MOVIES}/Quiet Bay (2015)").links if ln.infohash == "c" * 40)
-        self.assertEqual(uri, "magnet:?xt=urn:btih:" + "c" * 40 + "&dn=Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP"
-                              "&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce&tr=https%3A%2F%2Ft.example%2Fa%3Fx%3D1%26y%3D2")
+        self.assertEqual(uri, public_magnet("c" * 40, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP", "",
+                                            ["udp://tracker.example:1337/announce"]))
+        self.assertIn("tracker.example", uri)
+        self.assertNotIn("t.example%2Fa", uri, "an address that could hold a key is left out")
 
     def test_known_made_from_rows_with_no_hash_set_made_from_and_add_no_link(self):
         other = "Example Movie (2001) [1080p BluRay AI-Enhanced x264 DTS 5.1].mkv"

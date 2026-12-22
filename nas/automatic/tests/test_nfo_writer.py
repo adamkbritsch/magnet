@@ -13,6 +13,7 @@ from unittest import mock
 from automatic.nfo import queue
 from automatic.nfo.doc import read_doc, render
 from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.magnets import public_magnet
 from automatic.nfo.plexinfo import PlexStreams
 from automatic.nfo.types import Check
 from automatic.nfo.watch import NfoHooks, Sweep
@@ -134,7 +135,7 @@ class Writer(unittest.TestCase):
         ln = doc.links[0]
         self.assertEqual((ln.id, ln.kind, ln.covers, ln.infohash, ln.name, ln.size, ln.uri, ln.found.how,
                           ln.found.via, ln.status, ln.quality.source),
-                         ("L1", "movie", "", H1, QB_NAME, 61203004000, f"magnet:?xt=urn:btih:{H1}&dn=x",
+                         ("L1", "movie", "", H1, QB_NAME, 61203004000, public_magnet(H1, QB_NAME),
                           "original-download", "sorter", "unchecked", "UHD BluRay REMUX"))
         self.assertEqual(v.covered_by, "L1")
         self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
@@ -278,6 +279,20 @@ class Writer(unittest.TestCase):
         self.assertIsNone(self.store.nfo_item(t))
         self.assertEqual(self.store.nfo_item(dest)["kind"], "movie")
         self.assertEqual([r["target"] for r in self.store.nfo_links()], [dest])
+
+    def test_no_link_ever_carries_a_private_trackers_key(self):
+        key = "0123456789abcdef0123456789abcdef"
+        private = f"&tr=https%3A%2F%2Ftracker.example%2F{key}%2Fannounce"
+        self.lib.answers[HD_FILE] = streams()
+        self.qb.torrents[H1]["magnet_uri"] += private
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        self.store.nfo_enqueue(*queue.link(t, "", {"infohash": H2, "uri": f"magnet:?xt=urn:btih:{H2}" + private,
+                                                   "name": "Quiet.Bay.2015.1080p.BluRay.x264-OTHER", "kind": "movie"}))
+        self.w.tick()
+        self.assertEqual([ln.infohash for ln in read_doc(self.nfo(t)).links], [H1, H2])
+        self.assertNotIn(key.encode(), self.bytes_of(t))
+        self.assertNotIn(key, str(self.store._rows("SELECT * FROM nfo_links") + self.store._rows("SELECT * FROM nfo_kept")))
 
     # -- links outlive their .nfo -------------------------------------------------------------
     def linked(self, name="Quiet Bay (2015)"):

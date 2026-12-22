@@ -10,9 +10,10 @@ import automatic.sorter as so
 from automatic.api import API
 from automatic.mover import Mover
 from automatic.nfo import queue
+from automatic.nfo.magnets import public_magnet
 from automatic.nfo.doc import read_doc
 from automatic.nfo.paths import Paths, Roots
-from automatic.nfo.watch import NfoHooks, RelayWatch, Sweep
+from automatic.nfo.watch import NfoHooks, RelayWatch, Sweep, WriterWatch
 from automatic.nfo.writer import NfoWriter
 from automatic.seasons import LibraryMap, Seasons
 from automatic.store import Store
@@ -82,7 +83,7 @@ class Hooks(Base):
              "category": "Movies"}
         s._advance(t, {"name": "Movies", "remove_after": True}, {"status": "copying", "jobs": [1],
                                                                  "dests": [dest_dir]})
-        self.assertEqual(seen_at_delete, [[MAGNET]])
+        self.assertEqual(seen_at_delete, [[public_magnet(H, t["name"])]])
         (row,) = self.rows("arrival")
         self.assertEqual((row["target"], row["body"]["file"], row["body"]["infohash"], row["body"]["release"],
                           row["body"]["via"], row["body"]["size"]),
@@ -269,7 +270,8 @@ class Watch(Base):
         lib = FakeLibrary({FILM: streams()})
         NfoWriter(self.store, self.roots, lib, None, lambda m: None, paths=self.paths).tick()
         doc = read_doc(os.path.join(self.paths.to_host(dest_dir), "movie.nfo"))
-        self.assertEqual((len(doc.versions), [ln.infohash for ln in doc.links], doc.links[0].uri), (1, [H], MAGNET))
+        self.assertEqual((len(doc.versions), [ln.infohash for ln in doc.links], doc.links[0].uri),
+                         (1, [H], public_magnet(H, t["name"])))
 
     def test_a_magnet_that_comes_after_the_file_was_written_is_still_added(self):
         dest_dir = f"{MOVIES}/Quiet Bay (2015)"
@@ -461,6 +463,42 @@ class SweepIndex(Base):
         shutil.rmtree(self.disk)
         Sweep(self.store, self.roots, lambda: False, lambda m: None, paths=self.paths).tick()
         self.assertEqual(len(self.store.nfo_items()), 1, "an unmounted volume is not a deleted library")
+
+
+class WriterAlive(Base):
+    """A writer that finishes no tick for 30 minutes is reported by the watch thread."""
+    def look(self, watch, now):
+        self.now = now
+        watch.tick()
+        return (self.store.get("attention.posted") or {}).get("nfo-writer-stuck")
+
+    def test_a_writer_that_finishes_no_tick_for_30_minutes_is_reported_until_it_does(self):
+        self.now = 1_800_000_000.0
+        t0 = self.now
+        w = NfoWriter(self.store, self.roots, FakeLibrary({}), None, lambda m: None, clock=lambda: self.now, paths=self.paths)
+        w.round()
+        watch = WriterWatch(self.store, clock=lambda: self.now)
+        self.assertIsNone(self.look(watch, t0 + 29 * 60))
+        item = self.look(watch, t0 + 31 * 60)
+        self.assertIn("30 minutes", item["title"] + item["detail"])
+        self.assertEqual(self.look(watch, t0 + 50 * 60)["at"], item["at"], "the same news is posted once")
+        w.round()
+        self.assertIsNone(self.look(watch, t0 + 51 * 60))
+
+    def test_a_round_that_fails_is_not_a_finished_one(self):
+        self.now = 1_800_000_000.0
+        w = NfoWriter(self.store, self.roots, FakeLibrary({}), None, lambda m: None, clock=lambda: self.now, paths=self.paths)
+        w.tick = lambda: 1 / 0
+        watch = WriterWatch(self.store, clock=lambda: self.now)
+        self.now += 31 * 60
+        w.round()
+        self.assertIsNotNone(self.look(watch, self.now))
+
+    def test_a_service_that_was_off_gets_its_30_minutes_first(self):
+        self.store.put("nfo.writer_at", 1_000.0)
+        self.now = 1_800_000_000.0
+        watch = WriterWatch(self.store, clock=lambda: self.now)
+        self.assertIsNone(self.look(watch, self.now + 60))
 
 
 class Attention(Base):

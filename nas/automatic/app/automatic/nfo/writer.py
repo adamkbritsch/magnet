@@ -17,6 +17,7 @@ from . import queue
 from .constants import CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
                        parse_states)
+from .magnets import public_magnet
 from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render, link_from_xml, link_xml)
@@ -37,6 +38,7 @@ RECORDED_EVIDENCE = ("fps", "scan", "language")   # Task 21's MediaInfo values b
 SKIP_KEY = "nfo.skip"           # folders the writer leaves alone for now (the hub's): their rows wait
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
+WRITER_AT = "nfo.writer_at"      # when the writer last finished a tick
 PLEX_KINDS = ("arrival", "process")
 BACKLOG_REASONS = ("sweep", "backfill", "plex-listed")    # process rows that wait while someone watches on Plex
 NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind}}: entries written from the name alone
@@ -278,12 +280,17 @@ class NfoWriter:
     # ---- the loop ----------------------------------------------------------------------------
     def run(self, interval=60):
         while True:
-            try:
-                self.tick()
-                self.store.nfo_prune(self.clock() - KEEP_WRITTEN_DAYS * 86400)
-            except Exception as e:      # the thread must outlive any one bad folder
-                self.log(f"nfo: tick failed: {e}")
+            self.round()
             time.sleep(interval)
+
+    def round(self):
+        """One tick, and the time it finished (watch.WriterWatch reports a writer that finishes none)."""
+        try:
+            self.tick()
+            self.store.nfo_prune(self.clock() - KEEP_WRITTEN_DAYS * 86400)
+            self.store.put(WRITER_AT, self.clock())
+        except Exception as e:          # the thread must outlive any one bad folder
+            self.log(f"nfo: tick failed: {e}")
 
     def tick(self):
         if self.store.get("paused", False):
@@ -887,7 +894,7 @@ class NfoWriter:
         qb = self._qb(infohash) or {}
         name = qb.get("name") or body.get("release") or _base(body.get("file") or body.get("path") or
                                                                "").rsplit(".", 1)[0]
-        uri = body.get("magnet") or qb.get("magnet_uri") or f"magnet:?xt=urn:btih:{infohash}"
+        uri = public_magnet(infohash, name, body.get("magnet") or qb.get("magnet_uri"))
         kind, covers, grows = _link_units(name, is_show, unit)
         if grows:
             covers = (unit if kind == "episode" else unit[:3]) if unit else ""
@@ -927,7 +934,8 @@ class NfoWriter:
         f = Found(**{k: v for k, v in (d.get("found") or {}).items() if k in Found.__dataclass_fields__})
         o.doc.links.append(Link(id=_next_id(o.doc), kind=d.get("kind", ""), covers=d.get("covers", b.get("unit", "")),
                                 covers_from=d.get("covers_from", "name"), status=d.get("status", "unchecked"),
-                                odds=d.get("odds"), uri=d.get("uri", ""), infohash=infohash, name=d.get("name", ""),
+                                odds=d.get("odds"), uri=public_magnet(infohash, d.get("name", ""), d.get("uri")),
+                                infohash=infohash, name=d.get("name", ""),
                                 size=d.get("size"), quality=q, found=f, match=d.get("match", ""),
                                 states=_states_text(d.get("states"))))
         o.touched = True

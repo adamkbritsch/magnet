@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
+from .magnets import PUBLIC_TRACKERS, public_magnet
 from .match import SeasonFloor, alive, match, rank
 from .release import is_visionary_master, parse_release
 from .types import Candidate
@@ -24,13 +25,7 @@ SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")
 SEARCH_JOB_MAX = 25             # distinct queries per I4 search job
 SEARCH_RETRY_DAYS = 30          # a target with no match is searched again after this
 LOW_SCORE_RESEARCH_DAYS = 7     # a target scoring below LOW_SCORE is searched again weekly
-DEFAULT_TRACKERS = (            # the seedbox worker's own list (a test keeps them the same)
-    "udp://tracker.opentrackr.org:1337/announce",
-    "udp://open.stealth.si:80/announce",
-    "udp://tracker.torrent.eu.org:451/announce",
-    "udp://exodus.desync.com:6969/announce",
-    "udp://open.demonii.com:1337/announce",
-)
+DEFAULT_TRACKERS = PUBLIC_TRACKERS
 KIND_ORDER = {"movie": 0, "season": 1, "episode": 2}
 _PUNCT = re.compile(r"[:'\"!?,.()\[\]{}]")
 _HEX = re.compile(r"[0-9a-f]{40}")
@@ -98,11 +93,6 @@ def _btih(magnet):
     return m.group(1) if m else None
 
 
-def _magnet(h, name):
-    tr = "".join("&tr=" + urllib.parse.quote(t, safe="") for t in DEFAULT_TRACKERS)
-    return f"magnet:?xt=urn:btih:{h}&dn={urllib.parse.quote(name, safe='')}{tr}"
-
-
 def _int(v):
     try:
         return int(v)
@@ -139,7 +129,7 @@ def candidates(items: list[dict]) -> list[Candidate]:
                 m["size"], m["tol"] = size, tol
             if not m["page"] and r.get("page"):
                 m["page"] = r["page"]
-    return [Candidate(m["name"], h, m["magnet"] or _magnet(h, m["name"]), m["seeders"], m["leechers"],
+    return [Candidate(m["name"], h, public_magnet(h, m["name"], m["magnet"]), m["seeders"], m["leechers"],
                       m["size"], m["page"], m["site"], m["tol"] or 0)
             for h, m in ((h, merged[h]) for h in order) if m["name"]]
 

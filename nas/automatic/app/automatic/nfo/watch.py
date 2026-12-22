@@ -10,9 +10,10 @@ from . import queue
 from .constants import NFO_MOVIE, NFO_SHOW, SAMPLE, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .doc import NfoUnreadable, MovieDoc, read_doc
 from .release import parse_release
-from .writer import attention_clear, attention_post
+from .writer import WRITER_AT, attention_clear, attention_post
 
 RELAY_SEEN_KEPT = 2000
+WRITER_LATE_S, WRITER_KEY = 30 * 60, "nfo-writer-stuck"
 GONE_MAX, GONE_KEY = 10, "nfo-folders-gone"      # more folders than this gone in one sweep: nothing changes
 WORKER = "/.magnet-worker"
 FINISHED = ("done", "failed", "cancelled", "stopped")
@@ -394,6 +395,22 @@ class Sweep:
                                                  + "; the .nfo says " + ", ".join(getattr(q, k) for k in off))
 
 
+class WriterWatch:
+    """Reports a writer that has finished no tick for 30 minutes, and clears that when it does."""
+
+    def __init__(self, store, clock=time.time):
+        self.store, self.clock, self.started = store, clock, clock()
+
+    def tick(self):
+        late = self.clock() - max(self.started, self.store.get(WRITER_AT, 0)) > WRITER_LATE_S
+        posted = WRITER_KEY in (self.store.get("attention.posted") or {})
+        if late and not posted:
+            attention_post(self.store, WRITER_KEY, "Magnet's .nfo writer is stuck",
+                           "It has not finished a round for 30 minutes. New files get no .nfo until it does.", self.clock)
+        elif posted and not late:
+            attention_clear(self.store, WRITER_KEY)
+
+
 def watch_run(ctx, finder=None, interval=60, stop=None):
     """The `nfo-watch` thread: the relay watcher every minute, the sweep when it is due.
     `finder` is the sorter's torrent_for (a seedbox path to its torrent); `stop` ends the loop."""
@@ -401,8 +418,9 @@ def watch_run(ctx, finder=None, interval=60, stop=None):
     hooks = NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
     relay = RelayWatch(ctx.store, ctx.relay, ctx.roots, finder or (lambda src: None), ctx.log, hooks=hooks)
     sweep = Sweep(ctx.store, ctx.roots, ctx.streaming, ctx.log, paths=ctx.paths, clock=ctx.clock)
+    writer = WriterWatch(ctx.store, ctx.clock)
     while True:
-        for part in (relay, sweep):
+        for part in (writer, relay, sweep):
             try:
                 part.tick()
             except Exception as e:              # one bad pass must not end the thread

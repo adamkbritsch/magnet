@@ -10,6 +10,8 @@ are one row. A retry of the same file is no new row; a replaced file (new size o
 import hashlib
 from dataclasses import asdict
 
+from .magnets import public_magnet
+
 
 def file_key(relpath, size, mtime):
     return hashlib.sha1(f"{relpath}|{size}|{mtime}".encode()).hexdigest()[:16]
@@ -29,7 +31,8 @@ def _body(loose, **fields):
 # ---- W1 kinds ----------------------------------------------------------------------------
 def arrival(target, file, infohash, magnet, release, via, replaced=False, size=0, mtime=0, loose=False):
     return target, "arrival", file_key(_rel(target, file), size, mtime), _body(
-        loose, file=file, infohash=infohash or "", magnet=magnet or "", release=release or "", via=via,
+        loose, file=file, infohash=infohash or "",
+        magnet=public_magnet(infohash, release, magnet) if magnet else "", release=release or "", via=via,
         replaced=replaced, size=size, mtime=mtime)
 
 
