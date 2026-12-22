@@ -11,7 +11,7 @@ import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 
-from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS
+from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .match import match, rank
 from .release import parse_release
 from .types import Candidate
@@ -249,3 +249,31 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
     for t in picked:
         del t["_order"]
     return picked[:max(limit, 0)]
+
+
+def _plain_name(name):
+    n = str(name or "").strip()
+    for ext in VIDEO_EXTS:
+        if n.lower().endswith(ext):
+            return n[:-len(ext)].casefold()
+    return n.casefold()
+
+
+def attach_known(row: dict, versions: list[dict]) -> list[tuple[str, str]]:
+    """Which versions a known link (an I3 /v1/nfo/known row) attaches to: [(version id, match kind)].
+    Each version is {"id", "release": Release, "release_name", "size", "infohashes": set}. The row's
+    nas_path is never used: sorter paths predate the folder move and the renames."""
+    h = str(row.get("infohash") or "").lower()
+    if any(h in (v.get("infohashes") or ()) for v in versions):
+        return []
+    name = _plain_name(row.get("name"))
+    same = [(v["id"], "exact") for v in versions if name and _plain_name(v.get("release_name")) == name]
+    if same:
+        return same
+    r = parse_release(row.get("name") or "")
+    out = []
+    for v in versions:
+        kind = match(v["release"], r, v.get("size"), None)
+        if kind is not None:
+            out.append((v["id"], kind))
+    return out

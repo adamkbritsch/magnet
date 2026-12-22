@@ -10,7 +10,7 @@ import urllib.parse
 from automatic.nfo import search
 from automatic.nfo.constants import MAX_LINKS
 from automatic.nfo.release import parse_release
-from automatic.nfo.search import (SEARCH_JOB_MAX, SITES, Pick, backfill_targets, candidates, next_search, pick,
+from automatic.nfo.search import (SEARCH_JOB_MAX, SITES, Pick, attach_known, backfill_targets, candidates, next_search, pick,
                                   query_for, search_jobs, searched)
 from automatic.nfo.types import Candidate
 
@@ -197,6 +197,44 @@ class BackfillTest(unittest.TestCase):
         self.assertEqual(ids([item("a", score=40, last=ago(days=7))]), ["a"])
         self.assertEqual(ids([item("b", score=70, last=ago(days=30))]), [])       # good enough: left alone
         self.assertEqual(ids([item("c", score=70, last=ago(days=31), nxt=ago(days=1))]), ["c"])   # a no-match retry due
+
+
+def version(id, name, size=None, hashes=()):
+    return {"id": id, "release": parse_release(name), "release_name": name, "size": size, "infohashes": set(hashes)}
+
+
+def known(name, n, nas_path=""):
+    return {"infohash": hx(n), "name": name, "nas_path": nas_path, "trackers": [], "magnet": "", "first_seen": "",
+            "sources": ["choice-log"]}
+
+
+class AttachKnownTest(unittest.TestCase):
+    def setUp(self):
+        self.versions = [version("v1080", "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP", hashes=[hx(1)]),
+                         version("v2160", REMUX[:-4]),
+                         version("other", "Other.Film.2019.1080p.WEB-DL.x264.DDP5.1-GRP")]
+
+    def test_attach_by_release_name_is_exact(self):
+        self.assertEqual(attach_known(known("example.film.2017.1080p.web-dl.x264.ddp5.1-grp", 5), self.versions),
+                         [("v1080", "exact")])
+        self.assertEqual(attach_known(known("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP.mkv", 5), self.versions),
+                         [("v1080", "exact")])
+
+    def test_attach_skips_already_linked_hash(self):
+        self.assertEqual(attach_known(known("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP", 1), self.versions), [])
+
+    def test_attach_by_parse_needs_match(self):
+        self.assertEqual(attach_known(known("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-ABC", 6), self.versions),
+                         [("v1080", "exact")])                     # another group's copy of the same release
+        self.assertEqual(attach_known(known("Example.Film.2017.720p.WEB-DL.x264.DDP5.1-GRP", 7), self.versions), [])
+        self.assertEqual(attach_known(known("Example.Film.2018.1080p.WEB-DL.x264.DDP5.1-GRP", 8), self.versions), [])
+        bluray = attach_known(known("Example.Film.2017.1080p.BluRay.x264.DDP5.1-ABC", 9), self.versions)
+        self.assertEqual(bluray, [("v1080", "better")])            # not the 2160p remux: it is worse than that
+
+    def test_stale_nas_path_is_ignored(self):
+        row = known("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-ABC", 10,
+                    nas_path="/queue/Vol/Movies/Other Film (2019)/Other.Film.2019.1080p.WEB-DL.x264.DDP5.1-GRP.mkv")
+        self.assertEqual(attach_known(row, self.versions), [("v1080", "exact")])
 
 
 if __name__ == "__main__":
