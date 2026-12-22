@@ -185,6 +185,10 @@ do {
 
 print("\nQueue state machine")
 let limit = LiveQueueConstants.fetchLimit
+// W4 leases each item for 1800 s (hub ruling, option (a)): a whole batch at the most pages per
+// item (search + details) must finish inside the lease.
+check("test_fetch_limit_fits_the_lease", limit == 25 && Double(limit * (1 + LiveQueueConstants.detailPagesPerItem))
+      * LiveQueueConstants.pageGap <= 1800, "\(limit)")
 func item(_ id: String, _ q: String = "Harbor of Glass 2031", _ t: LiveItem.Target = .movie, min: Int = 2, page: String? = nil) -> LiveItem {
     LiveItem(id: id, query: q, target: t, minSeeders: min, page: page)
 }
