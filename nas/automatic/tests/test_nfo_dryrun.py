@@ -87,6 +87,29 @@ class DryRun(unittest.TestCase):
         self.assertEqual(plan, [{"file": f"{MOVIES}/Sky-Hook (2011)/{SCENE}", "planned": SKY}])
         self.assertEqual(self.snapshot(), before, "nothing in the library changed")
 
+    def on_disk(self, relay):
+        return os.path.lexists(self.paths.to_host(relay))
+
+    def test_a_name_already_in_the_folder_is_a_collision_not_a_rename(self):
+        folder = f"{MOVIES}/Sky-Hook (2011)"
+        self.put(f"{folder}/{SCENE}")
+        self.put(f"{folder}/{SKY}")             # an identical copy already has the planned name
+        clock = Clock()
+        summary, plan = dryrun.run([f"{folder}/{SCENE}"], lambda f: streams(plex_title="Sky-Hook", year=2011),
+                                   lambda: False, sleep=clock.sleep, clock=clock, exists=self.on_disk)
+        self.assertEqual(summary, {"files": 1, "would_rename": 0, "keep_name": {"collision": 1}, "no_plex": 0})
+        self.assertEqual(plan, [])
+
+    def test_two_files_planned_to_one_name_rename_once(self):
+        folder = f"{MOVIES}/Sky-Hook (2011)"
+        second = "Sky Hook 2011 1080p BluRay x264 DTS-GRP.mkv"
+        files = [self.put(f"{folder}/{SCENE}"), self.put(f"{folder}/{second}")]
+        clock = Clock()
+        summary, plan = dryrun.run(files, lambda f: streams(plex_title="Sky-Hook", year=2011),
+                                   lambda: False, sleep=clock.sleep, clock=clock, exists=self.on_disk)
+        self.assertEqual(summary, {"files": 2, "would_rename": 1, "keep_name": {"collision": 1}, "no_plex": 0})
+        self.assertEqual(plan, [{"file": f"{folder}/{SCENE}", "planned": SKY}])
+
     def test_dryrun_paces_plex_and_waits_while_someone_streams(self):
         answers = self.library()
         files = dryrun.movie_files([MOVIES], self.paths)

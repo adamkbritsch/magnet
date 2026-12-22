@@ -44,11 +44,14 @@ def movie_files(roots, paths):
     return sorted(out)
 
 
-def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None):
+def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None, exists=os.path.lexists):
     """(summary, plan). find(relay file) -> PlexStreams or None; capture, when a dict, gains
-    {file name: {"folder", "streams"}} for each file Plex lists."""
+    {file name: {"folder", "streams"}} for each file Plex lists. A planned name already in
+    the folder (`exists`, given a relay path: in the container the relay paths are on disk),
+    or one an earlier file of the run is planned to take, is a collision: kept, never renamed."""
     summary = {"files": 0, "would_rename": 0, "keep_name": {}, "no_plex": 0}
     plan = []
+    taken = set()
     last_call = last_check = float("-inf")
     for f in files:
         if clock() - last_check >= STREAM_CHECK_S:
@@ -67,11 +70,17 @@ def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=
             capture[name] = {"folder": folder, "streams": asdict(streams)}
         d = describe(name, folder, streams, "movie")
         summary["files"] += 1
-        if d.keep_name:
-            summary["keep_name"][d.keep_name] = summary["keep_name"].get(d.keep_name, 0) + 1
-        elif d.planned_name and d.planned_name != name:
-            summary["would_rename"] += 1
-            plan.append({"file": f, "planned": d.planned_name})
+        keep = d.keep_name
+        if not keep and d.planned_name and d.planned_name != name:
+            target = f"{_dir(f)}/{d.planned_name}"
+            if target in taken or exists(target):
+                keep = "collision"
+            else:
+                taken.add(target)
+                summary["would_rename"] += 1
+                plan.append({"file": f, "planned": d.planned_name})
+        if keep:
+            summary["keep_name"][keep] = summary["keep_name"].get(keep, 0) + 1
     return summary, plan
 
 
