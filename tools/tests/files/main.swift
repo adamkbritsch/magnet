@@ -688,5 +688,144 @@ do {
           && NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/seedbox/downloads/b", destName: nil, hash: h) == [])
 }
 
+// MARK: - The organizer's review sheet (W7, design 7b), against a stub of the service
+
+MainActor.assumeIsolated {
+    let planJSON = """
+    {"id": "p1", "made_at": "2026-12-21T20:00:00Z",
+     "films": [{"id": "f1", "title": "Film", "year": 2020, "root": "/queue/Disk2/Movies",
+                "from": "/queue/Disk2/Movies/Film.2020.1080p.mkv", "to": "/queue/Disk2/Movies/Film (2020)",
+                "action": "own_folder", "files": 3},
+               {"id": "f2", "title": "Other Film", "year": 1999, "root": "/queue/Disk2/Movies",
+                "from": "/queue/Disk2/Movies/Two Films", "to": "/queue/Disk2/Movies/Two Films/Other Film (1999)",
+                "action": "split", "files": 1}],
+     "left": [{"path": "/queue/Disk2/Movies/Thing.mkv", "why": "unknown"},
+              {"path": "/queue/Disk3/Movies/Master (2001)", "why": "visionary"}],
+     "already": {"films": 1204, "collections": 12}, "later": true}
+    """
+    let plan = try? JSONDecoder().decode(OrganizePlan.self, from: Data(planJSON.utf8))
+    check("the organizer's plan decodes from the service's JSON",
+          plan?.id == "p1" && plan?.films.map(\.id) == ["f1", "f2"] && plan?.films.first?.files == 3
+              && plan?.left.map(\.why) == ["unknown", "visionary"] && plan?.already.films == 1204,
+          "\(String(describing: plan))")
+    let runJSON = """
+    {"run": "r1", "state": "stopped", "done": 50, "total": 120,
+     "stopped_at": {"title": "Film (2020)", "reason": "its poster is gone"}, "can_undo": true}
+    """
+    let stopped = try? JSONDecoder().decode(OrganizeRun.self, from: Data(runJSON.utf8))
+    check("a run decodes, stopped with its reason",
+          stopped == OrganizeRun(run: "r1", state: "stopped", done: 50, total: 120, why: nil,
+                                 stoppedAt: .init(title: "Film (2020)", reason: "its poster is gone"), canUndo: true),
+          "\(String(describing: stopped))")
+    guard let plan else { return }
+
+    // The words.
+    check("the sheet's title counts the movies",
+          OrganizeText.title(plan) == "2 movies need their own folders"
+              && OrganizeText.title(OrganizePlan(id: "x", films: [plan.films[0]], left: [], already: plan.already))
+                  == "1 movie needs its own folder")
+    check("a film says where it goes, from its Movies folder",
+          OrganizeText.name(plan.films[0]) == "Film (2020)"
+              && OrganizeText.route(plan.films[0]) == "Movies \u{203A} Film.2020.1080p.mkv  \u{2192}  Movies \u{203A} Film (2020)"
+              && OrganizeText.route(plan.films[1])
+                  == "Movies \u{203A} Two Films  \u{2192}  Movies \u{203A} Two Films \u{203A} Other Film (1999)")
+    check("what is left alone says why",
+          plan.left.map(OrganizeText.why) == ["Can\u{2019}t tell which film this is", "A Visionary master"]
+              && OrganizeText.why(.init(path: "/queue/Disk2/Movies/x", why: "skip")) == "On the skip list"
+              && OrganizeText.shown(plan.left[0].path) == "Disk2 \u{203A} Movies \u{203A} Thing.mkv")
+    check("what is already in order is counted",
+          OrganizeText.already(plan.already)
+              == "1,204 films already in their own folders and 12 collection folders stay as they are.")
+    func run(_ state: String, _ done: Int, stop: OrganizeRun.Stop? = nil) -> OrganizeRun {
+        OrganizeRun(run: "r1", state: state, done: done, total: 120, why: nil, stoppedAt: stop, canUndo: true)
+    }
+    check("progress says where the run is",
+          OrganizeText.progress(run("running", 50)) == "Moving 50 of 120 films"
+              && OrganizeText.progress(run("paused", 50)) == "Paused while Plex is playing: 50 of 120 moved"
+              && OrganizeText.progress(run("stopped", 50, stop: .init(title: "Film (2020)", reason: "its poster is gone")))
+                  == "Stopped after 50 of 120: Plex lost track of Film (2020) (its poster is gone). Nothing more moves."
+              && OrganizeText.progress(run("done", 120)) == "Done: all 120 films are in their own folders."
+              && OrganizeText.progress(run("undoing", 50)) == "Putting everything back"
+              && OrganizeText.progress(run("undone", 0)) == "Undone: everything is back where it was.")
+
+    // The review, step by step, against a stub of the service.
+    final class Stub {
+        var plans: [OrganizePlan] = [], approvals: [String?] = [], runs: [OrganizeRun] = []
+        var approved: [String] = [], undone: [String] = [], runAsked = 0, noRun = true
+    }
+    func service(_ s: Stub) -> OrganizeService {
+        OrganizeService(
+            plan: { s.plans.removeFirst() },
+            approve: { id in s.approved.append(id); return s.approvals.removeFirst() },
+            run: {
+                s.runAsked += 1
+                if s.noRun { throw FileTags.Refusal(message: "no run yet") }
+                return s.runs.count > 1 ? s.runs.removeFirst() : s.runs[0]
+            },
+            undo: { id in s.undone.append(id) })
+    }
+    final class Seen { var opened: OrganizeReview.Phase?, approvedPhase: OrganizeReview.Phase?, ended: OrganizeReview.Phase?
+                       var staleNote: String?, stalePhase: OrganizeReview.Phase?, going: OrganizeReview.Phase?
+                       var undoEnd: OrganizeReview.Phase?, twice = 0, done = false }
+    let seen = Seen()
+    let a = Stub(), b = Stub(), c = Stub(), d = Stub(), e = Stub()
+    var newer = plan.films
+    newer.removeLast()
+    let plan2 = OrganizePlan(id: "p2", films: newer, left: [], already: plan.already)
+    a.plans = [plan]; a.approvals = ["r1"]; a.runs = [run("running", 50), run("running", 100), run("done", 120)]
+    b.plans = [plan, plan2]; b.approvals = [nil]
+    c.noRun = false; c.runs = [run("paused", 30)]
+    d.noRun = false; d.runs = [run("stopped", 50, stop: .init(title: "Film (2020)", reason: "its poster is gone")),
+                               run("undoing", 20), run("undone", 0)]
+    e.plans = [plan]; e.approvals = ["r1"]; e.runs = [run("done", 120)]
+    Task { @MainActor in
+        let ra = OrganizeReview(service: service(a), every: 0.02)
+        await ra.open()
+        seen.opened = ra.phase
+        await ra.approve()
+        a.noRun = false
+        seen.approvedPhase = ra.phase
+        for _ in 0..<100 where ra.phase != .run(run("done", 120)) { try? await Task.sleep(for: .milliseconds(20)) }
+        seen.ended = ra.phase
+        let rb = OrganizeReview(service: service(b), every: 0.02)
+        await rb.open()
+        await rb.approve()
+        seen.staleNote = rb.note
+        seen.stalePhase = rb.phase
+        let rc = OrganizeReview(service: service(c), every: 0.02)
+        await rc.open()
+        seen.going = rc.phase
+        rc.close()
+        let rd = OrganizeReview(service: service(d), every: 0.02)
+        await rd.open()
+        await rd.undo()
+        for _ in 0..<100 where rd.phase != .run(run("undone", 0)) { try? await Task.sleep(for: .milliseconds(20)) }
+        seen.undoEnd = rd.phase
+        let re = OrganizeReview(service: service(e), every: 0.02)
+        await re.open()
+        async let one: Void = re.approve()
+        async let two: Void = re.approve()
+        _ = await (one, two)
+        seen.twice = e.approved.count
+        re.close()
+        seen.done = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !seen.done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("the sheet opens on the plan when nothing is running", seen.opened == .plan(plan), "\(String(describing: seen.opened))")
+    check("Approve sends the plan's id and shows the run", a.approved == ["p1"]
+              && { if case .run(let r) = seen.approvedPhase { return r.run == "r1" && r.total == 2 } else { return false } }(),
+          "\(String(describing: seen.approvedPhase))")
+    check("the run is followed until it is done", seen.ended == .run(run("done", 120)), "\(String(describing: seen.ended))")
+    check("a stale plan is made again, saying so",
+          seen.stalePhase == .plan(plan2) && seen.staleNote == "The library changed since that plan was made. This is the new one.",
+          "\(String(describing: seen.stalePhase)) \(seen.staleNote ?? "nil")")
+    check("a run still going is shown when the sheet opens", seen.going == .run(run("paused", 30)),
+          "\(String(describing: seen.going))")
+    check("Undo after a stop puts them back, followed to the end",
+          d.undone == ["r1"] && seen.undoEnd == .run(run("undone", 0)), "\(String(describing: seen.undoEnd))")
+    check("Approve pressed twice sends once", seen.twice == 1, "\(seen.twice)")
+}
+
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
