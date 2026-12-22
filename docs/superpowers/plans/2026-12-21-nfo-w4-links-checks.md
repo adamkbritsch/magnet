@@ -769,11 +769,15 @@ dict; and lists recording `enqueue`, `attention` and `log` calls.
       that in the same store write that saves the result;
     - it builds the path itself, never from a browse listing;
     - anything else is refused, logged with `ctx.log`, and returns False.
-  - Values: `TICK_S = 3600`, `STREAM_WAIT_S = 60`, `JOB_STALE_S = 2 * 86400`, `LIVE_LEASE_S = 1800`,
+  - Values: `TICK_S = 3600` (checks), `SEARCH_TICK_S = 300`, `STREAM_WAIT_S = 60`, `JOB_STALE_S = 2 * 86400`, `LIVE_LEASE_S = 1800`,
     `LIVE_SITES = ("1337x",)`, `WORKER_STALE_S = 1800`.
-  - Load on trackers and sites: each tick submits at most one scrape job and one search job. That's no more than
-    2000 hashes and 25 queries an hour from the seedbox's IP (the same IP qB announces from). Each hash is
-    scraped about once a week (`CHECK_EVERY_DAYS`).
+  - Load on trackers: each check tick submits at most one scrape job, so no more than 2000 hashes an hour reach
+    trackers from the seedbox's IP (the same IP qB announces from). Each hash is scraped about once a week
+    (`CHECK_EVERY_DAYS`).
+  - Search jobs contact only the search sites, never trackers (hub ruling and the Seedbox chat, 2026-12-21).
+    `search.tick` runs every `SEARCH_TICK_S = 300` and keeps one search job in flight: it submits the next one as
+    soon as the last one's result is saved, so the first pass over about 1,700 targets takes hours, not days.
+    The worker paces each site (3 s apart) and rests a site that rate-limits or challenges, across runs.
 
 `check.tick`, in order:
 1. While `ctx.streaming()`: return `STREAM_WAIT_S` and do nothing else.
@@ -819,7 +823,8 @@ dict; and lists recording `enqueue`, `attention` and `log` calls.
    - Mark the job `saved`, `delete_result` its file, then drop the id (or drop the live result).
 3. **Stale jobs**, as in `check.tick`.
 4. **Submit.** Read the docs from `ctx.store.nfo_items()`, lowest `redownload` first, until `backfill_targets`
-   has `SEARCH_JOB_MAX` targets. Then `search_jobs` builds one job, which goes up like a scrape job.
+   has `SEARCH_JOB_MAX` targets, and only when no search job is pending. Then `search_jobs` builds one job,
+   which goes up like a scrape job.
 5. Return `TICK_S`.
 
 - [ ] **Step 1: Failing tests** (`test_nfo_runners.py`, made-up names, `FakeCtx`):
@@ -832,6 +837,7 @@ def test_stale_job_is_dropped_and_its_links_are_due_again(self):
 def test_result_delete_refuses_anything_else(self):              # "../x", "a/b", ".x.json.tmp", an unsaved id, an id not ours: no v1/delete, ctx.log says so
 def test_worker_stale_posts_then_clears_attention(self):         # job waiting 31 min, last result 31 min old -> nfo-worker-stale; a result -> cleared
 def test_one_scrape_job_per_tick(self):                          # 4500 due links -> one job of 2000 this tick
+def test_next_search_job_goes_up_once_the_last_is_saved(self):  # one pending -> none; its result saved -> the next, same tick
 def test_dead_verdict_abandons_and_left_posts_attention(self):   # fake MetadataChecker: "dead" -> abandon row; left -> nfo-check-left-*
 def test_dead_a_month_link_is_rechecked_monthly(self):           # P1 row: due after 30 days, not before
 def test_search_result_adds_links_and_records_the_search(self):
