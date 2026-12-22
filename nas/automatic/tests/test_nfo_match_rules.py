@@ -5,8 +5,8 @@ An outcome is "refuse", "unknown" (kept, but something is unconfirmed: ranked la
 import unittest
 from dataclasses import replace
 
-from automatic.nfo.match import match_detail, unconfirmed
-from automatic.nfo.names import other_name
+from automatic.nfo.match import match_detail, name_numbers, show_title, unconfirmed
+from automatic.nfo.names import other_name, own_release
 from automatic.nfo.release import parse_release
 
 GB = 10 ** 9
@@ -226,6 +226,86 @@ class TwoNames(Case):
                                     ("Example Show (2017) [1080p]", "Example Show", ""), ("Example", "Example: The Series", ""),
                                     ("Example Show Superfan Episodes", "Example Show", ""), ("", "Example", "")):
             self.assertEqual(other_name(folder, title), want, (folder, title))
+
+
+class NumberedTitle(Case):
+    """A show named "Harbour 2099" that came out in 2026: the number is its name, not its year."""
+    def show(self, title="Harbour 2099", year=2026, **kw):
+        return replace(parse_release("Harbour 2099 - S01E05 [1080p BluRay x264 DTS 5.1]-GRP.mkv"), title=title, year=year, **kw)
+
+    def test_a_number_that_is_not_the_shows_year_is_its_name(self):
+        self.outcomes(self.show(), "exact", f"Harbour.2099.S01E05.{REST}", f"Harbour.2099.2026.S01E05.{REST}",
+                      f"Harbour 2099 (2026) S01E05 {REST}")
+        self.outcomes(self.show(), "refuse", f"Harbour.S01E05.{REST}", f"Harbour.2049.S01E05.{REST}",
+                      f"Harbour.2099.2019.S01E05.{REST}", f"Harbour.2026.S01E05.{REST}")
+        self.outcomes(self.show(shared_title=None), "unknown", f"Harbour.2099.S01E05.{REST}")
+
+    def test_another_shows_number_is_its_year(self):
+        self.outcomes(self.show("Harbour", 2017), "refuse", f"Harbour.2099.S01E05.{REST}", f"Harbour.1999.S01E05.{REST}")
+        self.assertEqual(show_title("Harbour 2099", name_numbers(("Harbour",), 2017)), show_title("Harbour 2099"))
+
+    def test_a_show_with_no_known_year_reads_as_before(self):
+        self.outcomes(self.show(year=None), "exact", f"Harbour.2099.S01E05.{REST}")
+
+    def test_a_shows_own_year_is_still_a_year(self):
+        for title in ("Harbour", "Harbour 2017", "Harbour (2017)", "Harbour (2016)"):
+            self.outcomes(self.show(title, 2017), "exact", f"Harbour.2017.S01E05.{REST}", f"Harbour.S01E05.{REST}")
+            self.outcomes(self.show(title, 2017), "refuse", f"Harbour.2005.S01E05.{REST}")
+        self.outcomes(self.show("Harbour 2099 (US)", 2026), "exact", f"Harbour.2099.US.S01E05.{REST}")
+
+    def test_the_folders_name_may_end_in_one_too(self):
+        self.outcomes(self.show("Example", also="Harbour 2099"), "exact", f"Harbour.2099.S01E05.{REST}", f"Example.S01E05.{REST}")
+
+
+class NoVideo(Case):
+    def test_a_program_or_an_archive_is_no_release(self):
+        film, show = "A Film (2019) [1080p WEB-DL x264 DDP 5.1].mkv", "Example Show - S01E05 [1080p WEB-DL x264 DDP 5.1].mkv"
+        for end in (".exe", " .exe", " 7z", ".rar", ".mkv.exe", ".zip", " [SelfExtract Bundle]", ".msi", ".lnk"):
+            self.outcomes(film, "refuse", f"A.Film.2019.1080p.WEB-DL.DDP5.1.x264-GRP{end}")
+            self.outcomes(show, "refuse", f"Example Show S01E05 1080p WEB-DL DDP5 1 x264-GRP{end}")
+        self.outcomes(show, "exact", "Example.Show.S01E05.The.Zip.exe.File.1080p.WEB-DL.DDP5.1.x264-GRP")
+
+
+class OwnRelease(unittest.TestCase):
+    """Is a past download's name the release a file on the NAS came as? Such a link counts in full."""
+    def own(self, want, file, *names):
+        for name in names:
+            self.assertEqual(own_release(name, file), want, (name, file))
+
+    def test_a_file_that_kept_its_name(self):
+        self.own("name", "Season 01/Example.Show.S01E05.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP.mkv",
+                 "Example.Show.S01E05.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP",
+                 "Example Show S01E05 The Pier 1080p AMZN WEB-DL DDP5 1 H 264-GRP[EZTVx.to].mkv[eztvx.to]",
+                 "www.Site.org    -    example show s01e05 the pier 1080p amzn web-dl ddp5 1 h 264-grp [rartv]")
+        self.own("", "Example.Show.S01E05.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP.mkv",
+                 "Example.Show.S01E05.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP", "Example.Show.S01E05.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.H.264-ABC",
+                 "Example.Show.S01E06.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP", "Example.Show.S01E05.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP.exe")
+        self.own("", "Example.mkv", "Example")
+        self.own("", "Example Show S01E05 [1080p] [WEB-DL] [AAA].mkv", "Example Show S01E05 [1080p] [WEB-DL] [BBB]")
+
+    def test_a_season_pack_by_its_files_names_less_the_episode(self):
+        file = "Example.Show.S02E03.The.Pier.UHD.BluRay.2160p.TrueHD.Atmos.7.1.DV.HEVC.REMUX-GRP.mkv"
+        self.own("name", file, "Example Show S02 UHD BluRay 2160p TrueHD Atmos 7 1 DV HEVC REMUX-GRP")
+        self.own("name", "Example.Show.S02E03.1080p.WEBRip.x265-GRP.mkv", "Example.Show.S02.1080p.WEBRip.x265-GRP")
+        self.own("", file, "Example Show S01 UHD BluRay 2160p TrueHD Atmos 7 1 DV HEVC REMUX-GRP", "Example Show S02 HEVC REMUX-ABC",
+                 "Other Show S02 UHD BluRay 2160p TrueHD Atmos 7 1 DV HEVC REMUX-GRP", "Example Show S02", "Example Show S02 REMUX-GRP")
+
+    def test_a_renamed_file_by_everything_both_names_say(self):
+        film = "A Film (2019) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1]-GRP.mkv"
+        self.own("said", film, "A.Film.2019.4K.HDR.DV.2160p.WEBDL Ita Eng x265-GRP", "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265-GRP")
+        self.own("", film, "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265-ABC", "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265", "A.Film.2019.1080p.WEB-DL.x265-GRP",
+                 "A.Film.2019.WEB-DL.DDP5.1.H.265-GRP", "A.Film.2018.2160p.WEB-DL.DDP5.1.H.265-GRP", "A.Film.2019.2160p.BluRay.x265-GRP",
+                 "A.Film.2019.Extended.2160p.WEB-DL.DDP5.1.H.265-GRP", "A.Film.2019.2160p.WEB-DL.TrueHD.7.1.H.265-GRP")
+        self.own("", film.replace("]-GRP", "]"), "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265-GRP")
+        self.own("said", "A Film (2019) [1080p WEBRip x264 AC3 2.0]-GRP.mkv", "A.Film.2019.V2.1080p.HDTS.English.Mic.Audio.x264-GRP")
+        fixed = "A Film (2019) [1080p WEB-DL x264 DDP 5.1 REPACK]-GRP.mkv"
+        self.own("said", fixed, "A.Film.2019.REPACK2.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
+        self.own("", fixed, "A.Film.2019.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
+        self.own("", fixed.replace(" REPACK", ""), "A.Film.2019.REPACK.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
+
+    def test_a_master_is_no_download(self):
+        self.own("", "Example.Show.S01E05.2160p.WEB.x265-GRP HDR10 DV upscaled.mkv", "Example.Show.S01E05.2160p.WEB.x265-GRP")
+        self.own("", "A Film (2019) [2160p WEB-DL x265 DDP 5.1]-GRP HDR10 DV upscaled.mkv", "A.Film.2019.2160p.WEB-DL.DDP5.1.x265-GRP")
 
 
 class Quality(Case):

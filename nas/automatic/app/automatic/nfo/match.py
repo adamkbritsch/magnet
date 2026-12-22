@@ -27,7 +27,7 @@ _UHD_DISC = {"UHD BluRay REMUX", "UHD BluRay"}
 
 # The rules' version, saved with each search and with each link a search found. Raise it with every change to what
 # matches: whatever older rules judged is then due again at once (search._items), not after its wait (the hub, 12-22).
-RULES = 1
+RULES = 2
 
 
 def _key(s):
@@ -135,8 +135,17 @@ _TV_TAIL = re.compile(r'(?i)[\s._-]*(?:complete(?:[\s._-]+series)?|seasons?[\s._
 _TV_YEAR = re.compile(r'[\s._-]*\(?((?:19|20)\d{2})\)?$')
 
 
-def _bare(title):
-    """(text, year): a show's title less the season words and the year it ends in."""
+def name_numbers(titles, year):
+    """The year-like numbers that end a show's own titles and are part of its name, not its year: "Harbour 2099" is
+    from 2026. Nothing says so while its year is unknown, and a number in brackets is a year."""
+    ends = [_TV_YEAR.search(country_off((t or "").strip())[0]) for t in titles] if year else []
+    return frozenset(int(m.group(1)) for m in ends if m and m.start() > 0 and "(" not in m.group(0)
+                     and abs(int(m.group(1)) - year) > 1)
+
+
+def _bare(title, numbers=()):
+    """(text, year): a show's title less the season words and the year it ends in. numbers: name_numbers of the show
+    it is compared with, which are no year."""
     t, year = without_site(title).strip(), None
     while True:
         m = _TV_TAIL.search(t)
@@ -144,24 +153,24 @@ def _bare(title):
             t = t[:m.start()]
             continue
         m = _TV_YEAR.search(t)
-        if m and m.start() > 0 and year is None:
+        if m and m.start() > 0 and year is None and int(m.group(1)) not in numbers:
             year, t = int(m.group(1)), t[:m.start()]
             continue
         return t, year
 
 
-def show_title(title):
+def show_title(title, numbers=()):
     """(key, year): a show's title with a trailing year and season words ("Season 1", "Seasons 1
     and 2", S01, S01-S03, "Complete", "Complete Series") dropped, as a pack's name carries them (the
-    hub's A35). Never the whole title: a show named for a year keeps it."""
-    t, year = _bare(title)
+    hub's A35). Never the whole title: a show named for a year keeps it. numbers: as _bare has them."""
+    t, year = _bare(title, numbers)
     return title_key(t), year
 
 
-def _country(title):
+def _country(title, numbers=()):
     """(key, country): show_title's key without the country the title ends in, and that country or ""."""
-    t, code = country_off(_bare(title)[0])
-    return title_key(_bare(t)[0] if code else t), code or ""
+    t, code = country_off(_bare(title, numbers)[0])
+    return title_key(_bare(t, numbers)[0] if code else t), code or ""
 
 
 def _spoken(s):
@@ -223,14 +232,15 @@ def _same_show(nas, cand, evidence, states):
     until a year in the release's own .nfo or mediainfo agrees with the show's. So too a country only one
     side states ("Show.US" for a show whose country nobody says); two countries are two shows. And so too a
     title that holds more words than both the show's names, its folder's and Plex's; either alone is its title."""
-    nk, ny = show_title(nas.title)
-    ck, cy = show_title(cand.title)
+    numbers = name_numbers((nas.title, nas.also), nas.year)
+    nk, ny = show_title(nas.title, numbers)
+    ck, cy = show_title(cand.title, numbers)
     ny, cy = nas.year or ny, cand.year or cy
     foreign = False
-    if nas.also and ck == show_title(nas.also)[0]:
+    if nas.also and ck == show_title(nas.also, numbers)[0]:
         nk = ck
     if nk != ck:
-        (nk, mine), (ck, theirs) = _country(nas.title), _country(cand.title)
+        (nk, mine), (ck, theirs) = _country(nas.title, numbers), _country(cand.title, numbers)
         mine = nas.country or mine
         if nk != ck and _both_names(nas, cand):
             foreign = True

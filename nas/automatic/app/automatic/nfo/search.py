@@ -437,6 +437,7 @@ def take_live_results(store) -> list[dict]:
 SEARCH_TICK_S = 300
 SEARCH_JOBS_KEY = "nfo.search.jobs"
 SCAN_IDLE_KEY = "nfo.search.idle_until"
+SHOWS_WAIT_KEY = "nfo.search.shows_waiting"      # the shows that have no ids yet: they aren't searched
 SCAN_IDLE_S = 3600          # a full scan that found nothing due: the next scan waits an hour
 _KIND_LINK = {"movie": "movie", "season": "season-pack", "episode": "episode"}
 _EP_KEY = re.compile(r"S(\d+)E(\d+)((?:-?E\d+)*)", re.I)
@@ -510,12 +511,12 @@ TITLE_LOOKUP_KEY = "nfo.title_lookup"
 TITLE_LOOKUP_DAYS = 30
 
 
-def look_up_title(store, sonarr, title, now):
+def look_up_title(store, sonarr, title, now, numbers=()):
     """Whether TVDB knows another show by this title (the hub's A35), from Sonarr's series lookup,
     kept TITLE_LOOKUP_DAYS per title: True, False, or None while nobody knows (Sonarr down, or TVDB
-    knows no show by it)."""
+    knows no show by it). numbers: match.name_numbers of the show."""
     from .match import show_title
-    key = show_title(title)[0]
+    key = show_title(title, numbers)[0]
     seen = dict(store.get(TITLE_LOOKUP_KEY) or {})
     got = seen.get(key)
     if got and _when(got.get("at", "")) and now - _when(got["at"]) < datetime.timedelta(days=TITLE_LOOKUP_DAYS):
@@ -526,8 +527,8 @@ def look_up_title(store, sonarr, title, now):
         hits = sonarr.get("series/lookup", term=title) or []
     except Exception:
         return _shared(got) if got else None
-    got = {"n": sum(1 for h in hits if show_title(h.get("title") or "")[0] == key),
-           "ids": [str(h.get("tvdbId")) for h in hits if show_title(h.get("title") or "")[0] == key],
+    ids = [str(h.get("tvdbId")) for h in hits if show_title(h.get("title") or "", numbers)[0] == key]
+    got = {"n": len(ids), "ids": ids,
            "at": now.isoformat(timespec="seconds"),
            "countries": {str(h.get("tvdbId")): c for h in hits if (c := country_off(h.get("title") or "")[1])}}
     seen[key] = got
@@ -539,7 +540,7 @@ def look_up_names(ctx, target, doc, now):
     """look_up_title for a show's title, and for its folder's own name when it has one."""
     for name in (doc.title, _also(target, doc)):
         if name:
-            look_up_title(ctx.store, getattr(ctx, "sonarr", None), name, now)
+            look_up_title(ctx.store, getattr(ctx, "sonarr", None), name, now, _numbers(target, doc))
 
 
 def _shared(got):
@@ -547,11 +548,11 @@ def _shared(got):
     return None if n == 0 else n > 1
 
 
-def _shared_title(store, title):
+def _shared_title(store, title, numbers=()):
     if store is None:
         return None
     from .match import show_title
-    return _shared((store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(title)[0]))
+    return _shared((store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(title, numbers)[0]))
 
 
 def _shared_names(store, target, doc):
@@ -559,20 +560,26 @@ def _shared_names(store, target, doc):
     so what counts is another show's id under one of them."""
     also = _also(target, doc)
     if store is None or not also:
-        return _shared_title(store, doc.title)
+        return _shared_title(store, doc.title, _numbers(target, doc))
     from .match import show_title
     seen = store.get(TITLE_LOOKUP_KEY) or {}
-    ids = [(seen.get(show_title(name)[0]) or {}).get("ids") for name in (doc.title, also)]
+    ids = [(seen.get(show_title(name, _numbers(target, doc))[0]) or {}).get("ids") for name in (doc.title, also)]
     own = {str(i.value) for i in getattr(doc, "ids", []) if i.type == "tvdb"}
     return None if None in ids else bool({i for some in ids for i in some} - own)
 
 
-def _country(store, doc):
+def _numbers(target, doc):
+    """match.name_numbers of this show, by both its names."""
+    from .match import name_numbers
+    return name_numbers((doc.title, _also(target, doc)), _show_year(doc, target))
+
+
+def _country(store, target, doc):
     """The country Sonarr's title gives this show ("Example Show (US)"), by its TVDB id; "" while unknown."""
     if store is None:
         return ""
     from .match import show_title
-    got = (store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(doc.title)[0]) or {}
+    got = (store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(doc.title, _numbers(target, doc))[0]) or {}
     own = next((str(i.value) for i in getattr(doc, "ids", []) if i.type == "tvdb"), "")
     return (got.get("countries") or {}).get(own, "")
 
@@ -605,7 +612,7 @@ def _unit(doc, unit, kind, file, *, target="", store=None, listed=None):
     if got is None or kind == "movie":
         return got
     nas = replace(got[0], title=getattr(doc, "title", "") or got[0].title, year=_show_year(doc, target),
-                  shared_title=_shared_names(store, target, doc), show_ids=_ids(doc), country=_country(store, doc),
+                  shared_title=_shared_names(store, target, doc), show_ids=_ids(doc), country=_country(store, target, doc),
                   version=getattr(doc, "edition", ""), also=_also(target, doc))
     return (nas,) + tuple(got[1:])
 
@@ -1044,10 +1051,24 @@ def _record_units(it, doc):
     return [unit]
 
 
+def _log_waiting(ctx, waits, waiting, now):
+    """Keep which shows wait for their ids (a scan that stops early doesn't reach them all), and log how many when
+    that changes: at most once an hour, except when the first one waits or the last one stops."""
+    said, told = waits.get("said") or 0, _when(waits.get("at") or "")
+    if len(waiting) != said and (not waiting or not said or told is None or now - told >= datetime.timedelta(hours=1)):
+        ctx.log(f"nfo: {len(waiting)} shows wait for their ids before they are searched" if waiting
+                else "nfo: no show waits for its ids any more")
+        said, told = len(waiting), now
+    new = {"shows": sorted(waiting), "said": said, "at": told.isoformat(timespec="seconds") if told else ""}
+    if new != waits and (waits or waiting):
+        ctx.store.put(SHOWS_WAIT_KEY, new)
+
+
 def _targets(ctx, now):
     """Up to SEARCH_JOB_MAX backfill targets, reading docs lowest redownload first; each target carries
     "where" = [target, unit, kind, file]. Each doc's items are judged once (linear in the library), and a
-    unit searched in the last day whose result the .nfo doesn't show yet is left out."""
+    unit searched in the last day whose result the .nfo doesn't show yet is left out. A show waits until its
+    .nfo has ids (the hub, 12-22): its year, title and special version come with them."""
     from . import check
     idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
     if idle is not None and now < idle:
@@ -1056,6 +1077,8 @@ def _targets(ctx, now):
               if _when(v) is not None and now - _when(v) <= datetime.timedelta(days=RECENT_HOLD_DAYS)}
     rows = sorted(ctx.store.nfo_items() or [],
                   key=lambda r: (r.get("redownload") is not None, r.get("redownload") or 0, r.get("path") or ""))
+    waits = ctx.store.get(SHOWS_WAIT_KEY, {}) or {}
+    waiting = set(waits.get("shows") or ()) & {_target_of(r.get("path") or "") for r in rows}
     items, chosen = {}, []
     for r in rows:
         target = _target_of(r.get("path") or "")
@@ -1066,6 +1089,10 @@ def _targets(ctx, now):
             continue
         if doc is None:
             continue
+        if hasattr(doc, "seasons") and not doc.ids:
+            waiting.add(target)
+            continue
+        waiting.discard(target)
         for key in [k for k in recent if k.split("|", 1)[0] == target]:
             last = _last_of(doc, key.split("|", 1)[1])
             if last is not None and last >= _when(recent[key]):
@@ -1080,6 +1107,7 @@ def _targets(ctx, now):
         if len(chosen) >= SEARCH_JOB_MAX:
             break
     ctx.store.put(RECENT_KEY, recent)
+    _log_waiting(ctx, waits, waiting, now)
     found = backfill_targets(chosen, now, SEARCH_JOB_MAX)
     if not found:
         ctx.store.put(SCAN_IDLE_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))

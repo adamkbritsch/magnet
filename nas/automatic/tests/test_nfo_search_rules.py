@@ -1,8 +1,10 @@
 """The hub's list (2026-12-22) on the search side: which copy a unit is searched for, which results are kept as
 backups, what a name that says little still leaves open, and what counts. Made-up names; the real match rule."""
+import datetime
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 from automatic.nfo import check, search
 from automatic.nfo.doc import (Episode, Link, MadeFrom, MovieDoc, Quality, Search, Season, ShowDoc, UniqueId, Version,
@@ -303,6 +305,92 @@ class TwoNames(SearchFixture):
         self.ctx.sonarr = types.SimpleNamespace(get=lambda path, term: [{"title": term, "tvdbId": 5}])
         self.answers("Harbour S01", res(5, "Harbour.S01.1080p.WEB-DL.DDP5.1.x264-AAA"))
         self.assertEqual({k: v["ids"] for k, v in self.ctx.store.get(search.TITLE_LOOKUP_KEY).items()}, {"example": ["5"], "harbour": ["5"]})
+
+
+class ShowsWait(SearchFixture):
+    """A show is searched only once its .nfo says who it is: its ids, year and special version come together."""
+    def setUp(self):
+        super().setUp()
+        ep = Episode(key="S01E01", file="Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=9)
+        self.ctx.docs = {SHOW: ShowDoc(title="Example Show", year=2017, seasons=[Season(number=1, episodes=[ep])])}
+        self.ctx.store.items = [{"path": SHOW + "/tvshow.nfo", "kind": "show", "redownload": None}]
+
+    def asked(self):
+        search.tick(self.ctx)
+        return [it["query"] for job in self.ctx.relay.job_files().values() for it in job["items"]]
+
+    def waits(self):
+        return [m for m in self.ctx.logs if "wait" in m and "ids" in m]
+
+    def test_a_show_with_no_ids_is_not_searched_and_is_counted(self):
+        self.assertEqual(self.asked(), [])
+        self.assertEqual(self.waits(), ["nfo: 1 shows wait for their ids before they are searched"])
+
+    def test_it_is_searched_once_it_has_them(self):
+        self.ctx.docs[SHOW].ids = [UniqueId("tvdb", "5")]
+        self.assertEqual(self.asked(), ["Example Show S01", "Example Show S01E01"])
+        self.assertEqual(self.waits(), [])
+
+    def test_the_count_is_logged_when_it_changes(self):
+        for _ in range(2):
+            self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+            search.tick(self.ctx)
+        self.assertEqual(len(self.waits()), 1)
+        self.ctx.docs[SHOW].ids = [UniqueId("tvdb", "5")]
+        self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+        search.tick(self.ctx)
+        self.assertEqual(self.waits()[1:], ["nfo: no show waits for its ids any more"])
+
+    def test_a_scan_that_stops_early_forgets_no_waiting_show(self):
+        search.tick(self.ctx)
+        self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+        self.ctx.docs[MOVIE] = movie_doc()
+        self.ctx.docs[MOVIE].versions[0].search = None
+        self.ctx.store.items.insert(0, {"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": None})
+        with patch.object(search, "SEARCH_JOB_MAX", 1):
+            search.tick(self.ctx)
+        self.assertEqual(self.waits(), ["nfo: 1 shows wait for their ids before they are searched"])
+
+    def test_a_show_that_left_the_library_waits_no_more(self):
+        search.tick(self.ctx)
+        self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+        self.ctx.store.items = []
+        search.tick(self.ctx)
+        self.assertEqual(self.waits()[1:], ["nfo: no show waits for its ids any more"])
+
+    def test_a_changing_count_is_logged_once_an_hour(self):
+        for n in range(3):
+            there = f"/queue/Vol/TV/Example {n}"
+            self.ctx.docs[there] = ShowDoc(title=f"Example {n}")
+            self.ctx.store.items.append({"path": there + "/tvshow.nfo", "kind": "show", "redownload": None})
+            self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+            search.tick(self.ctx)
+        self.assertEqual([m.split()[1] for m in self.waits()], ["2"])
+        self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+        self.ctx.now += datetime.timedelta(hours=1)
+        search.tick(self.ctx)
+        self.assertEqual([m.split()[1] for m in self.waits()], ["2", "4"])
+
+    def test_a_film_never_waits(self):
+        self.ctx.docs = {MOVIE: movie_doc()}
+        self.ctx.docs[MOVIE].ids, self.ctx.docs[MOVIE].versions[0].search = [], None
+        self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": None}]
+        self.assertEqual(len(self.asked()), 1)
+        self.assertEqual(self.waits(), [])
+
+
+class NumberedTitleLookup(SearchFixture):
+    def test_tvdb_is_asked_about_the_whole_name(self):
+        ep = Episode(key="S01E01", file="Harbour.2099.S01E01.1080p.WEB-DL.DDP5.1.x264-GRP.mkv", size=9)
+        doc = ShowDoc(title="Harbour 2099", year=2026, ids=[UniqueId("tvdb", "5")], seasons=[Season(number=1, episodes=[ep])])
+        self.ctx.sonarr = FakeSonarr([{"title": "Harbour 2099", "tvdbId": 5}, {"title": "Harbour", "tvdbId": 6}, {"title": "Harbour (2005)", "tvdbId": 7}])
+        there = "/queue/Vol/TV/Harbour 2099 (2026)"
+        search.look_up_names(self.ctx, there, doc, NOW)
+        self.assertIs(search._unit(doc, "S01", "season", "", target=there, store=self.ctx.store)[0].shared_title, False)
+        self.ctx.sonarr.hits.append({"title": "Harbour 2099", "tvdbId": 8})
+        self.ctx.store.put(search.TITLE_LOOKUP_KEY, {})
+        search.look_up_names(self.ctx, there, doc, NOW)
+        self.assertIs(search._unit(doc, "S01", "season", "", target=there, store=self.ctx.store)[0].shared_title, True)
 
 
 class RulesVersion(SearchFixture):

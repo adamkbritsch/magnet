@@ -4,7 +4,8 @@ from Release.tags (the words after the year or the episode key), so no file is e
 import re
 import unicodedata
 
-from .release import QUALITY_RE
+from .constants import VIDEO_EXTS
+from .release import CANONICAL, DAILY, EP_KEY, QUALITY_RE, SEASONS, is_visionary_master, parse_release
 
 
 def _word(pattern):
@@ -31,6 +32,7 @@ _BARE_TS = _word(r't[sc]')
 _DISC = re.compile(r'\.iso\s*$|(?<![a-z0-9])(?:bdmv|bd[\s._-]?(?:25|50|66|100)|dvd[\s._-]?[59]|dvd-?r|video_ts|'
                    r'full[\s._-]?(?:disc|blu-?ray|uhd))(?![a-z0-9])', re.I)
 _WHOLE_DISC = _word(r'complete[\s._-]+(?:uhd[\s._-]+)?blu-?ray')
+_NO_VIDEO = re.compile(r'\.(?:exe|msi|bat|cmd|lnk|zip|rar|7z)\s*$|(?<![a-z0-9])(?:7z|self[\s._-]?extract(?:ing|or)?)(?![a-z0-9])', re.I)
 _ENCODE = _word(r'[xh][\s._]?26[45]|remux|(?:bd|br|web)[\s._-]?rip')
 
 
@@ -42,9 +44,10 @@ def cinema_copy(r):
 
 
 def bad_source(r):
-    """A cinema or preview copy, subtitles burned in, a sample or a disc image: never a match."""
+    """A cinema or preview copy, subtitles burned in, a sample, a disc image, or a program or archive under a
+    release's name: never a match."""
     tags, said = getattr(r, "tags", "") or "", sure(r)
-    return bool(cinema_copy(r) or _BAD.search(tags) or _BAD_SURE.search(said)
+    return bool(cinema_copy(r) or _NO_VIDEO.search(tags) or _BAD.search(tags) or _BAD_SURE.search(said)
                 or _DISC.search(tags) or (_WHOLE_DISC.search(tags) and not _ENCODE.search(tags)))
 
 
@@ -203,6 +206,57 @@ def title_key(title):
     """A title as compared: no case, accents or punctuation, "&" as "and", any script's letters kept."""
     t = unicodedata.normalize("NFKD", without_site(title).replace("&", " and ").casefold().translate(_LETTERS))
     return re.sub(r'[\W_]+', '', "".join(c for c in t if not unicodedata.combining(c)))
+
+
+# ---- a file's own release ------------------------------------------------------------------
+_SITE_TAG = re.compile(r'\s*\[(?:[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|info|to|cc|tv|me|re|io)|eztv|rartv|rarbg|ettv|tgx)\]\s*$', re.I)
+
+
+def _less_tags(name):
+    """A release's name less its video extension and what sites put round it: "[EZTVx.to]", "www.Site.org - "."""
+    t = without_site(name or "").strip()
+    while True:
+        u = _SITE_TAG.sub("", t)
+        u = next((u[:-len(e)] for e in VIDEO_EXTS if u.lower().endswith(e)), u)
+        if u == t:
+            return t
+        t = u
+
+
+def _folded(text):
+    return re.sub(r'[\W_]+', '', text.casefold())
+
+
+def _fixed(r):
+    return {s for s in r.specials if s in ("REPACK", "PROPER")}
+
+
+def own_release(name, file):
+    """Is a past download's name the release this file came as? "name": the file still has that name, or is one
+    episode of the season pack so named (the pack's name less the episode's key and title). "said": the file was
+    renamed ("Title (Year) [tokens]-GRP"), and everything both names say agrees, the group and the resolution
+    among them. Else "". A master was made here: never a download."""
+    file = (file or "").rsplit("/", 1)[-1]
+    ours, theirs = _less_tags(file), _less_tags(name)
+    if is_visionary_master(file) or not (QUALITY_RE.search(ours) and QUALITY_RE.search(theirs)):
+        return ""
+    if _folded(ours) == _folded(theirs):
+        return "name"
+    f, r = parse_release(file), parse_release(name or "")
+    if r.pack == "season-pack":
+        key, term = EP_KEY.search(ours) or DAILY.search(ours), SEASONS.search(theirs)
+        same = (key and r.resolution and f.season == r.season and re.search(r'-\s?[\w.]+$', theirs)
+                and _folded(ours[:key.start()]) == _folded(theirs[:term.start()])
+                and _folded(ours[key.end():]).endswith(_folded(theirs[term.end():])))
+        return "name" if same else ""
+    if not CANONICAL.match(ours) or not f.group or not r.group or f.group.casefold() != r.group.casefold():
+        return ""
+    heard = {codec for codec, _ in tracks(r)}
+    same = (title_key(f.title) == title_key(r.title) and f.year == r.year and f.resolution and f.resolution == r.resolution
+            and all(not a or not b or a == b for a, b in ((f.source, r.source), (f.codec, r.codec)))
+            and (not f.audio or not heard or f.audio in heard) and cuts_of(f)[0] == cuts_of(r)[0]
+            and is_3d(f) == is_3d(r) and upscaled(f) == upscaled(r) and _fixed(f) == _fixed(r))
+    return "said" if same else ""
 
 
 _NUMBER = r'(?:\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)'
