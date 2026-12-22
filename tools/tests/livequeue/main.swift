@@ -41,6 +41,9 @@ do {
 }
 check("test_403_error_details_blocked",
       isBlocked(PageClassifier.classify(snap(errorDetails: true), response: MainResponse(status: 403, cfMitigated: nil, server: "cloudflare", retryAfter: nil), expected: .search)))
+check("test_block_page_titled_attention_required_is_blocked",
+      isBlocked(PageClassifier.classify(snap(title: "Attention Required! | Cloudflare", errorDetails: true),
+                                        response: MainResponse(status: 403, cfMitigated: nil, server: "cloudflare", retryAfter: nil), expected: .search)))
 check("test_403_with_rows_still_blocked",
       isBlocked(PageClassifier.classify(snap(rows: [row]), response: MainResponse(status: 403, cfMitigated: nil, server: "cloudflare", retryAfter: nil), expected: .search)))
 do {

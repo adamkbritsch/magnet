@@ -24,6 +24,54 @@ struct PageSnapshot: Codable, Equatable {
     let rows: [ListRow]
     let magnet: String?       // the first magnet link on a detail page
     let errorDetails: Bool    // Cloudflare's block page
+
+    /// Run with callAsyncJavaScript in the queue's private content world. DOM only: page globals
+    /// are not visible there. Returns the snapshot as a JSON string (decode(_:) reads it).
+    static let script = #"""
+    const has = (sel) => document.querySelector(sel) !== null;
+    const srcs = Array.from(document.querySelectorAll('script[src], iframe[src]')).map(e => e.getAttribute('src') || '');
+    const verifiers = ['challenges.cloudflare.com', 'hcaptcha.com', 'recaptcha.net', 'google.com/recaptcha',
+      'gstatic.com/recaptcha', 'turnstile', 'arkoselabs.com', 'funcaptcha.com', 'geetest.com', 'friendlycaptcha.com',
+      'captcha-delivery.com', 'perimeterx.net', 'datadome.co', 'imperva.com', 'incapsula.com'];
+    const markers = [];
+    const add = (name, hit) => { if (hit) markers.push(name); };
+    // Cloudflare's "JS detections" script (/scripts/jsd/) rides on ordinary pages: not a check.
+    add('challenge-platform', srcs.some(s => s.includes('/cdn-cgi/challenge-platform/') && !s.includes('/scripts/jsd/')));
+    add('turnstile-frame', srcs.some(s => s.includes('challenges.cloudflare.com')));
+    add('cf-turnstile', has('.cf-turnstile'));
+    for (const id of ['challenge-form', 'challenge-stage', 'challenge-running']) add(id, document.getElementById(id) !== null);
+    add('sitekey', has('[data-sitekey]'));
+    add('cf-chl-opt', Array.from(document.scripts).some(s => !s.src && (s.textContent || '').includes('_cf_chl_opt')));
+    add('verifier', srcs.some(s => verifiers.some(v => s.includes(v))));
+    const num = (cell) => {
+      const t = cell ? (cell.textContent || '').replace(/[,\s]/g, '') : '';
+      return /^\d+$/.test(t) ? parseInt(t, 10) : null;
+    };
+    const rows = [];
+    for (const tr of document.querySelectorAll('table.table-list tbody tr')) {
+      const link = tr.querySelector('td.coll-1 a[href^="/torrent/"]');
+      if (!link) continue;
+      const sub = tr.querySelector('td.coll-1 a[href^="/sub/"]');
+      const subID = sub ? ((sub.getAttribute('href').match(/^\/sub\/(\d+)\//) || [])[1] || null) : null;
+      const sizeCell = tr.querySelector('td.coll-4');
+      let size = '';
+      if (sizeCell) for (const n of sizeCell.childNodes) {
+        if (n.nodeType === 3 && n.textContent.trim()) { size = n.textContent.trim(); break; }
+      }
+      rows.push({ name: (link.textContent || '').trim(), href: link.getAttribute('href'), sub: subID,
+                  seeders: num(tr.querySelector('td.coll-2')), leechers: num(tr.querySelector('td.coll-3')), size });
+    }
+    const m = document.querySelector('a[href^="magnet:?xt=urn:btih:"]');
+    const text = (document.body ? document.body.textContent || '' : '').replace(/\s+/g, ' ').trim().slice(0, 20000);
+    return JSON.stringify({ url: location.href, title: document.title || '', text, markers, rows,
+                            magnet: m ? m.getAttribute('href') : null,
+                            errorDetails: document.getElementById('cf-error-details') !== null });
+    """#
+
+    static func decode(_ value: Any?) -> PageSnapshot? {
+        guard let json = value as? String, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PageSnapshot.self, from: data)
+    }
 }
 
 /// The main frame's response, from the navigation delegate.
@@ -59,6 +107,8 @@ enum PageClassifier {
         let text = s.text.lowercased()
 
         if response?.cfMitigated?.lowercased() == "challenge" { return .challenge("cf-mitigated header") }
+        // A block page (error 1020/1015) is titled "Attention Required!" like old checks; its error box decides.
+        if s.errorDetails { return .blocked("block page") }
         if let t = challengeTitles.first(where: { title.contains($0) }) { return .challenge("title: \(t)") }
         if s.url.contains("__cf_chl_") { return .challenge("challenge address") }
         if let m = s.markers.first { return .challenge("marker: \(m)") }
@@ -68,7 +118,6 @@ enum PageClassifier {
             let wait = response?.retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
             return .rateLimited(retryAfter: wait)
         }
-        if s.errorDetails { return .blocked("block page") }
         if status == 403 {
             if let b = blockTexts.first(where: { text.contains($0) }) { return .blocked(b) }
             return .blocked("403")
