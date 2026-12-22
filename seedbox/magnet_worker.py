@@ -4,8 +4,8 @@
 A screen loop on the box runs it every 5 minutes, each run under `timeout 285`:  magnet_worker.py <root>
 The loop appends its output to <root>/worker.log, which the worker trims to its last LOG_KEEP bytes.
 <root>/jobs/*.json are jobs the NAS service dropped through the relay; each one becomes
-<root>/results/<id>.json, and then the job file is removed. Every tracker scrape and every
-automatable site search runs here, on the seedbox, never on the NAS or the Mac.
+<root>/results/<id>.json, and then the job file is removed. Every tracker scrape, every
+automatable site search and every detail-page read runs here, on the seedbox, never on the NAS or the Mac.
 
 Python 3 standard library only, one thread, one process at a time (an flock on <root>/.lock).
 Nothing is installed on the box: this file is the whole worker.
@@ -752,6 +752,110 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None, state=Non
     return out
 
 
+DETAIL_TEXT_MAX = 32 << 10      # characters of a page's description sent back: a whole mediainfo dump fits
+DETAIL_SKIP_HOSTS = ("1337x", "eztv", "nyaa")   # FlareSolverr-tagged indexers: never asked (the hub's rule)
+_TPB_PAGE = re.compile(r"description\.php\?id=(\d+)")
+_PRE = re.compile(r"<(pre|textarea)\b[^>]*>(.*?)</\1\s*>", re.S | re.I)
+_DROP = re.compile(r"<(script|style|head|noscript)\b.*?</\1\s*>", re.S | re.I)
+_BREAK = re.compile(r"<\s*(?:br|/p|/div|/tr|/li|/h\d|/td|/dd|/dt)\b[^>]*>", re.I)
+_TAG = re.compile(r"<[^>]*>")
+
+
+def _lines(text):
+    return "\n".join(ln.strip() for ln in text.splitlines() if ln.strip())[:DETAIL_TEXT_MAX]
+
+
+def _page_text(data):
+    """A detail page's own description: its <pre> and <textarea> blocks (where a mediainfo dump or a
+    .nfo sits) when it has any, else the page's text, scripts and styles dropped."""
+    page = data.decode("utf-8", "replace")
+    blocks = [m.group(2) for m in _PRE.finditer(page)]
+    src = "\n".join(blocks) if blocks else _DROP.sub(" ", page)
+    return _lines(html.unescape(_TAG.sub("", _BREAK.sub("\n", src))))
+
+
+def _detail_request(url):
+    """(URL to fetch, how to read it, the key it paces and rests under), or None for a page never asked:
+    not http(s), or on a FlareSolverr-tagged site. A Pirate Bay page is read through apibay's API, whose
+    "descr" is the uploader's description; pages on a search site share that site's pacing and rest."""
+    if not isinstance(url, str) or not url:
+        return None
+    u = urllib.parse.urlsplit(url)
+    host = (u.hostname or "").lower()
+    if u.scheme not in ("http", "https") or not host or any(s in host for s in DETAIL_SKIP_HOSTS):
+        return None
+    m = _TPB_PAGE.search(url)
+    if m and ("thepiratebay" in host or "apibay" in host):
+        return SITES["apibay"]["base"] + "/t.php?id=" + m.group(1), "apibay", "apibay"
+    key = next((name for name, spec in SITES.items() if url.startswith(spec["base"] + "/")), host)
+    return url, "html", key
+
+
+def _detail_text(how, data):
+    if how == "apibay":
+        d = json.loads(data)
+        if not isinstance(d, dict) or not isinstance(d.get("descr"), str):
+            return None
+        return _lines(d["descr"])
+    return _page_text(data)
+
+
+def detail(items, deadline, sleep=time.sleep, now=time.time, run=None, state=None):
+    """W4 Task 21: each item {"infohash", "url"} gives {"infohash", "url", "error", "text"}, in item
+    order: the page's description, for what a link's name leaves out. Paced and rested like search
+    (one request every QUERY_GAP_S per site or host; a challenge page or a 429 stops it for the run and
+    rests it across runs). A bot check is never solved: it is only reported."""
+    run = _new_run() if run is None else run
+    next_ok, stopped = run["next_ok"], run["stopped"]
+    cool = state.setdefault("site_cooldown", {}) if state is not None else {}
+    out = []
+    for it in items:
+        it = it if isinstance(it, dict) else {}
+        row = {"infohash": it.get("infohash"), "url": it.get("url"), "error": "skipped", "text": ""}
+        out.append(row)
+        req = _detail_request(it.get("url"))
+        if req is None:
+            continue
+        url, how, key = req
+        c = cool.get(key)
+        if key not in stopped and isinstance(c, dict) and float(c.get("until") or 0) > now():
+            stopped[key] = c.get("why") or "rate-limited"     # still resting from an earlier run
+        if key in stopped:
+            row["error"] = stopped[key]
+            continue
+        wait = next_ok.get(key, 0.0) - now()
+        if wait > 0:
+            sleep(wait)
+        if now() >= deadline:
+            continue
+        try:
+            status, hdrs, data = _fetch(key, url)
+        except (OSError, ValueError, http.client.HTTPException):
+            stopped[key] = row["error"] = "network"
+            continue
+        finally:
+            next_ok[key] = now() + QUERY_GAP_S
+        if _is_challenge(hdrs, data) or status == 429:
+            stopped[key] = row["error"] = "challenge" if status != 429 else "rate-limited"
+            strikes = int((cool.get(key) or {}).get("strikes") or 0) + 1
+            rest = _cooldown_s(strikes, _retry_after(hdrs.get("retry-after"), now()))
+            cool[key] = {"until": now() + rest, "strikes": strikes, "why": row["error"]}
+            continue
+        cool.pop(key, None)
+        if status != 200:
+            row["error"] = "network" if status >= 500 else "unrecognised"
+            continue
+        try:
+            text = _detail_text(how, data)
+        except ValueError:
+            text = None
+        if text is None:
+            row["error"] = "unrecognised"
+        else:
+            row["error"], row["text"] = "", text
+    return out
+
+
 def run_job(job, state, deadline, run=None):
     """One job dict in, its I4 result dict out. Never raises. run: main()'s run-wide state."""
     kind = job.get("kind")
@@ -761,6 +865,8 @@ def run_job(job, state, deadline, run=None):
             out["items"] = scrape(job.get("items") or [], state, deadline, run)
         elif kind == "search":
             out["items"] = search(job.get("items") or [], deadline, run=run, state=state)
+        elif kind == "detail":
+            out["items"] = detail(job.get("items") or [], deadline, run=run, state=state)
         else:
             out["error"] = "unknown kind"
     except Exception as e:      # a bug in one job must not wedge the queue

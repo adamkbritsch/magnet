@@ -494,5 +494,86 @@ class SitesTest(unittest.TestCase):
         self.assertTrue(all(set(o) == {"query", "site", "error", "results"} for o in out))
 
 
+
+H1, H2 = "a" * 40, "b" * 40
+MEDIAINFO_PAGE = (b"<html><head><title>Example Film 2017</title><script>var x = 'Video: 480p';</script></head><body>"
+                  b"<div class=sidebar>Other.Film.2019.2160p.HDR-OTHER</div><pre>Video\nFormat : HEVC\n"
+                  b"Width : 3 840 pixels\n\nAudio #1\nFormat : E-AC-3 JOC\nChannel(s) : 6 channels</pre></body></html>")
+
+
+class DetailTest(unittest.TestCase):
+    """W4 Task 21: a link's detail page, read on the seedbox for what its name leaves out. Bot checks
+    are never solved: a challenge stops that host and rests it. FlareSolverr-tagged sites are never asked."""
+    setUp = SitesTest.setUp
+
+    def run_detail(self, items, deadline_s=600, state=None):
+        return magnet_worker.detail(items, self.clock.now() + deadline_s, sleep=self.clock.sleep, now=self.clock.now,
+                                    state=state)
+
+    def page(self, site="limetorrents", n=1):
+        return f"{self.fake.base}/{site}/torrent/{n}/example-film-2017.html"
+
+    def test_a_pages_pre_blocks_are_its_description(self):
+        self.fake.replies["limetorrents"] = (200, HTML, MEDIAINFO_PAGE)
+        [out] = self.run_detail([{"infohash": H1, "url": self.page()}])
+        self.assertEqual((out["infohash"], out["url"], out["error"]), (H1, self.page(), ""))
+        self.assertEqual(out["text"], "Video\nFormat : HEVC\nWidth : 3 840 pixels\nAudio #1\nFormat : E-AC-3 JOC\n"
+                                      "Channel(s) : 6 channels")
+
+    def test_a_page_with_no_pre_block_gives_its_text_without_scripts(self):
+        body = (b"<html><head><script>var x = 'Video: 480p';</script><style>p{}</style></head><body><div>"
+                b"VIDEO......: HEVC 3840x2160 HDR10<br>AUDIO......: DD+ 5.1 &amp; Atmos</div></body></html>")
+        self.fake.replies["limetorrents"] = (200, HTML, body)
+        [out] = self.run_detail([{"infohash": H1, "url": self.page()}])
+        self.assertEqual(out["text"], "VIDEO......: HEVC 3840x2160 HDR10\nAUDIO......: DD+ 5.1 & Atmos")
+
+    def test_a_pirate_bay_page_is_read_through_apibays_description(self):
+        self.fake.replies["apibay"] = (200, JSON, json.dumps({"id": "123", "descr": "Audio: TrueHD 7.1 Atmos"}).encode())
+        [out] = self.run_detail([{"infohash": H1, "url": "https://thepiratebay.org/description.php?id=123"}])
+        self.assertEqual((out["error"], out["text"]), ("", "Audio: TrueHD 7.1 Atmos"))
+        self.assertEqual([h[2] for h in self.fake.hits], ["/apibay/t.php?id=123"])
+
+    def test_flaresolverr_sites_and_odd_urls_are_never_asked(self):
+        urls = ["https://1337x.to/torrent/1/example/", "https://eztvx.to/ep/1/example/", "https://nyaa.si/view/1",
+                "ftp://example.invalid/x", "", None]
+        out = self.run_detail([{"infohash": H1, "url": u} for u in urls])
+        self.assertEqual([o["error"] for o in out], ["skipped"] * len(urls))
+        self.assertEqual(self.fake.hits, [])
+
+    def test_a_challenge_stops_that_host_and_rests_it_across_runs(self):
+        self.fake.replies["limetorrents"] = (403, dict(HTML, **{"cf-mitigated": "challenge"}), fixture("challenge.html"))
+        state = {}
+        out = self.run_detail([{"infohash": H1, "url": self.page(n=1)}, {"infohash": H2, "url": self.page(n=2)}],
+                              state=state)
+        self.assertEqual([o["error"] for o in out], ["challenge", "challenge"])
+        self.assertEqual(len(self.fake.hits), 1)
+        self.assertEqual(state["site_cooldown"]["limetorrents"]["why"], "challenge")
+        self.fake.replies["limetorrents"] = (200, HTML, MEDIAINFO_PAGE)
+        [again] = self.run_detail([{"infohash": H1, "url": self.page()}], state=state)
+        self.assertEqual((again["error"], len(self.fake.hits)), ("challenge", 1))
+
+    def test_pages_on_one_host_are_3s_apart(self):
+        self.fake.replies["limetorrents"] = (200, HTML, MEDIAINFO_PAGE)
+        self.run_detail([{"infohash": H1, "url": self.page(n=1)}, {"infohash": H2, "url": self.page(n=2)}])
+        self.assertEqual(self.clock.slept, [magnet_worker.QUERY_GAP_S])
+
+    def test_a_page_that_isnt_there_is_an_error_and_past_the_deadline_is_skipped(self):
+        [out] = self.run_detail([{"infohash": H1, "url": self.page()}])
+        self.assertEqual(out["error"], "unrecognised")
+        [out] = self.run_detail([{"infohash": H1, "url": self.page()}], deadline_s=-1)
+        self.assertEqual(out["error"], "skipped")
+
+    def test_a_long_page_is_cut_to_the_text_limit(self):
+        self.fake.replies["limetorrents"] = (200, HTML, b"<pre>" + b"x" * (magnet_worker.DETAIL_TEXT_MAX + 50) + b"</pre>")
+        [out] = self.run_detail([{"infohash": H1, "url": self.page()}])
+        self.assertEqual(len(out["text"]), magnet_worker.DETAIL_TEXT_MAX)
+
+    def test_a_detail_job_runs(self):
+        self.fake.replies["limetorrents"] = (200, HTML, MEDIAINFO_PAGE)
+        out = magnet_worker.run_job({"id": "dtl-1", "kind": "detail", "items": [{"infohash": H1, "url": self.page()}]},
+                                    {}, time.time() + 60)
+        self.assertEqual((out["id"], [o["error"] for o in out["items"]]), ("dtl-1", [""]))
+
+
 if __name__ == "__main__":
     unittest.main()

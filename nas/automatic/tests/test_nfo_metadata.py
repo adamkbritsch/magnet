@@ -443,6 +443,15 @@ class TextCheckTest(unittest.TestCase):
         self.assertNotIn("text", done)
         self.assertEqual((self.prios(), self.deletes()[0]["deleteFiles"]), ([], "false"))
 
+    def test_a_running_check_takes_a_later_text_request(self):
+        self.checker.queue(h(32), magnet(32), ["S01"], None)
+        self.checker.tick()                                     # added; its metadata isn't back yet
+        self.checker.queue(h(32), magnet(32), ["S01"], None, text=True)
+        self.qb.torrents[h(32)]["downloaded"] = 0
+        self.qb.finish_metadata(h(32), SHOW_FILES, name=SHOW_NAME)
+        self.assertEqual(self.checker.tick(), [])               # fetching its text now
+        self.assertEqual(len(self.prios()), 1)
+
     def test_a_queued_check_takes_a_later_text_request(self):
         self.checker.queue(h(31), magnet(31), [], None)
         self.checker.queue(h(31), magnet(31), [], None, text=True)

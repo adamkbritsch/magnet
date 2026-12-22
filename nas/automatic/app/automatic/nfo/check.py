@@ -14,6 +14,7 @@ import time
 import urllib.parse
 import uuid
 
+from . import detail
 from . import queue as nfoqueue
 from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS,
                         METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
@@ -304,6 +305,10 @@ class MetadataChecker:
         if not re.fullmatch(r"[0-9a-f]{40}", h):
             raise ValueError("an infohash is 40 hex digits")
         st = self._load()
+        for running in (st["active"].get(h), st["adding"].get(h)):
+            if running is not None and text and not running.get("text") and "text_at" not in running:
+                running["text"] = True      # its metadata isn't back yet: the text is read after it
+                self.store.put(METACHECK_KEY, st)
         if h in st["active"] or h in st["adding"]:
             return
         old = next((q for q in st["queue"] if q["infohash"] == h), None)
@@ -894,10 +899,15 @@ def _first_record(ctx, checker) -> None:
                 continue            # not in the index yet: the next change brings it
             got = link_files(ctx.store, h)
             try:
-                # Its own text too, when its name leaves a floor attribute unknown (W4 Task 21): once,
-                # and for a link already read only if its file list has a text file to fetch.
-                text = (got is None or ("text" not in got and text_file(got.get("files")) is not None)) \
-                    and bool(link_unknowns(doc, ln, learned))
+                # Its own text too, when its name leaves a floor attribute unknown (W4 Task 21): once, and
+                # for a link already read only if its file list has a text file to fetch. Its detail page
+                # is read first, on the seedbox; the text is fetched for what the page left unknown.
+                text = False
+                if got is None or ("text" not in got and text_file(got.get("files")) is not None):
+                    unknown = link_unknowns(doc, ln, learned)
+                    if unknown and not detail.pending(ctx, target, h, ln.found.page):
+                        told = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
+                        text = any(a not in told for a in unknown)
             except Exception as e:
                 ctx.log(f"nfo: the attributes of {h} for {target} were not weighed: {e}")
                 text = False
@@ -940,10 +950,13 @@ def tick(ctx, checker=None) -> float:
     finish_saved(ctx, JOBS_KEY, jobs)
     if drop_stale_and_watch(ctx, JOBS_KEY, jobs, now):
         ctx.store.put(JOBS_KEY, jobs)
+    detail.collect(ctx, now)
     _first_record(ctx, checker)
+    detail.submit(ctx, now)
     _metadata(ctx, checker, now)
-    # Checks waiting: back in 5 minutes. Scrape jobs keep their own hour (LAST_SUBMIT_KEY), whatever the pace.
-    pace = CHECK_FAST_S if checker is not None and checker.waiting() else TICK_S
+    # Checks or detail pages waiting: back in 5 minutes. Scrape jobs keep their own hour (LAST_SUBMIT_KEY),
+    # whatever the pace.
+    pace = CHECK_FAST_S if (checker is not None and checker.waiting()) or detail.waiting(ctx) else TICK_S
     if any(not job.get("saved") for job in jobs.values()):
         return pace                 # one scrape job in flight: a worker that is away never piles them up
     last = _when(ctx.store.get(LAST_SUBMIT_KEY, "") or "")
