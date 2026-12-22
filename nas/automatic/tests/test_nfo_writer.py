@@ -27,11 +27,11 @@ HD_FILE = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv"
 
 def streams(res="1080", codec="h264", profile="high", title="1080p (H.264)", dovi=False, audio="dca", ch=6,
             width=1920, bitrate=13000, ready=True, plex_title="Quiet Bay", year=2015, fps="23.976",
-            scan="progressive"):
-    return PlexStreams(rating_key="7", title=plex_title, year=year, edition="", guids=("imdb://tt0000001",),
+            scan="progressive", folders=(), guids=("imdb://tt0000001",)):
+    return PlexStreams(rating_key="7", title=plex_title, year=year, edition="", guids=tuple(guids),
                        width=width, video_resolution=res, video_codec=codec, video_profile=profile, bitrate=bitrate,
                        audio_codec=audio, audio_channels=ch, dovi=dovi, display_title=title, color_trc="",
-                       ready=ready, frame_rate=fps, scan_type=scan)
+                       ready=ready, frame_rate=fps, scan_type=scan, folders=tuple(folders))
 
 
 UHD = streams(res="4k", codec="hevc", profile="main 10", title="4K DoVi/HDR10 (HEVC Main 10)", dovi=True,
@@ -348,7 +348,7 @@ class Writer(unittest.TestCase):
     def test_a_tick_keeps_to_its_folder_and_plex_limits(self):
         files = [f"{MOVIES}/Film {n} (2015)/Film {n} (2015).mkv" for n in "ABC"]
         for n in "ABC":
-            self.lib.answers[f"Film {n} (2015).mkv"] = streams(plex_title=f"Film {n}")
+            self.lib.answers[f"Film {n} (2015).mkv"] = streams(plex_title=f"Film {n}", guids=(f"imdb://tt100000{n}",))
         for f in files:
             self.arrive(f)
         w = NfoWriter(self.store, lambda: Roots([MOVIES], [TV]), self.lib, self.qb, self.events.append,
@@ -417,6 +417,61 @@ class Writer(unittest.TestCase):
         (r,) = self.rows().values()
         self.assertEqual((r["state"], r["due"]), ("waiting", self.now + 86400))
         self.assertEqual(self.lib.calls, [])
+
+    # -- one item, one .nfo (hub guards, 12-22) ----------------------------------------------
+    def attention(self, prefix):
+        return [v for k, v in (self.store.get("attention.posted") or {}).items() if k.startswith(prefix)]
+
+    def test_a_movie_whose_parts_sit_in_two_folders_gets_no_nfo_until_cleared(self):
+        here, other = f"{MOVIES}/Quiet Bay (2015)", f"{MOVIES}/Quiet Bay Old"
+        self.lib.answers[HD_FILE] = streams(folders=(here, other))
+        t = self.arrive(f"{here}/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        self.assertFalse(os.path.exists(self.nfo(t)))
+        (a,) = self.attention("nfo-split-")
+        self.assertIn("Quiet Bay Old", a["detail"])
+        self.assertEqual({r["state"] for r in self.rows().values()}, {"waiting"}, "its magnet waits, not lost")
+        self.store.put("nfo.split_ok", [t])
+        self.now += 86400
+        self.w.tick()
+        self.assertEqual(read_doc(self.nfo(t)).links[0].infohash, H1)
+        self.assertEqual(self.attention("nfo-split-"), [])
+
+    def test_a_show_plex_lists_in_two_folders_gets_no_tvshow_nfo(self):
+        show = f"{TV}/Example Show"
+        ep = "Example Show - S01E01 - Pilot [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"
+        self.lib.answers[ep] = streams(folders=(show, f"{TV}/Example Show Classic"))
+        t = self.arrive(f"{show}/Season 01/{ep}")
+        self.w.tick()
+        self.assertFalse(os.path.exists(self.nfo(t, "tvshow.nfo")))
+        self.assertEqual(len(self.attention("nfo-split-")), 1)
+
+    def test_no_second_nfo_for_ids_another_folder_already_has(self):
+        first, again = f"{MOVIES}/Quiet Bay (2015)", f"{MOVIES}/Quiet Bay Copy (2015)"
+        self.lib.answers[HD_FILE] = streams()
+        self.arrive(f"{first}/{HD_FILE}")
+        self.w.tick()
+        self.assertTrue(os.path.exists(self.nfo(first)))
+        self.arrive(f"{again}/{HD_FILE}")
+        self.w.tick()
+        self.assertFalse(os.path.exists(self.nfo(again)))
+        (a,) = self.attention("nfo-second-")
+        self.assertIn("Quiet Bay (2015)", a["detail"])
+        self.store.put("nfo.split_ok", [again])
+        self.now += 86400
+        self.w.tick()
+        self.assertTrue(os.path.exists(self.nfo(again)))
+
+    def test_an_existing_nfo_keeps_updating_whatever_its_ids(self):
+        first = f"{MOVIES}/Quiet Bay (2015)"
+        self.lib.answers[HD_FILE] = streams()
+        self.lib.answers[UHD_FILE] = UHD
+        self.arrive(f"{first}/{HD_FILE}")
+        self.w.tick()
+        self.arrive(f"{first}/{UHD_FILE}")
+        self.w.tick()
+        self.assertEqual(len(read_doc(self.nfo(first)).versions), 2)
+        self.assertEqual(self.attention("nfo-second-"), [])
 
     # -- evidence (W1 Task 18) -----------------------------------------------------------
     CUT = "Quiet.Bay.2015.1080p.BluRay.x264-OTHER"
@@ -651,7 +706,7 @@ class Writer(unittest.TestCase):
                            clock=lambda: self.now, paths=self.paths, streaming=lambda: playing[0])
         self.lib.answers.update({HD_FILE: streams(), UHD_FILE: UHD})
         old = self.put(f"{MOVIES}/Sky-Hook (2011)/{HD_FILE.replace('Quiet Bay (2015)', 'Sky-Hook (2011)')}")
-        self.lib.answers[_base_name(old)] = streams()
+        self.lib.answers[_base_name(old)] = streams(guids=("imdb://tt0000002",))
         self.store.nfo_enqueue(*queue.process(f"{MOVIES}/Sky-Hook (2011)", old, "sweep"))
         new = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)
         self.w.tick()
@@ -680,7 +735,7 @@ class Writer(unittest.TestCase):
         self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}")
         self.w.tick()                                  # the same movie.nfo again: no second line
         sky = "Sky-Hook (2011) [1080p WEB-DL x264 AAC 2.0].mkv"
-        self.lib.answers[sky] = streams(plex_title="Sky-Hook", year=2011)
+        self.lib.answers[sky] = streams(plex_title="Sky-Hook", year=2011, guids=("imdb://tt0000002",))
         t2 = self.arrive(f"{MOVIES}/Sky-Hook (2011)/{sky}")
         with mock.patch("automatic.nfo.writer.os.replace", side_effect=OSError("disk full")):
             self.w.tick()                              # the write fails after its line

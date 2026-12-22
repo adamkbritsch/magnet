@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS nfo_links (     -- the writer's index of every link, 
     checked TEXT NOT NULL DEFAULT '', since TEXT NOT NULL DEFAULT '', recheck_until TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (target, link_id)
 );
+CREATE TABLE IF NOT EXISTS nfo_ids (       -- the writer's index of each .nfo's ids ("imdb://tt..."), per write
+    id TEXT NOT NULL, target TEXT NOT NULL,
+    PRIMARY KEY (id, target)
+);
 CREATE TABLE IF NOT EXISTS nfo_checks (    -- the check log: every result, never pruned
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recorded REAL NOT NULL,
@@ -309,6 +313,23 @@ class Store:
     def nfo_unindex(self, path):
         """A folder that moved or went: its index row goes (its links: nfo_links_set(path, []))."""
         self._exec("DELETE FROM nfo_items WHERE path=?", (path,))
+
+    def nfo_ids_set(self, target, ids):
+        """Replace this target's ids in one transaction (the writer, after each write)."""
+        with self._lock:
+            with self._db:
+                self._db.execute("DELETE FROM nfo_ids WHERE target=?", (target,))
+                self._db.executemany("INSERT OR IGNORE INTO nfo_ids (id, target) VALUES (?,?)",
+                                     [(i, target) for i in ids])
+
+    def nfo_ids_elsewhere(self, ids, target):
+        """The other targets whose .nfo carries any of these ids."""
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        rows = self._rows(f"SELECT DISTINCT target FROM nfo_ids WHERE id IN ({marks}) AND target<>? ORDER BY target",
+                          (*ids, target))
+        return [r["target"] for r in rows]
 
     def nfo_items(self, kind=None):
         if kind is None:

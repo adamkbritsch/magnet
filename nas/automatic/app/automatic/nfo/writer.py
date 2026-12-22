@@ -29,6 +29,8 @@ EXPECT_DAYS = 7
 LOOSE_WAIT_S = 86400
 WRITE_RETRY_S = 60
 UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
+SPLIT_WAIT_S = 3600          # a split item (two folders, or ids another .nfo has): its rows look again hourly
+SPLIT_OK_KEY = "nfo.split_ok"   # targets or ids the hub cleared: a legitimate split gets its .nfo
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
 PLEX_KINDS = ("arrival", "process")
@@ -52,6 +54,10 @@ def _iso_local(t):
 
 def _iso_utc(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ids(doc):
+    return [f"{u.type}://{u.value}" for u in doc.ids if u.type and u.value]
 
 
 def _states_text(states):
@@ -152,10 +158,15 @@ class _Open:
     def __init__(self, target, kind, disk, doc, on_disk):
         self.target, self.kind, self.disk, self.doc, self.on_disk = target, kind, disk, doc, on_disk
         self.touched = False
+        self.split = ()             # Plex keeps the item in these folders, some of them not this one
 
     @property
     def nfo(self):
         return os.path.join(self.disk, NFO_SHOW if self.kind == "show" else NFO_MOVIE)
+
+
+class _Hold(Exception):
+    """A new .nfo that must not be written yet: the item it would describe is split."""
 
 
 class _Defer(Exception):
@@ -316,6 +327,10 @@ class NfoWriter:
                 if o.touched or o is here and done:
                     written += self._save(o, now, index_only=not o.touched and
                                           all(r["kind"] == "reread" for r in done))
+        except _Hold:
+            # Nothing is written: its rows (and their magnets) wait for the hub to clear it.
+            self.store.nfo_mark([r["id"] for r in done], "waiting", due=now + SPLIT_WAIT_S, bump=False)
+            done = []
         except OSError as e:
             self.log(f"nfo: could not write {here.nfo}: {e}")
             self.store.nfo_mark([r["id"] for r in done], "queued", due=now + WRITE_RETRY_S)
@@ -379,10 +394,43 @@ class NfoWriter:
         finally:
             os.close(fd)
 
+    def _hold_split(self, o):
+        """One item, one .nfo: a new .nfo waits when Plex keeps its item in another folder too, or
+        when another folder's .nfo already has its ids, until the hub clears it (SPLIT_OK_KEY)."""
+        ids = _ids(o.doc)
+        cleared = set(self.store.get(SPLIT_OK_KEY) or [])
+        ok = o.target in cleared or any(i in cleared for i in ids)
+        name, tag = _base(o.target), hashlib.sha1(o.target.encode()).hexdigest()[:8]
+        held = False
+        if o.split and not ok:
+            attention_post(self.store, "nfo-split-" + tag, f"{name} sits in more than one folder",
+                           f"Plex keeps it in: {', '.join(o.split)}. Magnet writes no .nfo for it until the "
+                           f"hub or the NAS hub clears it.", self.clock)
+            held = True
+        else:
+            attention_clear(self.store, "nfo-split-" + tag)
+        others = [t for t in self.store.nfo_ids_elsewhere(ids, o.target) if self._has_nfo(t)] if not ok else []
+        if others:
+            attention_post(self.store, "nfo-second-" + tag, f"{name} would be a second .nfo",
+                           f"{', '.join(others)} already has an .nfo with its ids ({', '.join(ids)}). Magnet "
+                           f"writes none in {o.target} until the hub or the NAS hub clears it.", self.clock)
+            held = True
+        else:
+            attention_clear(self.store, "nfo-second-" + tag)
+        if held:
+            self.store.event("nfo_held_split", "", o.target)
+            raise _Hold(o.target)
+
+    def _has_nfo(self, target):
+        disk = self._disk(target)
+        return bool(disk) and any(os.path.exists(os.path.join(disk, n)) for n in (NFO_MOVIE, NFO_SHOW))
+
     def _save(self, o, now, index_only=False):
         """Derive, render, and write when the bytes change. Returns 1 when the file was written."""
         if o.on_disk is None and not _all_entries(o.doc) and not o.doc.links and not o.doc.history:
             return 0
+        if o.on_disk is None:
+            self._hold_split(o)
         wrote = 0
         if not index_only or o.on_disk is None:
             derive(o.doc)
@@ -410,6 +458,7 @@ class NfoWriter:
         st = os.stat(o.nfo)
         self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, "", st.st_size, st.st_mtime)
         self.store.nfo_links_set(o.target, self._link_rows(o.doc))
+        self.store.nfo_ids_set(o.target, _ids(o.doc))
         return wrote
 
     def _plex_had_its_chance(self, path, disk, is_show, now):
@@ -584,6 +633,8 @@ class NfoWriter:
                     raise _Defer("waiting", now + READY_WAITS_MIN[tries] * 60)
                 else:
                     plex_used = True
+                    if any(f != o.target and not f.startswith(o.target + "/") for f in streams.folders):
+                        o.split = streams.folders       # Plex keeps it elsewhere too (A23's guard)
             else:
                 self.store.event("nfo_no_plex", infohash, path)
         d = describe(_base(path), folder, streams, "show" if is_show else "movie",

@@ -143,6 +143,28 @@ class Library(unittest.TestCase):
         self.assertIn("HDR10+", s.extended_display_title)     # today's HDR10+ detection reads both titles
         self.assertEqual((s.frame_rate, s.scan_type), ("23.976", "progressive"))
 
+    def test_a_movies_folders_are_where_its_parts_sit(self):
+        same = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"
+        apart = "/data/disk2/Movies/Quiet Bay Old/Quiet Bay.mkv"
+        one = item("77", media(same), media(self.PLEX_FILE))
+        two = item("78", media(apart), media(self.PLEX_FILE))
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+        self.assertEqual(lib.find(self.FILE, "movie").folders, (f"{MOVIES}/Quiet Bay (2015)",))
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [two]}, "/library/metadata/78": {"Metadata": [two]}})
+        self.assertEqual(lib.find(self.FILE, "movie").folders,
+                         (f"{MOVIES}/Quiet Bay (2015)", f"{MOVIES}/Quiet Bay Old"))
+
+    def test_an_episodes_folders_are_its_shows_locations(self):
+        ep = f"{TV}/Example Show/Season 01/e01.mkv"
+        e = dict(item("90", media("/data/disk2/TV-Shows/Example Show/Season 01/e01.mkv"), title="Pilot"),
+                 grandparentRatingKey="80")
+        show = {"ratingKey": "80", "Location": [{"path": "/data/disk2/TV-Shows/Example Show"},
+                                                {"path": "/data/disk2/TV-Shows/Example Show Classic"}]}
+        lib = self.lib({listing("2", "show", 0): {"Metadata": [e]}, "/library/metadata/90": {"Metadata": [e]},
+                        "/library/metadata/80": {"Metadata": [show]}})
+        self.assertEqual(lib.find(ep, "show").folders,
+                         (f"{TV}/Example Show", f"{TV}/Example Show Classic"))
+
     def test_an_item_without_streams_is_not_ready(self):
         bare = item("78", media(self.PLEX_FILE, streams=False))
         lib = self.lib({listing("1", "movie", 0): {"Metadata": [bare]}, "/library/metadata/78": {"Metadata": [bare]}})

@@ -38,6 +38,8 @@ class PlexStreams:
     extended_display_title: str = ""   # the video stream's; today's HDR10+ detection reads it too
     frame_rate: str = ""               # the video stream's frameRate as Plex gives it, "" while unknown
     scan_type: str = ""                # the video stream's scanType: progressive | interlaced | ""
+    folders: tuple = ()                # where Plex keeps the item (relay paths where they map): a film's
+                                       # part folders, an episode's show locations; two or more = a split item
 
 
 def _parts(meta):
@@ -55,6 +57,7 @@ class PlexLibrary:
         self.clock = clock
         self._sections = (float("-inf"), [])
         self._index = {}              # (section, kind) -> (built at, {Plex part file: ratingKey})
+        self._locations = {}          # show ratingKey -> (read at, its Location paths)
 
     def section_for(self, plex_path):
         """The section whose folders hold this Plex path. The section list is cached an hour."""
@@ -122,6 +125,23 @@ class PlexLibrary:
         self._index[(section, kind)] = (self.clock(), index)
         return index
 
+    def _relay_dir(self, plex_dir):
+        return self.paths.from_plex(plex_dir.rstrip("/")) or plex_dir.rstrip("/")
+
+    def _folders(self, meta):
+        """A film's folders are where its parts sit; an episode's, its show's locations."""
+        show = meta.get("grandparentRatingKey")
+        if show:
+            when, locs = self._locations.get(str(show), (float("-inf"), None))
+            if locs is None or self.clock() - when > INDEX_TTL_S:
+                found = (self.plex.get(f"/library/metadata/{show}") or {}).get("Metadata") or []
+                locs = [loc.get("path", "") for loc in (found[0].get("Location") or [] if found else [])]
+                self._locations[str(show)] = (self.clock(), locs)
+            dirs = locs
+        else:
+            dirs = [p["file"].rsplit("/", 1)[0] for _, p in _parts(meta) if p.get("file") and "/" in p["file"]]
+        return tuple(sorted({self._relay_dir(d) for d in dirs if d}))
+
     def _streams(self, rating_key, plex_path):
         found = (self.plex.get(f"/library/metadata/{rating_key}") or {}).get("Metadata") or []
         meta = found[0] if found else {}
@@ -140,5 +160,6 @@ class PlexLibrary:
                 audio_channels=media.get("audioChannels"), dovi=bool(video.get("DOVIPresent")),
                 display_title=video.get("displayTitle", "") or "", color_trc=video.get("colorTrc", "") or "",
                 ready=bool(streams), extended_display_title=video.get("extendedDisplayTitle", "") or "",
-                frame_rate=_text(video.get("frameRate")), scan_type=_text(video.get("scanType")))
+                frame_rate=_text(video.get("frameRate")), scan_type=_text(video.get("scanType")),
+                folders=self._folders(meta))
         return None
