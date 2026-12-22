@@ -17,6 +17,9 @@ def cand(name, infohash, seeders, size, size_tol=0):
                      size_tol)
 
 
+EX_EP = "Example Show (2016) - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"
+
+
 class Match(unittest.TestCase):
     def test_unknown_and_known_none_are_alike(self):
         name = parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-GRP")      # hdr "", dv and atmos None
@@ -100,6 +103,49 @@ class Match(unittest.TestCase):
         rated = [cand(SAME.format("GRP").replace("Atmos", "Atmos.60fps"), "high", 900, 1),
                  cand(SAME.format("GRP"), "regular", 5, 1)]
         self.assertEqual([c.infohash for c in rank(NAS, None, rated)], ["regular"], "rank reads the names")
+
+    def test_tv_titles_drop_a_trailing_year_and_season_words(self):
+        # The hub's A35: a pack's name carries the show's year and season words after its title.
+        nas = replace(parse_release(EX_EP), year=2016)
+        for name in ("Example.Show.2016.S01.1080p.WEB-DL.DDP5.1.H.264-GRP",
+                     "Example Show (2016) Season 1 1080p WEB-DL DDP5.1 H.264-GRP",
+                     "Example.Show.S01-S03.1080p.WEB-DL.DDP5.1.H.264-GRP",
+                     "Example Show Seasons 1 and 2 1080p WEB-DL DDP5.1 H.264-GRP",
+                     "Example.Show.Complete.Series.1080p.WEB-DL.DDP5.1.H.264-GRP",
+                     "Example Show Complete 1080p WEB-DL DDP5.1 H.264-GRP"):
+            self.assertIsNotNone(match_detail(nas, parse_release(name), cand_name=name)[0], name)
+        other = "Example.Show.Returns.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        self.assertIsNone(match_detail(nas, parse_release(other), cand_name=other)[0], "another show's title")
+
+    def test_a_tv_year_on_both_sides_must_agree(self):
+        nas = replace(parse_release(EX_EP), year=2016)
+        old = "Example.Show.1985.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        self.assertIsNone(match_detail(nas, parse_release(old), cand_name=old)[0], "the 1985 show")
+        same = "Example.Show.2016.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        self.assertIsNotNone(match_detail(nas, parse_release(same), cand_name=same)[0], "the 2016 show")
+        self.assertIsNone(match_detail(replace(nas, year=None), parse_release(old), cand_name=old)[0],
+                          "the NAS name's own (2016) counts when the .nfo has no year")
+
+    def test_a_yearless_tv_match_is_unknown_identity_when_the_title_is_shared(self):
+        nas = replace(parse_release(EX_EP), year=2016)
+        plain = "Example.Show.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        kind, states = match_detail(nas, parse_release(plain), cand_name=plain)
+        self.assertEqual((kind is not None, "identity" in states), (True, False), "TVDB knows one show: by title")
+        for twin in (replace(nas, shared_title=True), replace(nas, shared_title=None)):
+            kind, states = match_detail(twin, parse_release(plain), cand_name=plain)
+            self.assertEqual((kind is not None, unconfirmed(states)[-1:]), (True, ["identity"]),
+                             "kept, ranked lower, never confirmed; not looked up yet counts as shared")
+            kind, states = match_detail(twin, parse_release(plain), cand_name=plain, evidence={"year": "2016"})
+            self.assertEqual(states.get("identity"), "evidenced", "a year in the release's .nfo or mediainfo")
+            self.assertIsNone(match_detail(twin, parse_release(plain), cand_name=plain, evidence={"year": "1985"})[0])
+        bare = replace(parse_release("Example Show - S01E01 - Pilot [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"),
+                       shared_title=True)
+        dated = "Example.Show.2016.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        self.assertEqual(match_detail(bare, parse_release(dated), cand_name=dated)[1].get("identity"), "unknown",
+                         "the NAS side has no year either way round")
+        dated_nas = replace(nas, shared_title=True)
+        self.assertNotIn("identity", match_detail(dated_nas, parse_release(dated), cand_name=dated)[1],
+                         "both years agree: known")
 
     def test_language_evidence_settles_the_must_match_language(self):
         french = replace(NAS, languages=("fr",))

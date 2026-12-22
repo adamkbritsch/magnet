@@ -471,10 +471,66 @@ def _measured(nas, entry):
                    scan=getattr(q, "scan", "") or nas.scan)
 
 
-def _unit(doc, unit, kind, file):
+TITLE_LOOKUP_KEY = "nfo.title_lookup"     # {show title key: {"n": TVDB shows by that title, "at": iso}}
+TITLE_LOOKUP_DAYS = 30
+
+
+def look_up_title(store, sonarr, title, now):
+    """Whether TVDB knows another show by this title (the hub's A35), from Sonarr's series lookup,
+    kept TITLE_LOOKUP_DAYS per title: True, False, or None while nobody knows (Sonarr down, or TVDB
+    knows no show by it)."""
+    from .match import show_title
+    key = show_title(title)[0]
+    seen = dict(store.get(TITLE_LOOKUP_KEY) or {})
+    got = seen.get(key)
+    if got and _when(got.get("at", "")) and now - _when(got["at"]) < datetime.timedelta(days=TITLE_LOOKUP_DAYS):
+        return _shared(got)
+    if sonarr is None:
+        return _shared(got) if got else None
+    try:
+        hits = sonarr.get("series/lookup", term=title) or []
+    except Exception:
+        return _shared(got) if got else None
+    got = {"n": sum(1 for h in hits if show_title(h.get("title") or "")[0] == key),
+           "at": now.isoformat(timespec="seconds")}
+    seen[key] = got
+    store.put(TITLE_LOOKUP_KEY, seen)
+    return _shared(got)
+
+
+def _shared(got):
+    n = int((got or {}).get("n") or 0)
+    return None if n == 0 else n > 1
+
+
+def _shared_title(store, title):
+    if store is None:
+        return None
+    from .match import show_title
+    return _shared((store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(title)[0]))
+
+
+def _show_year(doc, target):
+    """The show's own year: its .nfo's, else its folder's last (YYYY) (the hub's A35)."""
+    if getattr(doc, "year", None):
+        return doc.year
+    years = re.findall(r'\((\d{4})\)', (target or "").rstrip("/").rsplit("/", 1)[-1])
+    return int(years[-1]) if years else None
+
+
+def _unit(doc, unit, kind, file, *, target="", store=None):
     """(NAS release, its size, existing links, excluded hashes, units to record the search on, stand_in),
     or None. stand_in: a master with an unknown source, whose video fields never constrain (the owner's
-    ruling); a season is one when every episode on the NAS is such a master."""
+    ruling); a season is one when every episode on the NAS is such a master. A show's release carries
+    the show's own year and whether TVDB knows another show by its title (the hub's A35)."""
+    got = _unit_of(doc, unit, kind, file)
+    if got is None or kind == "movie":
+        return got
+    nas = replace(got[0], year=_show_year(doc, target), shared_title=_shared_title(store, doc.title))
+    return (nas,) + tuple(got[1:])
+
+
+def _unit_of(doc, unit, kind, file):
     excluded = {(h.infohash or "").lower() for h in getattr(doc, "history", [])}
     if kind == "movie":
         v = next((v for v in getattr(doc, "versions", []) if v.file == file), None)
@@ -540,7 +596,9 @@ def _handle(ctx, query, rows, units, now, live, acc):
         except Exception as e:
             ctx.log(f"nfo: search results for {target} skipped: {e}")
             continue
-        info = _unit(doc, unit, kind, file) if doc is not None else None
+        if doc is not None and kind != "movie":
+            look_up_title(ctx.store, getattr(ctx, "sonarr", None), doc.title, now)
+        info = _unit(doc, unit, kind, file, target=target, store=ctx.store) if doc is not None else None
         if info is None:
             continue
         nas, size, existing, excluded, record, stand_in = info

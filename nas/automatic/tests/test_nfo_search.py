@@ -310,3 +310,63 @@ class AttachKnownTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeSonarr:
+    def __init__(self, hits, fail=False):
+        self.hits, self.fail, self.calls = hits, fail, 0
+
+    def get(self, path, **params):
+        from automatic.sonarr import SonarrError
+        self.calls += 1
+        if self.fail:
+            raise SonarrError("GET series/lookup: 503")
+        return self.hits
+
+
+class ShowIdentityTest(unittest.TestCase):
+    # The hub's A35: the show side passes its own year; TVDB knowing another show by the title
+    # makes a yearless match's identity unknown.
+    def setUp(self):
+        import shutil
+        import tempfile
+        from automatic.store import Store
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        self.store = Store(os.path.join(tmp, "t.db"))
+
+    def doc(self, year=2016):
+        from automatic.nfo.doc import Season
+        from test_nfo_doc import ep, show_doc
+        d = show_doc([Season(1, "Season 01", [ep("S01E01")])], links=[])
+        d.year = year
+        return d
+
+    def test_the_show_side_passes_its_own_year(self):
+        self.assertEqual(search._unit(self.doc(2016), "S01E01", "episode", None)[0].year, 2016)
+        self.assertEqual(search._unit(self.doc(2016), "S01", "season", None)[0].year, 2016)
+        folder = "/queue/Media/TV-Shows/Example Show (2016)"
+        self.assertEqual(search._unit(self.doc(None), "S01", "season", None, target=folder)[0].year, 2016,
+                         "else the folder's last (YYYY)")
+        self.assertIsNone(search._unit(self.doc(None), "S01", "season", None)[0].year)
+
+    def test_a_shared_title_comes_from_a_cached_sonarr_lookup(self):
+        unit = lambda: search._unit(self.doc(), "S01", "season", None, store=self.store)[0].shared_title
+        self.assertIsNone(unit(), "not looked up yet")
+        two = FakeSonarr([{"title": "Example Show", "year": 1985}, {"title": "Example Show", "year": 2016},
+                          {"title": "Example Show Returns", "year": 2020}])
+        self.assertIs(search.look_up_title(self.store, two, "Example Show", NOW), True)
+        self.assertIs(unit(), True)
+        again = FakeSonarr([])
+        self.assertIs(search.look_up_title(self.store, again, "Example Show", NOW), True)
+        self.assertEqual(again.calls, 0, "cached: no new call")
+        one = FakeSonarr([{"title": "Example Show", "year": 2016}, {"title": "Example Show Returns", "year": 2020}])
+        later = NOW + datetime.timedelta(days=search.TITLE_LOOKUP_DAYS + 1)
+        self.assertIs(search.look_up_title(self.store, one, "Example Show", later), False, "looked up again when old")
+        self.assertIs(unit(), False)
+        down = FakeSonarr([], fail=True)
+        self.assertIsNone(search.look_up_title(self.store, down, "Other Show", NOW), "Sonarr down: not looked up")
+        self.assertIsNone(search.look_up_title(self.store, FakeSonarr([]), "Unheard Show", NOW), "TVDB knows none")
+        none = FakeSonarr([])
+        search.look_up_title(self.store, none, "Unheard Show", NOW)
+        self.assertEqual(none.calls, 0, "an empty answer is kept too")

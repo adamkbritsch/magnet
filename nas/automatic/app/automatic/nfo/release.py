@@ -31,6 +31,7 @@ class Release:
     languages: tuple = ()         # audio languages the name's tags state (ISO 639-1, sorted), "multi" for MULTi/DUAL
     fps: str = ""                 # measured (the .nfo's, from Plex), never from a name; "" unknown
     scan: str = ""                # measured: progressive | interlaced | ""
+    shared_title: bool | None = False   # a NAS show's: TVDB knows another show by its title; None not looked up
 
 
 # Vocabulary of canonical bracket tokens, as the renamers write them.

@@ -52,7 +52,7 @@ BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runti
 HEALTHY_SEEDERS = 5     # the hub's P2: within a tier, links with fewer seeders go after those with this many
 # Must match as the floor does, with the same states (the hub's P1): the edition or cut, and the NAS
 # file's audio language. Frame rate must match too, as a class (HIGH_FPS above).
-MATCH_ATTRS = ("edition", "language", "fps")
+MATCH_ATTRS = ("edition", "language", "fps", "identity")
 HIGH_FPS_MIN = 47       # the hub's A33: a measured rate this high or more is the high class
 INTERLACED = re.compile(r'(?i)(?<![a-z0-9])(?:1080|576|480)i(?![a-z0-9])')
 STATE_ATTRS = FLOOR_ATTRS + MATCH_ATTRS
@@ -118,6 +118,57 @@ def _language(nas, cand, states, evidence=None):
         return False
     if not multi and "en" not in said:
         states["language"] = "unknown"          # a dub, or the film's own language: unknown
+    return True
+
+
+_TV_TAIL = re.compile(r'(?i)[\s._-]*(?:complete(?:[\s._-]+series)?|seasons?[\s._-]*\d{1,2}'
+                      r'(?:[\s._-]*(?:-|and|&|to)[\s._-]*\d{1,2})*|s\d{1,2}(?:[\s._-]*-[\s._-]*s?\d{1,2})?)$')
+_TV_YEAR = re.compile(r'[\s._-]*\(?((?:19|20)\d{2})\)?$')
+
+
+def show_title(title):
+    """(key, year): a show's title with a trailing year and season words ("Season 1", "Seasons 1
+    and 2", S01, S01-S03, "Complete", "Complete Series") dropped, as a pack's name carries them (the
+    hub's A35). Never the whole title: a show named for a year keeps it."""
+    t, year = (title or "").strip(), None
+    while True:
+        m = _TV_TAIL.search(t)
+        if m and m.start() > 0:
+            t = t[:m.start()]
+            continue
+        m = _TV_YEAR.search(t)
+        if m and m.start() > 0 and year is None:
+            year, t = int(m.group(1)), t[:m.start()]
+            continue
+        return _key(t), year
+
+
+def _is_tv(r):
+    return r.season is not None or bool(r.air_date) or bool(getattr(r, "episodes", ()))
+
+
+def _same_show(nas, cand, evidence, states):
+    """The hub's A35. Same title once the years and season words are off; both years known: they
+    agree, else refused. A year missing on one side matches by title unless TVDB knows another show
+    by it (or nobody has looked yet): identity unknown, kept and ranked lower, never confirmed,
+    until a year in the release's own .nfo or mediainfo agrees with the show's."""
+    nk, ny = show_title(nas.title)
+    ck, cy = show_title(cand.title)
+    ny, cy = nas.year or ny, cand.year or cy
+    if nk != ck or (ny and cy and ny != cy):
+        return False
+    if ny and cy or getattr(nas, "shared_title", False) is False:
+        return True
+    try:
+        said = int(str((evidence or {}).get("year", "")).strip())
+    except ValueError:
+        said = None
+    if said is not None and ny:
+        if said != ny:
+            return False
+        states["identity"] = "evidenced"
+        return True
+    states["identity"] = "unknown"
     return True
 
 
@@ -293,11 +344,14 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     cand_name, the candidate's full name, is where a frame-rate word or a DV profile the parse
     keeps no field for is read (rank passes it)."""
     states = {}
-    if _key(nas.title) != _key(cand.title):
+    if _is_tv(nas):
+        if not _same_show(nas, cand, evidence, states):
+            return None, states
+    elif _key(nas.title) != _key(cand.title):
         return None, states
-    if nas.year is not None and cand.year is not None and nas.year != cand.year:
+    elif nas.year is not None and cand.year is not None and nas.year != cand.year:
         return None, states
-    if nas.year is not None and cand.year is None and nas.season is None and not nas.air_date:
+    elif nas.year is not None and cand.year is None:
         return None, states
     drop = (_LOCAL_KEYS if stand_in else set()) | _FPS_KEYS       # frame rate is its class, below
     if not _edition(nas, cand, drop, states) or not _language(nas, cand, states, evidence):

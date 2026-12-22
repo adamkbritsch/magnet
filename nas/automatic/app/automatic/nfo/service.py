@@ -53,6 +53,7 @@ class NfoContext:
     streaming: Callable[[], bool]    # someone is watching on Plex now
     clock: Callable[[], float]
     torrents: Any = None             # api's Torrents (W4's metadata-only adds), or None
+    sonarr: Any = None               # automatic.sonarr.Sonarr: a show title's TVDB lookup (A35), or None
 
     def read(self, target):
         """The target folder's MovieDoc or ShowDoc, or None when it has no .nfo yet.
