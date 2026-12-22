@@ -60,7 +60,8 @@ def nfo_check_enabled():
 
 
 def library_move_enabled():
-    """Moving whole shows and films between a library folder and its "-automated" twin: LIBRARY_MOVE=true."""
+    """Moving whole shows and films between a library folder and its "-automated" twin, and renaming a show's
+    folder: LIBRARY_MOVE=true."""
     return os.environ.get("LIBRARY_MOVE", "").strip().lower() == "true"
 
 
@@ -107,10 +108,16 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
         threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
     if library_move_enabled() and px:
         from .library_move import LibraryMove, in_flight
+        from .nfo.renames import record_rename
+        from .nfo.visionary import Visionary
         data = env("DATA_DIR", "/data")
+        shared = os.environ.get("RENAMES_COPY", "").strip()
         api.library_move = LibraryMove(
             store, paths, roots, Plex(*px, timeout=60), hooks, sonarr=sonarr, streaming=api.streaming,
             copying=in_flight(sorter.relay, api.mover), tidying=seasons.busy if seasons else lambda: (), log=log,
+            visionary=Visionary(store, os.environ.get("VISIONARY_URL", ""), os.environ.get("VISIONARY_TOKEN", ""),
+                                log=log),
+            record=lambda old, new: record_rename(data, old, new, "organizer", "folder", copy=shared),
             holds_dir=os.environ.get("AUTOEMPTY_HOLDS_DIR") or os.path.join(data, "autoempty-holds"),
             journal_dir=os.path.join(data, "library-moves"))
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()

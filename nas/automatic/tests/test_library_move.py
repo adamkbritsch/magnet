@@ -10,6 +10,7 @@ import urllib.parse
 
 from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, in_flight
 from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.visionary import Visionary
 from automatic.nfo.watch import NfoHooks
 from automatic.nfo.writer import SKIP_KEY
 from automatic.seasons import LibraryMap
@@ -18,6 +19,7 @@ from automatic.store import Store
 
 Q = "/queue/Disk2"
 SHOW, FILM = "Example Show (2016)", "Example Film (2001)"
+LONG_AGO = 1_700_000_000        # when a test's files were made
 VIDEO = (".mkv", ".mp4")
 
 
@@ -158,8 +160,10 @@ class FakePlex:
             for it in self.items.values():
                 for x in it["extras"]:
                     new = self.paths.to_plex(self.paths.from_plex(x["file"]))
-                    moved = new.replace("/media/tv-automated/", "/media/tv/")
-                    if not os.path.exists(self.disk(new)) and os.path.exists(self.disk(moved)):
+                    rel = new.split("/", 4)[4]
+                    moved = next((m for r in ("/media/tv", "/media/tv-automated") for d in os.listdir(self.disk(r))
+                                  if os.path.exists(self.disk(m := f"{r}/{d}/{rel}"))), None)
+                    if not os.path.exists(self.disk(new)) and moved:
                         self.next_rk += 1
                         x.update(file=moved, rk=str(self.next_rk), views=0, offset=0)
             if self.on_refresh:
@@ -203,6 +207,13 @@ class FakeSonarr:
         return self.call("GET", path, params or None)
 
 
+def free(**more):
+    """Visionary's state page with nothing in work, and what a test adds."""
+    page = {"orchestrator": {"current": None, "finishing": None, "finishing2": None}, "movies": {"selected": {"items": []}},
+            "dv_convert": {"queue": []}, "series": {"active": []}, "up_next": [], "keyed_folders": []}
+    return {**page, **more}
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -219,6 +230,7 @@ class Base(unittest.TestCase):
         self.roots = lambda: Roots([f"{Q}/Movies", f"{Q}/movies-automated"], [f"{Q}/TV-Shows", f"{Q}/tv-automated"])
         self.plex, self.sonarr = FakePlex(self.paths), FakeSonarr()
         self.now, self.watching, self.copying = 1_800_000_000.0, False, ""
+        self.page, self.recorded = free(), []       # Visionary's state page (None: it does not answer)
         self.make()
         for n in ("S01E01", "S01E02"):
             self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - {n}.mkv")
@@ -236,14 +248,24 @@ class Base(unittest.TestCase):
                                  NfoHooks(self.store, self.roots, self.paths, lambda m: None), sonarr=self.sonarr,
                                  streaming=lambda: self.watching, copying=lambda paths: self.copying,
                                  holds_dir=self.holds, journal_dir=self.journal, log=lambda m: None,
-                                 clock=lambda: self.now, sleep=sleep)
+                                 clock=lambda: self.now, sleep=sleep, visionary=self.visionary(),
+                                 record=lambda old, new: self.recorded.append((old, new)))
         return self.mover
+
+    def visionary(self):
+        def fetch(address, headers):
+            self.asked = getattr(self, "asked", 0) + 1
+            if self.page is None:
+                raise OSError("no route")
+            return json.dumps(self.page).encode()
+        return Visionary(self.store, "http://mac:1", "", fetch=fetch, clock=lambda: self.now, log=lambda m: None)
 
     def put(self, rel, data=b"x" * 10):
         p = os.path.join(self.disk, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "wb") as f:
             f.write(data)
+        os.utime(p, (LONG_AGO, LONG_AGO))
         return p
 
     def there(self, relay):
@@ -984,7 +1006,7 @@ class Restarts(Base):
         return self.mover.view(jid)
 
     def test_every_step_carries_on_where_it_stopped(self):
-        for step in ("_snapshot", "_rename", "_verify", "_extras", "_old_scan", "_sonarr", "_finish"):
+        for step in ("_snapshot", "_rename", "_verify", "_record", "_extras", "_old_scan", "_sonarr", "_finish"):
             with self.subTest(step):
                 self.setUp()
                 self.assertEqual(self.cut(step)["state"], "moved")
@@ -1009,6 +1031,309 @@ class Restarts(Base):
         self.make().tick()
         self.assertEqual(self.mover.view(jid)["state"], "rolled_back")
         self.assertUntouched()
+
+
+class Upscales(Base):
+    """Every upscale stays in the manual folders."""
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.move()["state"], "moved")
+
+    def test_a_folder_with_an_upscale_never_goes_into_an_automated_folder(self):
+        for name in (f"{SHOW} - S01E03 HDR10 DV upscaled.mkv", f"{SHOW} - S01E03 SDR upscaled.revised.mkv",
+                     "Example.Show.S01E03.2160p.AI.Upscaled.x265-GRP.mkv", "Example Show (2016) [2160p AI-Enhanced]-GRP.mkv"):
+            p = self.put(f"TV-Shows/{SHOW}/Season 1/{name}")
+            got = self.move(self.dest, to="automated")
+            self.assertEqual(got["state"], "refused", name)
+            self.assertIn(name, got["error"])
+            os.remove(p)
+        self.assertTrue(self.there(self.dest))
+        self.assertClean()
+        self.assertEqual(self.move(self.dest, to="automated")["state"], "moved")
+
+    def test_not_even_when_visionary_asks(self):
+        self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E03 HDR10 DV upscaled.mkv")
+        jid = self.mover.enqueue(self.dest, "visionary", to="automated")["id"]
+        self.assertEqual(self.mover.view(jid)["state"], "refused")
+
+    def test_an_episode_about_upscaling_is_no_upscale(self):
+        self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E03 - Upscaled (1080p BluRay x265 GRP).srt")
+        self.assertEqual(self.move(self.dest, to="automated")["state"], "moved")
+
+    def test_one_that_turns_up_while_the_journal_is_written_stops_the_move(self):
+        real = self.mover._snapshot
+
+        def late(job):
+            real(job)
+            self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E03 HDR10 DV upscaled.mkv")
+        self.mover._snapshot = late
+        got = self.move(self.dest, to="automated")
+        self.assertEqual((got["state"], "upscale" in got["error"]), ("failed", True), got)
+        self.assertTrue(self.there(self.dest))
+        self.assertClean()
+
+    def test_an_upscale_in_an_automated_folder_may_leave_it(self):
+        self.assertEqual(self.move(self.dest, to="automated")["state"], "moved")
+        self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E03 HDR10 DV upscaled.mkv")
+        self.assertEqual(self.move(self.src)["state"], "moved")
+
+
+class SharedCheck(Base):
+    """What Visionary has a hand in stays where it is, unless Visionary asks."""
+    def waits(self, word, **kw):
+        got = self.move(**kw)
+        self.assertEqual((got["state"], word in (got["note"] or "")), ("queued", True), got)
+        self.assertUntouched()
+        return got["id"]
+
+    def test_a_show_in_work_waits_until_it_is_done(self):
+        self.page = free(series={"active": [SHOW]})
+        jid = self.waits("Visionary")
+        self.page = free()
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+
+    def test_a_folder_changed_in_the_last_six_hours_waits_but_not_for_its_own_nfo(self):
+        p = self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.mkv")
+        os.utime(p, (self.now - 3600, self.now - 3600))
+        jid = self.waits("6 hours")
+        self.now += 5 * 3600
+        for name in ("tvshow.nfo", "@eaDir/thumb.jpg"):
+            os.utime(self.put(f"tv-automated/{SHOW}/{name}"), (self.now, self.now))
+        self.assertEqual(self.go_on(jid, ticks=1)["state"], "moved")
+
+    def test_of_two_files_with_one_name_the_later_change_counts(self):
+        for late in ("Season 1", "Season 2"):       # whichever the disk lists first
+            self.setUp()
+            for season in ("Season 1", "Season 2"):
+                at = self.now - 3600 if season == late else LONG_AGO
+                os.utime(self.put(f"tv-automated/{SHOW}/{season}/notes.txt"), (at, at))
+            self.waits("6 hours")
+
+    def test_work_that_starts_while_the_journal_is_written_stops_the_rename(self):
+        real, calls = self.mover._snapshot, []
+
+        def late(job):
+            real(job)
+            calls.append(1)
+            self.page = free(series={"active": [SHOW]} if len(calls) == 1 else {})
+        self.mover._snapshot = late
+        jid = self.waits("Visionary")
+        self.page = free()
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+
+    def test_a_folder_its_records_are_keyed_on_is_refused(self):
+        self.page = free(keyed_folders=[self.src])
+        got = self.move()
+        self.assertEqual((got["state"], "Visionary" in got["error"]), ("refused", True), got)
+        self.assertUntouched()
+
+    def test_a_folder_that_becomes_keyed_before_the_rename_stops_it(self):
+        real = self.mover._snapshot
+
+        def late(job):
+            real(job)
+            self.page = free(keyed_folders=[self.src])
+        self.mover._snapshot = late
+        got = self.move()
+        self.assertEqual((got["state"], got["error"].startswith("Visionary")), ("failed", True), got)
+        self.assertUntouched()
+
+    def test_a_released_folder_goes_once_no_upload_runs(self):
+        fresh = self.put(f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.mkv")
+        os.utime(fresh, (self.now - 60, self.now - 60))
+        work = {"series": {"active": [SHOW]}, "keyed_folders": [self.src]}
+        self.page = free(**work, orchestrator={"finishing": {"ep": "S01E01", "stage": "upload"}})
+        jid = self.waits("upload", released=True)
+        self.page = None
+        self.now += 60
+        self.mover.tick()
+        self.assertIn("answer", self.mover.view(jid)["note"], "only a fresh answer says that no upload runs")
+        self.assertUntouched()
+        self.page = free(**work)
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+
+    def test_released_means_nothing_for_a_folder_that_is_not_keyed(self):
+        self.page = free(series={"active": [SHOW]})
+        self.waits("Visionary", released=True)
+
+    def test_visionarys_own_request_is_not_held_by_its_own_work(self):
+        self.page = free(series={"active": [SHOW]}, keyed_folders=[self.src])
+        self.asked = 0
+        jid = self.mover.enqueue(self.src, "visionary")["id"]
+        self.mover.tick()
+        self.assertEqual((self.mover.view(jid)["state"], self.asked), ("moved", 0))
+
+    def test_while_the_mac_is_away_its_last_answer_holds(self):
+        self.page = free(series={"active": [SHOW]})
+        jid = self.waits("Visionary")
+        self.page = None
+        self.make().tick()
+        self.assertEqual(self.mover.view(jid)["state"], "queued")
+        self.assertUntouched()
+
+    def test_never_answered_goes_ahead_and_says_so(self):
+        self.page = None
+        got = self.move()
+        self.assertEqual(got["state"], "moved", got)
+        self.assertIn("Visionary", got["note"])
+        self.assertEqual(len(self.attention()), 1)
+
+    def test_a_first_answer_that_comes_while_it_waits_takes_the_warning_back(self):
+        self.page, real, calls = None, self.mover._snapshot, []
+
+        def late(job):
+            real(job)
+            calls.append(1)
+            self.watching = len(calls) == 1
+        self.mover._snapshot = late
+        jid = self.waits("watching")
+        self.page, self.watching = free(), False
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+        self.assertEqual((len(calls), self.attention()), (2, []))
+
+    def test_a_mac_that_is_away_with_a_saved_answer_is_no_news(self):
+        self.mover.visionary.refresh()
+        self.page = None
+        self.assertEqual((self.move()["state"], self.attention()), ("moved", []))
+
+    def test_the_journal_says_what_visionary_answered(self):
+        got = self.move()
+        with open(os.path.join(self.journal, f"library-move-{got['id']}.json")) as f:
+            self.assertEqual(json.load(f)["visionary"], {"on": True, "answered": True, "saved_at": self.now_at_ask()})
+
+    def now_at_ask(self):
+        return self.store.get("visionary.state")["at"]
+
+    def test_a_mover_without_the_check_still_moves(self):
+        self.mover.visionary = None
+        self.assertEqual(self.move()["state"], "moved")
+
+
+class Renames(Base):
+    """A show's folder gets another name where it is, by the same steps."""
+    TWICE = "Example Show (2016) (2016)"
+
+    def setUp(self):
+        super().setUp()
+        os.rename(os.path.join(self.disk, "tv-automated", SHOW), os.path.join(self.disk, "TV-Shows", self.TWICE))
+        for rk in ("12", "13"):
+            it = self.plex.items[rk]
+            it["files"] = [f.replace(f"/media/tv-automated/{SHOW}/", f"/media/tv/{self.TWICE}/") for f in it["files"]]
+        self.sonarr.series["path"] = f"/tv1/{self.TWICE}"
+        self.src, self.dest = f"{Q}/TV-Shows/{self.TWICE}", f"{Q}/TV-Shows/{SHOW}"
+
+    def test_a_show_is_renamed_and_everything_follows(self):
+        self.mover.hooks.process(self.src, "sweep")
+        got = self.move(name=SHOW)
+        self.assertEqual((got["state"], got["src"], got["dest"], got["error"]), ("moved", self.src, self.dest, None))
+        self.assertTrue(self.there(self.dest) and not self.there(self.src))
+        self.assertEqual(self.plex.items["12"]["files"][-1], f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E01.mkv")
+        self.assertEqual(self.sonarr.series["path"], f"/tv1/{SHOW}")
+        rows = self.store.nfo_due(self.now + 1e9, 10)
+        self.assertEqual((rows[0]["kind"], rows[0]["target"], rows[0]["body"]["dest"]), ("moved", self.src, self.dest))
+        self.assertClean()
+        self.assertEqual(self.attention(), [])
+
+    def test_its_extras_follow(self):
+        rel = "Season 1/Featurettes/Making It.mkv"
+        self.put(f"TV-Shows/{self.TWICE}/{rel}")
+        self.plex.items["11"]["extras"] = [{"rk": "50", "title": "Making It", "views": 1, "offset": 0,
+                                            "file": f"/media/tv/{self.TWICE}/{rel}"}]
+        self.assertEqual(self.move(name=SHOW)["state"], "moved")
+        x = self.plex.items["11"]["extras"][0]
+        self.assertEqual((x["file"], x["views"]), (f"/media/tv/{SHOW}/{rel}", 1))
+
+    def test_one_that_plex_splits_gets_its_old_name_back(self):
+        def split(plex, path):
+            if path == f"/media/tv/{SHOW}" and "77" not in plex.items:
+                f = plex.items["13"]["files"].pop()
+                plex.add(77, "episode", "Two", [f], show="70", index=2, parent=1)
+        self.plex.on_scan = split
+        got = self.move(name=SHOW)
+        self.assertEqual(got["state"], "rolled_back", got)
+        self.assertUntouched()
+        self.assertEqual(self.recorded, [])
+
+    def test_an_upscale_in_it_does_not_matter(self):
+        self.put(f"TV-Shows/{self.TWICE}/Season 1/{SHOW} - S01E03 HDR10 DV upscaled.mkv")
+        self.assertEqual(self.move(name=SHOW)["state"], "moved")
+
+    def test_a_name_that_is_no_folder_name_is_refused(self):
+        for name in ("", " ", ".", "..", ".hidden", "a/b", "/etc", "a\0b", "a\nb", " Example Show", "Example Show ",
+                     "x" * 256, self.TWICE):
+            got = self.move(name=name)
+            self.assertEqual(got["state"], "refused", repr(name))
+            self.assertTrue(got["error"])
+        self.assertUntouched()
+        self.assertEqual(self.plex.calls, [])
+
+    def test_a_name_in_use_is_refused_in_any_library_folder(self):
+        for root in ("TV-Shows", "tv-automated"):
+            p = self.put(f"{root}/{SHOW}/note.txt")
+            got = self.move(name=SHOW)
+            self.assertEqual((got["state"], "already" in got["error"]), ("refused", True), root)
+            shutil.rmtree(os.path.dirname(p))
+        self.assertUntouched()
+
+    def test_only_a_show_is_renamed(self):
+        self.put("Movies/Example Film (2001) (2001)/Example Film (2001).mkv")
+        got = self.move(f"{Q}/Movies/Example Film (2001) (2001)", name=FILM)
+        self.assertEqual((got["state"], "show" in got["error"]), ("refused", True))
+
+    def test_a_show_in_an_automated_folder_is_renamed_there(self):
+        self.assertEqual(self.move(to="automated")["state"], "moved")
+        self.src = f"{Q}/tv-automated/{self.TWICE}"
+        self.assertEqual(self.move(name=SHOW)["dest"], f"{Q}/tv-automated/{SHOW}")
+        self.assertTrue(self.there(f"{Q}/tv-automated/{SHOW}"))
+
+    def test_the_same_rename_asked_twice_is_one_and_another_name_is_another(self):
+        self.watching = True
+        first = self.mover.enqueue(self.src, "test", name=SHOW)
+        self.assertEqual(self.mover.enqueue(self.src, "test", name=SHOW), first)
+        self.assertNotEqual(self.mover.enqueue(self.src, "test", name="Example Show"), first)
+        self.assertNotEqual(self.mover.enqueue(self.src, "test", to="automated"), first)
+
+
+class Recorded(Base):
+    """Every change that stays gets one line in the permanent record."""
+    def test_a_move_that_stays_is_recorded_before_it_is_reported(self):
+        self.mover._finish = lambda job: self.assertEqual(self.recorded, [(self.src, self.dest)]) or \
+            LibraryMove._finish(self.mover, job)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(self.recorded, [(self.src, self.dest)])
+
+    def test_one_that_is_undone_is_not(self):
+        self.plex.scans = False
+        self.assertEqual(self.move()["state"], "rolled_back")
+        self.assertEqual(self.recorded, [])
+
+    def test_a_record_that_cannot_be_written_is_tried_again(self):
+        real, fails = self.mover.record, [1, 1]
+
+        def record(old, new):
+            if fails:
+                fails.pop()
+                raise OSError("no space")
+            real(old, new)
+        self.mover.record = record
+        jid = self.mover.enqueue(self.src, "test")["id"]
+        self.mover.tick()
+        self.assertEqual((self.mover.view(jid)["state"], self.mover.view(jid)["step"]), ("running", "record"))
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+        self.assertEqual(self.recorded, [(self.src, self.dest)])
+
+    def test_one_that_never_can_be_written_is_reported_and_the_move_still_ends(self):
+        def record(old, new):
+            raise OSError("not the record")
+        self.mover.record = record
+        jid = self.mover.enqueue(self.src, "test")["id"]
+        for _ in range(40):
+            self.mover.tick()
+            self.now += 60
+        self.assertEqual(self.mover.view(jid)["state"], "moved")
+        self.assertEqual(self.sonarr.series["path"], f"/tv1/{SHOW}")
+        self.assertClean()
+        self.assertIn("not the record", self.attention()[0]["detail"])
 
 
 class Routes(Base):
@@ -1038,6 +1363,13 @@ class Routes(Base):
         h._body = lambda: {"path": self.src, "to": "elsewhere"}
         h._route("POST")
         self.assertEqual(sent[-1][0], 400)
+        asked = []
+        api.library_move = types.SimpleNamespace(enqueue=lambda *a, **kw: asked.append((a, kw)) or {"id": 1})
+        for body in ({"path": self.src, "name": SHOW, "released": True}, {"path": self.src, "released": "yes"}):
+            h._body = lambda b=body: b
+            h._route("POST")
+        self.assertEqual(asked, [((self.src, ""), {"to": "library", "name": SHOW, "released": True}),
+                                 ((self.src, ""), {"to": "library", "name": None, "released": False})])
         api.library_move = None
         h._route("POST")
         self.assertEqual(sent[-1][0], 404)

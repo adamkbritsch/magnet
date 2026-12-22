@@ -1,8 +1,10 @@
 """Moves a whole show or film folder between a library folder and its "-automated" twin on the same volume
-(tv-automated <-> TV-Shows), so that Plex, Sonarr and the .nfo files follow it and lose nothing.
+(tv-automated <-> TV-Shows), or gives a show's folder another name where it is, so that Plex, Sonarr and the
+.nfo files follow it and lose nothing.
 
 The rename itself is instant; the care is around it. Nothing moves while someone watches, while Plex scans,
-or while a copy or an episode is on its way into the folder. Before it: every file and Plex item is written to
+while a copy or an episode is on its way into the folder, or while Visionary has a hand in it (unless Visionary
+asked). An upscale never goes into an automated folder. Before it: every file and Plex item is written to
 a journal, the .nfo writer and Sonarr leave the show alone, and Plex's automatic trash emptying is held off.
 After it: only the new folder is scanned, and unless every item is there under its own key with the same
 labels, images, watch state and subtitles, the folder is renamed back. Only then is the old folder scanned
@@ -17,6 +19,9 @@ import os
 import threading
 import time
 
+from .nfo.constants import NFO_MOVIE, NFO_SHOW
+from .nfo.names import upscaled
+from .nfo.release import is_visionary_master, parse_release
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
 from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, differences, lost_subtitles
 from .sonarr import SonarrError
@@ -25,7 +30,7 @@ from .sorter import RelayError, _is_automated_folder
 HOLDER = "automatic-mover"
 JOBS_KEY, ID_KEY = "library.moves", "library.move_id"
 KEPT = 50                       # finished moves remembered
-STEPS = ("quiet", "snapshot", "rename", "verify", "extras", "old_scan", "sonarr", "finish")
+STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "sonarr", "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
 VERIFY_S = 1800                 # Plex lists the new folder by then, or the move is undone
 EXTRAS_S = SCAN_S = SONARR_S = 900
@@ -49,19 +54,27 @@ class Wait(Exception):
     """Not now: put back, and tried again later."""
 
 
-def destination(roots, path, to):
-    """(kind, where it goes) for a folder directly inside a library folder, or Refused."""
-    parent, name = os.path.split(path)
+def destination(roots, path, to, name=None):
+    """(kind, where it goes) for a folder directly inside a library folder, or Refused. With a name: that name, in
+    the folder it is in."""
+    parent, now = os.path.split(path)
     for kind, folders in (("show", roots.tv), ("movie", roots.movies)):
-        if parent not in folders or not name:
+        if parent not in folders or not now:
             continue
+        if name is not None:
+            if kind != "show":
+                raise Refused("only a show's folder is given another name")
+            if (not name or name != name.strip() or name.startswith(".") or "/" in name or not name.isprintable()
+                    or len(name.encode()) > 255):
+                raise Refused("that is not a new name for a folder")
+            return kind, f"{parent}/{name}"
         if _is_automated_folder(parent) != (to == "library"):
             raise Refused(f"it is not in {'an automated' if to == 'library' else 'a library'} folder")
         twins = [f for f in folders if os.path.dirname(f) == os.path.dirname(parent)
                  and _is_automated_folder(f) == (to == "automated")]
         if len(twins) != 1:
             raise Refused(f"its volume has {len(twins)} folders it could go to, not one")
-        return kind, f"{twins[0]}/{name}"
+        return kind, f"{twins[0]}/{now}"
     raise Refused("only a folder directly inside a Movies or TV library folder moves")
 
 
@@ -79,16 +92,27 @@ def in_flight(relay, mover):
     return look
 
 
+def is_upscale(name):
+    """An upscaled video, by its name: a Visionary master, or a download that says so."""
+    return is_visionary_master(name) or upscaled(parse_release(name))
+
+
+def _by_visionary(job):
+    return job["by"].strip().lower() == "visionary"
+
+
 def _swap(path, old, new):
     return new + path[len(old):] if path.startswith(old + "/") else path
 
 
 class LibraryMove:
     def __init__(self, store, paths, roots, plex, hooks, *, sonarr=None, streaming, copying, holds_dir, journal_dir,
-                 tidying=lambda: (), log=print, clock=time.time, sleep=time.sleep):
+                 tidying=lambda: (), visionary=None, record=lambda old, new: None, log=print, clock=time.time,
+                 sleep=time.sleep):
         self.store, self.paths, self.roots, self.plex, self.hooks = store, paths, roots, plex, hooks
         self.sonarr, self.streaming, self.copying, self.tidying = sonarr, streaming, copying, tidying
         self.holds_dir, self.journal_dir, self.log = holds_dir, journal_dir, log
+        self.visionary, self.record = visionary, record
         self.clock, self.sleep = clock, sleep
         self.items = PlexItems(plex)
         self.hold = AutoEmptyHold(plex, holds_dir, HOLDER, clock)
@@ -96,22 +120,25 @@ class LibraryMove:
         self._jobs = list(store.get(JOBS_KEY, []) or [])
 
     # -- asking ----------------------------------------------------------------------------
-    def enqueue(self, path, by="", to="library"):
+    def enqueue(self, path, by="", to="library", name=None, released=False):
+        """name: the folder's new name where it is, instead of a move. released: Visionary has let go of a folder
+        its records are kept under; it still waits while Visionary uploads."""
         if to not in ("library", "automated"):
             raise ValueError('"to" is library or automated')
-        src, roots = str(path).rstrip("/"), self.roots()
+        src, roots, to = str(path).rstrip("/"), self.roots(), to if name is None else "rename"
         with self._lock:
-            same = next((j for j in self._jobs if j["src"] == src and j["to"] == to
+            same = next((j for j in self._jobs if (j["src"], j["to"], j.get("name")) == (src, to, name)
                          and j["state"] in ("queued", "running")), None)
             if same:
                 return {"id": same["id"]}
             jid = int(self.store.get(ID_KEY, 1) or 1)
             self.store.put(ID_KEY, jid + 1)
-            job = {"id": jid, "state": "queued", "step": "check", "src": src, "dest": None, "to": to, "by": str(by),
-                   "kind": None, "note": None, "error": None, "warnings": [], "tries": 0, "at": self.clock()}
+            job = {"id": jid, "state": "queued", "step": "check", "src": src, "dest": None, "to": to, "name": name,
+                   "released": released, "by": str(by), "kind": None, "note": None, "error": None, "warnings": [],
+                   "tries": 0, "at": self.clock()}
             self._jobs.append(job)
             try:
-                job["kind"], job["dest"] = destination(roots, src, to)
+                job["kind"], job["dest"] = destination(roots, src, to, name)
                 self._still_possible(job)
             except Refused as e:
                 self._end(job, "refused", str(e))
@@ -248,6 +275,36 @@ class LibraryMove:
             raise Refused("there is no such folder")
         if os.path.lexists(self._disk(job["dest"])):
             raise Refused("a folder of that name is already where it would go")
+        if job["to"] == "rename":
+            for root in self.roots().tv:
+                if os.path.lexists(self._disk(f"{root}/{job['name']}")):
+                    raise Refused(f"a folder of that name is already in {root}, and Plex would take both for one show")
+        if job["to"] == "automated":
+            master = next((n for n in self._changed(job) if is_upscale(n)), None)
+            if master:
+                raise Refused(f"{master} is an upscale; upscales stay in the manual folders")
+
+    def _changed(self, job):
+        """{name: when it last changed} of the folder's files, without the .nfo written here."""
+        out = {}
+        for p, (_, at) in _listing(self._disk(job["src"])).items():
+            if p not in (NFO_SHOW, NFO_MOVIE):
+                n = os.path.basename(p)
+                out[n] = max(at, out.get(n, at))
+        return out
+
+    def _upscaler(self, job):
+        """What Visionary has a hand in, or "" (its own requests are not asked about). Raises Refused."""
+        if not self.visionary or _by_visionary(job):
+            return ""
+        answered = self.visionary.refresh()
+        if self.visionary.keyed(job["src"]):
+            if not job.get("released"):
+                raise Refused("Visionary keeps its records under this folder's name and has not released it")
+            if not answered:                        # a saved answer can't say what it uploads now
+                return "Visionary does not answer, and it may be uploading"
+            return "Visionary is uploading" if self.visionary.uploading() else ""
+        return self.visionary.busy(job["src"], self._changed(job))
 
     def _not_yet(self, job):
         """Why the move waits, or "". Raises Refused."""
@@ -259,11 +316,11 @@ class LibraryMove:
             if self._series(job) and not self._sonarr_path(job):
                 raise Refused("Sonarr does not have the folder it would go to")
             self._find(job)
+            return self._upscaler(job)
         except Refused:
             raise
         except Exception as e:                      # it waits, and holds up no other move
             return _said(e)
-        return ""
 
     def _busy(self, job):
         """What has a hand in the folder or in Plex now, or ""."""
@@ -337,7 +394,11 @@ class LibraryMove:
         extras = self.items.extras(rks, old)
         for x in extras:
             x["others"] = self.items.others_views(x["rk"])
+        asked = self.visionary.status() if self.visionary else None
+        silent = asked and asked["on"] and not asked["saved_at"] and not _by_visionary(job)
+        job["warnings"] = ["Visionary has never answered, so what it has in work was not known"] if silent else []
         journal = {"id": job["id"], "at": self.clock(), "by": job["by"], "src": job["src"], "dest": job["dest"],
+                   "visionary": asked,
                    "undo": "rename dest back to src, then scan both folders in Plex",
                    "files": _listing(self._disk(job["src"])), "series": job["series"],
                    "plex": {"section": job["section"], "items": items, "extras": extras,
@@ -362,11 +423,13 @@ class LibraryMove:
         src, dest = self._disk(job["src"]), self._disk(job["dest"])
         if os.path.isdir(dest) and not os.path.lexists(src):
             return                                  # renamed just before a restart
-        why = self._busy(job)                       # the journal took a while
+        try:                                        # the journal took a while
+            why = self._busy(job) or self._upscaler(job)
+            self._still_possible(job)
+        except Refused as e:
+            raise Halt(str(e)) from None
         if why:
             raise Wait(why)
-        if os.path.lexists(dest):
-            raise Halt("a folder of that name turned up where it would go")
         try:
             os.rename(src, dest)
         except OSError as e:
@@ -448,6 +511,15 @@ class LibraryMove:
         return any(f.lower().endswith(SUBTITLES) and f.startswith(s + ".") for s in stems for f in journal["files"])
 
     # -- after -----------------------------------------------------------------------------
+    def _record(self, job):
+        """The permanent record's line, which Visionary follows with its own records."""
+        try:
+            self.record(job["src"], job["dest"])
+        except OSError as e:                        # the show must not stay half moved for a line in a file
+            if job["tries"] + 1 < TRIES:
+                raise
+            job["warnings"].append(f"the rename record does not have it, so Visionary can't follow: {_said(e)}")
+
     def _extras(self, job):
         """Plex's scans do not follow local extras: the item is refreshed, with its images locked first."""
         plex = self._journal(job)["plex"]
