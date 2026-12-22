@@ -41,6 +41,15 @@ class Step1(unittest.TestCase):
         self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
         self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)"), "HDR10", "PQ without DV is HDR10, as the tagger")
         self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)", color_trc="arib-std-b67"), "HDR", "HLG")
+        # Compat ID 6 is the Blu-ray HDR10 base (a P7 remux, or one made P8 from it): it proves HDR10
+        # like compat 1. Found in the G1 run: four P8 compat 6 movies lost HDR10 and HDR10+ here.
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6), "HDR10")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=6, color_trc="", title="4K DoVi (HEVC Main 10)"), "HDR10")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=2, color_trc="bt709", title="4K DoVi (HEVC Main 10)"), "none",
+                         "P8.2: an SDR base")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=4, color_trc="arib-std-b67", title="4K DoVi (HEVC Main 10)"),
+                         "HDR", "P8.4: an HLG base")
 
     def test_a_stated_hdr10_or_dv_word_is_never_lost_on_plexs_word(self):
         # W1's hdr is the name plus what the streams prove (the hub, 12-22).
