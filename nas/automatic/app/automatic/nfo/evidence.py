@@ -3,7 +3,7 @@ the evidenced values W4 passes back to match_detail, and the learned table (kv n
 from .match import FLOOR_ATTRS, STATE_ATTRS, STATES, learned_key
 
 LEARNED_KEY = "nfo.learned"         # {learned_key: {value: findings}}; match_detail reads it
-EVIDENCE_SOURCES = ("metadata-name", "detail-page", "nfo-file", "mediainfo")
+EVIDENCE_SOURCES = ("metadata-name", "detail-page", "nfo-file", "mediainfo", "stream-header")
 
 
 def parse_states(text):
@@ -23,17 +23,20 @@ def format_states(states):
 IDENTITY = ("year", "imdb", "tvdb")      # a release's own word on what it is (the hub's A35)
 
 
-def parse_ids(s):
+HEADER = ("transfer", "dv_profile", "dv_compat", "duration")   # a release's own video header, raw (A39)
+
+
+def parse_ids(s, keys=IDENTITY):
     out = {}
     for part in str(s or "").split(","):
         k, _, v = part.strip().partition(":")
-        if k in IDENTITY and v.strip():
+        if k in keys and v.strip():
             out[k] = v.strip()
     return out
 
 
-def format_ids(d):
-    return ", ".join(f"{k}:{d[k]}" for k in IDENTITY if d.get(k))
+def format_ids(d, keys=IDENTITY):
+    return ", ".join(f"{k}:{d[k]}" for k in keys if d.get(k))
 
 
 def link_evidence(link):
@@ -43,6 +46,7 @@ def link_evidence(link):
     if getattr(link.quality, "scan", ""):
         out["scan"] = link.quality.scan          # recorded only (no state); interlacing leaves the class unknown
     out.update(parse_ids(getattr(link, "ids", "")))
+    out.update(parse_ids(getattr(link, "header", ""), HEADER))
     return out
 
 

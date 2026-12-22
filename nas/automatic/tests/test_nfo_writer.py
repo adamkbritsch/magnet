@@ -568,6 +568,25 @@ class Writer(unittest.TestCase):
         self.assertEqual(ln.ids, "year:2016, imdb:tt0000001, tvdb:100001", "the first finding stands")
         self.assertEqual(self.store.get("nfo.learned") or {}, {})
 
+    def header(self, t, attrs, at="2026-12-22T11:00:00-07:00"):
+        payload = {"name": "", "attrs": {a: {"value": v, "source": "stream-header"} for a, v in attrs.items()}, "at": at}
+        self.store.nfo_enqueue(*queue.evidence(t, H2, payload))
+        self.w.tick()
+        return next(ln for ln in read_doc(self.nfo(t)).links if ln.infohash == H2)
+
+    def test_a_stream_header_is_kept_raw_and_proves_dv_either_way(self):
+        t = self.with_search_link()
+        ln = self.header(t, {"transfer": "smpte2084", "dv_profile": "8", "dv_compat": "1", "duration": "7260",
+                             "fps": "23.976", "audio": "TrueHD"})
+        self.assertEqual(ln.header, "transfer:smpte2084, dv_profile:8, dv_compat:1, duration:7260")
+        self.assertEqual((ln.quality.dv, ln.quality.hdr, ln.quality.fps), ("true", "", "23.976"),
+                         "hdr waits for match time: a header can't show HDR10+")
+        self.assertEqual(ln.states, "resolution:stated, dv:evidenced, audio:evidenced, atmos:unknown, fps:evidenced")
+
+    def test_a_whole_header_with_no_dv_record_proves_no_dv(self):
+        t = self.with_search_link()
+        self.assertEqual(self.header(t, {"transfer": "bt709", "dv_profile": "none"}).quality.dv, "false")
+
     def test_metadata_name_replaces_a_cut_site_title(self):
         t = self.with_search_link()
         full = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-HD.MA.7.1-OTHER"

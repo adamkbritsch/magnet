@@ -147,6 +147,12 @@ class Document(unittest.TestCase):
         self.assertEqual(read_doc(write(d)).links[0].ids, "year:2016, imdb:tt0000001, tvdb:100001")
         self.assertNotIn(b" ids=", render(movie_doc(links=[link()])))
 
+    def test_link_header_round_trips_and_is_written_only_when_set(self):
+        # The hub's A39: a release's own video header, raw (Torrents' probe).
+        d = movie_doc(links=[link(header="transfer:smpte2084, dv_profile:8, dv_compat:1, duration:7260")])
+        self.assertEqual(read_doc(write(d)).links[0].header, "transfer:smpte2084, dv_profile:8, dv_compat:1, duration:7260")
+        self.assertNotIn(b" header=", render(movie_doc(links=[link()])))
+
     def test_an_old_link_reads_without_states(self):
         d = movie_doc(links=[link(states="atmos:unknown")])
         raw = render(d).replace(b' states="atmos:unknown"', b"")

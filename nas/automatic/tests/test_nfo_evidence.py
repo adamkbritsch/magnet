@@ -34,6 +34,10 @@ class Evidence(unittest.TestCase):
         ln = Link(quality=Quality(), ids="year:2016, tvdb:100001")
         self.assertEqual(link_evidence(ln), {"year": "2016", "tvdb": "100001"})
 
+    def test_link_evidence_carries_the_raw_header(self):
+        ln = Link(quality=Quality(), header="transfer:smpte2084, dv_profile:5, dv_compat:0")
+        self.assertEqual(link_evidence(ln), {"transfer": "smpte2084", "dv_profile": "5", "dv_compat": "0"})
+
     def test_learned_rules_reads_the_table(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)

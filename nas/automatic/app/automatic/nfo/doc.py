@@ -172,6 +172,7 @@ class Link:
     recheck_until: str = ""
     states: str = ""                # ", "-separated attr:state for the floor attributes (W1 Task 18)
     ids: str = ""                   # what the release's own .nfo or MediaInfo says it is: year, imdb, tvdb (A35)
+    header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration (A39)
 
 
 @dataclass
@@ -258,6 +259,8 @@ def _link(parent, ln, in_history):
         attrs.append(("states", ln.states))
     if ln.ids:
         attrs.append(("ids", ln.ids))
+    if ln.header:
+        attrs.append(("header", ln.header))
     e = _el(parent, "link", attrs)
     _el(e, "uri", text=ln.uri)
     _el(e, "infohash", text=ln.infohash)
@@ -394,7 +397,8 @@ def _read_link(e):
                 found=Found(*(f.get(a, "") for a in ("how", "site", "via", "at", "page"))) if f is not None
                 else Found(),
                 checks=checks, reason=e.get("reason", ""), since=e.get("since", ""),
-                recheck_until=e.get("recheck_until", ""), states=e.get("states", ""), ids=e.get("ids", ""))
+                recheck_until=e.get("recheck_until", ""), states=e.get("states", ""), ids=e.get("ids", ""),
+                header=e.get("header", ""))
 
 
 def _read_episode(e):

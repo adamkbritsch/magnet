@@ -14,7 +14,7 @@ from dataclasses import fields
 from datetime import datetime, timezone
 
 from .constants import CHECKS_KEPT, EXTRAS_DIRS, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video
-from .evidence import (EVIDENCE_SOURCES, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
+from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
                        parse_states)
 from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
@@ -810,6 +810,17 @@ class NfoWriter:
         for a, item in (b.get("attrs") or {}).items():
             value = str((item or {}).get("value", "")).strip()
             if not value or (item or {}).get("source") not in EVIDENCE_SOURCES:
+                continue
+            if a in HEADER:                             # its own video header: kept raw; hdr is match's (A39)
+                raw = parse_ids(ln.header, HEADER)
+                raw.setdefault(a, value)
+                ln.header = format_ids(raw, HEADER)
+                dv = {"none": "false"}.get(value, "true" if value.isdigit() else "") if a == "dv_profile" else ""
+                if dv and not ln.quality.dv:            # a whole header shows DV, or its absence
+                    ln.quality.dv = dv
+                    states["dv"] = "evidenced"
+                    add_finding(table, r.group, r.source, "dv", dv)
+                    learned = True
                 continue
             if a in IDENTITY:                           # the release's own year and ids: kept, never learned
                 ids = parse_ids(ln.ids)

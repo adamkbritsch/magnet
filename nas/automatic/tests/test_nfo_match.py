@@ -161,6 +161,21 @@ class Match(unittest.TestCase):
         self.assertNotIn("identity", match_detail(dated_nas, parse_release(dated), cand_name=dated)[1],
                          "both years agree: known")
 
+    def test_a_stream_header_proves_hdr_by_the_one_rule_but_never_hdr10_plus(self):
+        # The hub's A39: Torrents' header facts, read with step 1's stream_hdr (A34).
+        silent = "Quiet.Bay.2015.2160p.WEB-DL.HEVC.DDP5.1-GRP"
+        hdr10 = parse_release("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP")
+        p81 = {"transfer": "smpte2084", "dv_profile": "8", "dv_compat": "1"}
+        kind, states = match_detail(hdr10, parse_release(silent), cand_name=silent, evidence=p81)
+        self.assertEqual(states.get("hdr"), "evidenced")
+        self.assertIsNotNone(kind)
+        plus = replace(hdr10, hdr="HDR10+")
+        kind, states = match_detail(plus, parse_release(silent), cand_name=silent, evidence=p81)
+        self.assertEqual((kind is not None, states.get("hdr")), (True, "unknown"),
+                         "a header can't show HDR10+: unknown against an HDR10+ copy, never refused")
+        for ev in ({"transfer": "bt709", "dv_profile": "none"}, {"dv_profile": "5", "dv_compat": "0"}):
+            self.assertIsNone(match_detail(hdr10, parse_release(silent), cand_name=silent, evidence=ev)[0], ev)
+
     def test_language_evidence_settles_the_must_match_language(self):
         french = replace(NAS, languages=("fr",))
         silent = parse_release(SAME.format("X"))

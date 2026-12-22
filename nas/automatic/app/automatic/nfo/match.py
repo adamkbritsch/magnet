@@ -180,6 +180,20 @@ def _same_show(nas, cand, evidence, states):
     return True
 
 
+def _header_hdr(evidence):
+    """What a release's own video header proves of HDR (the hub's A39), by step 1's one rule
+    (A34); None when it says nothing (no transfer and no DV record)."""
+    ev = evidence or {}
+    trc, prof = str(ev.get("transfer") or "").strip(), str(ev.get("dv_profile") or "").strip()
+    if not trc and not prof.isdigit():
+        return None
+    from types import SimpleNamespace
+    from .step1 import stream_hdr
+    num = lambda v: int(v) if str(v or "").strip().isdigit() else None
+    return stream_hdr(SimpleNamespace(display_title="", extended_display_title="", color_trc=trc,
+                                      dovi=prof.isdigit(), dovi_profile=num(prof), dovi_compat=num(ev.get("dv_compat"))))
+
+
 def _fps_high(v):
     try:
         return float(str(v).strip()) >= HIGH_FPS_MIN
@@ -367,6 +381,10 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     if not _frame_rate(nas, cand, cand_name, evidence, states):
         return None, states
     vals = _values(cand, cand_name, evidence, learned)
+    if vals["hdr"][1] == "unknown":
+        got = _header_hdr(evidence)             # a header can't show HDR10+: no verdict against one
+        if got is not None and not (got == "HDR10" and nas.hdr == "HDR10+"):
+            vals["hdr"] = (got, "evidenced")
     if stand_in:
         if nas.source is not None:
             v, states["source"] = vals["source"]
