@@ -273,6 +273,17 @@ do {
 }
 check("nfo settings without rename do not decode",
       (try? JSONDecoder().decode(NfoSettings.self, from: Data("{}".utf8))) == nil)
+do {
+    let off = NfoSettings(rename: false), on = NfoSettings(rename: true)
+    let lost = AutoClientError(message: "The NAS did not answer in time.")
+    let saved = NfoRenameSave.settled(before: off, reply: .success(on), reread: nil)
+    check("a saved rename box shows the NAS's reply", saved.shown == on && saved.error == nil)
+    let landed = NfoRenameSave.settled(before: off, reply: .failure(lost), reread: on)
+    check("a save whose reply was lost shows what the NAS now holds",
+          landed.shown == on && landed.error == "The NAS did not answer in time.")
+    let refused = NfoRenameSave.settled(before: off, reply: .failure(lost), reread: nil)
+    check("a save the NAS cannot confirm puts the box back", refused.shown == off && refused.error != nil)
+}
 
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

@@ -979,6 +979,7 @@ private struct AutomaticTab: View {
     /// nil until the NAS answers: no row with no service, an older NAS or an unreachable one.
     @State private var nfo: NfoSettings?
     @State private var nfoError: String?
+    @State private var nfoSaving = false
 
     private var localSites: [AutoSite] {
         AutoSources.sites(from: bookmarks.visible, home: settings.home)
@@ -1048,7 +1049,7 @@ private struct AutomaticTab: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Toggle("Rename files to match the .nfo",
                                        isOn: Binding(get: { nfo.rename }, set: { setNfoRename($0) }))
-                                    .toggleStyle(.checkbox).labelsHidden()
+                                    .toggleStyle(.checkbox).labelsHidden().disabled(nfoSaving)
                                 if let error = nfoError {
                                     Text(error).font(.system(size: 10.5)).foregroundStyle(Theme.red)
                                 }
@@ -1196,18 +1197,20 @@ private struct AutomaticTab: View {
         nfo = got
     }
 
-    /// Shows the click at once; the NAS's reply settles it, and a refusal puts it back.
+    /// Shows the click at once and holds the box until the NAS has answered, so two quick
+    /// clicks cannot race; NfoRenameSave settles what it shows.
     private func setNfoRename(_ rename: Bool) {
-        guard let client = AutoClient.current(), let before = nfo else { return }
+        guard !nfoSaving, let client = AutoClient.current(), let before = nfo else { return }
         nfo = NfoSettings(rename: rename)
         nfoError = nil
+        nfoSaving = true
         Task {
-            do {
-                nfo = try await client.setNfoRename(rename)
-            } catch {
-                nfo = before
-                nfoError = error.localizedDescription
-            }
+            let reply: Result<NfoSettings, Error>
+            do { reply = .success(try await client.setNfoRename(rename)) } catch { reply = .failure(error) }
+            var reread: NfoSettings?
+            if case .failure = reply { reread = try? await client.nfoSettings() }
+            (nfo, nfoError) = NfoRenameSave.settled(before: before, reply: reply, reread: reread)
+            nfoSaving = false
         }
     }
 

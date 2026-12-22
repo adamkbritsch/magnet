@@ -579,6 +579,19 @@ struct AutoNfoQueued: Decodable { let queued: Int }
 /// `GET/PUT /v1/nfo/settings`. The NAS holds it; its default comes from site.env NFO_RENAME.
 struct NfoSettings: Codable, Equatable { var rename: Bool }
 
+/// What Settings' rename box shows once a save has ended. A failed save may still have landed
+/// (the NAS applied it, then the reply was lost), so what the NAS holds when read again wins;
+/// only when it cannot be read does the box go back to how it was.
+enum NfoRenameSave {
+    static func settled(before: NfoSettings, reply: Result<NfoSettings, Error>,
+                        reread: NfoSettings?) -> (shown: NfoSettings, error: String?) {
+        switch reply {
+        case .success(let now): return (now, nil)
+        case .failure(let error): return (reread ?? before, error.localizedDescription)
+        }
+    }
+}
+
 struct AutoClientError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
