@@ -19,6 +19,7 @@ from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHE
                         METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
                         WORKER_ROOT)
 from .doc import MovieDoc
+from .nfotext import TEXT_MAX, read_text, text_file
 from .types import Check
 
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
@@ -28,6 +29,7 @@ AT_ONCE = 1                 # metadata checks running at once (the hub, 2026-12-
 CHECK_FAST_S = 300          # while checks wait, the check tick comes every 5 minutes (the hub, 2026-12-22)
 QB_BUSY = 10                # no new metadata check while qB has this many torrents downloading (its limit is 12)
 METACHECK_KEY = "nfo.check.metacheck"
+TEXT_TIMEOUT_S = 900        # a text read (one .nfo or mediainfo .txt, a few KB) not downloaded by then is given up
 _LOADING = {"downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "queuedDL", "checkingDL",
             "allocating"}      # qB states that hold a download slot or wait for one; stopped ones don't
 
@@ -284,16 +286,20 @@ class MetadataChecker:
     """Asks the swarm for a torrent's file list, for links the scrape says have no seeders. Its queue and
     running checks live in the store (METACHECK_KEY), so a restart carries on."""
 
-    def __init__(self, torrents, qbit, store, clock=time.time):
-        self.torrents, self.qbit, self.store, self.clock = torrents, qbit, store, clock
+    def __init__(self, torrents, qbit, store, clock=time.time, read=None):
+        """read(path) -> bytes: a seedbox file, by its path under qB's default save path (the relay's
+        fetch, W4 Task 21); None: no text reads."""
+        self.torrents, self.qbit, self.store, self.clock, self.read = torrents, qbit, store, clock, read
 
     def _load(self):
         st = self.store.get(METACHECK_KEY) or {}
         return {"queue": list(st.get("queue") or []), "active": dict(st.get("active") or {}),
                 "finished": list(st.get("finished") or []), "adding": dict(st.get("adding") or {})}
 
-    def queue(self, infohash: str, magnet: str, covers, nas_size, first=False):
-        """first: a link that gates an action (a delete waiting on it), checked before the rest."""
+    def queue(self, infohash: str, magnet: str, covers, nas_size, first=False, text=False):
+        """first: a link that gates an action (a delete waiting on it), checked before the rest. text: read
+        the torrent's own .nfo or mediainfo .txt too, for a link whose name leaves a floor attribute
+        unknown (W4 Task 21)."""
         h = str(infohash or "").lower()
         if not re.fullmatch(r"[0-9a-f]{40}", h):
             raise ValueError("an infohash is 40 hex digits")
@@ -301,6 +307,9 @@ class MetadataChecker:
         if h in st["active"] or h in st["adding"]:
             return
         old = next((q for q in st["queue"] if q["infohash"] == h), None)
+        if old is not None and text and not old.get("text"):
+            old["text"] = True
+            self.store.put(METACHECK_KEY, st)
         if old is not None and (old.get("first") or not first):
             return
         if old is not None:
@@ -308,6 +317,7 @@ class MetadataChecker:
         item = old or {"infohash": h, "magnet": magnet or "magnet:?xt=urn:btih:" + h,
                        "covers": covers if isinstance(covers, str) else list(covers or []), "nas_size": nas_size}
         item["first"] = bool(first)
+        item["text"] = bool(item.get("text") or text)
         at = next((i for i, q in enumerate(st["queue"]) if not q.get("first")), len(st["queue"])) if first \
             else len(st["queue"])
         st["queue"].insert(at, item)
@@ -331,11 +341,7 @@ class MetadataChecker:
 
     def _check_root(self):
         """qB's own path for magnet-check's folder: its default save path, then magnet-check."""
-        status, _, body = self.qbit.request("GET", "/api/v2/app/defaultSavePath")
-        base = (body or b"").decode("utf-8", "replace").strip() if status == 200 else ""
-        if not base.startswith("/"):
-            raise ValueError("qB gave no default save path")
-        return base.rstrip("/") + "/" + CHECK_CATEGORY
+        return self._base() + "/" + CHECK_CATEGORY
 
     def _add(self, h, magnet):
         """Metadata only, in magnet-check, in a folder of its own (magnet-check/<hash>) that no real
@@ -380,23 +386,85 @@ class MetadataChecker:
                 load[0] += 1
             room -= 1
 
-    def _finish(self, h, job, row, verdict, files=None):
+    def _finish(self, h, job, row, verdict, files=None, text=None):
         out = {"infohash": h, "verdict": verdict}
         name = str((row or {}).get("name") or "").strip()
         if files and name and name.lower() != h:
             out["name"] = name          # the torrent's own name: a site title may be cut or retitled
         if files:
             out["files"] = [[str(f.get("name", "")), f.get("size") or 0] for f in files]
+        if text is not None:
+            out["text"] = text
         if not job.get("added") or row is None:
             return out                   # not ours, or already gone from qB: nothing to remove
         if row.get("category") != CHECK_CATEGORY:
             out["left"] = True           # someone moved it out of magnet-check: theirs now, left alone
             return out
+        if "text_at" in job and self._own_folder(h, row):
+            # It fetched its text file (and the pieces that file shares) into its own folder, which no
+            # other torrent uses: those go with it, and nothing else can (the hub, W4 Task 21).
+            self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "true"})
+            return out
         # A metadata check writes nothing, so it never deletes files (the hub, 2026-12-22).
         self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "false"})
-        if row.get("downloaded"):
+        if row.get("downloaded") or "text_at" in job:
             out["left"] = True           # bytes were written all the same: the torrent goes, its files stay
         return out
+
+    def _base(self):
+        status, _, body = self.qbit.request("GET", "/api/v2/app/defaultSavePath")
+        base = (body or b"").decode("utf-8", "replace").strip() if status == 200 else ""
+        if not base.startswith("/"):
+            raise ValueError("qB gave no default save path")
+        return base.rstrip("/")
+
+    def _own_folder(self, h, row):
+        """Is the torrent where this checker put it: in magnet-check, saved in magnet-check/<hash>, its
+        incomplete files (if qB keeps them apart) there too? Only then are its files ever deleted."""
+        if row is None or row.get("category") != CHECK_CATEGORY:
+            return False
+        want = self._check_root() + "/" + h
+        save = str(row.get("save_path") or "").rstrip("/")
+        temp = str(row.get("download_path") or "").rstrip("/")
+        return save == want and (not temp or temp == want or temp.startswith(want + "/"))
+
+    def _text(self, row, name):
+        """{"file", "source", "attrs"} from the text file's bytes, read through the relay where qB saved
+        it; {"file", "error"} when it can't be read."""
+        source = "mediainfo" if name.lower().endswith(".txt") else "nfo-file"
+        base = self._base()
+        save = str(row.get("save_path") or "").rstrip("/")
+        if self.read is None or not (save == base or save.startswith(base + "/")):
+            return {"file": name, "error": "not readable"}
+        rel = (save[len(base):].strip("/") + "/" + name).lstrip("/")
+        try:
+            data = self.read(rel)
+        except Exception:
+            return {"file": name, "error": "not readable"}
+        if not isinstance(data, (bytes, bytearray)) or len(data) > TEXT_MAX:
+            return {"file": name, "error": "not readable"}
+        return {"file": name, "source": source, "attrs": read_text(bytes(data).decode("utf-8", "replace"))}
+
+    def _text_step(self, h, job, row, files, verdict, now):
+        """After the metadata of a text check: (done, text). Its own torrent, in its own folder, gets the
+        text file alone (every other file at priority 0) and is started; a torrent already in qB is read
+        in place only when the file is there, and never changed."""
+        pick = text_file([(f.get("name", ""), f.get("size") or 0) for f in files])
+        if pick is None or self.read is None:
+            return True, None
+        i, name = pick
+        if not job.get("added"):
+            if (files[i].get("progress") or 0) >= 1:
+                return True, self._text(row, name)
+            return True, None
+        if not self._own_folder(h, row):
+            return True, None
+        others = [str(f.get("index", n)) for n, f in enumerate(files) if n != i]
+        if others:
+            self.qbit.post("/api/v2/torrents/filePrio", {"hash": h, "id": "|".join(others), "priority": "0"})
+        self.qbit.start([h])
+        job.update(text_at=now, text_file=name, text_index=i, verdict=verdict)
+        return False, None
 
     def tick(self) -> list[dict]:
         """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "name"][, "files"]
@@ -409,15 +477,33 @@ class MetadataChecker:
         for h, job in list(st["active"].items()):
             row = self._row(h)
             files = self.qbit.get_json("/api/v2/torrents/files", {"hash": h}) if row is not None else None
-            if files:
+            text = None
+            if "text_at" in job:
+                # Its text file is on its way: read once it is all there, given up after TEXT_TIMEOUT_S.
+                i = job.get("text_index", -1)
+                f = files[i] if files and 0 <= i < len(files) else None
+                verdict = job.get("verdict")
+                if f is not None and (f.get("progress") or 0) >= 1 and row.get("category") == CHECK_CATEGORY:
+                    text = self._text(row, job["text_file"])
+                elif row is not None and row.get("category") == CHECK_CATEGORY \
+                        and now - job["text_at"] < TEXT_TIMEOUT_S:
+                    continue
+                else:
+                    text = {"file": job["text_file"], "error": "not downloaded in time"}
+            elif files:
                 verdict = metadata_verdict([(f.get("name", ""), f.get("size") or 0) for f in files],
                                            job.get("nas_size"), job.get("covers") or [])
+                if job.get("text"):
+                    done, text = self._text_step(h, job, row, files, verdict, now)
+                    if not done:
+                        self.store.put(METACHECK_KEY, st)
+                        continue
             elif now - job["started"] >= METADATA_TIMEOUT_S:
                 # Gone from qB (removed by hand, or lost in an error): nothing was learned, so "unknown".
                 verdict = "dead" if row is not None else "unknown"
             else:
                 continue
-            st["finished"].append(self._finish(h, job, row, verdict, files))
+            st["finished"].append(self._finish(h, job, row, verdict, files, text))
             del st["active"][h]
             self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
         self._start(st, now)                  # the next check starts in the tick that finished one
@@ -670,18 +756,27 @@ def _metadata(ctx, checker, now):
     for done in checker.tick() or []:
         h = str(done.get("infohash") or "").lower()
         name = str(done.get("name") or "")
+        text = done.get("text") if isinstance(done.get("text"), dict) else None
         if done.get("files"):
             got = {"at": _iso(now), "verdict": done.get("verdict"), "files": done["files"]}
             if name:
                 got["name"] = name
+            if text is not None:
+                got["text"] = text          # read or tried: not fetched again
             ctx.store.put(META_FILES_PREFIX + h, got)
+        attrs = {}
+        if text is not None and not text.get("error"):
+            attrs = {a: {"value": v, "source": text.get("source")} for a, v in (text.get("attrs") or {}).items()}
         for r in ctx.store.nfo_links():
             if (r.get("infohash") or "").lower() != h:
                 continue
-            if name and name != (r.get("name") or ""):
-                # The torrent's own name, for W1's writer (W4 Task 21): it replaces a cut site title
-                # and fills what it states. W4 never writes the .nfo itself.
-                ctx.enqueue(nfoqueue.evidence(r["target"], h, {"name": name, "attrs": {}, "at": _iso(now)}))
+            fresh = bool(name) and name != (r.get("name") or "")
+            if fresh or attrs:
+                # The torrent's own name and what its own text says, for W1's writer (W4 Task 21): the
+                # name replaces a cut site title and fills what it states; the text fills what the name
+                # left unknown. W4 never writes the .nfo itself.
+                ctx.enqueue(nfoqueue.evidence(r["target"], h, {"name": name if fresh else "", "attrs": attrs,
+                                                               "at": _iso(now)}))
             if r.get("status") == "dead-a-month":
                 continue
             ab = abandon(_history(ctx, r["target"], r["link_id"]), done.get("verdict"), now)
@@ -694,9 +789,35 @@ def _metadata(ctx, checker, now):
 
 
 def link_files(store, infohash):
-    """{"at", "verdict", "files": [[name, size], ...]} for a hash a metadata check has read, else None."""
+    """{"at", "verdict", "files": [[name, size], ...][, "name"][, "text"]} for a hash a metadata check
+    has read, else None. "text": the torrent's own .nfo or mediainfo .txt as read ({"file", "source",
+    "attrs"}), or as tried ({"file", "error"})."""
     v = store.get(META_FILES_PREFIX + str(infohash or "").lower())
     return v if isinstance(v, dict) else None
+
+
+def link_unknowns(doc, ln, learned=None) -> list:
+    """The floor attributes W1's matcher can't confirm for this link against the NAS copy of each unit it
+    stands for (and any its states string records as unknown), in FLOOR_ATTRS order: what its own .nfo
+    or mediainfo text could fill (W4 Task 21)."""
+    from . import search
+    from .evidence import link_evidence, parse_states
+    from .match import FLOOR_ATTRS, match_detail, unconfirmed
+    from .release import parse_release
+    out = {a for a, st in parse_states(ln.states).items() if st == "unknown"}
+    cand = parse_release(ln.name or "")
+    for unit, kind, file in _primary_units(doc, [ln]):
+        if kind != "movie" and not search._covers(ln, unit):
+            continue
+        got = search._unit(doc, unit, kind, file)
+        if got is None:
+            continue
+        match_kind, states = match_detail(got[0], cand, stand_in=got[5], cand_name=ln.name,
+                                          evidence=link_evidence(ln), learned=learned, nas_size=got[1],
+                                          cand_size=ln.size)
+        if match_kind is not None:
+            out.update(unconfirmed(states))
+    return [a for a in FLOOR_ATTRS if a in out]
 
 
 def _primary_units(doc, live):
@@ -750,6 +871,8 @@ def _first_record(ctx, checker) -> None:
         by.setdefault(r["target"], []).append(r)
     seen = {t: sig for t, sig in (ctx.store.get(META_SEEN_KEY, {}) or {}).items() if t in by}
     firsts = set(ctx.store.get(META_FIRST_KEY, []) or [])
+    from .evidence import learned_rules
+    learned = learned_rules(ctx.store)
     looked = 0
     for target, rows in sorted(by.items(), key=lambda kv: kv[0] not in firsts):
         sig = _signature(rows)
@@ -767,21 +890,36 @@ def _first_record(ctx, checker) -> None:
         for ln in primary_links(doc) if doc is not None else []:
             h = ln.infohash.lower()
             r = index.get(h)
-            if r is None or link_files(ctx.store, h) is not None:
-                continue            # not in the index yet (the next change brings it), or already read
+            if r is None:
+                continue            # not in the index yet: the next change brings it
+            got = link_files(ctx.store, h)
+            try:
+                # Its own text too, when its name leaves a floor attribute unknown (W4 Task 21): once,
+                # and for a link already read only if its file list has a text file to fetch.
+                text = (got is None or ("text" not in got and text_file(got.get("files")) is not None)) \
+                    and bool(link_unknowns(doc, ln, learned))
+            except Exception as e:
+                ctx.log(f"nfo: the attributes of {h} for {target} were not weighed: {e}")
+                text = False
+            if got is not None and not text:
+                continue            # already read
             try:
                 checker.queue(h, r.get("uri") or ln.uri, units_of(r.get("covers")), _expected_size(r),
-                              first=target in firsts)
+                              first=target in firsts, text=text)
             except ValueError as e:
                 ctx.log(f"nfo: the metadata check of {h} for {target} was not queued: {e}")
         seen[target] = sig
     ctx.store.put(META_SEEN_KEY, seen)
 
 
+SEEDBOX_ROOT = WORKER_ROOT.rsplit("/", 1)[0]     # qB's default save path, as the relay sees it
+
+
 def _checker(ctx):
     if getattr(ctx, "torrents", None) is None or getattr(ctx, "qbit", None) is None:
         return None             # no qB on this NAS: no metadata checks (a fresh zero stays a zero)
-    return MetadataChecker(ctx.torrents, ctx.qbit, ctx.store, ctx.clock)
+    return MetadataChecker(ctx.torrents, ctx.qbit, ctx.store, ctx.clock,
+                           read=lambda rel: ctx.relay.fetch(f"{SEEDBOX_ROOT}/{rel}", limit=TEXT_MAX))
 
 
 def tick(ctx, checker=None) -> float:

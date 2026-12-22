@@ -9,7 +9,7 @@ import urllib.parse
 from unittest import mock
 
 import fakes
-from automatic.nfo.check import AT_ONCE, METACHECK_KEY, QB_BUSY, MetadataChecker
+from automatic.nfo.check import AT_ONCE, METACHECK_KEY, QB_BUSY, TEXT_TIMEOUT_S, MetadataChecker
 from automatic.nfo.constants import CHECK_CATEGORY, METADATA_TIMEOUT_S
 from automatic.qbit import QBit
 from automatic.store import Store
@@ -69,6 +69,7 @@ class MetadataCheckTest(unittest.TestCase):
         self.store = Store(os.path.join(self.tmp, "c.db"))
         self.qbit = QBit(self.qb.url, os.path.join(self.tmp, "secrets.json"))
         self.now = [1_000_000.0]
+        self.texts, self.reads = {}, []
         self.checker = self.make()
 
     def tearDown(self):
@@ -77,7 +78,18 @@ class MetadataCheckTest(unittest.TestCase):
 
     def make(self):
         clock = lambda: self.now[0]
-        return MetadataChecker(Torrents(self.qbit, log=lambda *a: None, clock=clock), self.qbit, self.store, clock=clock)
+        return MetadataChecker(Torrents(self.qbit, log=lambda *a: None, clock=clock), self.qbit, self.store, clock=clock,
+                               read=self.read)
+
+    def read(self, rel):
+        """The relay's read of a seedbox file, by its path under qB's default save path."""
+        self.reads.append(rel)
+        if rel not in self.texts:
+            raise OSError("404 " + rel)
+        return self.texts[rel]
+
+    def prios(self):
+        return [form(c) for c in self.qb.actions("/api/v2/torrents/filePrio")]
 
     def adds(self):
         return [form(c) for c in self.qb.actions("/api/v2/torrents/add")]
@@ -261,6 +273,180 @@ class MetadataCheckTest(unittest.TestCase):
         self.qb.finish_metadata(h(12), [("Example.Film.2017.mkv", 1000)])
         again.tick()
         self.assertFalse(again.waiting())
+
+
+
+SHOW_FILES = [("Example.Show.S01/Example.Show.S01E01.mkv", 9_000_000_000), ("Example.Show.S01/Example.Show.S01.nfo", 6000),
+              ("Example.Show.S01/Example.Show.S01E02.mkv", 9_000_000_001)]
+SHOW_NAME = "Example.Show.S01.2160p.WEB-DL-GRP"
+SHOW_NFO = "Example.Show.S01/Example.Show.S01.nfo"
+SUMMARY = b"  VIDEO......: HEVC 3840x2160 HDR10\n  AUDIO......: English DD+ 5.1 Atmos\n"
+
+
+class TextCheckTest(unittest.TestCase):
+    """W4 Task 21: a check that also reads the torrent's own .nfo or mediainfo .txt, for a link whose name
+    leaves a floor attribute unknown. Only that file is fetched, one check at a time, and only files in the
+    check's own folder (magnet-check/<hash>) are ever deleted."""
+    setUp, tearDown, make, read = (MetadataCheckTest.setUp, MetadataCheckTest.tearDown, MetadataCheckTest.make,
+                                   MetadataCheckTest.read)
+    adds, deletes, prios = MetadataCheckTest.adds, MetadataCheckTest.deletes, MetadataCheckTest.prios
+
+    def fetching(self, n, files=SHOW_FILES, name=SHOW_NAME):
+        self.checker.queue(h(n), magnet(n), ["S01"], None, text=True)
+        self.checker.tick()
+        self.qb.torrents[h(n)]["downloaded"] = 0
+        self.qb.finish_metadata(h(n), files, name=name)
+        return self.checker.tick()
+
+    def fetched(self, n, data=SUMMARY):
+        self.qb.torrents[h(n)]["files"][1]["progress"] = 1.0
+        self.qb.torrents[h(n)]["downloaded"] = 6000
+        self.texts[f"magnet-check/{h(n)}/{SHOW_NFO}"] = data
+
+    def test_a_text_check_fetches_only_its_text_file(self):
+        self.assertEqual(self.fetching(20), [])                       # the text is on its way: not done yet
+        [prio] = self.prios()
+        self.assertEqual((prio["hash"], sorted(prio["id"].split("|")), prio["priority"]), (h(20), ["0", "2"], "0"))
+        paths = [c[1] for c in self.qb.calls]
+        self.assertLess(paths.index("/api/v2/torrents/filePrio"), paths.index("/api/v2/torrents/start"))
+        self.assertEqual(self.deletes(), [])
+
+    def test_a_fetched_text_is_read_and_its_torrent_removed_with_its_files(self):
+        self.fetching(20)
+        self.fetched(20)
+        [done] = self.checker.tick()
+        self.assertEqual(done["text"], {"file": SHOW_NFO, "source": "nfo-file",
+                                        "attrs": {"resolution": "2160p", "hdr": "HDR10", "audio": "DDP",
+                                                  "channels": "5.1", "atmos": "true"}})
+        self.assertEqual((done["verdict"], done["name"], len(done["files"])), ("ok", SHOW_NAME, 3))
+        self.assertNotIn("left", done)
+        self.assertEqual(self.reads, [f"magnet-check/{h(20)}/{SHOW_NFO}"])
+        [gone] = self.deletes()
+        self.assertEqual((gone["hashes"], gone["deleteFiles"]), (h(20), "true"))
+
+    def test_a_mediainfo_txt_is_marked_as_mediainfo(self):
+        files = [("Example.Film.2017/Example.Film.2017.mkv", 2000), ("Example.Film.2017/MediaInfo.txt", 900)]
+        self.checker.queue(h(28), magnet(28), [], 2000, text=True)
+        self.checker.tick()
+        self.qb.torrents[h(28)]["downloaded"] = 0
+        self.qb.finish_metadata(h(28), files, name="Example.Film.2017.2160p.WEB-DL-GRP")
+        self.checker.tick()
+        self.qb.torrents[h(28)]["files"][1]["progress"] = 1.0
+        self.texts[f"magnet-check/{h(28)}/Example.Film.2017/MediaInfo.txt"] = b"Audio\nFormat : E-AC-3\nChannel(s) : 6 channels\n"
+        [done] = self.checker.tick()
+        self.assertEqual(done["text"], {"file": "Example.Film.2017/MediaInfo.txt", "source": "mediainfo",
+                                        "attrs": {"audio": "DDP", "channels": "5.1"}})
+
+    def test_a_check_restarted_mid_fetch_carries_on(self):
+        self.fetching(20)
+        self.checker = self.make()
+        self.fetched(20)
+        [done] = self.checker.tick()
+        self.assertEqual(done["text"]["file"], SHOW_NFO)
+        self.assertEqual(len(self.adds()), 1)
+
+    def test_a_text_fetch_holds_the_one_check_slot(self):
+        self.assertEqual(AT_ONCE, 1)
+        self.fetching(20)
+        self.checker.queue(h(27), magnet(27), [], None)
+        self.checker.tick()
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(20)])
+        self.assertTrue(self.checker.waiting())
+
+    def test_a_text_check_reads_a_torrent_already_in_qb_in_place(self):
+        self.qb.torrents[h(21)] = {"hash": h(21), "name": "Example.Film.2017", "category": "Movies", "state": "uploading",
+                                   "progress": 1.0, "added_on": 1, "downloaded": 1000, "save_path": "/downloads/Movies",
+                                   "files": [{"name": "Example.Film.2017/Example.Film.2017.mkv", "size": 1000, "progress": 1.0},
+                                             {"name": "Example.Film.2017/Example.Film.2017.nfo", "size": 300, "progress": 1.0}]}
+        self.texts["Movies/Example.Film.2017/Example.Film.2017.nfo"] = b"AUDIO......: DTS-HD MA 7.1\n"
+        self.checker.queue(h(21), magnet(21), [], 1000, text=True)
+        [done] = self.checker.tick()
+        self.assertEqual(done["text"]["attrs"], {"audio": "DTS-HD MA", "channels": "7.1"})
+        self.assertEqual((self.adds(), self.deletes(), self.prios()), ([], [], []))
+        self.assertEqual(self.qb.actions("/api/v2/torrents/start"), [])
+        self.assertIn(h(21), self.qb.torrents)
+
+    def test_a_torrent_already_in_qb_whose_text_isnt_there_is_left_as_it_is(self):
+        self.qb.torrents[h(22)] = {"hash": h(22), "name": "Example.Film.2017", "category": "Movies", "state": "stoppedDL",
+                                   "progress": 0.0, "added_on": 1, "downloaded": 0, "save_path": "/downloads/Movies",
+                                   "files": [{"name": "Example.Film.2017/Example.Film.2017.mkv", "size": 1000, "progress": 0.0},
+                                             {"name": "Example.Film.2017/Example.Film.2017.nfo", "size": 300, "progress": 0.0}]}
+        self.checker.queue(h(22), magnet(22), [], 1000, text=True)
+        [done] = self.checker.tick()
+        self.assertNotIn("text", done)
+        self.assertEqual((self.adds(), self.deletes(), self.prios(), self.reads), ([], [], [], []))
+        self.assertEqual(self.qb.actions("/api/v2/torrents/start"), [])
+
+    def test_a_check_moved_out_of_its_folder_fetches_nothing_and_keeps_its_files(self):
+        self.checker.queue(h(23), magnet(23), ["S01"], None, text=True)
+        self.checker.tick()
+        self.qb.torrents[h(23)].update(downloaded=0, save_path="/downloads/TV")        # moved by hand
+        self.qb.finish_metadata(h(23), SHOW_FILES, name=SHOW_NAME)
+        [done] = self.checker.tick()
+        self.assertNotIn("text", done)
+        self.assertEqual((self.prios(), self.qb.actions("/api/v2/torrents/start")), ([], []))
+        [gone] = self.deletes()
+        self.assertEqual(gone["deleteFiles"], "false")
+
+    def test_a_check_whose_incomplete_files_go_elsewhere_fetches_nothing(self):
+        self.checker.queue(h(24), magnet(24), ["S01"], None, text=True)
+        self.checker.tick()
+        self.qb.torrents[h(24)].update(downloaded=0, download_path="/downloads/incomplete")
+        self.qb.finish_metadata(h(24), SHOW_FILES, name=SHOW_NAME)
+        [done] = self.checker.tick()
+        self.assertEqual(self.prios(), [])
+        [gone] = self.deletes()
+        self.assertEqual(gone["deleteFiles"], "false")
+
+    def test_a_check_moved_while_fetching_keeps_its_files(self):
+        self.fetching(25)
+        self.fetched(25)
+        self.qb.torrents[h(25)]["save_path"] = "/downloads/TV"
+        [done] = self.checker.tick()
+        [gone] = self.deletes()
+        self.assertEqual(gone["deleteFiles"], "false")
+        self.assertTrue(done["left"])
+
+    def test_a_check_moved_out_of_magnet_check_while_fetching_is_left_alone(self):
+        self.fetching(25)
+        self.qb.torrents[h(25)]["category"] = "TV"
+        self.now[0] += TEXT_TIMEOUT_S
+        [done] = self.checker.tick()
+        self.assertEqual(self.deletes(), [])
+        self.assertTrue(done["left"])
+
+    def test_a_fetch_not_done_in_time_is_given_up_and_cleaned_up(self):
+        self.fetching(26)
+        self.now[0] += TEXT_TIMEOUT_S - 1
+        self.assertEqual(self.checker.tick(), [])
+        self.now[0] += 1
+        [done] = self.checker.tick()
+        self.assertEqual(done["text"], {"file": SHOW_NFO, "error": "not downloaded in time"})
+        self.assertEqual(done["verdict"], "ok")
+        [gone] = self.deletes()
+        self.assertEqual((gone["hashes"], gone["deleteFiles"]), (h(26), "true"))
+
+    def test_a_text_the_relay_cant_read_is_given_up(self):
+        self.fetching(26)
+        self.fetched(26)
+        self.texts.clear()
+        [done] = self.checker.tick()
+        self.assertEqual(done["text"]["error"], "not readable")
+        self.assertEqual(self.deletes()[0]["deleteFiles"], "true")
+
+    def test_a_torrent_with_no_text_file_is_checked_as_before(self):
+        self.checker.queue(h(29), magnet(29), ["S01E01"], None, text=True)
+        self.checker.tick()
+        self.qb.torrents[h(29)]["downloaded"] = 0
+        self.qb.finish_metadata(h(29), [("Example.Show.S01E01.mkv", 900), ("RARBG.txt", 31)])
+        [done] = self.checker.tick()
+        self.assertNotIn("text", done)
+        self.assertEqual((self.prios(), self.deletes()[0]["deleteFiles"]), ([], "false"))
+
+    def test_a_queued_check_takes_a_later_text_request(self):
+        self.checker.queue(h(31), magnet(31), [], None)
+        self.checker.queue(h(31), magnet(31), [], None, text=True)
+        self.assertTrue(self.store.get(METACHECK_KEY)["queue"][0]["text"])
 
 
 if __name__ == "__main__":

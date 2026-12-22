@@ -131,12 +131,14 @@ def zero(at, trackers=3):
 
 class FakeChecker:
     def __init__(self, done=()):
-        self.queued, self.done, self.firsts, self.wait = [], list(done), [], False
+        self.queued, self.done, self.firsts, self.texts, self.wait = [], list(done), [], [], False
 
-    def queue(self, infohash, magnet, covers, nas_size, first=False):
+    def queue(self, infohash, magnet, covers, nas_size, first=False, text=False):
         self.queued.append((infohash, magnet, covers, nas_size))
         if first:
             self.firsts.append(infohash)
+        if text:
+            self.texts.append(infohash)
 
     def waiting(self):
         return self.wait
@@ -487,6 +489,73 @@ class CheckRunnerTest(unittest.TestCase):
         check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": [["a.mkv", 2000]],
                                                    "name": "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP"}]))
         self.assertEqual(self.ctx.kinds("evidence"), [])
+
+    def short_link(self):
+        ln = link_obj("L1", 1, "GRP", 3)
+        ln.name = "Example.Film.2017.1080p.WEB-DL.x264-GRP"      # says nothing of the audio the NAS copy has
+        return ln
+
+    def test_a_primary_link_whose_name_leaves_a_floor_attribute_unknown_asks_for_its_text(self):
+        ln = self.short_link()
+        self.ctx.docs[MOVIE] = movie_doc([ln])
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.texts, [hx(1)])
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln), ["audio", "channels"])
+
+    def test_a_primary_link_whose_name_states_every_floor_attribute_gets_no_text_read(self):
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3)])
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual((len(checker.queued), checker.texts), (1, []))
+
+    def test_a_link_read_without_its_text_is_checked_again_for_it(self):
+        self.ctx.docs[MOVIE] = movie_doc([self.short_link()])
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"at": ago(days=3), "verdict": "ok", "files": [
+            ["Example.Film.2017/Example.Film.2017.mkv", 2000], ["Example.Film.2017/Example.Film.2017.nfo", 300]]})
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.texts, [hx(1)])
+
+    def test_a_link_whose_text_was_tried_or_that_has_none_is_not_checked_again(self):
+        nfo = [["Example.Film.2017/Example.Film.2017.mkv", 2000], ["Example.Film.2017/Example.Film.2017.nfo", 300]]
+        for stored in ({"files": nfo, "text": {"file": nfo[1][0], "error": "not readable"}},
+                       {"files": [["Example.Film.2017/Example.Film.2017.mkv", 2000]]}):
+            with self.subTest(stored=stored):
+                self.ctx = FakeCtx()
+                self.ctx.docs[MOVIE] = movie_doc([self.short_link()])
+                self.ctx.store.links = [row(MOVIE, "L1", 1)]
+                self.ctx.store.put(check.META_FILES_PREFIX + hx(1), dict(stored, at=ago(days=3), verdict="ok"))
+                checker = FakeChecker()
+                check.tick(self.ctx, checker=checker)
+                self.assertEqual(checker.queued, [])
+
+    def test_what_a_text_read_says_goes_to_w1_as_evidence(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        text = {"file": "Example.Film.2017/Example.Film.2017.nfo", "source": "nfo-file",
+                "attrs": {"audio": "DDP", "channels": "5.1"}}
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": [["a.mkv", 2000]],
+                                                   "text": text}]))
+        [ev] = self.ctx.kinds("evidence")
+        self.assertEqual((ev[3]["name"], ev[3]["attrs"]), ("", {"audio": {"value": "DDP", "source": "nfo-file"},
+                                                               "channels": {"value": "5.1", "source": "nfo-file"}}))
+        self.assertEqual(check.link_files(self.ctx.store, hx(1))["text"], text)
+
+    def test_a_text_read_that_failed_sends_nothing_but_is_kept(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        text = {"file": "Example.Film.2017/Example.Film.2017.nfo", "error": "not downloaded in time"}
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": [["a.mkv", 2000]],
+                                                   "text": text}]))
+        self.assertEqual(self.ctx.kinds("evidence"), [])
+        self.assertEqual(check.link_files(self.ctx.store, hx(1))["text"], text)
+
+    def test_the_checker_reads_text_through_the_relay_under_the_seedbox_downloads(self):
+        self.ctx.qbit = self.ctx.torrents = object()
+        self.ctx.relay.files["/seedbox/downloads/magnet-check/abc/x.nfo"] = b"text"
+        self.assertEqual(check._checker(self.ctx).read("magnet-check/abc/x.nfo"), b"text")
 
     def test_dead_a_month_link_is_rechecked_monthly(self):
         until = (NOW + datetime.timedelta(days=150)).isoformat(timespec="seconds")
