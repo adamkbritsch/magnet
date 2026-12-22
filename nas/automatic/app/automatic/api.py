@@ -275,7 +275,8 @@ class API:
             return False
         url, token = self.plex
         try:
-            req = urllib.request.Request(f"{url}/status/sessions?X-Plex-Token={token}", headers={"Accept": "application/json"})
+            req = urllib.request.Request(f"{url}/status/sessions",
+                                         headers={"Accept": "application/json", "X-Plex-Token": token})
             with urllib.request.urlopen(req, timeout=5) as r:
                 return int(json.load(r)["MediaContainer"].get("size", 0)) > 0
         except Exception:
@@ -660,8 +661,7 @@ class API:
         url, token = self.plex
 
         def get(path):
-            req = urllib.request.Request(f"{url}{path}{'&' if '?' in path else '?'}X-Plex-Token={token}",
-                                         headers={"Accept": "application/json"})
+            req = urllib.request.Request(f"{url}{path}", headers={"Accept": "application/json", "X-Plex-Token": token})
             with urllib.request.urlopen(req, timeout=20) as r:
                 return json.load(r)["MediaContainer"]
         try:

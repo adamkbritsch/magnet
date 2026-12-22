@@ -102,9 +102,9 @@ class Plex:
         self._shows = (0.0, {})
 
     def _open(self, path):
-        sep = "&" if "?" in path else "?"
-        req = urllib.request.Request(f"{self.url}{path}{sep}X-Plex-Token={self.token}",
-                                     headers={"Accept": "application/json"})
+        # The token goes in a header, never the URL: a URL ends up in error text and logs.
+        req = urllib.request.Request(f"{self.url}{path}",
+                                     headers={"Accept": "application/json", "X-Plex-Token": self.token})
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             return r.read()
 
