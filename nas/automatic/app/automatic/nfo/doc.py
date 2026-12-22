@@ -52,7 +52,7 @@ class Quality:
     atmos: str = ""
     group: str = ""
     specials: str = ""              # ", "-separated
-    language: str = ""              # the default audio stream's (Plex), on a version only; written only when set
+    language: str = ""              # a version: its default audio stream's (Plex); a link: its tracks' (evidence), default first; written only when set
     states: str = ""                # ", "-separated attr:state (evidenced: Plex's streams proved it); written only when set
 
     @classmethod

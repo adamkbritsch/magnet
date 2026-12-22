@@ -552,6 +552,14 @@ class Writer(unittest.TestCase):
         self.assertEqual((ln.quality.atmos, ln.quality.resolution), ("true", "1080p"), "a stated value is kept")
         self.assertEqual(ln.states, "resolution:stated, audio:unknown, atmos:evidenced")
 
+    def test_frame_rate_scan_and_language_findings_are_kept_but_never_learned(self):
+        # Torrents' Task 21 reader (12-22): MediaInfo's frame rate, scan type and audio languages.
+        t = self.with_search_link()
+        ln = self.evidence(t, {"fps": "50.000", "scan": "interlaced", "language": "fr,en"})
+        self.assertEqual((ln.quality.fps, ln.quality.scan, ln.quality.language), ("50.000", "interlaced", "fr,en"))
+        self.assertEqual(ln.states, "resolution:stated, audio:unknown, atmos:unknown, language:evidenced, fps:evidenced")
+        self.assertEqual(self.store.get("nfo.learned") or {}, {}, "the learned table is the floor's only")
+
     def test_metadata_name_replaces_a_cut_site_title(self):
         t = self.with_search_link()
         full = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-HD.MA.7.1-OTHER"

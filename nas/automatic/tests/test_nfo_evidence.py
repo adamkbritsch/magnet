@@ -25,6 +25,11 @@ class Evidence(unittest.TestCase):
                   states="resolution:stated, channels:evidenced, atmos:evidenced")
         self.assertEqual(link_evidence(ln), {"atmos": "true"}, "an evidenced attribute with no value gives nothing")
 
+    def test_link_evidence_carries_frame_rate_scan_and_language(self):
+        ln = Link(quality=Quality(fps="50.000", scan="interlaced", language="fr,en"),
+                  states="fps:evidenced, language:evidenced, edition:unknown")
+        self.assertEqual(link_evidence(ln), {"fps": "50.000", "language": "fr,en", "scan": "interlaced"})
+
     def test_learned_rules_reads_the_table(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)

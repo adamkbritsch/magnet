@@ -29,6 +29,8 @@ class Release:
     air_date: str | None
     pack: str | None              # None | season-pack | multi-season | complete-series
     languages: tuple = ()         # audio languages the name's tags state (ISO 639-1, sorted), "multi" for MULTi/DUAL
+    fps: str = ""                 # measured (the .nfo's, from Plex), never from a name; "" unknown
+    scan: str = ""                # measured: progressive | interlaced | ""
 
 
 # Vocabulary of canonical bracket tokens, as the renamers write them.

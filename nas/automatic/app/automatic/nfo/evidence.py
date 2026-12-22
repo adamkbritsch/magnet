@@ -22,8 +22,11 @@ def format_states(states):
 
 def link_evidence(link):
     """{attr: value} for the link's evidenced attributes, as match_detail's evidence."""
-    return {a: getattr(link.quality, a) for a, s in parse_states(link.states).items()
-            if s == "evidenced" and getattr(link.quality, a)}
+    out = {a: getattr(link.quality, a, "") for a, s in parse_states(link.states).items()
+           if s == "evidenced" and getattr(link.quality, a, "")}
+    if getattr(link.quality, "scan", ""):
+        out["scan"] = link.quality.scan          # recorded only (no state); interlacing leaves the class unknown
+    return out
 
 
 def learned_rules(store):

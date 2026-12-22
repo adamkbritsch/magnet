@@ -52,7 +52,9 @@ BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runti
 HEALTHY_SEEDERS = 5     # the hub's P2: within a tier, links with fewer seeders go after those with this many
 # Must match as the floor does, with the same states (the hub's P1): the edition or cut, and the NAS
 # file's audio language. Frame rate must match too, as a class (HIGH_FPS above).
-MATCH_ATTRS = ("edition", "language")
+MATCH_ATTRS = ("edition", "language", "fps")
+HIGH_FPS_MIN = 47       # the hub's A33: a measured rate this high or more is the high class
+INTERLACED = re.compile(r'(?i)(?<![a-z0-9])(?:1080|576|480)i(?![a-z0-9])')
 STATE_ATTRS = FLOOR_ATTRS + MATCH_ATTRS
 LEARN_MIN = 3           # agreeing findings before a learned rule infers; one disagreement retires it
 
@@ -87,13 +89,21 @@ def _edition(nas, cand, drop, states):
     return True
 
 
-def _language(nas, cand, states):
+def _language(nas, cand, states, evidence=None):
     """The NAS file's audio language (its default stream's, from Plex, or its name's) must be on
     offer. A name with no language word is the usual English release; MULTi likely holds it."""
     have = set() if "multi" in nas.languages else set(nas.languages)
     said = set(cand.languages)
     multi = "multi" in said
     said.discard("multi")
+    heard = {x.strip().lower() for x in str((evidence or {}).get("language", "")).split(",") if x.strip()}
+    if heard and not said and not multi:        # the name is silent: Task 21's audio languages settle it
+        if not have:
+            return True
+        if have <= heard:
+            states["language"] = "evidenced"
+            return True
+        return False
     if not said and not multi:
         if have - {"en"}:
             states["language"] = "unknown"
@@ -108,6 +118,44 @@ def _language(nas, cand, states):
         return False
     if not multi and "en" not in said:
         states["language"] = "unknown"          # a dub, or the film's own language: unknown
+    return True
+
+
+def _fps_high(v):
+    try:
+        return float(str(v).strip()) >= HIGH_FPS_MIN
+    except (TypeError, ValueError):
+        return None
+
+
+def _frame_rate(nas, cand, cand_name, evidence, states):
+    """The frame-rate class must match (the hub's A33, A38). The NAS file's class is its measured
+    rate when known, else its name's; a file made here (RIFE, AI-Enhanced) is its original's regular
+    one. The candidate's is its name's fps word, else evidence. Interlacing on either side leaves
+    the class unknown, as does a high original against a name with no fps word: ranked lower,
+    never refused."""
+    ev = evidence or {}
+    if (nas.scan == "interlaced" or INTERLACED.search(cand_name or "")
+            or str(ev.get("scan", "")).strip().lower() in ("interlaced", "mbaff")):
+        states["fps"] = "unknown"
+        return True
+    if set(nas.specials) & MADE_HERE:
+        have = False
+    else:
+        measured = _fps_high(nas.fps)
+        have = measured if measured is not None else _high_fps(nas)
+    if _high_fps(cand, cand_name):
+        said, how = True, "stated"
+    else:
+        said, how = _fps_high(ev.get("fps")), "evidenced"
+    if said is None:
+        if have:
+            states["fps"] = "unknown"
+        return True
+    if said != have:
+        return False
+    if have or how == "evidenced":
+        states["fps"] = how
     return True
 
 
@@ -252,10 +300,9 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     if nas.year is not None and cand.year is None and nas.season is None and not nas.air_date:
         return None, states
     drop = (_LOCAL_KEYS if stand_in else set()) | _FPS_KEYS       # frame rate is its class, below
-    if not _edition(nas, cand, drop, states) or not _language(nas, cand, states):
+    if not _edition(nas, cand, drop, states) or not _language(nas, cand, states, evidence):
         return None, states
-    high = _high_fps(nas) and not set(nas.specials) & MADE_HERE
-    if _high_fps(cand, cand_name) != high:
+    if not _frame_rate(nas, cand, cand_name, evidence, states):
         return None, states
     vals = _values(cand, cand_name, evidence, learned)
     if stand_in:

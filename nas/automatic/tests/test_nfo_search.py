@@ -187,6 +187,9 @@ class PickTest(unittest.TestCase):
         self.assertEqual(search._unit(movie_doc(versions=[v], links=[]), "", "movie", v.file)[0].languages, ("fr",))
         plain = doc_version()
         self.assertEqual(search._unit(movie_doc(versions=[plain], links=[]), "", "movie", plain.file)[0].languages, ())
+        v.quality = replace(v.quality, fps="50.000", scan="progressive")
+        nas = search._unit(movie_doc(versions=[v], links=[]), "", "movie", v.file)[0]
+        self.assertEqual((nas.fps, nas.scan), ("50.000", "progressive"), "and its measured frame rate (A33)")
 
     def test_excluded_hash_never_returns(self):
         nas = parse_release(WEB)

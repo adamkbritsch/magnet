@@ -89,7 +89,10 @@ class Match(unittest.TestCase):
             self.assertIsNone(match(NAS, parse_release(high), None, None, cand_name=high), high)
         native = "Quiet Bay (2015) [2160p WEB-DL HDR10 HEVC DDP 5.1 60fps]-GRP.mkv"
         self.assertEqual(plain(native, "Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.60fps-GRP"), "exact")
-        self.assertIsNone(plain(native, "Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP"), "a 60fps file's links are 60fps")
+        kind, states = match_detail(parse_release(native), parse_release("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP"),
+                                    cand_name="Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP")
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["fps"]),
+                         "a 60fps file's link with no fps word: unknown, never refused (the hub's A33)")
         made = "Quiet Bay (2015) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos AI-Enhanced RIFE 60fps]-GRP.mkv"
         self.assertEqual(plain(made, "Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos-GRP"), "exact",
                          "made here: its link is its original's regular release")
@@ -97,6 +100,46 @@ class Match(unittest.TestCase):
         rated = [cand(SAME.format("GRP").replace("Atmos", "Atmos.60fps"), "high", 900, 1),
                  cand(SAME.format("GRP"), "regular", 5, 1)]
         self.assertEqual([c.infohash for c in rank(NAS, None, rated)], ["regular"], "rank reads the names")
+
+    def test_language_evidence_settles_the_must_match_language(self):
+        french = replace(NAS, languages=("fr",))
+        silent = parse_release(SAME.format("X"))
+        kind, states = match_detail(french, silent, evidence={"language": "fr,en"})
+        self.assertEqual((kind, states.get("language")), ("exact", "evidenced"))
+        self.assertIsNone(match_detail(french, silent, evidence={"language": "en"})[0], "evidence of English only")
+
+    def test_the_nas_files_measured_frame_rate_sets_its_class(self):
+        # The hub's A33: 47 fps or more measured is high, with no fps word in the name.
+        fifty = replace(NAS, fps="50.000", scan="progressive")
+        kind, states = match_detail(fifty, parse_release(SAME.format("X")), cand_name=SAME.format("X"))
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["fps"]), "no fps word: unknown, ranks lower")
+        high = SAME.format("X").replace("Atmos", "Atmos.50fps")
+        self.assertEqual(match_detail(fifty, parse_release(high), cand_name=high)[1].get("fps"), "stated")
+        self.assertIsNone(match_detail(fifty, parse_release(SAME.format("X")), cand_name=SAME.format("X"),
+                                       evidence={"fps": "23.976"})[0], "evidence says regular: no match")
+        film = replace(NAS, fps="23.976", scan="progressive")
+        self.assertIsNone(match(film, parse_release(high), None, None, cand_name=high))
+        self.assertIsNone(match_detail(film, parse_release(SAME.format("X")), cand_name=SAME.format("X"),
+                                       evidence={"fps": "59.940"})[0], "evidence says high: no match")
+        kind, states = match_detail(film, parse_release(SAME.format("X")), cand_name=SAME.format("X"))
+        self.assertEqual((kind, "fps" in states), ("exact", False), "regular against regular, as now")
+        made = replace(parse_release("Quiet Bay (2015) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos "
+                                     "AI-Enhanced RIFE 60fps]-GRP.mkv"), fps="59.940")
+        self.assertEqual(match(made, parse_release("Quiet.Bay.2015.2160p.UHD.BluRay.HEVC.TrueHD.7.1.Atmos-GRP"),
+                               None, None), "exact", "made here: its original is regular, whatever it measures")
+
+    def test_an_interlaced_side_leaves_the_frame_rate_class_unknown(self):
+        # The hub's A38: an interlaced stream's rate does not say whether its motion is film or video.
+        interlaced = replace(NAS, fps="25.000", scan="interlaced")
+        high = SAME.format("X").replace("Atmos", "Atmos.50fps")
+        kind, states = match_detail(interlaced, parse_release(high), cand_name=high)
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["fps"]))
+        film = replace(NAS, fps="23.976", scan="progressive")
+        tv = SAME.format("X").replace("2160p", "1080i")
+        self.assertEqual(unconfirmed(match_detail(film, parse_release(tv), cand_name=tv)[1])[-1:], ["fps"])
+        kind, states = match_detail(film, parse_release(SAME.format("X")), cand_name=SAME.format("X"),
+                                    evidence={"fps": "50.000", "scan": "MBAFF"})
+        self.assertEqual((kind, states.get("fps")), ("exact", "unknown"), "evidence of interlacing: unknown")
 
     def test_dv_counts_as_an_hdr10_base_from_a_uhd_bluray_or_a_stated_profile(self):
         floor = "Quiet Bay (2015) [2160p WEB-DL HDR10 HEVC AAC 5.1]-GRP.mkv"
@@ -389,7 +432,8 @@ class StandIn(unittest.TestCase):
         self.assertEqual([c.infohash for c in rank(parse_release(made), None, cands, stand_in=True)], ["regular"])
         native = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1 60fps]-GRP HDR10 DV upscaled.mkv"   # the original's 60fps
         self.assertEqual(stand_in(native, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1.60fps-OTHER"), "stand-in")
-        self.assertIsNone(stand_in(native, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"))
+        self.assertEqual(stand_in(native, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"), "stand-in",
+                         "no fps word against a high original: unknown (the hub's A33)")
 
     def test_stand_in_with_no_bracket_takes_any_release_of_the_film(self):
         master = "Quiet Bay (2015) HDR10 DV upscaled.mkv"

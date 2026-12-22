@@ -460,10 +460,15 @@ def _master_release(file, kind):
     return describe((file or "").rsplit("/", 1)[-1], "", None, "movie" if kind == "movie" else "show").release
 
 
-def _spoken(nas, entry):
-    """The NAS parse with its file's audio language, which the .nfo keeps from Plex (the hub's P1)."""
-    lang = getattr(getattr(entry, "quality", None), "language", "") if entry is not None else ""
-    return replace(nas, languages=(lang,)) if lang else nas
+def _measured(nas, entry):
+    """The NAS parse with what the .nfo keeps from Plex for its file: the audio language (the
+    hub's P1), the frame rate and scan type (A33, A38)."""
+    q = getattr(entry, "quality", None) if entry is not None else None
+    if q is None:
+        return nas
+    lang = getattr(q, "language", "") or ""
+    return replace(nas, languages=(lang,) if lang else nas.languages, fps=getattr(q, "fps", "") or nas.fps,
+                   scan=getattr(q, "scan", "") or nas.scan)
 
 
 def _unit(doc, unit, kind, file):
@@ -482,7 +487,7 @@ def _unit(doc, unit, kind, file):
             made = v.made_from.release if v.made_from and v.made_from.release else ""
             nas = parse_release(made or v.release or v.file)
             size = None if made else v.size
-        nas = _spoken(nas, v)
+        nas = _measured(nas, v)
         existing = [_held(l) for l in doc.links
                     if l.name and match(nas, parse_release(l.name), size, l.size, stand_in,
                                         cand_name=l.name) is not None]
@@ -501,15 +506,15 @@ def _unit(doc, unit, kind, file):
             return None
         else:
             nas = parse_release(rel)
-        nas = _spoken(nas, (plain or eps)[0])
+        nas = _measured(nas, (plain or eps)[0])
         return nas, None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps], stand_in
     e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
     if e is None or not (e.release or e.file):
         return None
     if _unknown_master(e):
-        return (_spoken(_master_release(e.file, "show"), e), None, [_held(l) for l in doc.links if _covers(l, unit)],
+        return (_measured(_master_release(e.file, "show"), e), None, [_held(l) for l in doc.links if _covers(l, unit)],
                 excluded, [e.key], True)
-    return (_spoken(parse_release(e.release or e.file), e), e.size, [_held(l) for l in doc.links if _covers(l, unit)],
+    return (_measured(parse_release(e.release or e.file), e), e.size, [_held(l) for l in doc.links if _covers(l, unit)],
             excluded, [e.key], False)
 
 

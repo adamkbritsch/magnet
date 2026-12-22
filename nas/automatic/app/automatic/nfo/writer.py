@@ -31,6 +31,7 @@ WRITE_RETRY_S = 60
 UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
 SPLIT_WAIT_S = 3600          # a split item (two folders, or ids another .nfo has): its rows look again hourly
 SPLIT_OK_KEY = "nfo.split_ok"   # targets or ids the hub cleared: a legitimate split gets its .nfo
+RECORDED_EVIDENCE = ("fps", "scan", "language")   # Task 21's MediaInfo values beside the floor (12-22)
 SKIP_KEY = "nfo.skip"           # folders the writer leaves alone for now (the hub's): their rows wait
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
@@ -807,7 +808,15 @@ class NfoWriter:
         learned = False
         for a, item in (b.get("attrs") or {}).items():
             value = str((item or {}).get("value", "")).strip()
-            if a not in FLOOR_ATTRS or not value or (item or {}).get("source") not in EVIDENCE_SOURCES:
+            if not value or (item or {}).get("source") not in EVIDENCE_SOURCES:
+                continue
+            if a in RECORDED_EVIDENCE:                  # kept, never learned: the table is the floor's
+                if not getattr(ln.quality, a):
+                    setattr(ln.quality, a, value)
+                    if a != "scan":
+                        states[a] = "evidenced"
+                continue
+            if a not in FLOOR_ATTRS:
                 continue
             if getattr(ln.quality, a):
                 continue                        # stated: kept, and it teaches nothing about silent names
