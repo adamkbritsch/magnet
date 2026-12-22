@@ -437,6 +437,28 @@ class Writer(unittest.TestCase):
         self.assertEqual(read_doc(self.nfo(t)).links[0].infohash, H1)
         self.assertEqual(self.attention("nfo-split-"), [])
 
+    def test_hdr_and_dv_from_plexs_streams_are_recorded_as_evidenced(self):
+        self.lib.answers[UHD_FILE] = UHD
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)
+        self.w.tick()
+        doc = read_doc(self.nfo(t))
+        self.assertEqual(doc.versions[0].quality.states, "hdr:evidenced, dv:evidenced")
+        self.assertEqual(doc.links[0].quality.states, "", "a link's own quality is its name's")
+
+    def test_a_skipped_folder_gets_no_nfo_and_its_rows_wait(self):
+        t = f"{MOVIES}/Quiet Bay (2015)"
+        self.store.put("nfo.skip", [t])
+        self.lib.answers[HD_FILE] = streams()
+        self.arrive(f"{t}/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        self.assertFalse(os.path.exists(self.nfo(t)))
+        self.assertEqual({r["state"] for r in self.rows().values()}, {"waiting"}, "its magnet waits, not lost")
+        self.assertEqual(self.lib.calls, [], "a skipped folder costs Plex nothing")
+        self.store.put("nfo.skip", [])
+        self.now += 86400
+        self.w.tick()
+        self.assertEqual(read_doc(self.nfo(t)).links[0].infohash, H1)
+
     def test_a_show_plex_lists_in_two_folders_gets_no_tvshow_nfo(self):
         show = f"{TV}/Example Show"
         ep = "Example Show - S01E01 - Pilot [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"

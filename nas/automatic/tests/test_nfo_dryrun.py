@@ -12,7 +12,7 @@ from dataclasses import asdict
 
 from automatic.nfo import dryrun
 from automatic.nfo.paths import Paths
-from test_nfo_writer import HD_FILE, MOVIES, streams
+from test_nfo_writer import HD_FILE, MOVIES, TV, UHD, UHD_FILE, streams
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCENE = "Sky.Hook.2011.1080p.BluRay.x264.DTS-GRP.mkv"
@@ -83,8 +83,9 @@ class DryRun(unittest.TestCase):
         clock = Clock()
         summary, plan = dryrun.run(files, lambda f: answers.get(f.rsplit("/", 1)[-1]), lambda: False,
                                    sleep=clock.sleep, clock=clock)
-        self.assertEqual(summary, {"files": 3, "would_rename": 1, "keep_name": {"no-plex": 1}, "no_plex": 1})
-        self.assertEqual(plan, [{"file": f"{MOVIES}/Sky-Hook (2011)/{SCENE}", "planned": SKY}])
+        self.assertEqual(summary, {"files": 3, "would_rename": 1, "renames": {"scene": 1}, "keep_name": {"no-plex": 1},
+                                   "no_plex": 1})
+        self.assertEqual(plan, [{"file": f"{MOVIES}/Sky-Hook (2011)/{SCENE}", "planned": SKY, "why": "scene"}])
         self.assertEqual(self.snapshot(), before, "nothing in the library changed")
 
     def on_disk(self, relay):
@@ -97,7 +98,8 @@ class DryRun(unittest.TestCase):
         clock = Clock()
         summary, plan = dryrun.run([f"{folder}/{SCENE}"], lambda f: streams(plex_title="Sky-Hook", year=2011),
                                    lambda: False, sleep=clock.sleep, clock=clock, exists=self.on_disk)
-        self.assertEqual(summary, {"files": 1, "would_rename": 0, "keep_name": {"collision": 1}, "no_plex": 0})
+        self.assertEqual(summary, {"files": 1, "would_rename": 0, "renames": {}, "keep_name": {"collision": 1},
+                                   "no_plex": 0})
         self.assertEqual(plan, [])
 
     def test_two_files_planned_to_one_name_rename_once(self):
@@ -107,8 +109,40 @@ class DryRun(unittest.TestCase):
         clock = Clock()
         summary, plan = dryrun.run(files, lambda f: streams(plex_title="Sky-Hook", year=2011),
                                    lambda: False, sleep=clock.sleep, clock=clock, exists=self.on_disk)
-        self.assertEqual(summary, {"files": 2, "would_rename": 1, "keep_name": {"collision": 1}, "no_plex": 0})
-        self.assertEqual(plan, [{"file": f"{folder}/{SCENE}", "planned": SKY}])
+        self.assertEqual(summary, {"files": 2, "would_rename": 1, "renames": {"scene": 1}, "keep_name": {"collision": 1},
+                                   "no_plex": 0})
+        self.assertEqual(plan, [{"file": f"{folder}/{SCENE}", "planned": SKY, "why": "scene"}])
+
+    def test_renames_are_split_into_hdr_dv_scene_and_parse(self):
+        # G1's gate (hub, 12-22): only "parse" renames count, and they must be 0.
+        lacking = UHD_FILE.replace(" HDR10 DV", "")              # a canonical name, silent on HDR and DV
+        reordered = "Quiet Bay (2015) [1080p BluRay DTS 5.1 x264]-GRP.mkv"
+        answers = {lacking: UHD, reordered: streams(), SCENE: streams(plex_title="Sky-Hook", year=2011)}
+        files = [f"{MOVIES}/Quiet Bay (2015)/{lacking}", f"{MOVIES}/Quiet Bay (2015)/{reordered}",
+                 f"{MOVIES}/Sky-Hook (2011)/{SCENE}"]
+        clock = Clock()
+        summary, plan = dryrun.run(files, lambda f: answers[f.rsplit("/", 1)[-1]], lambda: False,
+                                   sleep=clock.sleep, clock=clock, exists=lambda p: False)
+        self.assertEqual(summary["renames"], {"hdr-dv": 1, "parse": 1, "scene": 1})
+        self.assertEqual([(e["planned"], e["why"]) for e in plan],
+                         [(UHD_FILE, "hdr-dv"), (HD_FILE, "parse"), (SKY, "scene")])
+
+    def test_a_name_that_would_lose_a_stated_word_is_a_parse_rename(self):
+        self.assertEqual(dryrun.rename_kind(UHD_FILE, UHD_FILE.replace(" HDR10 DV", "")), "parse")
+        self.assertEqual(dryrun.rename_kind(UHD_FILE.replace("HDR10", "HDR"), UHD_FILE), "hdr-dv",
+                         "a more specific HDR word, proven by the streams, is a correction")
+        self.assertEqual(dryrun.rename_kind(UHD_FILE, UHD_FILE.replace("HDR10", "HDR")), "parse")
+
+    def test_a_tv_dry_run_plans_no_episode_renames(self):
+        os.makedirs(os.path.join(self.disk, "TV-Shows"))
+        ep = self.put(f"{TV}/Example Show/Season 01/Example Show - S01E01 - Pilot [1080p WEB-DL x264 AAC 2.0]-GRP.mkv")
+        self.put(f"{TV}/Example Show/Season 01/sample.mkv")
+        files = dryrun.movie_files([TV], self.paths)
+        self.assertEqual(files, [ep])
+        clock = Clock()
+        summary, plan = dryrun.run(files, lambda f: streams(), lambda: False, sleep=clock.sleep, clock=clock,
+                                   kind="show")
+        self.assertEqual((summary["would_rename"], summary["keep_name"], plan), (0, {"tv": 1}, []))
 
     def test_dryrun_paces_plex_and_waits_while_someone_streams(self):
         answers = self.library()
@@ -134,7 +168,8 @@ class DryRun(unittest.TestCase):
                              "20261221", sleep=clock.sleep, clock=clock)
         self.assertEqual(json.loads(line)["would_rename"], 1)
         with open(os.path.join(data, "nfo-dryrun-20261221.json")) as f:
-            self.assertEqual(json.load(f)["plan"], [{"file": f"{MOVIES}/Sky-Hook (2011)/{SCENE}", "planned": SKY}])
+            self.assertEqual(json.load(f)["plan"], [{"file": f"{MOVIES}/Sky-Hook (2011)/{SCENE}", "planned": SKY,
+                                                       "why": "scene"}])
         with open(cap) as f:
             got = json.load(f)
         self.assertEqual(sorted(got), sorted([HD_FILE, SCENE]))

@@ -124,6 +124,12 @@ class Document(unittest.TestCase):
         said = Quality(hdr="HDR10", dv="true", atmos="true").to_release()
         self.assertEqual((said.hdr, said.dv, said.atmos), ("HDR10", True, True))
 
+    def test_quality_states_round_trip_and_are_absent_when_unset(self):
+        d = movie_doc(links=[link()])
+        self.assertNotIn(b"states=", render(d))
+        d.links[0].quality.states = "hdr:evidenced"
+        self.assertEqual(read_doc(write(d)).links[0].quality.states, "hdr:evidenced")
+
     def test_link_states_round_trip(self):
         d = movie_doc(links=[link(states="resolution:stated, hdr:inferred, atmos:evidenced")])
         self.assertEqual(read_doc(write(d)).links[0].states, "resolution:stated, hdr:inferred, atmos:evidenced")

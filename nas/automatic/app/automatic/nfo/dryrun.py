@@ -1,17 +1,22 @@
-"""G1's dry run (W1 Task 12): what step 1 would do to every movie file in the library. It writes
-nothing to the library: only its plan, in the service's data folder, and with --capture the Plex
-streams of each file, which the golden runner (nfo_golden.py) reads on the Mac.
+"""G1's dry run (W1 Task 12): what step 1 would do to every movie (or episode) file in the library.
+It writes nothing to the library: only its plan, in the service's data folder, and with --capture
+the Plex streams of each file, which the golden runner (nfo_golden.py) reads on the Mac.
 
-    docker exec magnet-automatic python3 -m automatic.nfo.dryrun movies [--capture PATH]
+    docker exec magnet-automatic python3 -m automatic.nfo.dryrun movies|tv [--capture PATH]
+
+Each planned rename says why: "hdr-dv" (a canonical name gains only HDR/DV words its streams
+prove), "scene" (a name not yet in the library's form) or "parse" (a canonical name step 1 would
+write differently otherwise). G1's gate counts only "parse", and it must be 0.
 
 Plex is asked at most PLEX_PER_S times a second, and the run waits while someone is watching."""
 import json
 import os
 import sys
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from .constants import EXTRAS_DIRS, VIDEO_EXTS, is_extra_video
+from .release import CANONICAL, HDRS, parse_release
 from .step1 import describe
 
 PLEX_PER_S = 4
@@ -44,12 +49,26 @@ def movie_files(roots, paths):
     return sorted(out)
 
 
-def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None, exists=os.path.lexists):
+def rename_kind(name, planned):
+    """Why step 1 would rename `name` to `planned`: hdr-dv, scene or parse (see the module)."""
+    if not CANONICAL.match(os.path.splitext(name)[0]):
+        return "scene"
+    a, b = parse_release(name), parse_release(planned)
+    rank = (lambda h: HDRS.index(h) if h in HDRS else len(HDRS))      # lower is more specific
+    gains = (rank(b.hdr) < rank(a.hdr)) or (bool(b.dv) and not a.dv)
+    keeps = rank(b.hdr) <= rank(a.hdr) and (bool(b.dv) or not a.dv)
+    if gains and keeps and replace(a, hdr="", dv=None) == replace(b, hdr="", dv=None):
+        return "hdr-dv"
+    return "parse"
+
+
+def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None, exists=os.path.lexists,
+        kind="movie"):
     """(summary, plan). find(relay file) -> PlexStreams or None; capture, when a dict, gains
     {file name: {"folder", "streams"}} for each file Plex lists. A planned name already in
     the folder (`exists`, given a relay path: in the container the relay paths are on disk),
     or one an earlier file of the run is planned to take, is a collision: kept, never renamed."""
-    summary = {"files": 0, "would_rename": 0, "keep_name": {}, "no_plex": 0}
+    summary = {"files": 0, "would_rename": 0, "renames": {}, "keep_name": {}, "no_plex": 0}
     plan = []
     taken = set()
     last_call = last_check = float("-inf")
@@ -68,7 +87,7 @@ def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=
             summary["no_plex"] += 1
         elif capture is not None:
             capture[name] = {"folder": folder, "streams": asdict(streams)}
-        d = describe(name, folder, streams, "movie")
+        d = describe(name, folder, streams, kind)
         summary["files"] += 1
         keep = d.keep_name
         if not keep and d.planned_name and d.planned_name != name:
@@ -77,19 +96,23 @@ def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=
                 keep = "collision"
             else:
                 taken.add(target)
+                why = rename_kind(name, d.planned_name)
                 summary["would_rename"] += 1
-                plan.append({"file": f, "planned": d.planned_name})
+                summary["renames"][why] = summary["renames"].get(why, 0) + 1
+                plan.append({"file": f, "planned": d.planned_name, "why": why})
         if keep:
             summary["keep_name"][keep] = summary["keep_name"].get(keep, 0) + 1
     return summary, plan
 
 
-def report(files, find, streaming, data_dir, capture_path, day, sleep=time.sleep, clock=time.monotonic):
-    """Runs the dry run, writes /data/nfo-dryrun-<day>.json (and the capture), returns the
-    summary line."""
+def report(files, find, streaming, data_dir, capture_path, day, sleep=time.sleep, clock=time.monotonic,
+           kind="movie"):
+    """Runs the dry run, writes /data/nfo-dryrun-<day>.json (nfo-dryrun-tv-<day>.json for TV, and
+    the capture), returns the summary line."""
     capture = {} if capture_path else None
-    summary, plan = run(files, find, streaming, sleep=sleep, clock=clock, capture=capture)
-    _write(os.path.join(data_dir, f"nfo-dryrun-{day}.json"), {"summary": summary, "plan": plan})
+    summary, plan = run(files, find, streaming, sleep=sleep, clock=clock, capture=capture, kind=kind)
+    name = f"nfo-dryrun-{day}.json" if kind == "movie" else f"nfo-dryrun-tv-{day}.json"
+    _write(os.path.join(data_dir, name), {"summary": summary, "plan": plan})
     if capture_path:
         _write(capture_path, capture)
     return json.dumps(summary, sort_keys=True)
@@ -113,8 +136,8 @@ def movie_categories(db):
     return json.loads(row[0]) if row else []
 
 
-def _from_env():
-    """The service's own Movies folders, path maps and Plex, as __main__ sets them up."""
+def _from_env(kind="movie"):
+    """The service's own Movies (or TV) folders, path maps and Plex, as __main__ sets them up."""
     from ..__main__ import plex_access
     from ..plays import plex_sessions
     from ..seasons import LibraryMap, Plex
@@ -128,7 +151,8 @@ def _from_env():
     paths = Paths(pairs(os.environ.get("RELAY_MAP")), pairs(os.environ.get("PLEX_MAP")),
                   library if library.roots else None, on_disk_at_relay=True)
     cats = movie_categories(os.path.join(data, "automatic.db"))
-    roots = [f for c in cats if c.get("kind") == "movies" for f in c.get("folders") or []]
+    want = "movies" if kind == "movie" else "tv"
+    roots = [f for c in cats if c.get("kind") == want for f in c.get("folders") or []]
     px = plex_access()
     if not px:
         raise SystemExit("no Plex: PLEX_URL and PLEX_PREFS are needed")
@@ -140,16 +164,17 @@ def _from_env():
             return int((sessions().get("MediaContainer") or {}).get("size", 0)) > 0
         except Exception:
             return False
-    return data, movie_files(roots, paths), (lambda f: plex.find(f, "movie")), streaming
+    return data, movie_files(roots, paths), (lambda f: plex.find(f, kind)), streaming
 
 
 def main(argv):
-    if not argv or argv[0] != "movies":
-        print("usage: python3 -m automatic.nfo.dryrun movies [--capture PATH]", file=sys.stderr)
+    if not argv or argv[0] not in ("movies", "tv"):
+        print("usage: python3 -m automatic.nfo.dryrun movies|tv [--capture PATH]", file=sys.stderr)
         return 2
+    kind = "movie" if argv[0] == "movies" else "show"
     capture = argv[argv.index("--capture") + 1] if "--capture" in argv else None
-    data, files, find, streaming = _from_env()
-    print(report(files, find, streaming, data, capture, time.strftime("%Y%m%d")))
+    data, files, find, streaming = _from_env(kind)
+    print(report(files, find, streaming, data, capture, time.strftime("%Y%m%d"), kind=kind))
     return 0
 
 

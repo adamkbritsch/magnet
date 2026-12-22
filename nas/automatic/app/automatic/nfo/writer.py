@@ -31,6 +31,7 @@ WRITE_RETRY_S = 60
 UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
 SPLIT_WAIT_S = 3600          # a split item (two folders, or ids another .nfo has): its rows look again hourly
 SPLIT_OK_KEY = "nfo.split_ok"   # targets or ids the hub cleared: a legitimate split gets its .nfo
+SKIP_KEY = "nfo.skip"           # folders the writer leaves alone for now (the hub's): their rows wait
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
 PLEX_KINDS = ("arrival", "process")
@@ -110,6 +111,7 @@ def _quality_from(d, plex_used, streams=None):
         # Plex's streams say so: SDR and no Dolby Vision are known, not unknown.
         q.hdr = d.release.hdr or "none"
         q.dv = "true" if d.release.dv else "false"
+        q.states = format_states({"hdr": "evidenced", "dv": "evidenced"})
         if streams is not None:
             # A plain frame rate; whether it is interlaced is its own attribute.
             q.fps = streams.frame_rate or ""
@@ -121,7 +123,7 @@ def _fill_unknown(q, known):
     """A link's quality is what its name says; what the name leaves unknown is the file's, since
     the file came from that torrent."""
     for f in fields(Quality):
-        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in ("source_from", "width", "fps"):
+        if not getattr(q, f.name) and getattr(known, f.name) and f.name not in ("source_from", "width", "fps", "states"):
             setattr(q, f.name, getattr(known, f.name))
     if q.source_from == "unknown" and q.source:
         q.source_from = known.source_from
@@ -287,6 +289,10 @@ class NfoWriter:
                 rest.append(r)
         if not rest or moved:
             return 0                            # after a folder move its other rows follow it (nfo_repath)
+        if target.rstrip("/") in {t.rstrip("/") for t in self.store.get(SKIP_KEY) or []}:
+            # Left alone until the hub takes it off the list; a folder move above still goes through.
+            self.store.nfo_mark([r["id"] for r in rest], "waiting", due=now + SPLIT_WAIT_S, bump=False)
+            return 0
         if self._needs_folder(target, now):
             self.store.nfo_mark([r["id"] for r in rest], "waiting", due=now + LOOSE_WAIT_S, bump=False)
             return 0

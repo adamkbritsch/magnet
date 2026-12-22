@@ -52,6 +52,7 @@ class Quality:
     atmos: str = ""
     group: str = ""
     specials: str = ""              # ", "-separated
+    states: str = ""                # ", "-separated attr:state (evidenced: Plex's streams proved it); written only when set
 
     @classmethod
     def from_release(cls, r, source_from="name", width="", fps=""):
@@ -234,7 +235,7 @@ def _el(parent, tag, attrs=(), text=None):
 
 
 def _quality(parent, q):
-    _el(parent, "quality", [(a, getattr(q, a)) for a in QUALITY_ATTRS])
+    _el(parent, "quality", [(a, getattr(q, a)) for a in QUALITY_ATTRS] + ([("states", q.states)] if q.states else []))
 
 
 def _optional(parent, made_from, search):
@@ -365,7 +366,7 @@ def _text(e, tag):
 
 def _read_quality(e):
     q = e.find("quality")
-    return Quality(**{a: q.get(a, "") for a in QUALITY_ATTRS}) if q is not None else Quality()
+    return Quality(**{a: q.get(a, "") for a in QUALITY_ATTRS + ("states",)}) if q is not None else Quality()
 
 
 def _read_optional(e):
