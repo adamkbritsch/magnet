@@ -192,6 +192,35 @@ class Hooks(Base):
         self.assertEqual(self.rows(), [])
 
 
+class FolderNotes(Base):
+    """A note for a moved folder that doesn't say so (Magnet's MCP move tool sends is_dir false): the
+    destination on disk is a folder, so it is a folder move, and the rows still to do follow it."""
+
+    def test_a_show_folder_moved_with_a_note_that_says_file_is_a_folder_move(self):
+        auto = "/queue/Disk2/tv-automated"
+        os.makedirs(os.path.join(self.disk, "tv-automated"))
+        roots = lambda: Roots([MOVIES], [TV, auto])
+        hooks = NfoHooks(self.store, roots, self.paths, lambda m: None)
+        src, dest = f"{TV}/Example Show (2020)", f"{auto}/Example Show (2020)"
+        ep = "Season 1/Example Show (2020) - S01E01.mkv"
+        self.put(f"{src}/{ep}")
+        hooks.arrived(f"{src}/{ep}", via="sweep")
+        shutil.move(self.paths.to_host(src), self.paths.to_host(dest))
+        self.assertEqual(hooks.moved(src, dest, False), 1)
+        moved = self.rows("moved")
+        self.assertEqual([(r["target"], r["body"]["is_dir"]) for r in moved], [(src, True)])
+        NfoWriter(self.store, roots, FakeLibrary({}), None, lambda m: None, paths=self.paths).tick()
+        self.assertEqual({r["target"] for r in self.rows() if r["state"] in ("queued", "waiting")}, {dest})
+
+    def test_a_file_moved_with_a_note_that_says_file_stays_a_file_move(self):
+        a = f"{MOVIES}/Quiet Bay (2015)"
+        self.put(f"{a}/{FILM}")
+        self.put(f"{a}/Old/{FILM}")
+        os.remove(self.paths.to_host(f"{a}/Old/{FILM}"))
+        self.hooks.moved(f"{a}/Old/{FILM}", f"{a}/{FILM}", False)
+        self.assertEqual([r["body"]["is_dir"] for r in self.rows("moved")], [False])
+
+
 class FakeJobsRelay:
     def __init__(self):
         self.recent = []

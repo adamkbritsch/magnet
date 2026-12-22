@@ -150,6 +150,8 @@ class NfoHooks:
 
     def _moved(self, src, dest, is_dir, replaced=False):
         src, dest = src.rstrip("/"), dest.rstrip("/")
+        if not is_dir and os.path.isdir(self._host(dest) or ""):
+            is_dir = True                        # a folder whose note doesn't say so (Magnet's MCP move tool)
         whole = self.roots().target(src + "/" + NFO_MOVIE)
         if is_dir and whole and whole[0] == src:
             target = src                         # a whole .nfo folder: the writer moves its index
