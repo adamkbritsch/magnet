@@ -1234,6 +1234,21 @@ git commit -m "NFO: a dry run over the real library, a private golden-set runner
 
 ### Task 15: The guarded rename runner
 
+**Hub rulings (12-22), binding on this task:**
+- **Order:** G4's week of arrivals comes first and stays clean; a rename of an unchanged file during G4's week
+  counts as a failure. The first correction batch, the HDR/DV words (85 after Plex pipeline restored one
+  name), runs only after G4 passes. Tell the hub the count before the first run.
+- **Tags:** a name gains an HDR or DV word only when the file's streams prove it: Plex's streams, and ffprobe at
+  rename time (Plex can be stale). A name never loses a stated word on Plex's word alone. If the streams
+  contradict a stated word, the name stays and an attention item says so.
+- **Never rename onto an existing name** (the dry run's collision guard, 13f551a, carries into the runner).
+- **Before the first run:** Visionary's renames reader is live, and a rollback is ready.
+- **ffprobe (Automatic's choice):** a pinned static ffprobe binary on the NAS, mounted read-only into the
+  service container at `/opt/ffprobe/ffprobe`. Not a one-shot container: that would need the Docker socket
+  inside the service. It reads headers only (`-show_streams -select_streams v:0`), one file at a time, under
+  stream-guard, on the NAS, never the Mac. The binary's version and sha256 are written here when it is
+  installed; the runner's start check refuses to run unless `/opt/ffprobe/ffprobe` has that sha256.
+
 **The Visionary check (hub, 12-21; shared with W7's organizer; the owner: "the mac is a laptop, nothing should rely on it").** Task 15 consumes `nfo/visionary.py` as W7 Task 3 builds it, with its tests. If Task 15 comes first, build it here to W7 Task 3's interface and tests. The rules:
 - one GET of Visionary's `/api/state` per run, its answer saved on the NAS;
 - skip by file name the fields organizer-lessons.md lists under "## Visionary", Visionary masters by name, and any file modified in the last 6 h;

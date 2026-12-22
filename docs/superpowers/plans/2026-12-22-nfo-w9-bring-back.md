@@ -71,6 +71,28 @@ minimal Offloaded list in Magnet is its first caller; the future offload mechani
 - **R6. Stable seed:** the big number's Monte Carlo seed is the doc's first external id (tvdb, tmdb, imdb, then
   the Plex guid). The .nfo path is used only when it has none.
 
+### The hub's answer to R1-R6 (12-22)
+
+- **R1 accepted, with two additions.** W6's missing-episode check also skips a show with an active bring-back
+  row: once its .nfo is in the automated folder it is no longer in an offloaded folder, and W6 would see a show
+  with no episodes and start grabs of its own. A bring-back that ends with no files landed (cancelled, or no
+  link left) moves the .nfo back to its offloaded folder, with an attention item saying why. Tests (Task 3):
+  `test_w6_skips_a_show_being_brought_back`, `test_a_bring_back_with_nothing_landed_puts_the_nfo_back`.
+- **R2, R3, R6 accepted.** For R3, the Offloaded list (Task 7) shows why each row is waiting (link details,
+  seedbox room, and so on), so a row never just looks idle.
+- **R4, fixed:** re-monitor only after `set_path` succeeded and a rescan shows Sonarr sees the files at the new
+  path. If Sonarr can't see the folder, the episodes stay unmonitored and the attention item says so; otherwise
+  Sonarr, still pointing at the old empty path, would search for every episode and grab the whole show again.
+  Test (Task 4): `test_no_remonitor_when_sonarr_cannot_see_the_folder`. Sonarr's tv-automated mounts are the
+  NAS hub's (`/tv1-automated`, `/tv2-automated`, `/tv3-automated`), added on Automatic's go; adding them as
+  root folders and moving series paths stays here.
+- **R5, corrected:** Visionary sends no moved note today (it skips `/v1/nfo/notes`, OK'd 12-22, since W1's sweep
+  catches moves). Sonarr's path follows any move W1 detects, by note or by sweep, whoever made it (Visionary,
+  Files, by hand). Visionary will post the moved note for its TV moves as a fast path. Tests (Task 5): the note
+  test and `test_sonarr_follows_a_move_the_sweep_found`.
+- **Before W9 runs anything that takes the NAS lock from inside the container:** the container runs as
+  `hostname: magnet-automatic` (done in compose, 7d624c4), the hostname the NAS lock allows.
+
 ## Global Constraints
 
 - NAS: Python 3.12 stdlib only. Every new behaviour is test-first (`unittest`, a failing test seen before the code).
