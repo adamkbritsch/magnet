@@ -35,7 +35,7 @@ from .sonarr import SonarrError
 SEASON_DIR = re.compile(r"(?i)^(?:season\s*(\d+)|specials)$")
 PADDED = re.compile(r"(?i)^season\s*0\d$")
 # Plex's own extras folders, by whole name, and any folder that ends in "Extras". Whole
-# names, because a release folder like "Interview.with.the.Vampire.S02..." is a season.
+# names, because a release folder like "Interview.with.the.Baron.S02..." is a season.
 EXTRAS = re.compile(r"(?i)^(?:behind the scenes|deleted scenes?|featurettes?|interviews?|scenes|shorts?|trailers?"
                     r"|other|extras?|bonus(?: features)?|making of|confidential)$|(?:^|[\s._-])extras$")
 # Plex's optimized copies live beside the episode they were made from; never moved.

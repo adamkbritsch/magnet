@@ -193,8 +193,8 @@ class Countries(Case):
         self.outcomes(self.show("Example Show"), "exact", f"Example.Show.S01E05.{REST}")
 
     def test_a_title_that_ends_in_us_is_no_country(self):
-        for name in (f"This.Is.Us.S01E05.{REST}", f"THIS.IS.US.S01E05.{REST}", f"this.is.us.s01e05.{REST}"):
-            self.outcomes(self.show("This Is Us"), "exact", name)
+        for name in (f"That.Was.Us.S01E05.{REST}", f"THAT.WAS.US.S01E05.{REST}", f"that.was.us.s01e05.{REST}"):
+            self.outcomes(self.show("That Was Us"), "exact", name)
 
 
 class TwoNames(Case):

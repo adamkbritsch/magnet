@@ -157,9 +157,9 @@ class Languages(unittest.TestCase):
         self.assertEqual(P("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv").languages, ())
 
     def test_a_title_word_or_a_group_is_no_language(self):
-        self.assertEqual(P("Example.Show.S06E15.The.French.Mistake.1080p.WEB-DL.x264-ITA").languages, (),
+        self.assertEqual(P("Example.Show.S06E15.The.French.Parcel.1080p.WEB-DL.x264-ITA").languages, (),
                          "a Title-case word is the episode's title; the group is a name")
-        self.assertEqual(P("The.French.Connection.1971.1080p.BluRay.x264-GRP").languages, ())
+        self.assertEqual(P("The.French.Lantern.1971.1080p.BluRay.x264-GRP").languages, ())
 
 
 class RoundTrip(unittest.TestCase):

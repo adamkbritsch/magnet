@@ -131,40 +131,40 @@ MainActor.assumeIsolated {
 // The Category column: what a row is, on each side, and what Follow is sure of.
 MainActor.assumeIsolated {
     check("a show's title comes before its marker",
-          FileTags.showTitle("Its.Always.Sunny.in.Philadelphia.S18E10.1080p") == "Its Always Sunny in Philadelphia"
-          && FileTags.showTitle("Doctor.Who.2005.S14E01") == "Doctor Who")
+          FileTags.showTitle("Its.Never.Quiet.in.Bramblewick.S18E10.1080p") == "Its Never Quiet in Bramblewick"
+          && FileTags.showTitle("Captain.Why.2005.S14E01") == "Captain Why")
     check("names compare without year, punctuation or The",
-          FileTags.norm("It's Always Sunny in Philadelphia (2005)") == FileTags.norm("Its Always Sunny in Philadelphia")
-          && FileTags.norm("The Office (US)") == "office us")
-    check("a folder's year is read", FileTags.year(in: "Doctor Who (2005)") == 2005 && FileTags.year(in: "Doctor Who") == nil)
+          FileTags.norm("It's Never Quiet in Bramblewick (2005)") == FileTags.norm("Its Never Quiet in Bramblewick")
+          && FileTags.norm("The Workshop (US)") == "workshop us")
+    check("a folder's year is read", FileTags.year(in: "Captain Why (2005)") == 2005 && FileTags.year(in: "Captain Why") == nil)
 
-    let who05 = FileTags.Candidate(tvdbId: 1, title: "Doctor Who", year: 2005, network: nil, overview: "")
-    let who63 = FileTags.Candidate(tvdbId: 2, title: "Doctor Who", year: 1963, network: nil, overview: "")
-    check("the year settles which show a folder is", FileTags.sure([who63, who05], for: "Doctor Who (2005)")?.tvdbId == 1)
-    check("without one, two shows of that name need a person", FileTags.sure([who63, who05], for: "Doctor Who") == nil)
+    let who05 = FileTags.Candidate(tvdbId: 1, title: "Captain Why", year: 2005, network: nil, overview: "")
+    let who63 = FileTags.Candidate(tvdbId: 2, title: "Captain Why", year: 1963, network: nil, overview: "")
+    check("the year settles which show a folder is", FileTags.sure([who63, who05], for: "Captain Why (2005)")?.tvdbId == 1)
+    check("without one, two shows of that name need a person", FileTags.sure([who63, who05], for: "Captain Why") == nil)
     check("a different title is never sure",
-          FileTags.sure([FileTags.Candidate(tvdbId: 3, title: "Doctor Odyssey", year: 2024, network: nil, overview: "")],
-                        for: "Doctor Who") == nil)
+          FileTags.sure([FileTags.Candidate(tvdbId: 3, title: "Captain Meadow", year: 2024, network: nil, overview: "")],
+                        for: "Captain Why") == nil)
 
     let tags = FileTags.shared
     let tv = FileTags.Category(name: "TV", kind: "tv", folders: ["/queue/Disk2/TV-Shows", "/queue/Disk3/TV-Shows"], removeAfter: true)
     let movies = FileTags.Category(name: "Movies", kind: "movies", folders: ["/queue/Disk3/Movies"], removeAfter: true)
     tags.setLibrary(.init(categories: [tv, movies],
-                          shows: [.init(id: 7, title: "Severance", year: 2022, folder: "/queue/Disk2/TV-Shows/Severance (2022)", following: true)],
+                          shows: [.init(id: 7, title: "Gullwing", year: 2022, folder: "/queue/Disk2/TV-Shows/Gullwing (2022)", following: true)],
                           automatic: "tv-sonarr", free: ["/queue/Disk2": 10, "/queue/Disk3": 900], copies: ["h2": .init(status: "copying", why: nil)]))
     func e(_ path: String, dir: Bool = true) -> Entry {
         Entry(name: (path as NSString).lastPathComponent, path: path, isDir: dir, size: nil, mtime: nil)
     }
-    let show = tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)"), on: .nas)
+    let show = tags.tag(for: e("/queue/Disk2/TV-Shows/Gullwing (2022)"), on: .nas)
     check("a show's folder in TV is TV, solid, and knows its show",
           show?.label == "TV" && show?.inherited == false && show?.show?.id == 7 && show?.show?.following == true
-          && show?.showFolder == "/queue/Disk2/TV-Shows/Severance (2022)")
-    let ep = tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)/Season 2/S02E01.mkv", dir: false), on: .nas)
+          && show?.showFolder == "/queue/Disk2/TV-Shows/Gullwing (2022)")
+    let ep = tags.tag(for: e("/queue/Disk2/TV-Shows/Gullwing (2022)/Season 2/S02E01.mkv", dir: false), on: .nas)
     check("an episode inside it inherits, dimmed, and follows the same folder",
-          ep?.inherited == true && ep?.showFolder == "/queue/Disk2/TV-Shows/Severance (2022)" && ep?.show?.id == 7)
+          ep?.inherited == true && ep?.showFolder == "/queue/Disk2/TV-Shows/Gullwing (2022)" && ep?.show?.id == 7)
     check("a show Sonarr does not have is still TV, to follow by its folder's name",
-          tags.tag(for: e("/queue/Disk3/TV-Shows/Taskmaster"), on: .nas)?.show == nil
-          && tags.tag(for: e("/queue/Disk3/TV-Shows/Taskmaster"), on: .nas)?.showName == "Taskmaster")
+          tags.tag(for: e("/queue/Disk3/TV-Shows/Kettlemaster"), on: .nas)?.show == nil
+          && tags.tag(for: e("/queue/Disk3/TV-Shows/Kettlemaster"), on: .nas)?.showName == "Kettlemaster")
     let tvFolder = tags.tag(for: e("/queue/Disk2/TV-Shows"), on: .nas)
     check("a category's own folder is tagged with it where its volume lists it, as its own folder",
           tvFolder?.label == "TV" && tvFolder?.folder == true && tvFolder?.inherited == false && tvFolder?.showName == nil)
@@ -172,30 +172,30 @@ MainActor.assumeIsolated {
           tags.tag(for: e("/queue/Disk2"), on: .nas) == nil
           && tags.tag(for: e("/queue/Disk2/Music/Some.Show.S01E01"), on: .nas) == nil)
     check("inside a category folder, an item is not taken for the folder itself",
-          tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)"), on: .nas)?.folder == false)
+          tags.tag(for: e("/queue/Disk2/TV-Shows/Gullwing (2022)"), on: .nas)?.folder == false)
     check("a NAS item moves only within its own volume",
           FileTags.sameVolume(movies, as: "/queue/Disk3/TV-Shows/X") == "/queue/Disk3/Movies"
           && FileTags.sameVolume(movies, as: "/queue/Disk2/TV-Shows/X") == nil)
     check("a Mac item is sent to the roomiest folder", tags.roomiest(tv) == "/queue/Disk3/TV-Shows")
     check("a category folder, or a volume holding one, is never moved into another",
           tags.holdsCategoryFolder("/queue/Disk2/TV-Shows") && tags.holdsCategoryFolder("/queue/Disk3")
-          && !tags.holdsCategoryFolder("/queue/Disk2/TV-Shows/Severance (2022)") && !tags.holdsCategoryFolder("/queue/Disk2/TV"))
+          && !tags.holdsCategoryFolder("/queue/Disk2/TV-Shows/Gullwing (2022)") && !tags.holdsCategoryFolder("/queue/Disk2/TV"))
     check("this Mac has no category folders, so nothing there is tagged, whatever its name",
-          tags.tag(for: e("/tmp/incoming/Severance.S02E01.1080p.mkv", dir: false), on: .mac) == nil)
+          tags.tag(for: e("/tmp/incoming/Gullwing.S02E01.1080p.mkv", dir: false), on: .mac) == nil)
 
     SeedboxLink.shared.publish([], torrents: [
-        .init(hash: "h1", name: "Severance.S02E01.1080p", path: "/seedbox/downloads/tv-sonarr/Severance.S02E01.1080p", finished: true),
-        .init(hash: "h2", name: "Arthur.Christmas.2011.1080p.BluRay", path: "/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay", finished: true),
+        .init(hash: "h1", name: "Gullwing.S02E01.1080p", path: "/seedbox/downloads/tv-sonarr/Gullwing.S02E01.1080p", finished: true),
+        .init(hash: "h2", name: "Winter.Lantern.2011.1080p.BluRay", path: "/seedbox/downloads/Movies/Winter.Lantern.2011.1080p.BluRay", finished: true),
         .init(hash: "h3", name: "Some.Film.2020.2160p.WEB", path: "/seedbox/downloads/Some.Film.2020.2160p.WEB", finished: false),
     ])
     tags.setAutomaticRows(["h1": .init(showID: 7, status: "Copying to the NAS", canBring: false)])
-    let auto = tags.tag(for: e("/seedbox/downloads/tv-sonarr/Severance.S02E01.1080p"), on: .seedbox)
+    let auto = tags.tag(for: e("/seedbox/downloads/tv-sonarr/Gullwing.S02E01.1080p"), on: .seedbox)
     check("Automatic's own folder is TV, followed, with no change offered",
           auto?.automatic == true && auto?.show?.id == 7 && auto?.status == "Copying to the NAS" && auto?.torrent == "h1")
-    let film = tags.tag(for: e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay"), on: .seedbox)
+    let film = tags.tag(for: e("/seedbox/downloads/Movies/Winter.Lantern.2011.1080p.BluRay"), on: .seedbox)
     check("a torrent in the Movies folder is Movies, with its copy's progress",
           film?.label == "Movies" && film?.inherited == false && film?.status == "Copying to the NAS" && tags.copying("h2"))
-    let inside = tags.tag(for: e("/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay/movie.mkv", dir: false), on: .seedbox)
+    let inside = tags.tag(for: e("/seedbox/downloads/Movies/Winter.Lantern.2011.1080p.BluRay/movie.mkv", dir: false), on: .seedbox)
     check("a file inside it inherits, without the progress", inside?.inherited == true && inside?.status == nil)
     check("loose in the downloads folder is untagged, however much its name says Movies",
           tags.tag(for: e("/seedbox/downloads/Some.Film.2020.2160p.WEB"), on: .seedbox) == nil)
@@ -217,25 +217,25 @@ MainActor.assumeIsolated {
     let merged = FileTags.Library(categories: [tv, movies], shows: [], automatic: "TV", free: [:], copies: [:])
     tags.setLibrary(merged)
     SeedboxLink.shared.publish([], torrents: [
-        .init(hash: "h4", name: "Severance.S02E02.1080p", path: "/seedbox/downloads/TV/Severance.S02E02.1080p", finished: true),
+        .init(hash: "h4", name: "Gullwing.S02E02.1080p", path: "/seedbox/downloads/TV/Gullwing.S02E02.1080p", finished: true),
         .init(hash: "h5", name: "Some.Show.S01E01.720p", path: "/seedbox/downloads/TV/Some.Show.S01E01.720p", finished: true),
     ])
     tags.setAutomaticRows(["h4": .init(showID: nil, status: "Copying to the NAS", canBring: false)])
-    let autoRow = tags.tag(for: e("/seedbox/downloads/TV/Severance.S02E02.1080p"), on: .seedbox)
+    let autoRow = tags.tag(for: e("/seedbox/downloads/TV/Gullwing.S02E02.1080p"), on: .seedbox)
     let mineRow = tags.tag(for: e("/seedbox/downloads/TV/Some.Show.S01E01.720p"), on: .seedbox)
     check("in one TV folder, Automatic's torrent is Automatic's and yours is the TV category's",
           autoRow?.automatic == true && mineRow?.automatic == false && mineRow?.category?.name == "TV",
           "\(String(describing: autoRow?.automatic)) \(String(describing: mineRow?.automatic))")
     tags.setLibrary(.init(categories: [tv, movies],
-                          shows: [.init(id: 7, title: "Severance", year: 2022, folder: "/queue/Disk2/TV-Shows/Severance (2022)", following: true)],
+                          shows: [.init(id: 7, title: "Gullwing", year: 2022, folder: "/queue/Disk2/TV-Shows/Gullwing (2022)", following: true)],
                           automatic: "tv-sonarr", free: ["/queue/Disk2": 10, "/queue/Disk3": 900], copies: ["h2": .init(status: "copying", why: nil)]))
     SeedboxLink.shared.publish([], torrents: [
-        .init(hash: "h1", name: "Severance.S02E01.1080p", path: "/seedbox/downloads/tv-sonarr/Severance.S02E01.1080p", finished: true),
-        .init(hash: "h2", name: "Arthur.Christmas.2011.1080p.BluRay", path: "/seedbox/downloads/Movies/Arthur.Christmas.2011.1080p.BluRay", finished: true),
+        .init(hash: "h1", name: "Gullwing.S02E01.1080p", path: "/seedbox/downloads/tv-sonarr/Gullwing.S02E01.1080p", finished: true),
+        .init(hash: "h2", name: "Winter.Lantern.2011.1080p.BluRay", path: "/seedbox/downloads/Movies/Winter.Lantern.2011.1080p.BluRay", finished: true),
         .init(hash: "h3", name: "Some.Film.2020.2160p.WEB", path: "/seedbox/downloads/Some.Film.2020.2160p.WEB", finished: false),
     ])
     check("'..' is never tagged",
-          tags.tag(for: Entry(name: "..", path: "/queue/Disk2/TV-Shows/Severance (2022)", isDir: true, size: nil, mtime: nil),
+          tags.tag(for: Entry(name: "..", path: "/queue/Disk2/TV-Shows/Gullwing (2022)", isDir: true, size: nil, mtime: nil),
                    on: .nas) == nil)
     func f(_ name: String, _ size: Int64) -> Entry {
         Entry(name: (name as NSString).lastPathComponent, path: "/d/" + name, isDir: false, size: size, mtime: nil)
@@ -617,7 +617,7 @@ MainActor.assumeIsolated {
 
     tags.setLibrary(nil)
     check("without the NAS service nothing is tagged or followable",
-          tags.tag(for: e("/queue/Disk2/TV-Shows/Severance (2022)"), on: .nas) == nil && !tags.canFollow)
+          tags.tag(for: e("/queue/Disk2/TV-Shows/Gullwing (2022)"), on: .nas) == nil && !tags.canFollow)
 }
 
 // Moves across NAS volumes, and favorites that two panes share a filesystem's list of.

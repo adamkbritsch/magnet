@@ -362,7 +362,7 @@ class AfterReview(SeasonFolders):
         self.assertEqual(len(self.ls("Season 3")), 4)
 
     def test_release_folders_named_like_extras_are_still_seasons(self):
-        self.file("Interview.with.the.Vampire.S02.1080p.WEB-DL/Ep.S02E01.mkv", 2, 1)
+        self.file("Interview.with.the.Baron.S02.1080p.WEB-DL/Ep.S02E01.mkv", 2, 1)
         self.file("Book 1b - Extras/Animatic.mp4", 1, 15)
         self.file("Featurettes/Making Of.mkv", 0)
         new = self.imported("Season 02/Ep.S02E02.mkv", 2, 2)

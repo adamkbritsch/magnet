@@ -49,9 +49,9 @@ check("an event already read is not read again", entry(log, "bb")?.outcome == .d
 
 // Refused, then blocklisted: the reason is what matters.
 log.absorb([
-    ev(6, "held", "cc", "South Park S29E06 [1080p]: held -- waiting for the file list", at: 0),
-    ev(7, "rejected", "cc", "South Park S29E06 [1080p]: rejected -- contains an executable (.exe)", at: 5),
-    ev(8, "blocklisted", "cc", "South Park S29E06 [1080p]: Sonarr blocklisted it and will look for another", at: 5),
+    ev(6, "held", "cc", "Gravel Lane S29E06 [1080p]: held -- waiting for the file list", at: 0),
+    ev(7, "rejected", "cc", "Gravel Lane S29E06 [1080p]: rejected -- contains an executable (.exe)", at: 5),
+    ev(8, "blocklisted", "cc", "Gravel Lane S29E06 [1080p]: Sonarr blocklisted it and will look for another", at: 5),
 ])
 check("a refused torrent failed", entry(log, "cc")?.outcome == .failed)
 check("with the reason, not the blocklisting after it",
@@ -59,17 +59,17 @@ check("with the reason, not the blocklisting after it",
 
 // Failed, then tried again and imported: the last word wins.
 log.absorb([
-    ev(9, "transfer", "dd", "South Park S29E01: Sonarr finished without importing it", at: 0),
+    ev(9, "transfer", "dd", "Gravel Lane S29E01: Sonarr finished without importing it", at: 0),
 ])
 check("Sonarr finishing without importing is a failure", entry(log, "dd")?.outcome == .failed)
 log.absorb([
-    ev(10, "transfer", "dd", "South Park S29E01: copying to the NAS", at: 100),
-    ev(11, "transferred", "dd", "South Park S29E01: on the NAS", at: 160, upgrade: true, show: "South Park S29E01"),
-    ev(12, "imported", "dd", "South Park S29E01: imported -- on the NAS; removed from the seedbox", at: 160),
+    ev(10, "transfer", "dd", "Gravel Lane S29E01: copying to the NAS", at: 100),
+    ev(11, "transferred", "dd", "Gravel Lane S29E01: on the NAS", at: 160, upgrade: true, show: "Gravel Lane S29E01"),
+    ev(12, "imported", "dd", "Gravel Lane S29E01: imported -- on the NAS; removed from the seedbox", at: 160),
 ])
 check("a later import replaces the failure", entry(log, "dd")?.outcome == .done)
 check("and the upgrade is not lost to the import after it",
-      entry(log, "dd")?.text == "Upgraded in the library as South Park S29E01", entry(log, "dd")?.text ?? "nil")
+      entry(log, "dd")?.text == "Upgraded in the library as Gravel Lane S29E01", entry(log, "dd")?.text ?? "nil")
 
 log.absorb([ev(13, "held", "ee", "Something: held -- waiting for the file list")])
 check("a torrent still under way is not listed", !log.list.contains { $0.id == "ee" })

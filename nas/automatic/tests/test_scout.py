@@ -134,8 +134,8 @@ class ScoutTests(Harness):
         self.assertEqual(self.sn.looked, [5], "and it keeps to the pace")
 
     def test_in_the_library_too_a_second_copy_as_good_is_not_taken(self):
-        # VisionQuest S01E05, 2026-10-28: the 4K copy finished and left Sonarr's queue,
-        # the library still held the 1080p, and a plain search took a second 4K copy.
+        # The 4K copy has finished and left Sonarr's queue while the library still holds the
+        # 1080p. A plain search would then take a second 4K copy.
         self._finished_first_copy(score=13825)
         self.sn.has_file.add(5)
         self.sn.releases[5] = [{"guid": "flux", "indexerId": 1, "approved": True, "customFormatScore": 13825}]

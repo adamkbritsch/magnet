@@ -38,7 +38,7 @@ struct TorrentHistoryLog: Codable, Equatable {
         let subject: String?
         let detail: String
         let upgrade: Bool
-        /// "South Park S29E06", when the NAS knows the episode.
+        /// "Gravel Lane S29E06", when the NAS knows the episode.
         let show: String?
     }
 

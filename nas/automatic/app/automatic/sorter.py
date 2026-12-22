@@ -287,7 +287,7 @@ def _title_parts(name):
     stem, ext = os.path.splitext(n)
     if ext.lower() in MEDIA:
         n = stem
-    # A year at the very start is part of the title ("2001 A Space Odyssey").
+    # A year at the very start is part of the title ("2001 A Quiet Voyage").
     year = next((m for m in YEAR.finditer(n) if m.start() > 0), None)
     marks = [m.start() for rx in (QUALITY, EPISODE, SEASON) for m in [rx.search(n)] if m and m.start() > 0]
     marks += [year.start()] if year else []
@@ -323,7 +323,7 @@ def with_year(title, year):
 
 def film_folder(title, year):
     """The folder for a film as Plex lists it: "Old Film (2011)". A title a folder cannot
-    hold is written the way the library's renamer writes it: "Mission - Impossible (1996)"."""
+    hold is written the way the library's renamer writes it: "Harbour - Unlit (1996)"."""
     t = str(title).replace("/", " ").replace(":", " -")
     t = re.sub(r"\s+", " ", re.sub(r'[<>"\\|?*]', "", t)).strip()
     return with_year(t, year)
@@ -1869,8 +1869,8 @@ class Sorter:
 
     def _film_folder(self, cat, name):
         """The library's folder for the film `name` names, if it has one: a folder of that
-        very name first, else a "Title (Year)" one of the same title and year ("Mission
-        Impossible (1996)"). Collection folders (a folder that is no film's, holding film
+        very name first, else a "Title (Year)" one of the same title and year ("Harbour
+        Unlit (1996)"). Collection folders (a folder that is no film's, holding film
         folders) are looked inside, a few levels deep. A folder under a release name is not a
         film's folder: the library's renamers never look inside one."""
         want = title_year(name)

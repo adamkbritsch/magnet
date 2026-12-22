@@ -13,15 +13,15 @@ func q(_ s: String) -> String? { ChoiceLog.query(from: URL(string: s)!) }
 print("Search terms come back out of a results URL")
 // The shapes these sites actually use.
 check("1337x puts the terms in the path",
-      q("https://1337x.to/search/dune+part+two/1/") == "dune part two", q("https://1337x.to/search/dune+part+two/1/") ?? "nil")
+      q("https://1337x.to/search/paper+harbour+two/1/") == "paper harbour two", q("https://1337x.to/search/paper+harbour+two/1/") ?? "nil")
 check("and the page number after them is not the query",
-      q("https://1337x.to/search/interstellar/2/") == "interstellar", q("https://1337x.to/search/interstellar/2/") ?? "nil")
+      q("https://1337x.to/search/gullwing/2/") == "gullwing", q("https://1337x.to/search/gullwing/2/") ?? "nil")
 check("Nyaa uses a query parameter",
-      q("https://nyaa.si/?f=0&c=0_0&q=frieren") == "frieren", q("https://nyaa.si/?f=0&c=0_0&q=frieren") ?? "nil")
+      q("https://nyaa.si/?f=0&c=0_0&q=tamsel") == "tamsel", q("https://nyaa.si/?f=0&c=0_0&q=tamsel") ?? "nil")
 check("so does a plain ?s= search",
-      q("https://audiobookbay.lu/?s=sanderson") == "sanderson", q("https://audiobookbay.lu/?s=sanderson") ?? "nil")
+      q("https://audiobookbay.lu/?s=quillfeather") == "quillfeather", q("https://audiobookbay.lu/?s=quillfeather") ?? "nil")
 check("percent-encoded spaces decode",
-      q("https://x.example/search/the%20thing/") == "the thing", q("https://x.example/search/the%20thing/") ?? "nil")
+      q("https://x.example/search/the%20otter/") == "the otter", q("https://x.example/search/the%20otter/") ?? "nil")
 
 print("\nA page that is not a search has no query")
 check("a torrent detail page", q("https://1337x.to/torrent/123456/Some.Release/") == nil,

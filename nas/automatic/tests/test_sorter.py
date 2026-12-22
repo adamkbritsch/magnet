@@ -170,21 +170,21 @@ class FakeMatcher:
 
 class Names(unittest.TestCase):
     def test_what_a_name_says(self):
-        self.assertEqual(so.classify("Arthur Christmas 2011 MULTi 1080p WEB H264-FW"), so.MOVIES)
-        self.assertEqual(so.classify("Hunting Season 2013 1080p BluRay x264"), so.MOVIES)
+        self.assertEqual(so.classify("Winter Lantern 2011 MULTi 1080p WEB H264-GRP"), so.MOVIES)
+        self.assertEqual(so.classify("Lantern Season 2013 1080p BluRay x264"), so.MOVIES)
         self.assertEqual(so.classify("Show.S01E05.1080p.WEB.h264"), so.TV)
-        self.assertEqual(so.classify("The Bear S03 1080p WEB"), so.TV)
+        self.assertEqual(so.classify("The Otter S03 1080p WEB"), so.TV)
         self.assertEqual(so.classify("Show 1x05 HDTV"), so.TV)
-        self.assertIsNone(so.classify("War and Peace Alexander Scourby"))
+        self.assertIsNone(so.classify("Salt and Timber Nora Quillfeather"))
         self.assertIsNone(so.classify("Some Album 2011 FLAC"), "a year alone is not a movie")
 
     def test_episode_and_show_from_a_name(self):
-        self.assertEqual(so.episode_of("the.bear.s03e04.mkv"), (3, 4))
+        self.assertEqual(so.episode_of("the.otter.s03e04.mkv"), (3, 4))
         self.assertEqual(so.episode_of("Show S02 1080p"), (2, None))
-        self.assertEqual(so.show_title("Its.Always.Sunny.in.Philadelphia.S18E10.1080p"), "Its Always Sunny in Philadelphia")
-        self.assertEqual(so.show_title("Doctor.Who.2005.S14E01"), "Doctor Who")
-        self.assertEqual(so.norm("It's Always Sunny in Philadelphia (2005)"), so.norm("Its Always Sunny in Philadelphia"))
-        self.assertEqual(so.norm("The Office (US)"), "office us")
+        self.assertEqual(so.show_title("Its.Never.Quiet.in.Bramblewick.S18E10.1080p"), "Its Never Quiet in Bramblewick")
+        self.assertEqual(so.show_title("Captain.Why.2005.S14E01"), "Captain Why")
+        self.assertEqual(so.norm("It's Never Quiet in Bramblewick (2005)"), so.norm("Its Never Quiet in Bramblewick"))
+        self.assertEqual(so.norm("The Workshop (US)"), "workshop us")
 
 
 class Sorting(unittest.TestCase):
@@ -390,14 +390,14 @@ class Sorting(unittest.TestCase):
         self.assertEqual(len(self.relay.jobs), 1)
 
     def test_a_new_show_plex_does_not_know_is_asked_about_and_a_rename_names_its_folder(self):
-        self.s.matcher = FakeMatcher({"show": [("Severance", 2022)]})
-        self.torrent("a" * 40, "Sevrance.S02E01.2160p.WEB", [("Sevrance.S02E01.2160p.WEB.mkv", 6 * GB)])
+        self.s.matcher = FakeMatcher({"show": [("Gullwing", 2022)]})
+        self.torrent("a" * 40, "Gulwing.S02E01.2160p.WEB", [("Gulwing.S02E01.2160p.WEB.mkv", 6 * GB)])
         self.s.tick()
         self.assertEqual(self.relay.jobs, [])
-        self.assertEqual(self.s.unmatched_items()["items"][0]["suggest"], "Sevrance")
-        self.s.unmatched_action("a" * 40, "rename", name="Severance (2022)")
+        self.assertEqual(self.s.unmatched_items()["items"][0]["suggest"], "Gulwing")
+        self.s.unmatched_action("a" * 40, "rename", name="Gullwing (2022)")
         self.s.tick()
-        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Severance (2022)/Season 2")
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Gullwing (2022)/Season 2")
 
     def test_with_plex_not_answering_it_goes_ahead_as_before(self):
         self.s.matcher = FakeMatcher()
@@ -646,8 +646,8 @@ class Sorting(unittest.TestCase):
         self.assertIsNone(self.relay.names[1][0], "the file keeps its own name")
 
     def test_a_plex_title_a_folder_cannot_hold_is_written_the_way_the_renamer_writes_it(self):
-        self.assertEqual(so.film_folder("Mission: Impossible", 1996), "Mission - Impossible (1996)")
-        self.assertEqual(so.film_folder("Face/Off", 1997), "Face Off (1997)")
+        self.assertEqual(so.film_folder("Harbour: Unlit", 1996), "Harbour - Unlit (1996)")
+        self.assertEqual(so.film_folder("Tic/Tock", 1997), "Tic Tock (1997)")
         self.assertEqual(so.film_folder('What "Is" It? <Cut|1>*', 2005), "What Is It Cut1 (2005)")
         self.assertEqual(so.film_folder("Untitled", None), "Untitled")
         self.assertEqual(so.film_folder("Example Film (2021)", 2021), "Example Film (2021)", "never twice")
@@ -669,8 +669,8 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.relay.made, [])
 
     def test_a_film_folder_written_a_little_differently_takes_the_new_version_too(self):
-        folder = self.entry("/queue/Disk3/Movies", "Mission - Impossible (1996)", True)
-        self.torrent("a" * 40, "Mission.Impossible.1996.2160p.WEB-GRP", [("Mission.Impossible.1996.2160p.mkv", 5 * GB)])
+        folder = self.entry("/queue/Disk3/Movies", "Harbour - Unlit (1996)", True)
+        self.torrent("a" * 40, "Harbour.Unlit.1996.2160p.WEB-GRP", [("Harbour.Unlit.1996.2160p.mkv", 5 * GB)])
         self.s.tick()
         self.assertEqual([dest for _, _, dest in self.relay.jobs], [folder])
 
@@ -705,14 +705,14 @@ class Sorting(unittest.TestCase):
 
     def test_one_file_in_a_folder_of_its_own_is_copied_from_where_it_is(self):
         # qBittorrent's content path for a one-file torrent is the FILE, even inside a folder.
-        name = "Avengers.Doomsday.2026.1080p.HDTS.x264-BOTHD"
-        inner = "Avengers.Doomsday.2026.1080p.HDTS.x264.CHS -BOTHD.mkv"
+        name = "Paper.Harbour.2026.1080p.HDTS.x264-GRP"
+        inner = "Paper.Harbour.2026.1080p.HDTS.x264.CHS -GRP.mkv"
         self.torrent("a" * 40, name, [(f"{name}/{inner}", 3 * GB)])
         self.qb.torrents[0]["content_path"] = f"/downloads/Movies/{name}/{inner}"
         self.s.tick()
         ((_, src, dest),) = self.relay.jobs
         self.assertEqual(src, f"/seedbox/downloads/Movies/{name}/{inner}", "not .../file.mkv/file.mkv")
-        self.assertEqual(dest, "/queue/Disk2/Movies/Avengers Doomsday (2026)")
+        self.assertEqual(dest, "/queue/Disk2/Movies/Paper Harbour (2026)")
 
     def test_no_folder_is_filled_past_the_floor(self):
         self.relay._free = {"/queue/Media": 54 * GB, "/queue/Disk2": 52 * GB, "/queue/Disk3": 40 * GB}
@@ -733,15 +733,15 @@ class Sorting(unittest.TestCase):
 
     # -- TV --------------------------------------------------------------------------
     def test_an_episode_goes_into_its_shows_season_folder_on_the_shows_own_volume(self):
-        show = os.path.join(self.here["Media"], "It's Always Sunny in Philadelphia (2005)")
+        show = os.path.join(self.here["Media"], "It's Never Quiet in Bramblewick (2005)")
         os.makedirs(os.path.join(show, "Season 18"))
-        self.torrent("a" * 40, "Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB",
-                     [("Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB.mkv", 900 * 1024 ** 2)])
+        self.torrent("a" * 40, "Its.Never.Quiet.in.Bramblewick.S18E10.1080p.WEB",
+                     [("Its.Never.Quiet.in.Bramblewick.S18E10.1080p.WEB.mkv", 900 * 1024 ** 2)])
         self.s.tick()
         ((_, src, dest),) = self.relay.jobs
-        self.assertEqual(dest, "/queue/Media/TV-Shows/It's Always Sunny in Philadelphia (2005)/Season 18",
+        self.assertEqual(dest, "/queue/Media/TV-Shows/It's Never Quiet in Bramblewick (2005)/Season 18",
                          "the show's volume, not the roomiest one")
-        self.assertEqual(src, "/seedbox/downloads/TV/Its.Always.Sunny.in.Philadelphia.S18E10.1080p.WEB")
+        self.assertEqual(src, "/seedbox/downloads/TV/Its.Never.Quiet.in.Bramblewick.S18E10.1080p.WEB")
 
     def test_a_new_season_is_named_like_the_shows_others(self):
         show = os.path.join(self.here["Disk2"], "Show (2019)")
@@ -751,17 +751,17 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Show (2019)/Season 02")
 
     def test_sonarr_knows_the_show_by_another_name(self):
-        os.makedirs(os.path.join(self.here["Disk3"], "The Office (US)", "Season 3"))
-        self.sonarr.parsed["Office.US.S03E01.720p"] = {"series": {"path": self.here["Disk3"] + "/The Office (US)"}}
-        self.torrent("a" * 40, "Office.US.S03E01.720p", [("Office.US.S03E01.720p.mkv", GB)])
+        os.makedirs(os.path.join(self.here["Disk3"], "The Workshop (US)", "Season 3"))
+        self.sonarr.parsed["Workshop.US.S03E01.720p"] = {"series": {"path": self.here["Disk3"] + "/The Workshop (US)"}}
+        self.torrent("a" * 40, "Workshop.US.S03E01.720p", [("Workshop.US.S03E01.720p.mkv", GB)])
         self.s.tick()
-        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk3/TV-Shows/The Office (US)/Season 3")
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk3/TV-Shows/The Workshop (US)/Season 3")
 
     def test_a_show_the_library_lacks_is_made_on_the_roomiest_tv_folder(self):
-        self.sonarr.lookups["Severance"] = [{"title": "Severance", "year": 2022}]
-        self.torrent("a" * 40, "Severance.S02E01.2160p.WEB", [("Severance.S02E01.2160p.WEB.mkv", 6 * GB)])
+        self.sonarr.lookups["Gullwing"] = [{"title": "Gullwing", "year": 2022}]
+        self.torrent("a" * 40, "Gullwing.S02E01.2160p.WEB", [("Gullwing.S02E01.2160p.WEB.mkv", 6 * GB)])
         self.s.tick()
-        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Severance (2022)/Season 2")
+        self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Gullwing (2022)/Season 2")
 
     def test_a_show_whose_sonarr_title_ends_with_its_year_gets_the_year_once(self):
         # Sonarr's {Series TitleYear}: a title already ending in "(year)" is kept as it is.
@@ -777,18 +777,18 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.relay.jobs[0][2], "/queue/Disk2/TV-Shows/Example Show (2023)/Season 1")
 
     def test_a_season_pack_is_split_by_episode_and_its_samples_left(self):
-        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
-        pack = "The.Bear.S03.1080p.WEB"
-        self.torrent("a" * 40, pack, [(f"{pack}/The.Bear.S03E0{i}.mkv", GB) for i in (1, 2)]
-                     + [(f"{pack}/The.Bear.S03E01.srt", 5000), (f"{pack}/sample.mkv", 30 * 1024 ** 2)])
+        os.makedirs(os.path.join(self.here["Media"], "The Otter (2022)", "Season 3"))
+        pack = "The.Otter.S03.1080p.WEB"
+        self.torrent("a" * 40, pack, [(f"{pack}/The.Otter.S03E0{i}.mkv", GB) for i in (1, 2)]
+                     + [(f"{pack}/The.Otter.S03E01.srt", 5000), (f"{pack}/sample.mkv", 30 * 1024 ** 2)])
         self.s.tick()
         got = sorted(src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs)
-        self.assertEqual(got, ["The.Bear.S03E01.mkv", "The.Bear.S03E01.srt", "The.Bear.S03E02.mkv"])
-        self.assertEqual({d for _, _, d in self.relay.jobs}, {"/queue/Media/TV-Shows/The Bear (2022)/Season 3"})
+        self.assertEqual(got, ["The.Otter.S03E01.mkv", "The.Otter.S03E01.srt", "The.Otter.S03E02.mkv"])
+        self.assertEqual({d for _, _, d in self.relay.jobs}, {"/queue/Media/TV-Shows/The Otter (2022)/Season 3"})
 
     def test_only_the_episode_files_go_never_the_folder_readmes_or_extras(self):
-        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
-        one = "The.Bear.S03E05.1080p.WEB"
+        os.makedirs(os.path.join(self.here["Media"], "The Otter (2022)", "Season 3"))
+        one = "The.Otter.S03E05.1080p.WEB"
         self.torrent("a" * 40, one, [(f"{one}/{one}.mkv", GB), (f"{one}/{one}.nfo", 900),
                                      (f"{one}/README.txt", 900), (f"{one}/Featurette.mkv", 300 * 1024 ** 2),
                                      (f"{one}/{one}.en.srt", 5000), (f"{one}/cover.jpg", 9000)])
@@ -797,13 +797,13 @@ class Sorting(unittest.TestCase):
         self.assertEqual(got, [f"{one}.en.srt", f"{one}.mkv"], "an unnamed extra beside the episode stays behind")
 
     def test_one_episode_taken_from_a_season_pack_is_copied_alone(self):
-        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
-        pack = "The.Bear.S03.1080p.WEB"
-        self.torrent("a" * 40, pack, [(f"{pack}/The.Bear.S03E0{i}.mkv", GB) for i in (1, 2, 3)])
+        os.makedirs(os.path.join(self.here["Media"], "The Otter (2022)", "Season 3"))
+        pack = "The.Otter.S03.1080p.WEB"
+        self.torrent("a" * 40, pack, [(f"{pack}/The.Otter.S03E0{i}.mkv", GB) for i in (1, 2, 3)])
         for f in self.qb.file_lists["a" * 40]:
             f["priority"] = 1 if "E02" in f["name"] else 0
         self.s.tick()
-        self.assertEqual([src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs], ["The.Bear.S03E02.mkv"],
+        self.assertEqual([src.rsplit("/", 1)[1] for _, src, _ in self.relay.jobs], ["The.Otter.S03E02.mkv"],
                          "the episodes set not to download are not copied")
 
     def test_episode_rules(self):
@@ -828,25 +828,25 @@ class Sorting(unittest.TestCase):
                          ["Example Show (2016) - S01E01 - Pilot.mkv", "Example Show (2016) - S01E02 - Two.mkv"])
 
     def test_files_places_a_nas_items_episodes_into_its_shows_season_folder(self):
-        os.makedirs(os.path.join(self.here["Disk2"], "Severance (2022)", "Season 01"))
-        item = "/queue/Disk2/Downloads/Severance.S02.1080p"
-        body = {"category": "TV", "name": "Severance.S02.1080p", "volume": "/queue/Disk2",
-                "files": [{"path": f"{item}/Severance.S02E0{i}.mkv", "size": GB} for i in (1, 2)]
-                + [{"path": f"{item}/RARBG.txt", "size": 10}, {"path": f"{item}/Severance.S02E01.srt", "size": 10}]}
+        os.makedirs(os.path.join(self.here["Disk2"], "Gullwing (2022)", "Season 01"))
+        item = "/queue/Disk2/Downloads/Gullwing.S02.1080p"
+        body = {"category": "TV", "name": "Gullwing.S02.1080p", "volume": "/queue/Disk2",
+                "files": [{"path": f"{item}/Gullwing.S02E0{i}.mkv", "size": GB} for i in (1, 2)]
+                + [{"path": f"{item}/RARBG.txt", "size": 10}, {"path": f"{item}/Gullwing.S02E01.srt", "size": 10}]}
         dry = self.s.place(dict(body, dry=True))
-        self.assertEqual(dry["show"], "/queue/Disk2/TV-Shows/Severance (2022)")
+        self.assertEqual(dry["show"], "/queue/Disk2/TV-Shows/Gullwing (2022)")
         self.assertEqual([p["path"].rsplit("/", 1)[1] for p in dry["places"]],
-                         ["Severance.S02E01.mkv", "Severance.S02E02.mkv", "Severance.S02E01.srt"])
-        self.assertEqual({p["dest"] for p in dry["places"]}, {"/queue/Disk2/TV-Shows/Severance (2022)/Season 02"})
+                         ["Gullwing.S02E01.mkv", "Gullwing.S02E02.mkv", "Gullwing.S02E01.srt"])
+        self.assertEqual({p["dest"] for p in dry["places"]}, {"/queue/Disk2/TV-Shows/Gullwing (2022)/Season 02"})
         self.assertEqual(self.relay.made, [], "a dry run makes nothing")
         self.s.place(body)
-        self.assertIn("/queue/Disk2/TV-Shows/Severance (2022)/Season 02", self.relay.made)
+        self.assertIn("/queue/Disk2/TV-Shows/Gullwing (2022)/Season 02", self.relay.made)
 
     def test_a_new_show_from_a_nas_item_is_made_on_its_own_volume(self):
-        self.sonarr.lookups["Andor"] = [{"title": "Andor", "year": 2022}]
-        got = self.s.place({"category": "TV", "name": "Andor.S01E01.2160p", "volume": "/queue/Media", "dry": True,
-                            "files": [{"path": "/queue/Media/Downloads/Andor.S01E01.2160p.mkv", "size": GB}]})
-        self.assertEqual(got["places"][0]["dest"], "/queue/Media/TV-Shows/Andor (2022)/Season 1",
+        self.sonarr.lookups["Tamsel"] = [{"title": "Tamsel", "year": 2022}]
+        got = self.s.place({"category": "TV", "name": "Tamsel.S01E01.2160p", "volume": "/queue/Media", "dry": True,
+                            "files": [{"path": "/queue/Media/Downloads/Tamsel.S01E01.2160p.mkv", "size": GB}]})
+        self.assertEqual(got["places"][0]["dest"], "/queue/Media/TV-Shows/Tamsel (2022)/Season 1",
                          "same volume, so it moves instead of copying")
 
     def test_placing_refuses_what_has_no_episode_or_is_not_tv(self):
@@ -950,9 +950,9 @@ class Sorting(unittest.TestCase):
 
     def test_with_the_check_off_the_whole_download_is_copied_as_it_is(self):
         self.s.change({"action": "update", "name": "TV", "check_files": False})
-        os.makedirs(os.path.join(self.here["Media"], "The Bear (2022)", "Season 3"))
-        pack = "The.Bear.S03.1080p.WEB"
-        self.torrent("a" * 40, pack, [(f"{pack}/The.Bear.S03E01.mkv", GB), (f"{pack}/Bonus/Setup.exe", 900),
+        os.makedirs(os.path.join(self.here["Media"], "The Otter (2022)", "Season 3"))
+        pack = "The.Otter.S03.1080p.WEB"
+        self.torrent("a" * 40, pack, [(f"{pack}/The.Otter.S03E01.mkv", GB), (f"{pack}/Bonus/Setup.exe", 900),
                                       (f"{pack}/readme.txt", 10)], category="TV")
         self.s.tick()
         self.assertNotIn("a" * 40, self.qb.deleted)
@@ -1597,11 +1597,11 @@ class Sorting(unittest.TestCase):
         self.assertEqual(so.title_year("Old.Film.2011.2160p.WEB-GRP"), ("old film", 2011))
         self.assertEqual(so.title_year("Old Film (2011)"), ("old film", 2011))
         self.assertEqual(so.title_year("Old.Film.2011.1080p.BluRay.mkv"), ("old film", 2011))
-        self.assertEqual(so.title_year("2001 A Space Odyssey (1968)"), ("2001 a space odyssey", 1968))
-        self.assertEqual(so.title_year("2001.A.Space.Odyssey.1968.2160p.UHD"), ("2001 a space odyssey", 1968))
+        self.assertEqual(so.title_year("2001 A Quiet Voyage (1968)"), ("2001 a quiet voyage", 1968))
+        self.assertEqual(so.title_year("2001.A.Quiet.Voyage.1968.2160p.UHD"), ("2001 a quiet voyage", 1968))
         self.assertEqual(so.title_year("Sintel"), ("sintel", None))
         self.assertEqual(so.display_title("Old.Film.2011.1080p.BluRay.mkv"), "Old Film (2011)")
-        self.assertEqual(so.display_title("2001.A.Space.Odyssey.1968.2160p.UHD.mkv"), "2001 A Space Odyssey (1968)")
+        self.assertEqual(so.display_title("2001.A.Quiet.Voyage.1968.2160p.UHD.mkv"), "2001 A Quiet Voyage (1968)")
         self.assertEqual(so.display_title("Sintel.mkv"), "Sintel")
 
     def test_paused_nothing_moves(self):
