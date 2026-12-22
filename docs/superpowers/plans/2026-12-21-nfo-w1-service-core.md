@@ -1326,3 +1326,114 @@ git commit -m "NFO: new movie files renamed from their .nfo, behind the setting,
     - every rename has its line in `DATA_DIR/renames.jsonl`;
     - no `nfo-rename-halted`.
   - Report to the hub in 3-5 lines.
+
+---
+
+## Phase c: what W4 needs from W1 (hub and the owner, 2026-12-22)
+
+W4 Task 21 waits on Tasks 16-18. The owner's ruling: "intelligence bug, make it smarter so it knows how
+to handle this". The hub's points, verbatim in substance:
+- each floor attribute is stated, evidenced, inferred or unknown; an unknown is never worse;
+- an unknown floor attribute makes the link "unconfirmed": kept, ranked lower, and W4 looks for evidence;
+- rank: stated or evidenced, then inferred, then unconfirmed;
+- spec rules: a UHD BluRay with DV has an HDR10 base; DV profile 7 or 8 has an HDR10 base, profile 5 none; DV
+  with HDR in the name has both; streaming DV with no HDR word and no evidence is unconfirmed;
+- a learned rules table, starting at 3 agreeing findings;
+- full names from the torrent's metadata; the spelling variants (DDP5 1, DD+5.1, EAC3, E-AC-3, DoVi, DV.HDR10,
+  HDR10Plus, the Atmos spellings);
+- the .nfo records each attribute's state;
+- a size check: a release under half the owner's copy's bitrate (size over runtime) counts as worse; Automatic
+  sets the threshold and records it;
+- the new accept count on the 31 candidates of the first test show goes to the hub.
+
+**Rulings Automatic made (sent to the hub with this section):**
+- **P1. Floor attributes:** resolution, source, hdr, dv, audio, channels, atmos (names from `doc.QUALITY_ATTRS`;
+  a DV profile is the dv value, `"P5"`, `"P7"`, `"P8"`, or `"DV"` with no profile).
+- **P2. Rank order:** same size as the NAS file first, as now, then the tier (stated or evidenced 0, inferred 1,
+  unconfirmed 2), then group, kind and seeders. Same size first because it is the strongest sign of the same
+  release.
+- **P3. Size floor:** `BITRATE_FLOOR = 0.5`. A candidate under half the NAS size is worse (no match). Runtime is
+  the same film, so the bitrate ratio is the size ratio. It is checked only when both sizes are known and both
+  cover the same thing: two films, or the same season and episodes. Never for a stand-in, since a master's size
+  says nothing.
+- **P4. Learned rules:** keyed by (group, source, attribute), in store kv `nfo.learned`. A rule infers its value
+  once `LEARN_MIN = 3` findings agree and none disagrees; one disagreement retires it.
+
+### Task 16: `PUT /v1/nfo/first`, the links that gate an action
+
+**Files:** Modify `app/automatic/nfo/service.py`, `app/automatic/api.py`; Test `tests/test_nfo_api.py`.
+
+**Interfaces:**
+- Consumes: `check.META_FIRST_KEY` (`"nfo.meta.first"`, W4 reads it every tick).
+- Produces: `PUT /v1/nfo/first {"targets": [relay path, ...]}` -> 200 `{"targets": [...]}`. It replaces the
+  list: each a string starting `/queue/`, deduplicated in order, at most `FIRST_MAX = 500`; anything else 400 and
+  nothing changes. W9's offload and bring-back call `Nfo.set_first(targets)` directly.
+
+- [ ] **Step 1: Write the failing tests:** `test_put_first_replaces_the_list`, `test_put_first_refuses_a_path_outside_the_relay`
+  (nothing stored), `test_put_first_needs_the_token` (401), `test_put_first_dedupes_and_caps`.
+- [ ] **Step 2: Run** `python3 -m unittest test_nfo_api`. Expected: FAIL (404).
+- [ ] **Step 3: Implement.** **Step 4: Run.** Expected: PASS. **Step 5: Commit.**
+
+### Task 17: `match_detail`, attribute states and the size floor
+
+**Files:** Modify `app/automatic/nfo/match.py`, `app/automatic/nfo/release.py`; Test `tests/test_nfo_match.py`, `tests/test_nfo_release.py`.
+
+**Interfaces:**
+- Produces:
+  - `FLOOR_ATTRS = ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos")`; `STATES = ("stated", "evidenced", "inferred", "unknown")`; `BITRATE_FLOOR = 0.5`.
+  - `match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, learned=None, nas_size=None, cand_size=None) -> tuple[str | None, dict[str, str]]`:
+    the kind (as `match` gives it) and `{attr: state}` for every floor attribute the NAS file has. `evidence` is
+    `{attr: value}` from the link (Task 18's `link_evidence`); `learned` is the table (Task 18's `learned_rules`).
+    Order per attribute: the candidate's name (stated), then evidence (evidenced), then the spec rules and the
+    learned table (inferred), else unknown. A stated or evidenced value that is worse is still no match; an
+    unknown one is never a refusal.
+  - `unconfirmed(states) -> list[str]`: the unknown attributes, in `FLOOR_ATTRS` order.
+  - `match(...)` keeps its signature and answers `match_detail(...)[0]`; `rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None)`
+    adds the tier (P2); `evidence_of(cand) -> dict | None` gives a candidate's evidence by infohash.
+  - The parser reads `E-AC-3` as DDP and `DDPA` / `DD+A` as DDP with Atmos.
+
+- [ ] **Step 1: Write the failing tests** (made-up names only):
+  - `test_an_unknown_floor_attribute_is_unconfirmed_not_refused`: NAS 2160p WEB-DL DDP5.1 Atmos; candidate without
+    Atmos in its name -> `("exact", {..., "atmos": "unknown"})`, `unconfirmed == ["atmos"]`.
+  - `test_a_stated_worse_value_is_still_refused`: candidate 1080p for a 2160p NAS -> `(None, ...)`.
+  - `test_uhd_bluray_dv_infers_an_hdr10_base`, `test_dv_profile_8_infers_hdr10_and_profile_5_none`,
+    `test_dv_with_hdr_in_the_name_states_both`, `test_streaming_dv_alone_leaves_hdr_unknown`.
+  - `test_evidence_fills_an_unknown`: `evidence={"atmos": "true"}` -> `"atmos": "evidenced"`, not unconfirmed.
+  - `test_a_learned_rule_infers_after_three_agreeing_findings`: 3 agree -> inferred; 2 -> unknown; 3 agree and 1 disagree -> unknown.
+  - `test_under_half_the_size_is_worse`: 40 GB NAS film, 19.9 GB candidate -> None; 20 GB -> a match.
+  - `test_the_size_floor_skips_different_covers_and_stand_ins`: a single episode against a season's total -> no size check.
+  - `test_rank_puts_confirmed_before_inferred_before_unconfirmed`, `test_rank_keeps_same_size_first`.
+  - In `test_nfo_release.py`: `test_eac3_spellings_and_ddpa`: `E-AC-3.5.1` -> DDP 5.1; `DDPA5.1` and `DD+A.5.1` -> DDP 5.1 Atmos.
+  - Every existing match and rank test keeps passing unchanged, except the ones that pinned an unknown as a
+    refusal: each of those becomes an unconfirmed test, listed in the commit message.
+- [ ] **Step 2: Run** `python3 -m unittest test_nfo_match test_nfo_release`. Expected: FAIL.
+- [ ] **Step 3: Implement.** **Step 4: Run them, then the full suite.** Expected: PASS. **Step 5: Commit.**
+
+### Task 18: Evidence, the learned table and states in the .nfo
+
+**Files:** Modify `app/automatic/nfo/queue.py`, `nfo/writer.py`, `nfo/doc.py`; Test `tests/test_nfo_queue.py`, `tests/test_nfo_writer.py`, `tests/test_nfo_doc.py`.
+
+**Interfaces:**
+- Produces:
+  - `queue.evidence(target, infohash, payload) -> row`, the payload `{"name", "attrs": {attr: {"value", "source": "metadata-name" | "detail-page" | "nfo-file" | "mediainfo"}}, "at"}`;
+    the row's key is `f"{infohash}@{at}"`, so a repeat is one row.
+  - `Link.states: str` (", "-separated `attr:state`), written as the `<link states="...">` attribute; an old .nfo
+    without it reads as "".
+  - The writer's `evidence` kind: on the link with that infohash, fills each attribute whose quality value is ""
+    (a stated value is never overwritten), marks it evidenced, replaces `name` with the metadata name when it is
+    longer and parses to the same title and year, and adds one finding per attribute to `nfo.learned` (P4).
+    A finding for an infohash the doc doesn't know is dropped with an event.
+  - `link_evidence(link) -> dict`, `learned_rules(store) -> dict`, for W4's calls to `match_detail` and `rank`.
+- [ ] **Step 1: Write the failing tests:** `test_evidence_row_key_is_infohash_at`; `test_evidence_fills_only_unknowns`;
+  `test_metadata_name_replaces_a_cut_site_title`; `test_a_finding_for_an_unknown_link_is_dropped`;
+  `test_learned_table_counts_agree_and_disagree`; `test_link_states_round_trip`; `test_an_old_link_reads_without_states`.
+- [ ] **Step 2: Run** them. Expected: FAIL. **Step 3: Implement.** **Step 4: Run them, then the full suite.** Expected: PASS. **Step 5: Commit.**
+
+### Task 19: The first test show's 31 candidates, and the hand-off
+
+- [ ] **Step 1:** Run `rank` and `match_detail` over the saved candidate list (private, in the hub's project folder)
+  against the show's NAS files, old code and new. Report to the hub: accepted before and after, how many
+  unconfirmed and on which attributes. Counts only.
+- [ ] **Step 2:** Push Tasks 16-18 to main (suite green, hygiene scan, the history gate), deploy under the usual
+  rules, and tell Magnet: Torrents the names are on main: `match_detail`, `unconfirmed`, `queue.evidence`,
+  `link_evidence`, `learned_rules`, `PUT /v1/nfo/first`.
