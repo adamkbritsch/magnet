@@ -213,7 +213,43 @@ class CheckRunnerTest(unittest.TestCase):
         jobs = self.ctx.store.get(JOBS_KEY)
         self.assertNotIn("chk-old", jobs)
         self.assertEqual(len(jobs), 1)                         # the link went up again in a new job
-        self.assertNotIn(("v1/delete", f"{WORKER_ROOT}/jobs/chk-old.json"), self.ctx.relay.calls)
+
+    def test_stale_job_file_and_late_result_are_deleted_and_nothing_else(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8))]
+        self.pending("chk-old", [[MOVIE, "L1", hx(1), []]], at=ago(days=2, minutes=1))
+        self.ctx.relay.files[f"{WORKER_ROOT}/jobs/chk-old.json"] = b"{}"
+        deletes = lambda: [c[1] for c in self.ctx.relay.calls if c[0] == "v1/delete"]
+        check.tick(self.ctx)
+        self.assertEqual(deletes(), [f"{WORKER_ROOT}/jobs/chk-old.json"])   # a run that had it open may still write
+        self.ctx.relay.files[f"{WORKER_ROOT}/results/chk-old.json"] = b'{"id": "chk-old", "items": []}'
+        self.ctx.now = NOW + datetime.timedelta(hours=1)
+        before = len(self.ctx.relay.calls)
+        check.tick(self.ctx)
+        self.assertEqual(deletes(), [f"{WORKER_ROOT}/jobs/chk-old.json", f"{WORKER_ROOT}/results/chk-old.json"])
+        self.assertNotIn(("fetch", f"{WORKER_ROOT}/results/chk-old.json"), self.ctx.relay.calls[before:])  # unread
+        self.ctx.now = NOW + datetime.timedelta(hours=2)
+        check.tick(self.ctx)
+        self.assertEqual(len(deletes()), 2)                    # forgotten once both are gone
+        for jid, sub in (("chk-old", "jobs"), ("chk-old", "state"), ("../x", "jobs"), ("not-ours", "jobs"),
+                         ("not-ours", "results"), ("chk-old", "results/../jobs"), (None, "jobs")):
+            self.assertFalse(check.delete_worker_file(self.ctx, JOBS_KEY, jid, sub), (jid, sub))
+        self.assertEqual(len(deletes()), 2)
+
+    def test_a_dropped_job_whose_deletes_keep_failing_is_given_up(self):
+        self.pending("chk-old", [], at=ago(days=2, minutes=1))
+        real = self.ctx.relay.call
+        def failing(method, path, params=None, body=None):
+            if path == "v1/delete":
+                self.ctx.relay.calls.append((path, body["path"]))
+                raise RelayError("POST v1/delete: 502")
+            return real(method, path, params, body)
+        self.ctx.relay.call = failing
+        for hours in range(5):
+            self.ctx.now = NOW + datetime.timedelta(hours=hours)
+            check.tick(self.ctx)
+        self.assertEqual(self.ctx.store.get(JOBS_KEY + check.DROPPED_SUFFIX), {})
+        self.assertEqual(len([c for c in self.ctx.relay.calls if c[0] == "v1/delete"]), 3)
+        self.assertTrue(any("gave up clearing the dropped worker job chk-old" in m for m in self.ctx.logs))
 
     def test_result_delete_refuses_anything_else(self):
         self.pending("chk-1", [])

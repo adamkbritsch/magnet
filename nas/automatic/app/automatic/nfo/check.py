@@ -385,6 +385,9 @@ SAVE_TRIES = 2              # a result that fails to save this many times is set
 RECENT_KEY = "nfo.check.recent"     # {infohash: check at}: saved, not yet in the index (the writer lags)
 RECENT_KEEP_DAYS = 40
 LAST_SUBMIT_KEY = "nfo.check.last_submit"
+DROPPED_SUFFIX = ".dropped"         # <runner key>.dropped: {id: {"at", "job", "tries"}}, stale jobs to clear up
+LATE_WINDOW_S = 600                 # a worker run (285 s) that had a dropped job open has written by then
+DROP_TRIES = 3                      # failed deletes for a dropped job before it is forgotten
 _JOB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CHECK_FIELDS = {f.name for f in dataclasses.fields(Check)}
 
@@ -424,22 +427,59 @@ def fetch_result(ctx, job_id):
     return out if isinstance(out, dict) else None
 
 
-def delete_result(ctx, key: str, job_id) -> bool:
-    """Deletes results/<job_id>.json on the seedbox, and nothing else (the owner's yes, Task 5): only an id
-    of the right shape, recorded under this runner's store key with "saved": true; the path is built here."""
+def delete_worker_file(ctx, key: str, job_id, sub: str) -> bool:
+    """Deletes <WORKER_ROOT>/<sub>/<job_id>.json on the seedbox, and nothing else: Magnet's own scratch files
+    (the owner's yes on result deletes, and the hub's ruling that job files are the same kind). Only "jobs" or
+    "results", only an id of the right shape that this runner created: a result of a job saved under `key`,
+    or the job or result file of a job dropped as stale (`key` + DROPPED_SUFFIX). The path is built here."""
+    if sub not in ("jobs", "results"):
+        ctx.log(f"nfo: refused to delete a worker file in {sub!r}: only jobs and results")
+        return False
     if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
-        ctx.log(f"nfo: refused to delete a worker result for the id {job_id!r}: not a job id")
+        ctx.log(f"nfo: refused to delete a worker file for the id {job_id!r}: not a job id")
         return False
     job = (ctx.store.get(key, {}) or {}).get(job_id)
-    if not isinstance(job, dict) or job.get("saved") is not True:
-        ctx.log(f"nfo: refused to delete the worker result {job_id}: not a saved job of {key}")
+    saved = isinstance(job, dict) and job.get("saved") is True
+    dropped = job_id in (ctx.store.get(key + DROPPED_SUFFIX, {}) or {})
+    if not (dropped or (saved and sub == "results")):
+        ctx.log(f"nfo: refused to delete the worker file {sub}/{job_id}.json: not one {key} saved or dropped")
         return False
     try:
-        ctx.relay.call("POST", "v1/delete", body={"path": f"{WORKER_ROOT}/results/{job_id}.json"})
+        ctx.relay.call("POST", "v1/delete", body={"path": f"{WORKER_ROOT}/{sub}/{job_id}.json"})
     except Exception as e:
-        ctx.log(f"nfo: deleting the worker result {job_id} failed: {e}")
+        ctx.log(f"nfo: deleting the worker file {sub}/{job_id}.json failed: {e}")
         return False
     return True
+
+
+def delete_result(ctx, key: str, job_id) -> bool:
+    return delete_worker_file(ctx, key, job_id, "results")
+
+
+def _clear_dropped(ctx, key, now) -> None:
+    """A dropped job's file goes at once, so a worker that comes back never runs it beside its replacement.
+    A result it may still write (a run that had it open) goes unread after LATE_WINDOW_S, then the id is
+    forgotten; a delete that keeps failing is given up after DROP_TRIES."""
+    dkey = key + DROPPED_SUFFIX
+    dropped = ctx.store.get(dkey, {}) or {}
+    if not dropped:
+        return
+    for jid, d in list(dropped.items()):
+        if not d.get("job"):
+            if delete_worker_file(ctx, key, jid, "jobs"):
+                d["job"] = True
+            else:
+                d["tries"] = d.get("tries", 0) + 1
+        at = _when(d.get("at") or "")
+        if d.get("job") and (at is None or now - at >= datetime.timedelta(seconds=LATE_WINDOW_S)):
+            if delete_worker_file(ctx, key, jid, "results"):
+                del dropped[jid]
+                continue
+            d["tries"] = d.get("tries", 0) + 1
+        if d.get("tries", 0) >= DROP_TRIES:
+            ctx.log(f"nfo: gave up clearing the dropped worker job {jid}")
+            del dropped[jid]
+    ctx.store.put(dkey, dropped)
 
 
 def result_saved(ctx, now) -> None:
@@ -459,8 +499,14 @@ def drop_stale_and_watch(ctx, key, jobs, now) -> bool:
         if at is None or now - at >= datetime.timedelta(seconds=JOB_STALE_S):
             del jobs[jid]
             dropped = True
+            gone = ctx.store.get(key + DROPPED_SUFFIX, {}) or {}
+            gone[jid] = {"at": _iso(now), "job": False, "tries": 0}
+            ctx.store.put(key + DROPPED_SUFFIX, gone)
         elif now - at >= datetime.timedelta(seconds=WORKER_STALE_S):
             waiting = True
+    if dropped:
+        ctx.store.put(key, jobs)    # the guard reads the store: a dropped id is no longer a pending job
+    _clear_dropped(ctx, key, now)
     last = _when(ctx.store.get(LAST_RESULT_KEY, "") or "")
     if waiting and (last is None or now - last >= datetime.timedelta(seconds=WORKER_STALE_S)):
         ctx.attention(STALE_KEY, "The seedbox worker has stopped answering",
