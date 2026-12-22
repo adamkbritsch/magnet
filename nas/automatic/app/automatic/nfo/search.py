@@ -286,6 +286,7 @@ def attach_known(row: dict, versions: list[dict]) -> list[tuple[str, str]]:
 # cost a bot check); a result for an older lease, or for an item already taken, is an unknown id.
 LIVE_SITES = ("1337x",)
 LIVE_LEASE_S = 1800
+LIVE_MAX_LEASES = 3   # leased this often with no result (W5 skips a page it can't load): dropped; its no-match stands
 LIVE_LIMIT_MAX = 100
 LIVE_KEY = "nfo.search.live"
 LIVE_SEQ_KEY = "nfo.search.live_seq"
@@ -332,6 +333,10 @@ def live_next(store, site: str, limit: int, now=None) -> dict:
     limit = min(max(int(limit or 0), 1), LIVE_LIMIT_MAX)
     with _LIVE_LOCK:
         items = _live_items(store)
+        spent = [k for k, v in items.items() if v.get("site") == site and _free(v, now)
+                 and int(v.get("lease") or 0) >= LIVE_MAX_LEASES]
+        for k in spent:
+            del items[k]
         free = sorted(((k, v) for k, v in items.items() if v.get("site") == site and _free(v, now)),
                       key=lambda kv: (kv[1].get("added") or "", kv[0]))
         out = []
@@ -343,7 +348,7 @@ def live_next(store, site: str, limit: int, now=None) -> dict:
             if item.get("page"):
                 row["page"] = item["page"]
             out.append(row)
-        if out:
+        if out or spent:
             store.put(LIVE_KEY, items)
         return {"items": out, "remaining": max(len(free) - len(out), 0)}
 

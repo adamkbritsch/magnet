@@ -3,7 +3,7 @@ import datetime
 import unittest
 
 from automatic.nfo import search
-from automatic.nfo.search import LIVE_LEASE_S, add_live, live_next, live_result, take_live_results
+from automatic.nfo.search import LIVE_LEASE_S, LIVE_MAX_LEASES, add_live, live_next, live_result, take_live_results
 
 UTC = datetime.timezone.utc
 T0 = datetime.datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
@@ -64,6 +64,18 @@ class LiveQueueTest(unittest.TestCase):
         for n in range(150):
             add_live(self.store, f"Example Show S01E{n:02d}", "episode", [["/queue/Vol/TV/S/tvshow.nfo", f"S01E{n:02d}"]], later(minutes=2))
         self.assertEqual(len(live_next(self.store, "1337x", 500, now=later(minutes=3))["items"]), 100)
+
+    def test_item_leased_three_times_without_a_result_is_dropped(self):
+        self.assertEqual(LIVE_MAX_LEASES, 3)
+        t = later(minutes=1)
+        for n in range(LIVE_MAX_LEASES):
+            got = live_next(self.store, "1337x", 1, now=t)["items"]
+            self.assertEqual(got[0]["query"], "Example Film 0 2017 1080p")
+            t += datetime.timedelta(seconds=LIVE_LEASE_S + 1)
+        nxt = live_next(self.store, "1337x", 1, now=t)
+        self.assertEqual(nxt["items"][0]["query"], "Example Film 1 2017 1080p")
+        self.assertNotIn("Example Film 0 2017 1080p", [v["query"] for v in search._live_items(self.store).values()])
+        self.assertEqual(nxt["remaining"], 3)
 
     def test_live_result_is_queued_for_the_next_tick(self):
         [item] = live_next(self.store, "1337x", 1, now=later(minutes=1))["items"]
