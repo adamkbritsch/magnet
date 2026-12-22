@@ -21,6 +21,7 @@ from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHE
                         WORKER_ROOT)
 from .doc import MovieDoc
 from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
+from .probe import HEAD_BYTES
 from .types import Check
 
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
@@ -31,6 +32,13 @@ CHECK_FAST_S = 300          # while checks wait, the check tick comes every 5 mi
 QB_BUSY = 10                # no new metadata check while qB has this many torrents downloading (its limit is 12)
 METACHECK_KEY = "nfo.check.metacheck"
 TEXT_TIMEOUT_S = 900        # a text read (one .nfo or mediainfo .txt, a few KB) not downloaded by then is given up
+# A probe (W4 Task 21 step 4, the hub's A39): the start of one Matroska file of a gating link's torrent.
+PROBE_TIMEOUT_S = 3600      # its first pieces, then the worker's copy, by then, or it is given up
+PROBE_POLL_S = 15           # while its pieces come (sequential, capped), the runner looks this often
+PROBE_LIMIT = 4 * 1024 * 1024       # its download cap, bytes a second (the hub: 4 MiB/s)
+PROBE_ATTRS = ("resolution", "hdr", "dv", "audio", "channels", "fps", "language")   # what a header can give
+PROBE_SHARE_MIN = 256 * 1024 * 1024  # a probed file whose exact size another torrent holds is the same encode
+_MATROSKA = (".mkv", ".webm")
 _LOADING = {"downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "queuedDL", "checkingDL",
             "allocating"}      # qB states that hold a download slot or wait for one; stopped ones don't
 
@@ -287,20 +295,23 @@ class MetadataChecker:
     """Asks the swarm for a torrent's file list, for links the scrape says have no seeders. Its queue and
     running checks live in the store (METACHECK_KEY), so a restart carries on."""
 
-    def __init__(self, torrents, qbit, store, clock=time.time, read=None):
+    def __init__(self, torrents, qbit, store, clock=time.time, read=None, head=None):
         """read(path) -> bytes: a seedbox file, by its path under qB's default save path (the relay's
-        fetch, W4 Task 21); None: no text reads."""
+        fetch, W4 Task 21); None: no text reads. head: the worker's head jobs (headjob.HeadJobs: submit,
+        result, cancel); None: no probes."""
         self.torrents, self.qbit, self.store, self.clock, self.read = torrents, qbit, store, clock, read
+        self.head = head
 
     def _load(self):
         st = self.store.get(METACHECK_KEY) or {}
         return {"queue": list(st.get("queue") or []), "active": dict(st.get("active") or {}),
                 "finished": list(st.get("finished") or []), "adding": dict(st.get("adding") or {})}
 
-    def queue(self, infohash: str, magnet: str, covers, nas_size, first=False, text=False):
+    def queue(self, infohash: str, magnet: str, covers, nas_size, first=False, text=False, probe=False):
         """first: a link that gates an action (a delete waiting on it), checked before the rest. text: read
         the torrent's own .nfo or mediainfo .txt too, for a link whose name leaves a floor attribute
-        unknown (W4 Task 21)."""
+        unknown (W4 Task 21). probe: read the header of one of its Matroska files (step 4), for a gating
+        link that still lacks a value after its name, its page and its text."""
         h = str(infohash or "").lower()
         if not re.fullmatch(r"[0-9a-f]{40}", h):
             raise ValueError("an infohash is 40 hex digits")
@@ -309,11 +320,15 @@ class MetadataChecker:
             if running is not None and text and not running.get("text") and "text_at" not in running:
                 running["text"] = True      # its metadata isn't back yet: the text is read after it
                 self.store.put(METACHECK_KEY, st)
+            if running is not None and probe and not running.get("probe") and "probe_at" not in running:
+                running["probe"] = True
+                self.store.put(METACHECK_KEY, st)
         if h in st["active"] or h in st["adding"]:
             return
         old = next((q for q in st["queue"] if q["infohash"] == h), None)
-        if old is not None and text and not old.get("text"):
-            old["text"] = True
+        if old is not None and ((text and not old.get("text")) or (probe and not old.get("probe"))):
+            old["text"] = bool(old.get("text") or text)
+            old["probe"] = bool(old.get("probe") or probe)
             self.store.put(METACHECK_KEY, st)
         if old is not None and (old.get("first") or not first):
             return
@@ -323,6 +338,7 @@ class MetadataChecker:
                        "covers": covers if isinstance(covers, str) else list(covers or []), "nas_size": nas_size}
         item["first"] = bool(first)
         item["text"] = bool(item.get("text") or text)
+        item["probe"] = bool(item.get("probe") or probe)
         at = next((i for i, q in enumerate(st["queue"]) if not q.get("first")), len(st["queue"])) if first \
             else len(st["queue"])
         st["queue"].insert(at, item)
@@ -332,6 +348,11 @@ class MetadataChecker:
         """Checks queued or running: the runner comes back in CHECK_FAST_S, not TICK_S."""
         st = self._load()
         return bool(st["queue"] or st["active"] or st["adding"])
+
+    def probing(self) -> bool:
+        """A probe's pieces on their way: the runner looks every PROBE_POLL_S, so little more than the
+        first 4 MiB come down before its torrent is stopped."""
+        return any("probe_at" in j and "probe_job" not in j for j in self._load()["active"].values())
 
     def _row(self, h):
         rows = self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
@@ -391,7 +412,7 @@ class MetadataChecker:
                 load[0] += 1
             room -= 1
 
-    def _finish(self, h, job, row, verdict, files=None, text=None):
+    def _finish(self, h, job, row, verdict, files=None, text=None, probe=None):
         out = {"infohash": h, "verdict": verdict}
         name = str((row or {}).get("name") or "").strip()
         if files and name and name.lower() != h:
@@ -400,19 +421,22 @@ class MetadataChecker:
             out["files"] = [[str(f.get("name", "")), f.get("size") or 0] for f in files]
         if text is not None:
             out["text"] = text
+        if probe is not None:
+            out["probe"] = probe
+        fetched = "text_at" in job or "probe_at" in job
         if not job.get("added") or row is None:
             return out                   # not ours, or already gone from qB: nothing to remove
         if row.get("category") != CHECK_CATEGORY:
             out["left"] = True           # someone moved it out of magnet-check: theirs now, left alone
             return out
-        if "text_at" in job and self._own_folder(h, row):
-            # It fetched its text file (and the pieces that file shares) into its own folder, which no
-            # other torrent uses: those go with it, and nothing else can (the hub, W4 Task 21).
+        if fetched and self._own_folder(h, row):
+            # It fetched its text file, or a probe's first pieces (and the pieces those share), into its own
+            # folder, which no other torrent uses: those go with it, and nothing else can (the hub, W4 Task 21).
             self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "true"})
             return out
         # A metadata check writes nothing, so it never deletes files (the hub, 2026-12-22).
         self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "false"})
-        if row.get("downloaded") or "text_at" in job:
+        if row.get("downloaded") or fetched:
             out["left"] = True           # bytes were written all the same: the torrent goes, its files stay
         return out
 
@@ -471,6 +495,73 @@ class MetadataChecker:
         job.update(text_at=now, text_file=name, text_index=i, verdict=verdict)
         return False, None
 
+    def _probe_step(self, h, job, row, files, verdict, now):
+        """After the metadata of a probe check: (done, probe). Its own torrent, in its own folder, gets its
+        largest Matroska file alone (every other file at priority 0), sequential, capped at PROBE_LIMIT, and
+        is started; a torrent already in qB is never changed, so never probed."""
+        if self.head is None or not job.get("added") or not self._own_folder(h, row):
+            return True, None
+        mkv = [(f.get("size") or 0, n) for n, f in enumerate(files)
+               if str(f.get("name", "")).lower().endswith(_MATROSKA)]
+        if not mkv:
+            return True, {"error": "no Matroska file"}
+        i = max(mkv)[1]
+        others = [str(f.get("index", n)) for n, f in enumerate(files) if n != i]
+        if others:
+            self.qbit.post("/api/v2/torrents/filePrio", {"hash": h, "id": "|".join(others), "priority": "0"})
+        if not row.get("seq_dl"):
+            self.qbit.post("/api/v2/torrents/toggleSequentialDownload", {"hashes": h})
+        self.qbit.post("/api/v2/torrents/setDownloadLimit", {"hashes": h, "limit": str(PROBE_LIMIT)})
+        self.qbit.start([h])
+        job.update(probe_at=now, probe_file=str(files[i].get("name", "")), probe_index=i,
+                   probe_size=files[i].get("size") or 0, verdict=verdict)
+        return False, None
+
+    def _probe_wait(self, h, job, row, files, now):
+        """A probe under way: (done, probe). Once the pieces holding its file's first HEAD_BYTES are in, the
+        torrent stops and the worker copies them; the copy's header comes back as the probe."""
+        said = {"file": job["probe_file"], "size": job.get("probe_size") or 0}
+        late = now - job["probe_at"] >= PROBE_TIMEOUT_S
+        if row is None or row.get("category") != CHECK_CATEGORY or not self._own_folder(h, row):
+            if "probe_job" in job:
+                self.head.cancel(job["probe_job"])
+            return True, dict(said, error="moved")
+        if "probe_job" in job:
+            got = self.head.result(job["probe_job"])
+            if got is not None:
+                return True, dict(said, **({"error": str(got["error"])} if got.get("error") else
+                                           {"source": "stream-header", "attrs": dict(got.get("attrs") or {})}))
+            if not late:
+                return False, None
+            self.head.cancel(job["probe_job"])
+            return True, dict(said, error="not read in time")
+        if self._head_in(h, job, files):
+            self.qbit.stop([h])
+            temp = str(row.get("download_path") or "").rstrip("/")
+            own = self._check_root() + "/" + h
+            whole = (files[job["probe_index"]].get("progress") or 0) >= 1     # moved out of the incomplete folder
+            under = temp[len(own):].strip("/") if temp.startswith(own + "/") and not whole else ""
+            job["probe_job"] = self.head.submit(h, (under + "/" if under else "") + job["probe_file"])
+            return False, None
+        if not late:
+            return False, None
+        return True, dict(said, error="not downloaded in time")
+
+    def _head_in(self, h, job, files):
+        """Are the pieces that hold the probed file's first HEAD_BYTES all downloaded?"""
+        i = job.get("probe_index", -1)
+        if not files or not 0 <= i < len(files):
+            return False
+        at = files[i].get("index", i)
+        start = sum(f.get("size") or 0 for n, f in enumerate(files) if f.get("index", n) < at)
+        need = min(HEAD_BYTES, files[i].get("size") or 0)
+        piece = (self.qbit.get_json("/api/v2/torrents/properties", {"hash": h}) or {}).get("piece_size") or 0
+        if need <= 0 or piece <= 0:
+            return False
+        states = self.qbit.get_json("/api/v2/torrents/pieceStates", {"hash": h}) or []
+        first, last = start // piece, (start + need - 1) // piece
+        return isinstance(states, list) and last < len(states) and all(x == 2 for x in states[first:last + 1])
+
     def tick(self) -> list[dict]:
         """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "name"][, "files"]
         [, "left": True]}], "files" being [[name, size], ...] and "name" the torrent's own name whenever
@@ -482,8 +573,14 @@ class MetadataChecker:
         for h, job in list(st["active"].items()):
             row = self._row(h)
             files = self.qbit.get_json("/api/v2/torrents/files", {"hash": h}) if row is not None else None
-            text = None
-            if "text_at" in job:
+            text = probe = None
+            if "probe_at" in job:
+                done, probe = self._probe_wait(h, job, row, files, now)
+                if not done:
+                    self.store.put(METACHECK_KEY, st)
+                    continue
+                verdict = job.get("verdict")
+            elif "text_at" in job:
                 # Its text file is on its way: read once it is all there, given up after TEXT_TIMEOUT_S.
                 i = job.get("text_index", -1)
                 f = files[i] if files and 0 <= i < len(files) else None
@@ -503,12 +600,17 @@ class MetadataChecker:
                     if not done:
                         self.store.put(METACHECK_KEY, st)
                         continue
+                elif job.get("probe"):
+                    done, probe = self._probe_step(h, job, row, files, verdict, now)
+                    if not done:
+                        self.store.put(METACHECK_KEY, st)
+                        continue
             elif now - job["started"] >= METADATA_TIMEOUT_S:
                 # Gone from qB (removed by hand, or lost in an error): nothing was learned, so "unknown".
                 verdict = "dead" if row is not None else "unknown"
             else:
                 continue
-            st["finished"].append(self._finish(h, job, row, verdict, files, text))
+            st["finished"].append(self._finish(h, job, row, verdict, files, text, probe))
             del st["active"][h]
             self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
         self._start(st, now)                  # the next check starts in the tick that finished one
@@ -533,6 +635,7 @@ SAVE_TRIES = 2              # a result that fails to save this many times is set
 RECENT_KEY = "nfo.check.recent"     # {infohash: check at}: saved, not yet in the index (the writer lags)
 RECENT_KEEP_DAYS = 40
 LAST_SUBMIT_KEY = "nfo.check.last_submit"
+HEAD_JOBS_KEY = "nfo.head.jobs"         # {job id: {"at", "infohash"[, "saved", "out", "head_gone"]}}: probes' copies
 META_FILES_PREFIX = "nfo.meta.files."   # + infohash: {"at", "verdict", "files"}, every check that got metadata
 META_SEEN_KEY = "nfo.meta.seen"         # {target: its index links' signature}, as last read for primaries
 META_SCAN_MAX = 100                     # targets with changed links read per tick
@@ -581,13 +684,18 @@ def fetch_result(ctx, job_id):
     return out if isinstance(out, dict) else None
 
 
-def delete_worker_file(ctx, key: str, job_id, sub: str) -> bool:
-    """Deletes <WORKER_ROOT>/<sub>/<job_id>.json on the seedbox, and nothing else: Magnet's own scratch files
+def delete_worker_file(ctx, key: str, job_id, sub: str, ext: str = ".json") -> bool:
+    """Deletes <WORKER_ROOT>/<sub>/<job_id><ext> on the seedbox, and nothing else: Magnet's own scratch files
     (the owner's yes on result deletes, and the hub's ruling that job files are the same kind). Only "jobs" or
     "results", only an id of the right shape that this runner created: a result of a job saved under `key`,
-    or the job or result file of a job dropped as stale (`key` + DROPPED_SUFFIX). The path is built here."""
+    or the job or result file of a job dropped as stale (`key` + DROPPED_SUFFIX). ext ".head": a head job's
+    copy (the hub, A39: the job's own output in results/), only in results and only for HEAD_JOBS_KEY. The
+    path is built here."""
     if sub not in ("jobs", "results"):
         ctx.log(f"nfo: refused to delete a worker file in {sub!r}: only jobs and results")
+        return False
+    if ext != ".json" and not (ext == ".head" and sub == "results" and key == HEAD_JOBS_KEY):
+        ctx.log(f"nfo: refused to delete the worker file {sub}/{job_id}{ext}: not a head job's copy")
         return False
     if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
         ctx.log(f"nfo: refused to delete a worker file for the id {job_id!r}: not a job id")
@@ -596,12 +704,12 @@ def delete_worker_file(ctx, key: str, job_id, sub: str) -> bool:
     saved = isinstance(job, dict) and job.get("saved") is True
     dropped = job_id in (ctx.store.get(key + DROPPED_SUFFIX, {}) or {})
     if not (dropped or (saved and sub == "results")):
-        ctx.log(f"nfo: refused to delete the worker file {sub}/{job_id}.json: not one {key} saved or dropped")
+        ctx.log(f"nfo: refused to delete the worker file {sub}/{job_id}{ext}: not one {key} saved or dropped")
         return False
     try:
-        ctx.relay.call("POST", "v1/delete", body={"path": f"{WORKER_ROOT}/{sub}/{job_id}.json"})
+        ctx.relay.call("POST", "v1/delete", body={"path": f"{WORKER_ROOT}/{sub}/{job_id}{ext}"})
     except Exception as e:
-        ctx.log(f"nfo: deleting the worker file {sub}/{job_id}.json failed: {e}")
+        ctx.log(f"nfo: deleting the worker file {sub}/{job_id}{ext} failed: {e}")
         return False
     return True
 
@@ -626,6 +734,11 @@ def _clear_dropped(ctx, key, now) -> None:
                 d["tries"] = d.get("tries", 0) + 1
         at = _when(d.get("at") or "")
         if d.get("job") and (at is None or now - at >= datetime.timedelta(seconds=LATE_WINDOW_S)):
+            if key == HEAD_JOBS_KEY and not d.get("head"):
+                # A copy is written only with a result that has none of an error, so a failed delete may
+                # be of nothing: once tried, it is not tried again.
+                delete_worker_file(ctx, key, jid, "results", ".head")
+                d["head"] = True
             if delete_worker_file(ctx, key, jid, "results"):
                 del dropped[jid]
                 continue
@@ -762,17 +875,21 @@ def _metadata(ctx, checker, now):
         h = str(done.get("infohash") or "").lower()
         name = str(done.get("name") or "")
         text = done.get("text") if isinstance(done.get("text"), dict) else None
+        probe = done.get("probe") if isinstance(done.get("probe"), dict) else None
         if done.get("files"):
             got = {"at": _iso(now), "verdict": done.get("verdict"), "files": done["files"]}
             if name:
                 got["name"] = name
-            if text is not None:
-                got["text"] = text          # read or tried: not fetched again
+            old = link_files(ctx.store, h) or {}
+            for k, v in (("text", text), ("probe", probe)):
+                if v is not None or k in old:
+                    got[k] = v if v is not None else old[k]     # read or tried: not fetched again
             ctx.store.put(META_FILES_PREFIX + h, got)
             detail.files_known(ctx, h, now)
         attrs = {}
-        if text is not None and not text.get("error"):
-            attrs = {a: {"value": v, "source": text.get("source")} for a, v in (text.get("attrs") or {}).items()}
+        for said in (text, probe):
+            if said is not None and not said.get("error"):
+                attrs.update({a: {"value": v, "source": said.get("source")} for a, v in (said.get("attrs") or {}).items()})
         for r in ctx.store.nfo_links():
             if (r.get("infohash") or "").lower() != h:
                 continue
@@ -930,15 +1047,50 @@ def _first_record(ctx, checker) -> None:
             except Exception as e:
                 ctx.log(f"nfo: the attributes of {h} for {target} were not weighed: {e}")
                 text = False
-            if got is not None and not text:
+            probe = False
+            if got is not None and not text and target in firsts and "probe" not in got \
+                    and getattr(checker, "head", None) is not None:
+                try:
+                    probe = _wants_probe(ctx, doc, ln, got, learned, target, rows)
+                except Exception as e:
+                    ctx.log(f"nfo: the header of {h} for {target} was not weighed: {e}")
+            if got is not None and not text and not probe:
                 continue            # already read
             try:
                 checker.queue(h, r.get("uri") or ln.uri, units_of(r.get("covers")), _expected_size(r),
-                              first=target in firsts, text=text)
+                              first=target in firsts, text=text, probe=probe)
             except ValueError as e:
                 ctx.log(f"nfo: the metadata check of {h} for {target} was not queued: {e}")
         seen[target] = sig
     ctx.store.put(META_SEEN_KEY, seen)
+
+
+def _wants_probe(ctx, doc, ln, got, learned, target, rows) -> bool:
+    """Step 4 (the hub's A39) for a gating link read through step 3: does an attribute a header can give
+    stay unknown after its name, its page and its text? What the page and the text said counts before
+    W1's writer has it. A link of the target holding a probed file in exact bytes (the same encode) gives
+    its header instead, so one probe serves both."""
+    h = ln.infohash.lower()
+    if detail.pending(ctx, target, h, ln.found.page):
+        return False
+    said = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
+    text = got.get("text") if isinstance(got.get("text"), dict) else {}
+    said |= set(text.get("attrs") or {})
+    left = [a for a in link_unknowns(doc, ln, learned, gating=True) if a in PROBE_ATTRS and a not in said]
+    if not left:
+        return False
+    sizes = {s for _, s in got.get("files") or [] if isinstance(s, int) and s >= PROBE_SHARE_MIN}
+    for r in rows:
+        other = (r.get("infohash") or "").lower()
+        theirs = link_files(ctx.store, other) if other and other != h else None
+        probed = (theirs or {}).get("probe")
+        if isinstance(probed, dict) and probed.get("attrs") and probed.get("size") in sizes:
+            now = now_of(ctx)
+            ctx.enqueue(nfoqueue.evidence(target, h, {"name": "", "at": _iso(now), "attrs": {
+                a: {"value": v, "source": "stream-header"} for a, v in probed["attrs"].items()}}))
+            ctx.store.put(META_FILES_PREFIX + h, dict(got, probe=dict(probed, via=other)))
+            return False
+    return True
 
 
 SEEDBOX_ROOT = WORKER_ROOT.rsplit("/", 1)[0]     # qB's default save path, as the relay sees it
@@ -947,15 +1099,24 @@ SEEDBOX_ROOT = WORKER_ROOT.rsplit("/", 1)[0]     # qB's default save path, as th
 def _checker(ctx):
     if getattr(ctx, "torrents", None) is None or getattr(ctx, "qbit", None) is None:
         return None             # no qB on this NAS: no metadata checks (a fresh zero stays a zero)
+    from .headjob import HeadJobs
     return MetadataChecker(ctx.torrents, ctx.qbit, ctx.store, ctx.clock,
-                           read=lambda rel: ctx.relay.fetch(f"{SEEDBOX_ROOT}/{rel}", limit=TEXT_MAX))
+                           read=lambda rel: ctx.relay.fetch(f"{SEEDBOX_ROOT}/{rel}", limit=TEXT_MAX),
+                           head=HeadJobs(ctx))
 
 
 def tick(ctx, checker=None) -> float:
-    if ctx.streaming():
-        return STREAM_WAIT_S
     now = now_of(ctx)
     checker = checker if checker is not None else _checker(ctx)
+    if checker is not None and checker.probing():
+        # A probe's pieces are coming: only the check is looked at, every PROBE_POLL_S, so its torrent stops
+        # soon after the first 4 MiB are in. While someone watches too: it asks only qB on the seedbox (and
+        # sends one small job), and left alone the torrent would fetch the whole file.
+        _metadata(ctx, checker, now)
+        if checker.probing():
+            return PROBE_POLL_S
+    if ctx.streaming():
+        return STREAM_WAIT_S
     jobs = ctx.store.get(JOBS_KEY, {}) or {}
     for jid, job in list(jobs.items()):
         if job.get("saved"):
@@ -970,6 +1131,8 @@ def tick(ctx, checker=None) -> float:
     if drop_stale_and_watch(ctx, JOBS_KEY, jobs, now):
         ctx.store.put(JOBS_KEY, jobs)
     detail.collect(ctx, now)
+    if getattr(checker, "head", None) is not None:
+        checker.head.tidy(now)
     _first_record(ctx, checker)
     detail.submit(ctx, now)
     _metadata(ctx, checker, now)
