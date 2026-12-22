@@ -504,6 +504,22 @@ actor RelayAPI {
 
     static func statPath(_ path: String) -> String { "v1/stat?path=" + escaped(path) }
 
+    /// Whether something is at `path`: only the relay's 404 says no. Nil when it can't
+    /// tell (signed out, an error, no answer), which a caller keeping a copy reads as "maybe".
+    func exists(_ path: String) async -> Bool? {
+        guard let r = request(Self.statPath(path)) else { return nil }
+        guard let (_, resp) = try? await session.data(for: r) else { return nil }
+        return Self.existence(code: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    static func existence(code: Int) -> Bool? {
+        switch code {
+        case 200: return true
+        case 404: return false
+        default: return nil
+        }
+    }
+
     func stat(_ path: String) async -> StatResultOutcome {
         guard let r = request(Self.statPath(path)) else {
             return .unreachable("Bad base URL")

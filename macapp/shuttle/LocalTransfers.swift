@@ -236,12 +236,9 @@ final class LocalTransfers: NSObject, ObservableObject {
             // Never over the NAS service's own .nfo: it may be newer than this copy.
             let remoteName = (remote as NSString).lastPathComponent
             if NfoNotes.isMagnetNfo(remoteName), remote.hasPrefix("/queue/") {
-                let exists: Bool?
-                switch await api.stat(remote) {
-                case .stat: exists = true
-                case .refused: exists = false
-                case .unreachable: exists = nil
-                }
+                var answers: [Bool?] = []
+                for path in NfoNotes.nfoPaths(remote) { answers.append(await api.exists(path)) }
+                let exists = NfoNotes.anyExists(answers)
                 if NfoNotes.uploadSkips(name: remoteName, dest: remote, remoteExists: exists) {
                     done += file.size
                     update(id) { $0.bytesDone = done; $0.filesDone = i + 1 }

@@ -88,6 +88,20 @@ enum NfoNotes {
         return forExpect(src: src, destDir: destDir, destName: newName, hash: hash)
     }
 
+    /// Where the NAS's own .nfo for `path` may be: as named, and by its own lowercase name
+    /// when that differs, since the NAS's disks tell Movie.NFO from movie.nfo.
+    static func nfoPaths(_ path: String) -> [String] {
+        let name = (path as NSString).lastPathComponent
+        let own = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(name.lowercased())
+        return own == path ? [path] : [path, own]
+    }
+
+    /// There if any answer says so; otherwise unsure if any could not tell.
+    static func anyExists(_ answers: [Bool?]) -> Bool? {
+        if answers.contains(true) { return true }
+        return answers.contains(nil) ? nil : false
+    }
+
     /// True when an upload must leave the NAS's own .nfo in place: a folder sent back up
     /// from this Mac may carry an older copy of the one the service has since rewritten.
     /// `remoteExists` nil means the NAS could not be asked; keep its copy then too.
@@ -96,8 +110,10 @@ enum NfoNotes {
     }
 }
 
-/// Gathers notes for a moment and sends them together: a bulk rename of two hundred
-/// items is one call, not two hundred. Notes never hold up or fail what they describe;
+/// Gathers notes for a moment and sends them together: whatever arrives within a second
+/// of the first goes in one call (500 at most), so a bulk rename, which renames one item
+/// after another, makes about a call a second rather than one per item. Notes never hold
+/// up or fail what they describe;
 /// a batch the NAS cannot take is dropped, and the service's own sweep catches up.
 @MainActor
 final class NfoNoteQueue {

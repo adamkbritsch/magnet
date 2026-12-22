@@ -335,20 +335,23 @@ MainActor.assumeIsolated {
     try? FileManager.default.removeItem(at: mdir)
     let release = mdir.appendingPathComponent("Film (2020) [1080p]")
     let own = mdir.appendingPathComponent("Film (2021)")
-    for d in [release, own] {
+    let showLike = mdir.appendingPathComponent("Odd (2019)")
+    for d in [release, own, showLike] {
         try! FileManager.default.createDirectory(at: d.appendingPathComponent("Sample"), withIntermediateDirectories: true)
     }
     for (d, name, size) in [(release, "Film (2020).mkv", 4096), (release, "Film (2020).srt", 10),
                             (release, "README.txt", 10), (release, "Sample/sample.mkv", 100),
-                            (own, "movie.nfo", 10), (own, "Film (2021).mkv", 4096), (own, "Sample/sample.mkv", 100)] {
+                            (own, "movie.nfo", 10), (own, "Film (2021).mkv", 4096), (own, "Sample/sample.mkv", 100),
+                            (showLike, "tvshow.nfo", 10), (showLike, "Odd (2019).mkv", 4096)] {
         FileManager.default.createFile(atPath: d.appendingPathComponent(name).path, contents: Data(count: size))
     }
     let releaseEntry = Entry(name: release.lastPathComponent, path: release.path, isDir: true, size: nil, mtime: nil)
     let ownEntry = Entry(name: own.lastPathComponent, path: own.path, isDir: true, size: nil, mtime: nil)
+    let showLikeEntry = Entry(name: showLike.lastPathComponent, path: showLike.path, isDir: true, size: nil, mtime: nil)
     struct Ask: Equatable { let category: String, name: String, files: [String], volume: String?, dry: Bool }
     final class Placed {
         var asks: [Ask] = [], answer = "placed", done = false, refused: String?
-        var whole: FileTags.Plan?, placed: FileTags.Plan?, older: FileTags.Plan?, none: FileTags.Plan?
+        var whole: FileTags.Plan?, placed: FileTags.Plan?, older: FileTags.Plan?, none: FileTags.Plan?, showLike: FileTags.Plan?
     }
     let pl = Placed()
     let filmFolder = "/queue/Disk2/Movies/Film (2020)"
@@ -371,6 +374,7 @@ MainActor.assumeIsolated {
             return plan
         }
         pl.whole = await ask(ownEntry)
+        pl.showLike = await ask(showLikeEntry)
         pl.placed = await ask(releaseEntry)
         pl.answer = "older"
         pl.older = await ask(releaseEntry)
@@ -391,8 +395,10 @@ MainActor.assumeIsolated {
           pl.whole == FileTags.Plan(moves: [.init(entry: ownEntry, dest: "/queue/Disk3/Movies")])
               && !pl.asks.contains { $0.name == ownEntry.name },
           "\(String(describing: pl.whole))")
+    check("a folder with a tvshow.nfo given Movies still gives only the movie",
+          pl.showLike?.moves.map(\.entry.name) == ["Odd (2019).mkv"], "\(String(describing: pl.showLike))")
     check("Movies offers the NAS only the movie and its subtitles, on this volume, only asking",
-          pl.asks.first == Ask(category: "Movies", name: releaseEntry.name, files: ["Film (2020).mkv", "Film (2020).srt"],
+          pl.asks.first(where: { $0.name == releaseEntry.name }) == Ask(category: "Movies", name: releaseEntry.name, files: ["Film (2020).mkv", "Film (2020).srt"],
                                volume: "/queue/Disk3", dry: true),
           "\(pl.asks)")
     check("Movies puts them in the Title (Year) folder the NAS names",
@@ -436,6 +442,11 @@ MainActor.assumeIsolated {
     check("a movie file on its own goes into its folder",
           said(file, FileTags.Plan(moves: [.init(entry: file, dest: filmFolder)], show: filmFolder), "/queue/Disk2/Movies")
               == "It goes into Movies \u{203A} Film (2020). Plex finds it there on its next scan.")
+    let farFile = Entry(name: mkv.name, path: "/queue/Disk3/In/Film (2020).mkv", isDir: false, size: 4096, mtime: nil)
+    check("a movie file on its own, its folder on another volume, is said to be copied",
+          said(farFile, FileTags.Plan(moves: [.init(entry: farFile, dest: filmFolder)], show: filmFolder), "/queue/Disk3/Movies")
+              == "It goes into Movies \u{203A} Film (2020) on Disk2, copied there; the original stays here. "
+              + "Plex finds it there on its next scan.")
     check("a loose movie is said as before",
           said(rel, FileTags.Plan(moves: [.init(entry: mkv, dest: "/queue/Disk2/Movies")]), "/queue/Disk2/Movies")
               == "Only \u{201C}Film (2020).mkv\u{201D} moves. The folder and everything else in it stay where they are. "
@@ -573,7 +584,7 @@ MainActor.assumeIsolated {
                    "dest_name": "F", "hash": h40]))
     check("moved says replaced only when it replaced something",
           NfoNote.moved(from: p, to: p, isDir: false, replaced: true).json["replaced"] as? Bool == true)
-    let odd = "/queue/Disk2/Movies/Tom & Jerry <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
+    let odd = "/queue/Disk2/Movies/Cat & Mouse <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
     let sent = try! JSONSerialization.data(withJSONObject: ["notes": [NfoNote.removed(path: odd).json]])
     let back = (try! JSONSerialization.jsonObject(with: sent) as! [String: Any])["notes"] as? [[String: Any]]
     check("names with & < > \" ' and unicode round-trip", back?.first?["path"] as? String == odd, "\(String(describing: back))")
@@ -601,9 +612,16 @@ MainActor.assumeIsolated {
         for _ in 0..<20 { q1.add([n]) }
         q2.add(Array(repeating: n, count: 1200))
         q3.add([n]); q4.add([n]); q5.add([n])
-        try? await Task.sleep(for: .milliseconds(400))
+        // Wait for what each queue should do, not a fixed time, so a slow machine can't
+        // cut a retry short; then a moment more, to catch a call that should not come.
+        func until(_ ready: () -> Bool) async {
+            for _ in 0..<500 where !ready() { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        await until { one.sizes.count == 1 && many.sizes.count == 3 && older.sizes.count == 1
+                      && flaky.sizes.count == 2 && quiet.sizes.count == 1 }
         q3.add([n]); q4.add([n]); q5.add([n])
-        try? await Task.sleep(for: .milliseconds(400))
+        await until { flaky.sizes.count == 4 && quiet.sizes.count == 2 }
+        try? await Task.sleep(for: .milliseconds(200))
         done.yes = true
     }
     let deadline = Date().addingTimeInterval(10)
@@ -826,6 +844,20 @@ MainActor.assumeIsolated {
           d.undone == ["r1"] && seen.undoEnd == .run(run("undone", 0)), "\(String(describing: seen.undoEnd))")
     check("Approve pressed twice sends once", seen.twice == 1, "\(seen.twice)")
 }
+
+// The upload guard's question, "is the NAS's own .nfo there?": only the relay's 404 is
+// "no"; an error is "can't tell", which keeps the NAS copy. The NAS's disks care about
+// letter case, so a Movie.NFO from the Mac is also checked as movie.nfo.
+check("only the relay's 404 means the .nfo is not there",
+      RelayAPI.existence(code: 200) == true && RelayAPI.existence(code: 404) == false
+          && [400, 401, 500, 0].allSatisfy { RelayAPI.existence(code: $0) == nil })
+check("a Magnet .nfo in other letters is also checked by its own name",
+      NfoNotes.nfoPaths("/queue/Disk2/Movies/F (2020)/Movie.NFO")
+          == ["/queue/Disk2/Movies/F (2020)/Movie.NFO", "/queue/Disk2/Movies/F (2020)/movie.nfo"]
+          && NfoNotes.nfoPaths("/queue/Disk2/Movies/F (2020)/movie.nfo") == ["/queue/Disk2/Movies/F (2020)/movie.nfo"])
+check("the .nfo is there if either name is, and unsure if either can't tell",
+      NfoNotes.anyExists([false, true]) == true && NfoNotes.anyExists([nil, true]) == true
+          && NfoNotes.anyExists([false, nil]) == nil && NfoNotes.anyExists([false, false]) == false)
 
 // The seedbox worker's own folder (I4) is hidden from Files, and nothing else is.
 do {

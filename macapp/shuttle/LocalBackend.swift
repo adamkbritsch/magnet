@@ -208,7 +208,7 @@ final class LocalBackend: FileBackend {
     /// So this is not volume-bounded, and the Move sheet lets you leave the volume
     /// on the Mac side.
     func move(_ path: String, into destDir: String,
-              newName: String?, overwrite: Bool, isDir: Bool) async -> MoveOutcome {
+              newName: String?, overwrite: Bool, isDir _: Bool) async -> MoveOutcome {
         let name = newName ?? (path as NSString).lastPathComponent
         if let bad = Self.badName(name) { return .refused(bad) }
         let dest = (destDir as NSString).appendingPathComponent(name)

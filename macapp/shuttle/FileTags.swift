@@ -507,7 +507,8 @@ final class FileTags: ObservableObject {
             // Already a movie's folder, its movie.nfo inside: taking only the movie would
             // leave the .nfo behind, and loose in the Movies folder it clashes with the next.
             if e.isDir, all.contains(where: {
-                !$0.isDir && NfoNotes.isMagnetNfo($0.name) && ($0.path as NSString).deletingLastPathComponent == e.path
+                // movie.nfo only: a tvshow.nfo says it is a show's folder, not a movie's.
+                !$0.isDir && $0.name.lowercased() == "movie.nfo" && ($0.path as NSString).deletingLastPathComponent == e.path
             }) {
                 return .success(Plan(moves: [.init(entry: e, dest: folder)]))
             }

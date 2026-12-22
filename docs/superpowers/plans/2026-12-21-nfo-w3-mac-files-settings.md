@@ -131,7 +131,7 @@ NfoNote.expect(src: "/seedbox/downloads/Movies/F", destDir: "/queue/Media/Movies
 // "moved says replaced only when it replaced something"
 NfoNote.moved(from: p, to: p, isDir: false, replaced: true).json["replaced"] as? Bool == true
 // "names with & < > \" ' and unicode round-trip": JSONSerialization of ["notes": [json]], decoded again
-let odd = "/queue/Disk2/Movies/Tom & Jerry <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
+let odd = "/queue/Disk2/Movies/Cat & Mouse <\"Cut\"> 'A' \u{00C4}\u{65E5} (2020)"
 roundTrip(NfoNote.removed(path: odd))["path"] as? String == odd
 // "isMagnetNfo is the exact name in any case"
 isMagnetNfo("Movie.NFO") && isMagnetNfo("tvshow.nfo")

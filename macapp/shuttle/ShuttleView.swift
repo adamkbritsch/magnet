@@ -965,7 +965,7 @@ struct ShuttleView: View {
         case .nas:
             guard let folder = FileTags.sameVolume(c, as: e.path) else { return }
             Task {
-                // TV asks the NAS where the episodes would go, without making anything,
+                // TV and Movies ask the NAS where the files would go, without making anything,
                 // so the question can say; the folders are made once you say Move.
                 switch await FileTags.shared.payload(e, for: c, into: folder, volume: FileTags.volume(e.path),
                                                      on: pane.backend, dry: true) {
@@ -2141,7 +2141,7 @@ struct PendingRecategory: Identifiable {
     let id = UUID()
     let entry: Entry
     /// What actually goes, and where: `entry` itself, or for Movies and TV only the
-    /// movie or episode files in it (TV's folders not made yet).
+    /// movie or episode files in it (TV's folders, and a movie's own folder, not made yet).
     let plan: FileTags.Plan
     let category: FileTags.Category
     let folder: String
@@ -2157,7 +2157,6 @@ private struct FileTagsPrompts: ViewModifier {
     let onMove: (PendingRecategory) -> Void
     @ObservedObject private var tags = FileTags.shared
 
-    /// For a folder given Movies or TV: which files go, where, and that the rest stays put.
     func body(content: Content) -> some View {
         content
             .sheet(item: $tags.picking) { p in
