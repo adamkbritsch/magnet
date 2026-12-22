@@ -24,6 +24,7 @@ PARTIAL = ".magnet-moving-"
 CHUNK = 8 * 1024 * 1024
 KEPT = 100                          # finished moves remembered
 SKIP = {"@eaDir"}                   # the NAS's own thumbnail folders: never copied, not counted
+STREAMING_MBPS = 0.0               # while Plex streams: 0 pauses a move (the hub, 12-22: playback first)
 ID_KEY = "mover.next_id"
 JOBS_KEY = "mover.jobs"
 
@@ -104,7 +105,7 @@ def _remove(path):
 
 
 class Mover:
-    def __init__(self, roots, store, log=print, streaming=None, streaming_mbps=20.0,
+    def __init__(self, roots, store, log=print, streaming=None, streaming_mbps=STREAMING_MBPS,
                  floor=50 * 1000 ** 3):
         self.roots = sorted({os.path.normpath(r) for r in roots}, key=len, reverse=True)
         self.store = store

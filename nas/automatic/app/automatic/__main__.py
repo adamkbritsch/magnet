@@ -10,7 +10,7 @@ import time
 from .api import API, make_handler as api_handler
 from .gate import Gate, make_handler as gate_handler
 from .match import SeasonMatch
-from .mover import Mover
+from .mover import STREAMING_MBPS, Mover
 from .sorter import Relay, Sorter
 from .qbit import QBit
 from .torrents import Torrents
@@ -189,7 +189,7 @@ def main():
                  if r.startswith("/queue/") and os.path.isdir(r)]
         if roots:
             api.mover = Mover(roots, store, log, streaming=api.streaming,
-                              streaming_mbps=float(env("MOVE_STREAMING_MBPS", "20")))
+                              streaming_mbps=float(env("MOVE_STREAMING_MBPS", str(STREAMING_MBPS))))
             threading.Thread(target=api.mover.run, name="mover", daemon=True).start()
     threading.Thread(target=space.run, name="space", daemon=True).start()
     # The .nfo files need the sorter (its categories are the library's roots) and the volumes

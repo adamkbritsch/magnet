@@ -195,6 +195,34 @@ class MoverTest(unittest.TestCase):
         self.assertEqual(job["state"], "cancelled")
         self.assertTrue(os.path.exists(src))
 
+    def test_by_default_a_move_waits_out_a_stream(self):
+        # The hub (12-22): protecting playback comes first, a fresh install too. With no rate
+        # set, a move copies nothing while Plex streams instead of crawling beside it.
+        src = self.write("Disk2/Movies/A.mkv", 100)
+        mover = Mover([self.a, self.b], self.store, log=self.logged.append, floor=0, streaming=lambda: True)
+        mover.enqueue(src, self.b)
+        job = mover._jobs[0]
+        slept = []
+
+        def nap(s):
+            slept.append((s, job["bytes_done"], job["note"]))
+            job["cancel"] = True
+        import automatic.mover as m
+        real, m.time.sleep = m.time.sleep, nap
+        try:
+            job["state"] = "running"
+            mover.move(job)
+        finally:
+            m.time.sleep = real
+        self.assertEqual(slept, [(5, 0, "waiting for Plex to finish streaming")])
+
+    def test_the_example_settings_say_what_the_service_does_unset(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        lines = open(os.path.join(here, "site.env.example")).read().splitlines()
+        stated = [l.split("=", 1)[1] for l in lines if l.startswith("MOVE_STREAMING_MBPS=")]
+        self.assertEqual([float(v) for v in stated], [Mover([self.a], self.store, log=None).streaming_mbps])
+        self.assertEqual(stated, ["0"])
+
     def test_actions(self):
         src = self.write("Disk2/Movies/A.mkv")
         jid = self.mover.enqueue(src, self.b)["job"]["id"]
