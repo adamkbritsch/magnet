@@ -7,14 +7,20 @@ import calendar
 import datetime
 import os
 import re
+import time
 
-from .constants import (ALIVE_MIN_SEEDERS, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS, RECHECK_MONTHS,
-                        REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS)
+from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS,
+                        METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS)
 from .types import Check
 
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
 SCRAPE_JOB_MAX = 2000       # infohashes per I4 scrape job
 SIZE_TOLERANCE = 0.15       # a movie's largest video file vs the NAS copy
+AT_ONCE = 3                 # metadata checks running at once
+QB_BUSY = 10                # no new metadata check while qB has this many torrents downloading (its limit is 12)
+METACHECK_KEY = "nfo.check.metacheck"
+_LOADING = {"downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "queuedDL", "checkingDL",
+            "allocating"}      # qB states that hold a download slot or wait for one; stopped ones don't
 
 _SWARM_ROWS = "** ["            # qB's DHT, PeX and LSD rows: swarm sources, not trackers
 
@@ -257,3 +263,95 @@ def apply_result(link: dict, c: Check, now: datetime.datetime) -> dict:
     back = gone.get("reason") == "dead-a-month" and revived(after)
     return {"checks": checks, "status": status(checks) if back else link.get("status", "abandoned"),
             "needs_metadata": False, "revive": back}
+
+
+
+# Part 3: the metadata check (N4). A torrent already in qB is read where it is: never added, never removed.
+
+class MetadataChecker:
+    """Asks the swarm for a torrent's file list, for links the scrape says have no seeders. Its queue and
+    running checks live in the store (METACHECK_KEY), so a restart carries on."""
+
+    def __init__(self, torrents, qbit, store, clock=time.time):
+        self.torrents, self.qbit, self.store, self.clock = torrents, qbit, store, clock
+
+    def _load(self):
+        st = self.store.get(METACHECK_KEY) or {}
+        return {"queue": list(st.get("queue") or []), "active": dict(st.get("active") or {})}
+
+    def queue(self, infohash: str, magnet: str, covers, nas_size):
+        h = str(infohash or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", h):
+            raise ValueError("an infohash is 40 hex digits")
+        st = self._load()
+        if h in st["active"] or any(q["infohash"] == h for q in st["queue"]):
+            return
+        st["queue"].append({"infohash": h, "magnet": magnet or "magnet:?xt=urn:btih:" + h,
+                            "covers": covers if isinstance(covers, str) else list(covers or []),
+                            "nas_size": nas_size})
+        self.store.put(METACHECK_KEY, st)
+
+    def _row(self, h):
+        rows = self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
+        return rows[0] if rows else None
+
+    def _busy(self):
+        rows = self.qbit.get_json("/api/v2/torrents/info", {"filter": "downloading"}) or []
+        return sum(1 for r in rows if r.get("state") in _LOADING)
+
+    def _start(self, st, now):
+        room = AT_ONCE - len(st["active"])
+        free = None                      # download slots, counted once a tick, only if something is added
+        while room > 0 and st["queue"]:
+            item = st["queue"][0]
+            h = item["infohash"]
+            row = self._row(h)
+            if row is not None:
+                # Read in place. One in magnet-check is this checker's own (W1 reserves the category for
+                # it): a check whose state was lost in a restart, so it is removed like any other.
+                st["active"][h] = dict(item, started=now, added=row.get("category") == CHECK_CATEGORY)
+            else:
+                if free is None:
+                    free = QB_BUSY - self._busy()
+                if free <= 0:
+                    return
+                self.torrents.add([item["magnet"]], category=CHECK_CATEGORY, metadata_only=True)
+                st["active"][h] = dict(item, started=now, added=True)
+                free -= 1
+            st["queue"].pop(0)
+            room -= 1
+
+    def _finish(self, h, job, row, verdict):
+        out = {"infohash": h, "verdict": verdict}
+        if not job.get("added") or row is None:
+            return out                   # not ours, or already gone from qB: nothing to remove
+        if row.get("category") != CHECK_CATEGORY:
+            out["left"] = True           # someone moved it out of magnet-check: theirs now, left alone
+            return out
+        empty = row.get("downloaded") == 0
+        self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "true" if empty else "false"})
+        if not empty:
+            out["left"] = True           # bytes were written: the torrent goes, its files stay
+        return out
+
+    def tick(self) -> list[dict]:
+        """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "left": True]}]."""
+        st = self._load()
+        now = self.clock()
+        self._start(st, now)
+        self.store.put(METACHECK_KEY, st)     # saved before anything else can fail, so no add is forgotten
+        done = []
+        for h, job in list(st["active"].items()):
+            row = self._row(h)
+            files = self.qbit.get_json("/api/v2/torrents/files", {"hash": h}) if row is not None else None
+            if files:
+                verdict = metadata_verdict([(f.get("name", ""), f.get("size") or 0) for f in files],
+                                           job.get("nas_size"), job.get("covers") or [])
+            elif now - job["started"] >= METADATA_TIMEOUT_S:
+                verdict = "dead"
+            else:
+                continue
+            done.append(self._finish(h, job, row, verdict))
+            del st["active"][h]
+        self.store.put(METACHECK_KEY, st)
+        return done
