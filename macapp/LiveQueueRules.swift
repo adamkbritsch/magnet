@@ -83,20 +83,137 @@ enum PageClassifier {
             return .unknown("no rows and no no-results text")
         case .detail:
             guard let m = s.magnet else { return .unknown("no magnet link") }
-            guard validInfohash(m) else { return .unknown("magnet without a valid info hash") }
-            return .magnet(uri: m, name: nil)
+            guard MagnetText.infohash(m) != nil else { return .unknown("magnet without a valid info hash") }
+            return .magnet(uri: m, name: MagnetText.displayName(m))
         }
     }
+}
 
-    /// 40 hex digits or 32 base32 characters after "xt=urn:btih:".
-    static func validInfohash(_ uri: String) -> Bool {
-        guard let r = uri.range(of: "xt=urn:btih:", options: .caseInsensitive) else { return false }
-        let hash = uri[r.upperBound...].prefix { $0 != "&" }
-        let hex = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
-        let b32 = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz234567")
-        let scalars = hash.unicodeScalars
-        if hash.count == 40 { return scalars.allSatisfy { hex.contains($0) } }
-        if hash.count == 32 { return scalars.allSatisfy { b32.contains($0) } }
-        return false
+// MARK: - The queue's fixed numbers
+
+enum LiveQueueConstants {
+    static let site = "1337x"
+    static let pageGap: TimeInterval = 18            // fixed, no jitter
+    static let detailPagesPerItem = 2
+    static let batchSize = 100
+    static let batchRest: TimeInterval = 300
+    static let settleAfterFinish: TimeInterval = 1.5
+    static let checkWindow: TimeInterval = 3600
+    static let stopCooldown: TimeInterval = 3600
+    static let idleRecheck: TimeInterval = 1800
+}
+
+// MARK: - I3: one live search item from the NAS service
+
+struct LiveItem: Codable, Equatable {
+    enum Target: String, Codable { case movie, season, episode }
+    let id: String
+    let query: String
+    let target: Target
+    let minSeeders: Int
+    let page: String?        // a known detail page: skip the search (optional in I3)
+
+    enum CodingKeys: String, CodingKey { case id, query, target, minSeeders = "min_seeders", page }
+}
+
+// MARK: - 1337x
+
+enum LeetxQuery {
+    /// What 1337x accepts: it refuses "blood"/"bloody" ("Bad search request."), and a daily
+    /// show's season "S2024" searches as the bare year.
+    static func clean(_ q: String) -> String {
+        var s = q.replacingOccurrences(of: "blood(y)?", with: " ", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "\\bS(20\\d{2})\\b", with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+enum LeetxURL {
+    /// Only unreserved characters stay as they are, so "/" and "&" can't split the path.
+    private static let segment = CharacterSet(charactersIn:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    static func search(mirror: URL, query: String, target: LiveItem.Target) -> URL {
+        let q = LeetxQuery.clean(query).addingPercentEncoding(withAllowedCharacters: segment) ?? ""
+        let category = target == .movie ? "Movies" : "TV"
+        return URL(string: "category-search/\(q)/\(category)/1/", relativeTo: mirror)!.absoluteURL
+    }
+
+    /// A row's link, only when it is one of the site's own torrent pages on this mirror.
+    static func detail(mirror: URL, href: String) -> URL? {
+        guard href.hasPrefix("/torrent/"), !href.hasPrefix("//"),
+              let url = URL(string: href, relativeTo: mirror)?.absoluteURL,
+              url.host == mirror.host, url.scheme == mirror.scheme else { return nil }
+        return url
+    }
+}
+
+enum RowPicker {
+    /// Rows with at least minSeeders, most seeded first (ties keep page order). Unknown seeders never count.
+    static func pick(_ rows: [ListRow], minSeeders: Int, limit: Int) -> [ListRow] {
+        let usable = rows.enumerated().filter { ($0.element.seeders ?? -1) >= minSeeders && $0.element.seeders != nil }
+        let sorted = usable.sorted { a, b in
+            a.element.seeders! != b.element.seeders! ? a.element.seeders! > b.element.seeders! : a.offset < b.offset
+        }
+        return sorted.prefix(limit).map(\.element)
+    }
+}
+
+enum SizeText {
+    private static let units: [String: Double] = ["B": 1, "KB": 1024, "MB": 1_048_576, "GB": 1_073_741_824,
+                                                  "TB": 1_099_511_627_776]
+
+    private static func parts(_ s: String) -> (number: String, multiplier: Double)? {
+        let bits = s.trimmingCharacters(in: .whitespaces).split(separator: " ")
+        guard bits.count >= 2, let m = units[bits[1].uppercased()] else { return nil }
+        let n = bits[0].replacingOccurrences(of: ",", with: "")
+        guard Double(n) != nil else { return nil }
+        return (n, m)
+    }
+
+    /// The list's rounded size in bytes (1024 steps), rounded down.
+    static func bytes(_ s: String) -> Int? {
+        guard let p = parts(s), let v = Double(p.number) else { return nil }
+        return Int((v * p.multiplier).rounded(.down))
+    }
+
+    /// I3 size_tol: half a unit of the last digit shown, in the same base, rounded down.
+    static func tolerance(_ s: String) -> Int? {
+        guard let p = parts(s) else { return nil }
+        let decimals = p.number.split(separator: ".").dropFirst().first?.count ?? 0
+        return Int((0.5 * pow(10, -Double(decimals)) * p.multiplier).rounded(.down))
+    }
+}
+
+enum MagnetText {
+    private static func item(_ key: String, in uri: String) -> String? {
+        guard let q = uri.split(separator: "?", maxSplits: 1).dropFirst().first else { return nil }
+        for pair in q.split(separator: "&") {
+            let kv = pair.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0].lowercased() == key { return String(kv[1]) }
+        }
+        return nil
+    }
+
+    static func displayName(_ uri: String) -> String? {
+        guard let raw = item("dn", in: uri) else { return nil }
+        return raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+    }
+
+    /// The info hash as 40 lowercase hex digits (a 32-character base32 hash is converted), or nil.
+    static func infohash(_ uri: String) -> String? {
+        guard let xt = item("xt", in: uri), xt.lowercased().hasPrefix("urn:btih:") else { return nil }
+        let hash = String(xt.dropFirst("urn:btih:".count))
+        if hash.count == 40, hash.allSatisfy(\.isHexDigit) { return hash.lowercased() }
+        guard hash.count == 32 else { return nil }
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var bits = 0, value = 0, out = ""
+        for c in hash.uppercased() {
+            guard let i = alphabet.firstIndex(of: c) else { return nil }
+            value = (value << 5) | i; bits += 5
+            if bits >= 8 { bits -= 8; out += String(format: "%02x", (value >> bits) & 0xff) }
+        }
+        return out.count == 40 ? out : nil
     }
 }

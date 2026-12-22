@@ -64,5 +64,47 @@ check("test_classifier_detail_bad_btih_unknown",
 check("test_no_response_still_classifies_by_content",
       PageClassifier.classify(snap(rows: [row]), response: nil, expected: .search) == .results([row]))
 
+print("\n1337x queries, links, rows, sizes, magnets")
+let mirror = u("https://1337x.to/")
+do {
+    let a = LeetxQuery.clean("The Bloody Orchard 2029"), b = LeetxQuery.clean("Bloodline Harbor 2031")
+    check("test_query_drops_blood", a == "The Orchard 2029" && b == "line Harbor 2031", "\(a) / \(b)")
+    let c = LeetxQuery.clean("Night Desk S2024")
+    check("test_query_daily_season_year", c == "Night Desk 2024", c)
+    let d = LeetxURL.search(mirror: mirror, query: "Rock N/Roll & Kin 2030", target: .movie).absoluteString
+    check("test_query_encodes_slash_and_ampersand",
+          d == "https://1337x.to/category-search/Rock%20N%2FRoll%20%26%20Kin%202030/Movies/1/", d)
+    let e = LeetxURL.search(mirror: mirror, query: "Night Desk S01", target: .season).absoluteString
+    let f = LeetxURL.search(mirror: mirror, query: "Night Desk S01E02", target: .episode).absoluteString
+    check("test_tv_targets_use_tv", e.hasSuffix("/TV/1/") && f.hasSuffix("/TV/1/"), "\(e) / \(f)")
+    let g = LeetxURL.detail(mirror: u("https://x1337x.cc/"), href: "/torrent/5550001/x/")?.absoluteString
+    check("test_detail_url_resolves_site_href", g == "https://x1337x.cc/torrent/5550001/x/", g ?? "nil")
+    let bad = ["https://ads.example/torrent/1/", "//ads.example/torrent/1/", "/sub/76/0/"]
+    check("test_detail_url_rejects_offsite_href", bad.allSatisfy { LeetxURL.detail(mirror: mirror, href: $0) == nil })
+}
+do {
+    func r(_ n: String, _ s: Int?) -> ListRow { ListRow(name: n, href: "/torrent/1/\(n)/", sub: "76", seeders: s, leechers: 0, size: "1 GB") }
+    let rows = [r("five", 5), r("many", 412), r("one", 1), r("nine", 9)]
+    let two = RowPicker.pick(rows, minSeeders: 2, limit: 2).map(\.name)
+    let ten = RowPicker.pick(rows, minSeeders: 10, limit: 2).map(\.name)
+    check("test_pick_top_two_by_seeders", two == ["many", "nine"] && ten == ["many"], "\(two) / \(ten)")
+    check("test_pick_skips_unknown_seeders", RowPicker.pick([r("unknown", nil)], minSeeders: 0, limit: 2).isEmpty)
+}
+check("test_size_text", SizeText.bytes("61.2 GB") == 65712999628 && SizeText.bytes("700.5 MB") == 734527488
+      && SizeText.bytes("n/a") == nil, "\(String(describing: SizeText.bytes("61.2 GB")))")
+check("test_size_tolerance", SizeText.tolerance("61.2 GB") == 53687091 && SizeText.tolerance("700.5 MB") == 52428
+      && SizeText.tolerance("700 MB") == 524288 && SizeText.tolerance("1.25 GB") == 5368709 && SizeText.tolerance("n/a") == nil,
+      "\(String(describing: SizeText.tolerance("61.2 GB")))")
+do {
+    let dn = MagnetText.displayName("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Harbor.of.Glass+2031%20REMUX")
+    check("test_magnet_dn", dn == "Harbor.of.Glass 2031 REMUX", dn ?? "nil")
+    let h = MagnetText.infohash(b32Magnet)
+    check("test_infohash_base32", h == "0123456789abcdef0123456789abcdef01234567", h ?? "nil")
+    check("test_infohash_hex_lowercased",
+          MagnetText.infohash("magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567") == "0123456789abcdef0123456789abcdef01234567")
+    let named = PageClassifier.classify(snap(magnet: hexMagnet + "&dn=Harbor.of.Glass.2031-FAKEGRP"), response: ok, expected: .detail)
+    check("test_classifier_names_magnet_from_dn", named == .magnet(uri: hexMagnet + "&dn=Harbor.of.Glass.2031-FAKEGRP", name: "Harbor.of.Glass.2031-FAKEGRP"), "\(named)")
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)
