@@ -868,7 +868,10 @@ def head(job, root):
     if not re.fullmatch(r"[0-9a-f]{40}", h) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", jid):
         return {"error": "bad job"}
     own = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(root)), CHECK_DIR, h))
-    path = os.path.realpath(os.path.join(own, str(job.get("file") or "")))
+    name = os.path.join(own, str(job.get("file") or ""))
+    if not os.path.isfile(name) and os.path.isfile(name + ".!qB"):
+        name += ".!qB"          # qB's mark on an incomplete file, when it is set to add one
+    path = os.path.realpath(name)
     if not path.startswith(own + os.sep):
         return {"error": "not in its own folder"}
     if not os.path.isfile(path):

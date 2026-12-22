@@ -231,16 +231,22 @@ class HeadJobTest(unittest.TestCase):
         other = os.path.join(self.downloads, "Movies", "Film.mkv")
         self.put(other, b"secret")
         os.symlink(other, os.path.join(self.own, "link.mkv"))
+        os.symlink(other, os.path.join(self.own, "part.mkv.!qB"))
         self.put(os.path.join(self.downloads, "magnet-check", "cd" * 20, "Film.mkv"), b"other check")
         away = "not in its own folder"
         for n, (file, hash_, error) in enumerate((("../../Movies/Film.mkv", H, away), ("link.mkv", H, away),
                                                   (other, H, away), ("../" + "cd" * 20 + "/Film.mkv", H, away),
-                                                  ("", H, away), ("Film.mkv", "../Movies", "bad job"),
+                                                  ("", H, away), ("part.mkv", H, away),
+                                                  ("Film.mkv", "../Movies", "bad job"),
                                                   ("Show.S01", H, "not found"))):
             with self.subTest(file=file, hash=hash_):
                 res = self.run_head(file, hash_, job_id=f"h{n}")
                 self.assertEqual(res.get("error"), error)
                 self.assertFalse(exists(self.root, f"results/h{n}.head"))
+
+    def test_an_incomplete_file_qb_marks_with_its_extension_is_copied(self):
+        self.put(os.path.join(self.own, "Show.S01", "E01.mkv.!qB"), b"y" * 100)
+        self.assertEqual(self.run_head("Show.S01/E01.mkv")["bytes"], 100)
 
     def test_a_missing_file_says_so(self):
         self.assertEqual(self.run_head("Show.S01/E02.mkv")["error"], "not found")
