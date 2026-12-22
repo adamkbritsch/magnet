@@ -106,5 +106,33 @@ do {
     check("test_classifier_names_magnet_from_dn", named == .magnet(uri: hexMagnet + "&dn=Harbor.of.Glass.2031-FAKEGRP", name: "Harbor.of.Glass.2031-FAKEGRP"), "\(named)")
 }
 
+print("\nPacer")
+let t0 = Date(timeIntervalSince1970: 1_900_000_000)
+func stopUntil(_ v: Pacer.Verdict) -> Date? { if case .stop(let until, _) = v { return until }; return nil }
+check("test_pacer_base_gap", Pacer().gap(now: t0) == 18)
+do {
+    var p = Pacer()
+    let v = p.recordCheck(at: t0)
+    check("test_pacer_doubles_after_check", v == .go(gap: 36) && p.gap(now: t0 + 60) == 36, "\(v) \(p.gap(now: t0 + 60))")
+    let w = p.recordCheck(at: t0 + 1800)
+    check("test_pacer_second_check_in_hour_stops", stopUntil(w) == t0 + 1800 + 3600, "\(w)")
+}
+do {
+    var p = Pacer()
+    _ = p.recordCheck(at: t0)
+    let g = p.gap(now: t0 + 3601)
+    let v = p.recordCheck(at: t0 + 4000)
+    check("test_pacer_back_to_base_after_clean_hour", g == 18 && v == .go(gap: 36), "\(g) \(v)")
+}
+do {
+    var p = Pacer(), q = Pacer()
+    let long = p.recordRefusal(status: 429, retryAfter: 7200, at: t0)
+    let short = q.recordRefusal(status: 429, retryAfter: 60, at: t0)
+    check("test_pacer_429_uses_longer_of_retry_after_and_cooldown",
+          stopUntil(long) == t0 + 7200 && stopUntil(short) == t0 + 3600, "\(long) / \(short)")
+    var r = Pacer()
+    check("test_pacer_403_stops", stopUntil(r.recordRefusal(status: 403, retryAfter: nil, at: t0)) == t0 + 3600)
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

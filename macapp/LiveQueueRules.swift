@@ -217,3 +217,35 @@ enum MagnetText {
         return out.count == 40 ? out : nil
     }
 }
+
+// MARK: - Pacing
+
+/// A fixed gap between pages (no jitter). Each bot check in the last hour doubles it; a second
+/// check within the hour, or a refusal (403/429), stops the queue for at least an hour.
+struct Pacer: Equatable {
+    enum Verdict: Equatable { case go(gap: TimeInterval), stop(until: Date, why: String) }
+
+    let base: TimeInterval
+    private(set) var checks: [Date] = []
+
+    init(base: TimeInterval = LiveQueueConstants.pageGap) { self.base = base }
+
+    private func recent(_ now: Date) -> [Date] {
+        checks.filter { now.timeIntervalSince($0) < LiveQueueConstants.checkWindow }
+    }
+
+    func gap(now: Date) -> TimeInterval { base * pow(2, Double(recent(now).count)) }
+
+    mutating func recordCheck(at now: Date) -> Verdict {
+        let earlier = recent(now)
+        checks = earlier + [now]
+        if !earlier.isEmpty {
+            return .stop(until: now + LiveQueueConstants.stopCooldown, why: "a second bot check within an hour")
+        }
+        return .go(gap: gap(now: now))
+    }
+
+    mutating func recordRefusal(status: Int, retryAfter: TimeInterval?, at now: Date) -> Verdict {
+        .stop(until: now + max(retryAfter ?? 0, LiveQueueConstants.stopCooldown), why: "the site answered \(status)")
+    }
+}
