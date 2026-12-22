@@ -20,6 +20,7 @@ from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHE
                         METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
                         WORKER_ROOT)
 from .doc import MovieDoc
+from .match import _SAMPLE, CUT_ATTRS, RUNTIME_SPREAD
 from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .probe import HEAD_BYTES
 from .types import Check
@@ -38,10 +39,8 @@ PROBE_POLL_S = 15           # while its pieces come (sequential, capped), the ru
 PROBE_LIMIT = 4 * 1024 * 1024       # its download cap, bytes a second (the hub: 4 MiB/s)
 PROBE_ATTRS = ("resolution", "hdr", "dv", "audio", "channels", "fps", "language")   # what a header can give
 PROBE_SHARE_MIN = 256 * 1024 * 1024  # a probed file whose exact size another torrent holds is the same encode
-RUNTIME_SPREAD = 1.5        # episodes' summed runtime, at most this times their merged cut's (recaps, credits)
 _MATROSKA = (".mkv", ".webm")
 _VIDEO = _MATROSKA + (".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".mov", ".wmv")
-_SAMPLE = re.compile(r"(^|[\\/._ -])sample([\\/._ -]|$)", re.I)
 
 
 def _episode_file(name) -> bool:
@@ -972,12 +971,15 @@ def link_files(store, infohash):
     return v if isinstance(v, dict) else None
 
 
-def link_unknowns(doc, ln, learned=None, gating=False) -> list:
+def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None) -> list:
     """The floor attributes W1's matcher can't confirm for this link against the NAS copy of each unit it
     stands for (and any its states string records as unknown), in FLOOR_ATTRS order: what its own .nfo
     or mediainfo text could fill (W4 Task 21). For a link a delete waits on (gating), also fps and
     language (GATE_ATTRS) unless known: a frame rate in its quality or its name, or either one its
-    states call stated or evidenced, or a language in its quality. A remux's name states the floor but not these."""
+    states call stated or evidenced, or a language in its quality. A remux's name states the floor but not these.
+    Gating, also a season floor still undecided (CUT_ATTRS: deletes are strict, the hub 12-22), which only a
+    probe's runtime, the episodes' listed total (listed, W6's list) or its own file sizes (files, its
+    metadata read's [name, size]) settle, never a text read."""
     from . import search
     from .evidence import link_evidence, parse_states
     from .match import FLOOR_ATTRS, HIGH_FPS, match_detail, unconfirmed
@@ -994,15 +996,15 @@ def link_unknowns(doc, ln, learned=None, gating=False) -> list:
     for unit, kind, file in _primary_units(doc, [ln]):
         if kind != "movie" and not search._covers(ln, unit):
             continue
-        got = search._unit(doc, unit, kind, file)
+        got = search._unit(doc, unit, kind, file, listed=listed)
         if got is None:
             continue
         match_kind, states = match_detail(got[0], cand, stand_in=got[5], cand_name=ln.name,
                                           evidence=link_evidence(ln), learned=learned, nas_size=got[1],
-                                          cand_size=ln.size)
+                                          cand_size=ln.size, season=got[6], cand_files=files)
         if match_kind is not None:
             out.update(unconfirmed(states))
-    return [a for a in FLOOR_ATTRS + (GATE_ATTRS if gating else ()) if a in out]
+    return [a for a in FLOOR_ATTRS + (GATE_ATTRS + CUT_ATTRS if gating else ()) if a in out]
 
 
 def _primary_units(doc, live):
@@ -1015,21 +1017,21 @@ def _primary_units(doc, live):
     return units + [(e, "episode", None) for e in sorted(eps)]
 
 
-def primary_links(doc) -> list:
+def primary_links(doc, listed=None) -> list:
     """Per movie version or covered TV unit, the live (alive or unchecked) link W1's `rank` puts first
     against the NAS copy; with no NAS copy to rank against (an offloaded unit), the first one the .nfo
-    lists. W1 stores no rank, so W4 ranks. Each link once."""
+    lists. W1 stores no rank, so W4 ranks. Each link once. listed: W6's episode list (a season's floor)."""
     from . import search
     from .match import rank
     live = [ln for ln in getattr(doc, "links", []) if ln.status in _LIVE and ln.infohash]
     out, seen = [], set()
     for unit, kind, file in _primary_units(doc, live):
         best = None
-        got = search._unit(doc, unit, kind, file)
+        got = search._unit(doc, unit, kind, file, listed=listed)
         if got is not None:
             nas, size, existing, stand_in = got[0], got[1], got[2], got[5]
             held = {e["infohash"]: e for e in existing if e["alive"] or e["unchecked"]}
-            ranked = rank(nas, size, [e["candidate"] for e in held.values()], stand_in, floor=False)
+            ranked = rank(nas, size, [e["candidate"] for e in held.values()], stand_in, floor=False, season=got[6])
             if ranked:
                 best = next((ln for ln in live if ln.infohash.lower() == ranked[0].infohash), None)
         if best is None and kind != "movie":
@@ -1051,6 +1053,7 @@ def _first_record(ctx, checker) -> None:
     primary link with no stored file list is queued, within the checker's own pacing."""
     if checker is None:
         return
+    from . import search
     by = {}
     for r in ctx.store.nfo_links():
         by.setdefault(r["target"], []).append(r)
@@ -1072,7 +1075,8 @@ def _first_record(ctx, checker) -> None:
             ctx.log(f"nfo: the primary links of {target} were not read: {e}")
             continue
         index = {(r.get("infohash") or "").lower(): r for r in rows}
-        links = primary_links(doc) if doc is not None else []
+        listed = search._listed(ctx, target)
+        links = primary_links(doc, listed) if doc is not None else []
         if target in firsts and doc is not None:
             # A target a delete waits on: every live link is read, primaries first, so the gate can rest on
             # whichever link carries the evidence (the hub: a season's second swarm may hold its .nfo).
@@ -1093,7 +1097,9 @@ def _first_record(ctx, checker) -> None:
                 # is read first, on the seedbox; the text is fetched for what the page left unknown.
                 text = False
                 if got is None or ("text" not in got and text_file(got.get("files")) is not None):
-                    unknown = link_unknowns(doc, ln, learned, gating=target in firsts)
+                    unknown = [a for a in link_unknowns(doc, ln, learned, gating=target in firsts, listed=listed,
+                                                        files=(got or {}).get("files"))
+                               if a not in CUT_ATTRS]          # a probe's runtime settles it, not a text
                     if unknown and not detail.pending(ctx, target, h, ln.found.page):
                         told = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
                         text = any(a not in told for a in unknown)
@@ -1171,9 +1177,10 @@ def _merged_cut(doc, ln, got) -> bool:
     same episodes, so its runtime stays within a few percent of the episodes' listed total, which the cut's
     rate is computed on; at 0.75x the cut's size it clears BITRATE_FLOOR 0.5 for any set runtime up to 1.5x
     that total (the hub's ruling). A cut is a movie version or a season whose episodes on the NAS are one
-    file; one of unknown size can't be compared."""
+    file whose name names no episode (search._season_cut, as W1's season floor reads it); one of unknown size
+    can't be compared."""
     from .match import BITRATE_FLOOR
-    from .search import _covers
+    from .search import _covers, _season_cut
     if getattr(doc, "episode_list", "") == "sonarr" or not ln.size:
         return False
     if sum(1 for n, _ in got.get("files") or [] if _episode_file(n)) < 2:
@@ -1183,9 +1190,9 @@ def _merged_cut(doc, ln, got) -> bool:
     else:
         cuts = []
         for x in getattr(doc, "seasons", []):
-            held = {e.file: e.size for e in x.episodes if e.on_nas and e.file}
-            if _covers(ln, f"S{x.number:02d}") and len(held) == 1:
-                cuts.append(next(iter(held.values())) or 0)
+            cut = _season_cut(x)
+            if _covers(ln, f"S{x.number:02d}") and cut is not None:
+                cuts.append(cut.size or 0)
     return bool(cuts) and all(cuts) and ln.size < RUNTIME_SPREAD * BITRATE_FLOOR * sum(cuts)
 
 

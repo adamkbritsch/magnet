@@ -1,8 +1,9 @@
 """The equal-or-better rule (design 10.5, 10.7): may a candidate release stand in for the NAS
 file, and in what order are the candidates that may."""
 import re
+from typing import NamedTuple
 
-from .constants import ALIVE_MIN_SEEDERS
+from .constants import ALIVE_MIN_SEEDERS, VIDEO_EXTS
 from .release import SOURCE_RANK, parse_release
 
 RESOLUTION_RANK = {"2160p": 5, "1080p": 4, "720p": 3, "576p": 2, "480p": 1}
@@ -49,13 +50,17 @@ def _high_fps(r, name=None):
 FLOOR_ATTRS = ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos")
 STATES = ("stated", "evidenced", "inferred", "unknown")
 BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runtime: half its bitrate) is worse
+RUNTIME_SPREAD = 1.5    # a set's summed runtime, at most this times its episodes' listed total (recaps, credits)
 HEALTHY_SEEDERS = 5     # the hub's P2: within a tier, links with fewer seeders go after those with this many
 # Must match as the floor does, with the same states (the hub's P1): the edition or cut, and the NAS
 # file's audio language. Frame rate must match too, as a class (HIGH_FPS above).
 MATCH_ATTRS = ("edition", "language", "fps", "identity")
 HIGH_FPS_MIN = 47       # the hub's A33: a measured rate this high or more is the high class
 INTERLACED = re.compile(r'(?i)(?<![a-z0-9])(?:1080|576|480)i(?![a-z0-9])')
-STATE_ATTRS = FLOOR_ATTRS + MATCH_ATTRS
+# A season unit's per-minute floor (the hub, 12-22): "bitrate" is recorded unknown while a merged cut's floor
+# can't be decided, so the set ranks lower and a delete waits. Not a Release field: never read with getattr.
+CUT_ATTRS = ("bitrate",)
+STATE_ATTRS = FLOOR_ATTRS + MATCH_ATTRS + CUT_ATTRS
 LEARN_MIN = 3           # agreeing findings before a learned rule infers; one disagreement retires it
 
 
@@ -320,6 +325,67 @@ def _same_cover(nas, cand):
             and not cand.pack and bool(nas.episodes))
 
 
+class SeasonFloor(NamedTuple):
+    """A season unit's side of the per-minute floor (the hub, 12-22): its size (a merged cut's, or its own
+    episode files' summed, masters left out), the listed total of the episodes that size holds in seconds
+    (W6's lists; None when any is unlisted), whether the season is one merged cut, and, for a per-episode
+    season, its own files as ((key, size), ...)."""
+    size: int | None
+    runtime: int | None
+    cut: bool
+    files: tuple = ()
+
+
+def _season_floor(nas, cand, season, cand_size, cand_runtime, cand_files, states) -> bool:
+    """False when the candidate is under the floor per minute: its size over its own summed runtime under
+    BITRATE_FLOOR of the season's size over the episodes' listed total, never a cut's own runtime (the hub,
+    12-22). Against a merged cut, a set of the cut's season alone has the listed total stand in for a runtime
+    no probe gave (it holds the same episodes: the hub's A39), and passes on size alone at BITRATE_FLOOR x
+    RUNTIME_SPREAD of the cut's (no set runs past RUNTIME_SPREAD times the listed total: the hub's ruling).
+    Against a per-episode season, a set without both runtimes passes file by file at that share of each NAS
+    file (_files_clear). A floor still undecided is recorded unknown: the set ranks lower and a delete waits."""
+    size, listed = season.size, season.runtime
+    whole = season.cut and cand.pack == "season-pack" and cand.season == nas.season
+    runtime = cand_runtime or (listed if whole else None)
+    if size and cand_size and listed and runtime:
+        if cand_size / runtime < BITRATE_FLOOR * size / listed:
+            return False
+        if cand_runtime:
+            states["bitrate"] = "evidenced"
+        return True
+    if season.cut:
+        clear = whole and size and cand_size and cand_size >= RUNTIME_SPREAD * BITRATE_FLOOR * size
+    else:
+        clear = _files_clear(season.files, cand_files)
+    if not clear:
+        states["bitrate"] = "unknown"
+    return True
+
+
+_SAMPLE = re.compile(r"(^|[\\/._ -])sample([\\/._ -]|$)", re.I)
+
+
+def _files_clear(mine, files) -> bool:
+    """A set against a per-episode season, file by file (the hub, 12-22): each of its episode files holding an
+    episode the NAS has on a file of its own is at least BITRATE_FLOOR x RUNTIME_SPREAD of that file's size,
+    and at least one does. Its other files are coverage, checked apart; its samples and text are no episodes."""
+    have, seen = dict(mine), 0
+    for name, size in files or ():
+        name = str(name or "")
+        if not name.lower().endswith(VIDEO_EXTS) or _SAMPLE.search(name):
+            continue
+        r = parse_release(name.rsplit("/", 1)[-1])
+        if r.season is None or not r.episodes:
+            continue
+        key = f"S{r.season:02d}E{r.episodes[0]:02d}" + (f"-E{r.episodes[-1]:02d}" if len(r.episodes) > 1 else "")
+        if key not in have:
+            continue
+        if not (isinstance(size, int) and have[key] and size >= RUNTIME_SPREAD * BITRATE_FLOOR * have[key]):
+            return False
+        seen += 1
+    return seen > 0
+
+
 def _audio(nas, vals, states):
     """False when a known candidate value is worse: lossless needs lossless, channels equal or
     more, Atmos when the NAS has it. An unknown one is recorded and never refuses."""
@@ -342,7 +408,8 @@ def _audio(nas, vals, states):
 
 
 def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, learned=None, nas_size=None,
-                 cand_size=None, nas_runtime=None, cand_runtime=None, source_size=None):
+                 cand_size=None, nas_runtime=None, cand_runtime=None, source_size=None, season=None,
+                 cand_files=None):
     """(kind, states): the kind as match gives it ('exact', 'better', 'source-unverified',
     'stand-in' or None) and {attr: stated | evidenced | inferred | unknown} for each floor
     attribute the NAS file has (the owner's ruling, 2026-12-22: an unknown is never worse).
@@ -362,7 +429,8 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
     without RIFE or AI-Enhanced, which mark Visionary's own).
 
     Sizes: a candidate under BITRATE_FLOOR of the NAS file's size is worse, when both are known
-    and cover the same thing (_same_cover), never for a stand-in.
+    and cover the same thing (_same_cover), never for a stand-in. season (a SeasonFloor, a season unit's)
+    adds the per-minute floor: _season_floor, with cand_files the candidate's file list ([name, size]).
 
     cand_name, the candidate's full name, is where a frame-rate word or a DV profile the parse
     keeps no field for is read (rank passes it)."""
@@ -440,15 +508,17 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
 
     if (nas_size and cand_size and _same_cover(nas, cand) and cand_size < BITRATE_FLOOR * nas_size):
         return None, states
+    if season is not None and not _season_floor(nas, cand, season, cand_size, cand_runtime, cand_files, states):
+        return None, states
     if nas.source is None:
         return "source-unverified", states
     return ("exact" if equal else "better"), states
 
 
-def match(nas, cand, nas_size, cand_size, stand_in=False, cand_name=None):
+def match(nas, cand, nas_size, cand_size, stand_in=False, cand_name=None, season=None):
     """match_detail's kind: 'exact', 'better', 'source-unverified', 'stand-in', or None."""
     return match_detail(nas, cand, stand_in=stand_in, cand_name=cand_name, nas_size=nas_size,
-                        cand_size=cand_size)[0]
+                        cand_size=cand_size, season=season)[0]
 
 
 def tier(states):
@@ -463,7 +533,7 @@ def _same_size(cand, nas_size):
 
 
 def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, floor=True, nas_runtime=None,
-         runtime_of=None, source_size=None):
+         runtime_of=None, source_size=None, season=None):
     """The candidates that match, best first: same size as the NAS file, then the tier (stated
     or evidenced, inferred, unconfirmed), then same group, then exact before better before
     source-unverified, then seeders. Better ones are dropped when an exact one with nothing
@@ -477,7 +547,7 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, f
     The hub's P2: only live candidates (alive) are ranked, unless floor is False (the weakest of a
     version's links, whose liveness its checks decide); within a tier, those under HEALTHY_SEEDERS
     go after the rest. runtime_of(cand), nas_runtime and source_size feed match_detail's stand-in
-    sizes."""
+    sizes; season, its season floor."""
     best = {}
     for c in cands:
         if floor and not alive(c):
@@ -486,7 +556,8 @@ def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None, f
         kind, states = match_detail(nas, r, stand_in=stand_in, cand_name=c.name, learned=learned,
                                     evidence=evidence_of(c) if evidence_of else None,
                                     nas_size=nas_size, cand_size=c.size, nas_runtime=nas_runtime,
-                                    cand_runtime=runtime_of(c) if runtime_of else None, source_size=source_size)
+                                    cand_runtime=runtime_of(c) if runtime_of else None, source_size=source_size,
+                                    season=season)
         if kind is None:
             continue
         held = best.get(c.infohash)

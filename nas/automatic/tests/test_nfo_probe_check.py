@@ -20,7 +20,7 @@ from automatic.torrents import Torrents
 
 from test_nfo_metadata import QB, _Handler, form, h, magnet
 from test_nfo_runners import MOVIE, NOW, SHOW, FakeChecker, FakeCtx, ago, hx, link_obj, movie_doc, row
-from automatic.nfo.doc import Episode, Season, ShowDoc
+from automatic.nfo.doc import Episode, Quality, Season, ShowDoc
 
 E01, E02 = "Example.Show.S01/Example.Show.S01E01.mkv", "Example.Show.S01/Example.Show.S01E02.mkv"
 FILES = [(E01, 3_000_000_000), (E02, 3_500_000_000), ("Example.Show.S01/Example.Show.S01.nfo", 6000),
@@ -411,6 +411,7 @@ class HeadJobsTest(unittest.TestCase):
 
 SHOW_LIKE = [["Example.Film.2017/Example.Film.2017.mkv", 2_000_000_000]]
 CUT = 30_000_000_000            # one merged cut of a season on the NAS
+CUT_FILE = "Season 01/E01 - Example Show S01 Film Cut - The Long Road 2160p.mkv"     # its name names no episode
 EPISODES = [[f"Example.Show.S01/Example.Show.S01E0{n}.mkv", 2_000_000_000] for n in range(1, 8)] \
     + [["Example.Show.S01/Sample/Example.Show.S01.sample.mkv", 60_000_000]]
 
@@ -512,9 +513,10 @@ class ProbeRunnerTest(unittest.TestCase):
         self.assertEqual(self.ctx.kinds("evidence"), [])
         self.assertEqual(check.link_files(self.ctx.store, hx(1))["probe"], probe)
 
-    def setup_cut(self, size=14_000_000_000, cut=CUT, nas_files=1, episode_list="", **stored):
-        """A show whose season 1 is one merged cut on the NAS (nas_files 1) and a gating season pack."""
-        eps = [Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n if nas_files > 1 else 1}.mkv",
+    def setup_cut(self, size=14_000_000_000, cut=CUT, nas_files=1, episode_list="", name=CUT_FILE, **stored):
+        """A show whose season 1 is one merged cut on the NAS (nas_files 1, seated as its first episode, the way
+        Plex numbers it) and a gating season pack."""
+        eps = [Episode(key=f"S01E0{n}", file=name if nas_files == 1 else f"Season 01/Example Show - S01E0{n}.mkv",
                        size=cut // nas_files, on_nas=n <= nas_files) for n in range(1, 8)]
         ln = link_obj("L1", 1, "GRP", 9)
         ln.kind, ln.covers, ln.size = "season-pack", "S01", size
@@ -551,6 +553,17 @@ class ProbeRunnerTest(unittest.TestCase):
     def test_sonarrs_runtimes_stand_in_for_the_headers(self):
         self.setup_cut(episode_list="sonarr")
         self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_a_season_holding_one_episode_file_is_no_merged_cut(self):
+        self.setup_cut(name="Season 01/Example Show - S01E01.mkv")
+        self.assertEqual(self.tick().probe_modes, {hx(1): True})
+
+    def test_an_undecided_cut_floor_asks_no_text_read(self):
+        # only a probe's runtime settles it (Automatic, 12-22): the set's own .nfo is not read for it
+        self.setup_cut(files=EPISODES + [["Example.Show.S01/Example.Show.S01.nfo", 6000]])
+        self.ctx.docs[SHOW].links[0].quality = Quality(fps="23.976", language="en")
+        checker = self.tick()
+        self.assertEqual((checker.texts, checker.probe_modes), ([], {hx(1): "all"}))
 
     def test_a_cut_of_unknown_size_is_probed_once(self):
         self.setup_cut(cut=0)
