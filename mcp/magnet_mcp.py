@@ -276,7 +276,7 @@ async def magnet_files_mkdir(parent: Path_, name: str) -> dict:
 async def magnet_files_rename(path: Path_, new_name: Annotated[str, Field(description="New name, no slashes")]) -> dict:
     """Rename on the NAS. On the seedbox this makes a renamed copy, so the original keeps seeding."""
     reply = await call("relay", "POST", "v1/rename", body={"path": path, "new_name": new_name})
-    await _note("rename", path, reply=reply)
+    _note("rename", path, reply=reply)
     return reply
 
 
@@ -305,7 +305,7 @@ async def magnet_files_move(
     if overwrite:
         body["overwrite"] = "1"
     reply = await call("relay", "POST", "v1/move", body=body)
-    await _note("move", path, dest_dir=dest_dir, new_name=new_name, overwrite=overwrite)
+    _note("move", path, dest_dir=dest_dir, new_name=new_name, overwrite=overwrite)
     return reply
 
 
@@ -313,7 +313,7 @@ async def magnet_files_move(
 async def magnet_files_delete(path: Path_) -> dict:
     """Delete a file or folder on the NAS or seedbox. Permanent: there is no trash."""
     reply = await call("relay", "POST", "v1/delete", body={"path": path}, timeout=300)
-    await _note("delete", path)
+    _note("delete", path)
     return reply
 
 
@@ -397,7 +397,7 @@ async def magnet_files_upload_from_mac(
                 raise MagnetError(f"the Files relay: {e.read()[:300].decode('utf-8', 'replace') or e.code}") from None
 
     reply = await asyncio.to_thread(push)
-    await _note("upload", dest)
+    _note("upload", dest)
     return reply
 
 
@@ -673,17 +673,53 @@ async def _send_notes(notes: list[dict]) -> None:
         pass
 
 
-async def _note(op: str, path: str, **kw: Any) -> None:
-    """After a file tool succeeded: its notes, with is_dir for a rename or move from one stat
-    of where it now is (no note if that stat fails), sent. Never raises."""
+_notes: asyncio.Queue | None = None      # (op, path, kw), drained in order by one worker
+_notes_worker: asyncio.Task | None = None
+
+
+def _note(op: str, path: str, **kw: Any) -> None:
+    """After a file tool succeeded: queue its notes and return at once, since a note never
+    delays the operation it describes. One worker sends them in order. Never raises."""
+    global _notes, _notes_worker
     try:
-        notes = nfo_notes_for(op, path, **kw)
-        if notes and op in ("rename", "move"):
-            st = await call("relay", "GET", "v1/stat", {"path": notes[0]["to"]}, timeout=120)
-            notes = nfo_notes_for(op, path, is_dir=bool(st.get("is_dir")), **kw)
-        await _send_notes(notes)
+        if not nfo_notes_for(op, path, **kw):
+            return
+        if _notes is None:
+            _notes = asyncio.Queue()
+        _notes.put_nowait((op, path, kw))
+        if _notes_worker is None or _notes_worker.done():
+            _notes_worker = asyncio.get_running_loop().create_task(_send_queued_notes())
     except Exception:
         pass
+
+
+async def _send_queued_notes() -> None:
+    while True:
+        op, path, kw = await _notes.get()
+        try:
+            notes = nfo_notes_for(op, path, **kw)
+            if op in ("rename", "move"):
+                is_dir = await _is_dir(notes[0]["to"])
+                if is_dir is None:
+                    continue
+                notes = nfo_notes_for(op, path, is_dir=is_dir, **kw)
+            await _send_notes(notes)
+        except Exception:
+            pass
+        finally:
+            _notes.task_done()
+
+
+async def _is_dir(path: str) -> bool | None:
+    """One folder level, not v1/stat's walk of the whole tree: a folder lists, and a file
+    is the relay's 404 "no such folder". Anything else (busy, no answer) is unknown."""
+    try:
+        await call("relay", "GET", "v1/browse", {"path": path, "limit": 1, "stat": 0}, timeout=30)
+        return True
+    except MagnetError as e:
+        return False if "no such folder" in str(e) else None
+    except Exception:
+        return None
 
 
 def main():

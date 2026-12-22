@@ -79,30 +79,68 @@ async def main():
         quiet = False
     check("test_note_failure_never_fails_the_tool", quiet)
 
-    # A rename through the tool: the relay's reply comes back as it was, the stat names the
-    # folder, and the note goes to the NAS, which refuses it as an older NAS would.
+    # The file tools through a fake relay and NAS. A note never delays the tool (the plan's
+    # rule): it waits on one folder listing (v1/browse, one level, not the recursive v1/stat),
+    # held shut here until the tool has returned.
     sent = []
+    gate = asyncio.Event()
+    listing = {}
     renamed = {"deferred": False, "path": d + "/B (2020)", "name": "B (2020)"}
 
     async def fake_call(service, method, path, params=None, body=None, timeout=60):
         sent.append((service, path, params, body))
         if path == "v1/rename":
             return renamed
-        if path == "v1/stat":
+        if path == "v1/move":
+            return {"moved": body["dest_dir"] + "/" + (body.get("new_name") or body["path"].rsplit("/", 1)[-1])}
+        if path == "v1/stat":       # walks the whole tree on the real relay: slow
+            await gate.wait()
             return {"path": params["path"], "is_dir": True}
+        if path == "v1/browse":
+            await gate.wait()
+            if listing.get(params["path"]):
+                raise m.MagnetError("the Files relay: " + listing[params["path"]])
+            return {"path": params["path"], "entries": [], "total": 0}
         if path == "v1/nfo/notes":
             raise m.MagnetError("the NAS service: no such endpoint")
         raise AssertionError(path)
+
+    def notes_sent():
+        return [b["notes"] for s_, p_, _, b in sent if p_ == "v1/nfo/notes"]
+
+    async def drained():
+        gate.set()
+        if m._notes is not None:
+            await asyncio.wait_for(m._notes.join(), 5)
+
     m.call = fake_call
     try:
-        reply = await m.magnet_files_rename(d + "/A (2020)", "B (2020)")
+        reply = await asyncio.wait_for(m.magnet_files_rename(d + "/A (2020)", "B (2020)"), 2)
     except Exception as e:
         reply = e
-    check("a rename sends its note, and the NAS refusing it changes nothing", reply == renamed
-          and ("automatic", "v1/nfo/notes", None,
-               {"notes": [{"op": "moved", "from": d + "/A (2020)", "to": d + "/B (2020)", "is_dir": True}]}) in sent,
-          f"{reply!r} {sent!r}")
+    check("a rename returns before its note is sent", reply == renamed and notes_sent() == [], f"{reply!r} {sent!r}")
+    await drained()
+    browses = [q for s_, p_, q, _ in sent if p_ == "v1/browse"]
+    check("a rename sends its note after, and the NAS refusing it changes nothing",
+          notes_sent() == [[{"op": "moved", "from": d + "/A (2020)", "to": d + "/B (2020)", "is_dir": True}]]
+          and not any(p_ == "v1/stat" for _, p_, _, _ in sent)
+          and browses == [{"path": d + "/B (2020)", "limit": 1, "stat": 0}], f"{sent!r}")
 
+    sent.clear()
+    gate.clear()
+    listing[d + "/F (2020)/f.mkv"] = "no such folder: " + d + "/F (2020)/f.mkv"
+    await m.magnet_files_move(d + "/In/f.mkv", d + "/F (2020)")
+    await drained()
+    check("a moved file is told apart by the relay's no such folder",
+          notes_sent() == [[{"op": "moved", "from": d + "/In/f.mkv", "to": d + "/F (2020)/f.mkv", "is_dir": False}]],
+          f"{sent!r}")
+
+    sent.clear()
+    gate.clear()
+    listing[d + "/G (2020)/g.mkv"] = "busy: too many directory listings in flight"
+    await m.magnet_files_move(d + "/In/g.mkv", d + "/G (2020)")
+    await drained()
+    check("a relay too busy to list sends no note", notes_sent() == [], f"{sent!r}")
 
 asyncio.run(main())
 print("\nmcp: all passed" if not failures else f"\nmcp: {failures} FAILED")
