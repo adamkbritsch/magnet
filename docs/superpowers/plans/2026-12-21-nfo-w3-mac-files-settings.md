@@ -14,17 +14,17 @@
 
 | Tasks | Owner chat | Files it touches |
 |---|---|---|
-| 1-5 | Magnet: Files | `macapp/shuttle/*`, `tools/tests/files/main.swift` |
+| 1-5, 10, 11 | Magnet: Files | `macapp/shuttle/*`, `macapp/FilesLibrary.swift`, `tools/tests/files/main.swift`; in `macapp/Automatic.swift` only `AutoPlacement` (Task 4, Automatic's OK) |
 | 6-9 | Magnet: App & releases | `macapp/Automatic.swift`, `macapp/RootView.swift`, `mcp/magnet_mcp.py`, `tools/tests/automatic/main.swift`, `tools/tests/mcp/check.py`, `macapp/build.sh`, `README.md` |
 
 Confirmed by App & releases on 2026-12-21, with its own tasks' details.
 
-Order: 1, then 2-5 in any order (Files). 6 after 1 (it fills the hook Task 1 declares). App builds 6-8 against I3 once W1's endpoints are merged; W3 can build before W1 deploys. One install for all of W3, Files' and App's together, after Tasks 1-8, via the hub's install tool. 9 is last.
+Order: 1, then 2-5 in any order (Files). 6 after 1 (it fills the hook Task 1 declares). App builds 6-8 against a stub of I3 (hub, 2026-12-21), then checks them against W1's endpoints once those are merged; W3 can build before W1 deploys. 10 and 11 (Files) were added after approval and need nothing from 6-9. 1.4.0 also waits for W7 (the owner: "go with the organizer"), whose review sheet is Task 11. One install for all of W3, Files' and App's together, after Tasks 1-8, via the hub's install tool. 9 is last.
 
 ## Global Constraints
 
 - Public repo: no usernames or names that identify the owner, no tailnet IPs, no `*.ts.net` hosts, no NAS volume names, no real library titles. Tests use made-up volumes (Media / Disk2 / Disk3) and made-up titles. `tools/tests/run.sh` (hygiene included) passes before every push.
-- Git: stage your own files by explicit path (never `git add -A`); `git pull --rebase --autostash` before push; commit trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Git: commit your own files by explicit path, `git commit -m "..." -- <paths>` (the hub README's rule since 2026-12-21: `git add X && git commit` takes the whole shared index); `git add` only a new file, first; never `git add -A`; `git pull --rebase --autostash` before push; commit trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - No emojis anywhere (code, README, UI, commits). Icons are SF Symbols or SVG.
 - `.nfo` file names: `movie.nfo` (one per movie folder) and `tvshow.nfo` (one per show folder). Release scene .nfo files are never touched.
 - UI is only what the owner named: the Settings switch "Rename files to match the .nfo" (Settings > Automatic; hidden on an older NAS). No left accent bars; tint plus type colour only. Notes themselves have no UI: no toast, badge or log line.
@@ -88,7 +88,8 @@ enum NfoNote: Equatable {
 enum NfoNotes {
     static let names: Set<String> = ["movie.nfo", "tvshow.nfo"]
     static func isMagnetNfo(_ name: String) -> Bool          // exact name, any case
-    static let olderNAS = "no such endpoint"                 // a service without the route answers this, with 404
+    static let olderNAS = "no such endpoint"                 // a service without the route answers this, with 404;
+                                                             // W1 Task 11 answers the same for /v1/nfo/* when NFO_WRITE is off or the volumes are not mounted (Automatic, 2026-12-21)
 }
 
 // FilesHooks, beside copyWhenDone. Set at launch by Task 6; nil = no Automatic. Returns "queued".
@@ -150,8 +151,8 @@ isMagnetNfo("Movie.NFO") && isMagnetNfo("tvshow.nfo")
 - [ ] **Step 4: Run the Files suite.** Expected: every check PASS, including the existing ones.
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/shuttle/NfoNotes.swift macapp/shuttle/ShuttleView.swift tools/tests/files/main.swift
-git commit -m "Files: the .nfo note model and its batching queue"
+git add macapp/shuttle/NfoNotes.swift   # new file: tracked first
+git commit -m "Files: the .nfo note model and its batching queue" -- macapp/shuttle/NfoNotes.swift macapp/shuttle/ShuttleView.swift tools/tests/files/main.swift
 ```
 
 ---
@@ -229,10 +230,7 @@ BulkRenamePlan.make(items: [folder "Old A" (isDir), file "Old b.mkv"], spec: s, 
 - [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: every check PASS; the build exits 0 (it catches a call site the suite does not compile).
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/shuttle/Backend.swift macapp/shuttle/LocalBackend.swift macapp/shuttle/BulkRename.swift \
-        macapp/shuttle/Store.swift macapp/shuttle/ShuttleView.swift macapp/shuttle/NfoNotes.swift \
-        tools/tests/files/main.swift
-git commit -m "Files: tell the NAS service about renames, moves and deletes"
+git commit -m "Files: tell the NAS service about renames, moves and deletes" -- macapp/shuttle/Backend.swift macapp/shuttle/LocalBackend.swift macapp/shuttle/BulkRename.swift macapp/shuttle/Store.swift macapp/shuttle/ShuttleView.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
 ```
 
 ---
@@ -255,7 +253,8 @@ static func uploadSkips(name: String, dest: String, remoteExists: Bool?) -> Bool
 ```
 - Rules:
   - `uploadSkips` is true only when `isMagnetNfo(name)`, `dest` is under `/queue/`, and `remoteExists` is true or nil (nil = the stat was unreachable; keep the NAS copy when unsure).
-  - In `runUpload`'s loop, for a file whose name `isMagnetNfo` and whose remote is under `/queue/`, stat the remote first (`.stat` -> true, `.refused` -> false, `.unreachable` -> nil). When `uploadSkips`, count its bytes as done and go on to the next file without sending it.
+  - In `runUpload`'s loop, for a file whose name `isMagnetNfo` and whose remote is under `/queue/`, ask the relay first. When `uploadSkips`, count its bytes as done and go on to the next file without sending it.
+  - Since the review (2026-12-21): the question is `RelayAPI.exists(_:) -> Bool?`, by answer code only (`existence(code:)`: 200 true, 404 false, anything else nil), through `RelayAPI.statPath`, which escapes strictly as uploads do (`.urlQueryAllowed` left & + = ; for the relay to split on). It asks for every path in `NfoNotes.nfoPaths(remote)` (as named, and by its own lowercase name: the NAS's disks care about case) and combines them with `NfoNotes.anyExists`. Tests: `a stat asks about the whole path, & + = ; # included`, `only the relay's 404 means the .nfo is not there`, `a Magnet .nfo in other letters is also checked by its own name`, `the .nfo is there if either name is, and unsure if either can't tell`.
   - Just before `finish(id, .done, error: nil)` at `:250`, add `forUpload(dest: job.dest, isDir: isDir)`, using the `isDir` computed at `:222`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -278,8 +277,7 @@ uploadSkips(name: "TVSHOW.NFO", dest: "/queue/Media/TV/Show/tvshow.nfo", remoteE
 - [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/shuttle/LocalTransfers.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
-git commit -m "Files: note Mac uploads to the NAS, and never upload over its .nfo"
+git commit -m "Files: note Mac uploads to the NAS, and never upload over its .nfo" -- macapp/shuttle/LocalTransfers.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
 ```
 
 ---
@@ -296,10 +294,11 @@ git commit -m "Files: note Mac uploads to the NAS, and never upload over its .nf
 - Test: `tools/tests/files/main.swift`, the real-folder `payload` harness and a Movies place block after it
 
 **Interfaces:**
-- Consumes: `NfoNotes.isMagnetNfo` (Task 1). `POST /v1/place` with a Movies category (W1 Task 10a): body as TV's; reply `{"folder", "loose", "places":[{path,dest}]}`, every listed file going to `folder`. An older NAS answers 400 "<name> is not placed episode by episode".
+- Placement policy is the NAS's: Files sends the category's name, and W1's place decides (an existing Title (Year) folder on any volume, up to 3 levels inside collection folders; never an automated folder for Movies or TV; `movies-automated` / `tv-automated`, the owner 2026-12-21, place only in their own folders). Files needs no change for them.
+- Consumes: `NfoNotes.isMagnetNfo` (Task 1). `POST /v1/place` with a Movies category (W1 Task 10a, 38f595a on nfo-w1): body as TV's; reply `{"folder", "loose", "places":[{path,dest}]}`, every listed file going to `folder`. An older NAS answers 400 "<name> is not placed episode by episode".
 - `FileTags.movieFiles` is unchanged: it still never takes an .nfo (the check at `:248` stays).
 - Rules, in order:
-  1. When `e.isDir` and one of `e`'s own top-level files `isMagnetNfo`, the plan is the folder itself, `Plan(moves: [.init(entry: e, dest: folder)])`, and the NAS is not asked.
+  1. When `e.isDir` and one of `e`'s own top-level files is `movie.nfo` (any case; not `tvshow.nfo`, which marks a show's folder: the review, test `a folder with a tvshow.nfo given Movies still gives only the movie`), the plan is the folder itself, `Plan(moves: [.init(entry: e, dest: folder)])`, and the NAS is not asked.
   2. Otherwise Files offers `place` only `movieFiles` (the movie and its subtitles), with `volume` and `dry` as for TV, and moves each into the `dest` it names; `Plan.show` is the film's folder (nil when `loose`).
   3. With no place hook, or a refusal ending `FileTags.moviesNotPlaced` ("is not placed episode by episode"), the plan is today's: the movie files loose in `folder`. Any other refusal is shown as `"<item>: <reason>"`.
 - `RecategoryText.whatMoves(entry:plan:category:)` and `.after(plan:category:folder:)`: a placed movie is said to go "into Movies › Film (2020)", copied when that folder is on another volume; TV and loose-movie text unchanged.
@@ -344,6 +343,7 @@ static func forExpect(src: String, destDir: String, destName: String?, hash: Str
 ```
 - Rules:
   - `forExpect` gives one `expect(src, destDir, destName ?? last component of src, hash.lowercased())` only when `src` is under `/seedbox/`, `destDir` is under `/queue/`, and the lowercased hash is 40 hex digits; otherwise `[]`.
+  - Since the review (2026-12-21): the seedbox rename-copy (`downloadAndRename`) also adds `NfoNotes.forRenameCopy(src:destDir:newName:hash:result:)`: on a deferred rename the relay lands the copy under `newName`, so the service is told to expect that name too; `.renamed` and failures add nothing. Tests: `a seedbox copy renamed while it runs expects its new name`, `a rename-copy that renamed at once, or failed, expects nothing more`.
   - `Store.send` adds it only on `.ok`, before its poll. No magnet link in the payload: the service reads `magnet_uri` from qBittorrent by hash.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -366,8 +366,7 @@ forExpect(src: "/seedbox/downloads/a", destDir: "/seedbox/downloads/b", destName
 - [ ] **Step 4: Run the Files suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/shuttle/Store.swift macapp/shuttle/ShuttleView.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
-git commit -m "Files: tell the NAS service which torrent a copy comes from"
+git commit -m "Files: tell the NAS service which torrent a copy comes from" -- macapp/shuttle/Store.swift macapp/shuttle/ShuttleView.swift macapp/shuttle/NfoNotes.swift tools/tests/files/main.swift
 ```
 
 ---
@@ -410,8 +409,7 @@ try JSONDecoder().decode(AutoNfoQueued.self, from: Data(#"{"queued":3}"#.utf8)).
 - [ ] **Step 4: Run the Automatic suite, then `macapp/build.sh`.** Expected: PASS; exit 0.
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/Automatic.swift macapp/RootView.swift macapp/build.sh tools/tests/automatic/main.swift
-git commit -m "Automatic: send Files' .nfo notes to the NAS service; version 1.4.0"
+git commit -m "Automatic: send Files' .nfo notes to the NAS service; version 1.4.0" -- macapp/Automatic.swift macapp/RootView.swift macapp/build.sh tools/tests/automatic/main.swift
 ```
 
 ---
@@ -454,8 +452,7 @@ try JSONDecoder().decode(NfoSettings.self, from: Data(#"{"rename":false}"#.utf8)
 - [ ] **Step 4: Run the Automatic suite and `macapp/build.sh`.** Expected: PASS; exit 0. The look is checked in W3's one install (see Order): a screenshot of Magnet's window only. With W1 deployed the row shows the NAS's value and a click survives reopening Settings; on an older NAS there is no row.
 - [ ] **Step 5: Commit.**
 ```bash
-git add macapp/Automatic.swift macapp/RootView.swift tools/tests/automatic/main.swift
-git commit -m "Settings: rename files to match the .nfo"
+git commit -m "Settings: rename files to match the .nfo" -- macapp/Automatic.swift macapp/RootView.swift tools/tests/automatic/main.swift
 ```
 
 ---
@@ -519,8 +516,7 @@ check("test_note_failure_never_fails_the_tool", quiet)   # awaited inside main()
 - [ ] **Step 4: Run the MCP check.** Expected: `mcp: all passed`.
 - [ ] **Step 5: Commit.**
 ```bash
-git add mcp/magnet_mcp.py tools/tests/mcp/check.py
-git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
+git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools" -- mcp/magnet_mcp.py tools/tests/mcp/check.py
 ```
 
 ---
@@ -529,7 +525,7 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
 
 **Owner:** Magnet: App & releases
 
-**Gate:** the README any time after Tasks 6-8. The release once W3 and W5 are merged and the NAS is deployed. Publishing needs the owner's yes typed in App & releases' own chat (the hub points the owner to the question, as for 1.3.0); a relayed yes does not stand in for it on a public publish. 1.3.0 is already published (v1.3.0 at d1a7272).
+**Gate:** the README any time after Tasks 6-8. The release once W3, W5 and W7 are merged and the NAS is deployed (W7: the owner, 2026-12-21, "go with the organizer"; 1.4.0 waits for it). Publishing needs the owner's yes typed in App & releases' own chat (the hub points the owner to the question, as for 1.3.0); a relayed yes does not stand in for it on a public publish. 1.3.0 is already published (v1.3.0 at d1a7272).
 
 **Files:**
 - Modify: `README.md`:
@@ -539,10 +535,51 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools"
   - `magnet_nfo_weak` in the MCP list.
 - `site.env.example`'s `NFO_RENAME=0` is W1's (`nas/automatic`). `VERSION="1.4.0"` is already in Task 6.
 
-- [ ] **Step 1: README.** The four edits above, in the README's own voice. Commit and push: `git add README.md`, message "README: the .nfo files, the rename checkbox and magnet_nfo_weak".
+- [ ] **Step 1: README.** The four edits above, in the README's own voice. Commit and push: `git commit -m "README: the .nfo files, the rename checkbox and magnet_nfo_weak" -- README.md`.
 - [ ] **Step 2: Check that pushed commit in a clean worktree** (`git worktree add` at its full sha), not the shared tree, which carries other chats' uncommitted work. Run there: `tools/tests/run.sh`. Expected: exit 0, hygiene PASS.
 - [ ] **Step 3: Build there with no `local.env`** (bundle id `com.example.magnet`), then `codesign --force --deep --sign -`, `xattr -cr`, and `ditto -c -k --keepParent` to `Magnet-1.4.0.zip`. Write the notes: every commit since v1.3.0, plus "Upgrading the NAS side" (`NFO_RENAME`). Scan the zip's files and the notes with the hygiene patterns. Expected: 0 hits.
 - [ ] **Step 4: Publish, only on the owner's own yes.** Run: `gh release create v1.4.0 Magnet-1.4.0.zip --target <full sha> --title "Magnet 1.4.0 – <headline>" --notes-file <notes>`. Expected: the release page lists the zip and is marked Latest.
+
+---
+
+### Task 10: Files never shows the seedbox worker's folder (I4)
+
+**Owner:** Magnet: Files. Added by the hub on 2026-12-21: I4 promised that Files ignores the worker's jobs and results in `<seedbox downloads>/.magnet-worker/`.
+
+**Files:**
+- Modify: `macapp/shuttle/Backend.swift` (`RelayBackend.browse` and `search`)
+- Test: `tools/tests/files/main.swift`
+
+**Interfaces:**
+- `RelayBackend.workerFolder = "/seedbox/downloads/.magnet-worker"`; `static func hidingWorker(_: BrowseResult) -> BrowseResult` drops that one row from a listing (its `total` down by one); `static func hidingWorker(_: SearchOutcome) -> SearchOutcome` drops it and everything under it from search results. Both are nonisolated and pure.
+- Hidden from the listing, the folder tree and search, since all three go through `RelayBackend`. Every other dot-file still shows. The MCP's browse tool asks the relay itself, so it still sees the folder (Torrents' Task 5 needs it).
+
+- [x] **Step 1: Tests** `the seedbox worker's folder is hidden from Files`, `other dot-files and the NAS stay as they are`, `search never shows the worker's folder or what is in it`. Expected RED: `hidingWorker` does not exist.
+- [x] **Step 2: Implement**, run the Files suite (PASS) and `macapp/build.sh`.
+- [x] **Step 3: Commit** with explicit paths (it went in with the review's fixes, 1333029).
+
+---
+
+### Task 11: The organizer's review sheet (W7, design 7b), not reachable until W7
+
+**Owner:** Magnet: Files. The owner, 2026-12-21: "go with the organizer". The hub gave Files the review sheet only ("build only that sheet; no other new UI"); Automatic owns W7's scan, plan, run, rollback, checks and endpoints, and the final shape is W7's plan's.
+
+**Files:**
+- Create: `macapp/shuttle/OrganizeReview.swift`
+- Test: `tools/tests/files/main.swift`
+
+**Interfaces (proposed by Files, accepted by Automatic for W7):**
+- `GET /v1/organize/plan` -> `{id, films:[{id, title, year, root, from, to, action: own_folder|split, files}], left:[{path, why: unknown|visionary|skip}], already:{films, collections}}`
+- `POST /v1/organize/approve {id}` -> `{run}`; 409 when the plan is stale (the library changed), and Files loads the new one. Cancel only closes the sheet.
+- `GET /v1/organize/run` -> `{run, state: running|paused|stopped|done|undoing|undone, done, total, why?, stopped_at?:{title, reason}, can_undo}`; paused while Plex plays, stopped when a Plex check fails.
+- `POST /v1/organize/undo {run}` -> `{state: undoing}`. An older NAS (404 "no such endpoint") never offers the sheet.
+- Swift: `OrganizePlan`, `OrganizeRun`, `OrganizeService {plan, approve (nil = stale), run, undo}`, `FilesHooks.organize: OrganizeService?` (nil until W7 wires it), `OrganizeReview` (open: a run still going or stopped is shown first, else the plan; approve once; follow the run every 2 s until it ends; undo; close leaves the run going at the NAS), `OrganizeText` (the words), `OrganizeSheet` (laid out like the Move sheet, with an X to close).
+- It opens from W7's attention item "N movies need their own folders". Nothing presents it until then.
+
+- [x] **Step 1: Tests**, against a stub: the plan and a run decode; the title, routes, why, already and progress words; open shows the plan, or a run still going; Approve sends the plan's id once; the run is followed to the end; a stale plan is made again, saying so; Undo after a stop is followed to undone. Expected RED: the types do not exist.
+- [x] **Step 2: Implement**, run the Files suite (PASS).
+- [x] **Step 3: Commit** with explicit paths (0dae59b, then 4a29330 after the rebase).
+- [ ] **Step 4 (with W7):** W7 sets `FilesHooks.organize` to its AutoClient calls and opens the sheet from its attention item; any change in W7's plan's shape is followed here.
 
 ---
 
