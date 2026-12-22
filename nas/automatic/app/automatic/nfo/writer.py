@@ -19,7 +19,7 @@ from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render)
 from .release import SEASONS, parse_release
-from .step1 import describe
+from .step1 import describe, stream_hdr
 from .types import Check
 from .units import episode_key
 
@@ -111,7 +111,11 @@ def _quality_from(d, plex_used, streams=None):
         # Plex's streams say so: SDR and no Dolby Vision are known, not unknown.
         q.hdr = d.release.hdr or "none"
         q.dv = "true" if d.release.dv else "false"
-        proven = {"hdr": "evidenced", "dv": "evidenced"}
+        if streams is None:
+            proven = {"hdr": "evidenced", "dv": "evidenced"}
+        else:       # evidenced only where the streams prove it; a word only the name states stays stated
+            proven = {a: "evidenced" for a, ok in (("hdr", stream_hdr(streams) == q.hdr),
+                                                   ("dv", bool(streams.dovi) == (q.dv == "true"))) if ok}
         if streams is not None and streams.audio_language:
             q.language = streams.audio_language
             proven["language"] = "evidenced"

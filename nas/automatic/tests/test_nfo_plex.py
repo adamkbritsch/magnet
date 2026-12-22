@@ -143,6 +143,16 @@ class Library(unittest.TestCase):
         self.assertIn("HDR10+", s.extended_display_title)     # today's HDR10+ detection reads both titles
         self.assertEqual((s.frame_rate, s.scan_type), ("23.976", "progressive"))
 
+    def test_the_dolby_vision_profile_and_compat_id_are_kept(self):
+        one = item("77", media(self.PLEX_FILE, dovi=True))
+        one["Media"][0]["Part"][0]["Stream"][0].update({"DOVIProfile": 8, "DOVIBLCompatID": 1})
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+        s = lib.find(self.FILE, "movie")
+        self.assertEqual((s.dovi_profile, s.dovi_compat), (8, 1))
+        del one["Media"][0]["Part"][0]["Stream"][0]["DOVIProfile"]
+        lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+        self.assertIsNone(lib.find(self.FILE, "movie").dovi_profile)
+
     def test_the_default_audio_streams_language_is_kept(self):
         one = item("77", media(self.PLEX_FILE))
         streams = one["Media"][0]["Part"][0]["Stream"]

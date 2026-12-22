@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, replace
 
 from ..sorter import film_folder
-from .release import (BAD_GROUPS, QUALITY_RE, Release, _scene, _strip_ext, format_movie_name, is_visionary_master,
+from .release import (BAD_GROUPS, HDRS, QUALITY_RE, Release, _scene, _strip_ext, format_movie_name, is_visionary_master,
                       leave_alone, parse_release, year_end, CANONICAL, STACK_RE)
 
 # Plex codec names to name words. A Plex value not listed writes no token.
@@ -151,17 +151,39 @@ def _codec(plex):
     return tok, tok in ("HEVC", "x264") and "10" in (plex.video_profile or "").lower()
 
 
-def _hdr(plex):
+def stream_hdr(plex):
+    """What Plex's streams prove of HDR (the hub's A34, as Plex pipeline's tagger): HDR10+, HDR10,
+    HDR, or "none". Dolby Vision without an HDR10 base never proves HDR10: Profile 5, even with PQ
+    or "HDR10" in Plex's title, and compat ID 0 with the profile unknown. P7 and P8.1 prove HDR10
+    by profile alone; P8 with compat 0 (a muxing mislabel) only with PQ. Without DV, PQ is HDR10."""
     title = f"{plex.display_title or ''} {plex.extended_display_title or ''}".lower()
-    if "hdr10+" in title or "hdr10plus" in title:
+    plus = "hdr10+" in title or "hdr10plus" in title
+    trc = (plex.color_trc or "").lower()
+    prof, compat = getattr(plex, "dovi_profile", None), getattr(plex, "dovi_compat", None)
+    if plex.dovi and (prof == 5 or (prof is None and compat == 0)):
+        return "none"
+    if plex.dovi and prof in (7, 8) and compat is not None:
+        if prof == 7 or compat == 1 or (compat == 0 and trc == "smpte2084"):
+            return "HDR10+" if plus else "HDR10"
+        return "HDR" if compat == 4 or trc == "arib-std-b67" else "none"
+    if plus:
         return "HDR10+"
-    if "hdr10" in title:
+    if "hdr10" in title or trc == "smpte2084":
         return "HDR10"
-    if "hdr" in title:
-        return "HDR"
-    if (plex.color_trc or "").lower() in ("smpte2084", "arib-std-b67"):
+    if "hdr" in title or trc == "arib-std-b67":
         return "HDR"
     return "none"
+
+
+_hdr = stream_hdr
+
+
+def _stated_or_proven(stated, proven):
+    """W1's hdr: the name's HDR word plus what the streams prove, the more specific of the two; a
+    stated word is never lost on Plex's word."""
+    if stated in HDRS and (proven not in HDRS or HDRS.index(stated) < HDRS.index(proven)):
+        return stated
+    return proven
 
 
 def _claimed_source(fn, is_4k):
@@ -242,9 +264,9 @@ def promote_edition(r, title_year):
 def _with_plex(r, plex):
     """The technical fields from Plex's streams, where Plex knows them."""
     codec, tenbit = _codec(plex)
-    hdr = _hdr(plex)
+    hdr = _stated_or_proven(r.hdr, _hdr(plex))
     audio = AUDIO_CODECS.get((plex.audio_codec or "").lower())
-    return replace(r, resolution=_resolution(plex) or r.resolution, hdr=hdr, dv=bool(plex.dovi),
+    return replace(r, resolution=_resolution(plex) or r.resolution, hdr=hdr, dv=bool(plex.dovi) or bool(r.dv),
                    codec=codec or r.codec, bitdepth=10 if tenbit else (None if codec else r.bitdepth),
                    audio=audio or r.audio, channels=CHANNELS.get(plex.audio_channels) or r.channels)
 
@@ -270,7 +292,8 @@ def _plan_movie(file_name, folder_name, plex):
     if m_can and _norm(m_can.group("t")) != _norm(sanitize(title)):
         title = sanitize(m_can.group("t").strip())     # a fan cut's own title is deliberate
     base = Release(title=title, year=plex.year, edition=sanitize(edition) if edition else "", resolution=None,
-                   source=source, hdr="", dv=None, codec=None, bitdepth=None, audio=None, channels=None,
+                   source=source, hdr=feats.get("hdr", ""), dv=True if feats.get("dv") else None, codec=None,
+                   bitdepth=None, audio=None, channels=None,
                    atmos=True if feats.get("atmos") else None, specials=tuple(feats["specials"]),
                    group=strip_group(_tail_group(tail)), season=None, episodes=(), air_date=None, pack=None)
     r = promote_edition(_with_plex(base, plex), f"{title} ({plex.year})")

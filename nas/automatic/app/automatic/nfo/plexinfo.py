@@ -38,6 +38,8 @@ class PlexStreams:
     extended_display_title: str = ""   # the video stream's; today's HDR10+ detection reads it too
     frame_rate: str = ""               # the video stream's frameRate as Plex gives it, "" while unknown
     scan_type: str = ""                # the video stream's scanType: progressive | interlaced | ""
+    dovi_profile: int | None = None    # the video stream's DOVIProfile (5, 7, 8), None while unknown
+    dovi_compat: int | None = None     # its DOVIBLCompatID (0 none, 1 HDR10, 2 SDR, 4 HLG, 6 Blu-ray), None while unknown
     audio_language: str = ""           # the default audio stream's language (ISO 639-1 where known), "" unknown
     folders: tuple = ()                # where Plex keeps the item (relay paths where they map): a film's
                                        # part folders, an episode's show locations; two or more = a split item
@@ -47,6 +49,13 @@ _ISO2 = {"eng": "en", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita":
          "rus": "ru", "jpn": "ja", "kor": "ko", "zho": "zh", "chi": "zh", "hin": "hi", "pol": "pl", "nld": "nl",
          "dut": "nl", "swe": "sv", "dan": "da", "nor": "no", "fin": "fi", "tur": "tr", "ara": "ar", "ces": "cs",
          "cze": "cs", "hun": "hu", "tam": "ta", "tel": "te"}
+
+
+def _whole(v):
+    try:
+        return int(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _audio_language(streams):
@@ -177,5 +186,6 @@ class PlexLibrary:
                 display_title=video.get("displayTitle", "") or "", color_trc=video.get("colorTrc", "") or "",
                 ready=bool(streams), extended_display_title=video.get("extendedDisplayTitle", "") or "",
                 frame_rate=_text(video.get("frameRate")), scan_type=_text(video.get("scanType")),
+                dovi_profile=_whole(video.get("DOVIProfile")), dovi_compat=_whole(video.get("DOVIBLCompatID")),
                 audio_language=_audio_language(streams), folders=self._folders(meta))
         return None

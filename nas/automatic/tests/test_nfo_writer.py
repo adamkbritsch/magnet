@@ -453,6 +453,24 @@ class Writer(unittest.TestCase):
         self.assertEqual((q.language, q.states), ("fr", "hdr:evidenced, dv:evidenced, language:evidenced"))
         self.assertEqual(read_doc(self.nfo(t)).links[0].quality.language, "", "a link's own quality is its name's")
 
+    def test_a_profile_5_file_records_no_hdr10(self):
+        from dataclasses import replace
+        p5 = replace(UHD, dovi_profile=5, dovi_compat=0, color_trc="smpte2084")
+        plain = UHD_FILE.replace(" HDR10", "")
+        self.lib.answers[plain] = p5
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{plain}", infohash=H1)
+        self.w.tick()
+        q = read_doc(self.nfo(t)).versions[0].quality
+        self.assertEqual((q.hdr, q.dv, q.states), ("none", "true", "hdr:evidenced, dv:evidenced"))
+
+    def test_a_stated_hdr10_the_streams_do_not_prove_is_kept_but_not_evidenced(self):
+        from dataclasses import replace
+        self.lib.answers[UHD_FILE] = replace(UHD, dovi_profile=5, dovi_compat=0)
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)
+        self.w.tick()
+        q = read_doc(self.nfo(t)).versions[0].quality
+        self.assertEqual((q.hdr, q.states), ("HDR10", "dv:evidenced"))
+
     def test_a_skipped_folder_gets_no_nfo_and_its_rows_wait(self):
         t = f"{MOVIES}/Quiet Bay (2015)"
         self.store.put("nfo.skip", [t])
