@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .match import match, rank
-from .release import parse_release
+from .release import is_visionary_master, parse_release
 from .types import Candidate
 
 SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")
@@ -157,19 +157,20 @@ def _group(c):
     return g.lower() if g else None
 
 
-def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: set) -> Pick:
-    """Which candidates join a version's links, and which existing link one of them displaces."""
+def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: set, stand_in=False) -> Pick:
+    """Which candidates join a version's links, and which existing link one of them displaces. stand_in: a
+    master with an unknown source (the owner's ruling), matched and ranked by W1's stand-in rule."""
     held = {str(e.get("infohash") or "").lower() for e in existing}
     kinds = {}
     for c in cands:
         if c.infohash in held or c.infohash in excluded or c.seeders < ALIVE_MIN_SEEDERS:
             continue
-        kind = match(nas, parse_release(c.name), nas_size, c.size)
+        kind = match(nas, parse_release(c.name), nas_size, c.size, stand_in)
         if kind is not None:
             kinds[c.infohash] = kind
     if "exact" in kinds.values() or any(e.get("match") == "exact" for e in existing):
         kinds = {h: k for h, k in kinds.items() if k != "better"}
-    ranked = [c for c in rank(nas, nas_size, [c for c in cands if c.infohash in kinds]) if c.infohash in kinds]
+    ranked = [c for c in rank(nas, nas_size, [c for c in cands if c.infohash in kinds], stand_in) if c.infohash in kinds]
     free = MAX_LINKS - len(existing)
     adds = []
     if free > 0:
@@ -191,18 +192,19 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
         return Pick((), ())
     dead = [e for e in checked if not e.get("alive")]
     if dead:
-        weakest = _last_by_rank(nas, nas_size, dead)
+        weakest = _last_by_rank(nas, nas_size, dead, stand_in)
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
-    weakest = _last_by_rank(nas, nas_size, checked)
-    first = rank(nas, nas_size, [top, weakest["candidate"]])
+    weakest = _last_by_rank(nas, nas_size, checked, stand_in)
+    first = rank(nas, nas_size, [top, weakest["candidate"]], stand_in)
     if first and first[0].infohash == top.infohash:
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
     return Pick((), ())
 
 
-def _last_by_rank(nas, nas_size, links):
+def _last_by_rank(nas, nas_size, links, stand_in=False):
     """The weakest of these links: last by rank; one that no longer matches at all is weaker still."""
-    order = {c.infohash: i for i, c in enumerate(rank(nas, nas_size, [e["candidate"] for e in links if e.get("candidate")]))}
+    order = {c.infohash: i for i, c in enumerate(rank(nas, nas_size, [e["candidate"] for e in links if e.get("candidate")],
+                                                      stand_in))}
     return max(links, key=lambda e: order.get(getattr(e.get("candidate"), "infohash", None), len(order)))
 
 
@@ -242,8 +244,7 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
         if kind not in KIND_ORDER or (kind == "episode" and it.get("covered")):
             continue
         made = it.get("made_from")
-        if made is not None and not (made.get("release") or ""):
-            continue                                       # made from an unknown source: nothing to search for
+        stand_in = made is not None and not (made.get("release") or "")     # a master whose source is unknown
         score = it.get("score")
         if it.get("alive_links", 0) >= MAX_LINKS and score is not None and score >= LOW_SCORE:
             continue
@@ -253,7 +254,8 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
         r = parse_release(release) if release else None
         picked.append({"id": it.get("id"), "kind": kind, "title": it.get("title") or (r.title if r else ""),
                        "year": it.get("year") or (r.year if r else None),
-                       "resolution": r.resolution if r else None, "season": it.get("season"),
+                       "resolution": None if stand_in or not r else r.resolution, "season": it.get("season"),
+                       "stand_in": stand_in,
                        "episodes": tuple(it.get("episodes") or ()), "air_date": it.get("air_date"),
                        "imdb": it.get("imdb"), "release": release,
                        "_order": (KIND_ORDER[kind], it.get("search") is not None and bool((it["search"] or {}).get("last")),
@@ -442,32 +444,63 @@ def _held(link):
                                    link.found.page or None, link.found.site, 0)}
 
 
+def _unknown_master(x) -> bool:
+    """A Visionary master whose source is unknown: made_from with no release, or (W1 sets no made_from for
+    episode masters) a file named as a master with no made_from at all."""
+    made = getattr(x, "made_from", None)
+    if made is not None:
+        return not made.release
+    return is_visionary_master(getattr(x, "file", "") or "")
+
+
+def _master_release(file, kind):
+    """What a master's name says about its original, read the way W1 reads it (step1.describe)."""
+    from .step1 import describe
+    return describe((file or "").rsplit("/", 1)[-1], "", None, "movie" if kind == "movie" else "show").release
+
+
 def _unit(doc, unit, kind, file):
-    """(NAS release, its size, existing links, excluded hashes, units to record the search on), or None."""
+    """(NAS release, its size, existing links, excluded hashes, units to record the search on, stand_in),
+    or None. stand_in: a master with an unknown source, whose video fields never constrain (the owner's
+    ruling); a season is one when every episode on the NAS is such a master."""
     excluded = {(h.infohash or "").lower() for h in getattr(doc, "history", [])}
     if kind == "movie":
         v = next((v for v in getattr(doc, "versions", []) if v.file == file), None)
         if v is None:
             return None
-        made = v.made_from.release if v.made_from and v.made_from.release else ""
-        nas = parse_release(made or v.release or v.file)
-        size = None if made else v.size
-        existing = [_held(l) for l in doc.links if l.name and match(nas, parse_release(l.name), size, l.size) is not None]
-        return nas, size, existing, excluded, [""]
+        stand_in = _unknown_master(v)
+        if stand_in:
+            nas, size = _master_release(v.file, "movie"), None
+        else:
+            made = v.made_from.release if v.made_from and v.made_from.release else ""
+            nas = parse_release(made or v.release or v.file)
+            size = None if made else v.size
+        existing = [_held(l) for l in doc.links
+                    if l.name and match(nas, parse_release(l.name), size, l.size, stand_in) is not None]
+        return nas, size, existing, excluded, [""], stand_in
     seasons = getattr(doc, "seasons", [])
     if kind == "season":
         m = _SEASON_TERM.fullmatch(unit)
         season = next((x for x in seasons if m and x.number == int(m.group(1))), None)
         eps = [e for e in season.episodes if e.on_nas] if season else []
-        rel = next((e.release or e.file for e in eps if e.release or e.file), "")
-        if not eps or not rel:
+        plain = [e for e in eps if not _unknown_master(e)]
+        rel = next((e.release or e.file for e in plain if e.release or e.file), "")
+        stand_in = bool(eps) and not plain
+        if stand_in:
+            nas = _master_release(next((e.file for e in eps if e.file), ""), "show")
+        elif not eps or not rel:
             return None
-        return parse_release(rel), None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps]
+        else:
+            nas = parse_release(rel)
+        return nas, None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps], stand_in
     e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
     if e is None or not (e.release or e.file):
         return None
+    if _unknown_master(e):
+        return (_master_release(e.file, "show"), None, [_held(l) for l in doc.links if _covers(l, unit)],
+                excluded, [e.key], True)
     return (parse_release(e.release or e.file), e.size, [_held(l) for l in doc.links if _covers(l, unit)],
-            excluded, [e.key])
+            excluded, [e.key], False)
 
 
 def _link_row(c, kind_match, kind, unit, now_iso, via):
@@ -495,10 +528,10 @@ def _handle(ctx, query, rows, units, now, live, acc):
         info = _unit(doc, unit, kind, file) if doc is not None else None
         if info is None:
             continue
-        nas, size, existing, excluded, record = info
-        p = pick(nas, size, existing, cands, excluded)
+        nas, size, existing, excluded, record, stand_in = info
+        p = pick(nas, size, existing, cands, excluded, stand_in)
         matched = any(c.infohash not in excluded and c.seeders >= ALIVE_MIN_SEEDERS
-                      and match(nas, parse_release(c.name), size, c.size) is not None for c in cands)
+                      and match(nas, parse_release(c.name), size, c.size, stand_in) is not None for c in cands)
         for c, kind_match in p.adds:
             ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso, "mac" if live else "seedbox")))
         by_id = {e["id"]: e["infohash"] for e in existing}

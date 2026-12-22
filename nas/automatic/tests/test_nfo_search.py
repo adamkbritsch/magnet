@@ -10,6 +10,7 @@ import urllib.parse
 from automatic.nfo import search
 from automatic.nfo.constants import MAX_LINKS
 from automatic.nfo.release import parse_release
+from automatic.nfo.step1 import describe
 from automatic.nfo.search import (SEARCH_JOB_MAX, SITES, Pick, attach_known, backfill_targets, candidates, next_search, pick,
                                   query_for, search_jobs, searched)
 from automatic.nfo.types import Candidate
@@ -191,9 +192,37 @@ class BackfillTest(unittest.TestCase):
         source = "Example.Film.2017.1080p.BluRay.x264.DTS-GRP"
         master = item("master", release=REMUX, made_from={"release": source, "by": "visionary"})
         unknown = item("unknown", release=REMUX, made_from={"release": "", "by": "ai"})
-        [t] = backfill_targets([master, unknown], NOW, 10)
-        self.assertEqual((t["id"], t["release"], t["resolution"]), ("master", source, "1080p"))
+        out = {t["id"]: t for t in backfill_targets([master, unknown], NOW, 10)}
+        t = out["master"]
+        self.assertEqual((t["release"], t["resolution"], t["stand_in"]), (source, "1080p", False))
         self.assertEqual(query_for(t), "Example Film 2017 1080p")
+        self.assertTrue(out["unknown"]["stand_in"])           # the owner's ruling: stand-in sources (Task 18)
+
+    def test_master_with_an_unknown_source_is_searched_without_its_resolution(self):
+        m = "Example Film (2017) [2160p BluRay HEVC 10bit DTS-HD MA 5.1]-GRP HDR10 DV upscaled.mkv"
+        [t] = backfill_targets([item("m", release=m, made_from={"release": "", "by": "visionary"})], NOW, 10)
+        self.assertEqual((t["stand_in"], t["resolution"]), (True, None))
+        self.assertEqual(query_for(t), "Example Film 2017")     # the master's 2160p is its own
+
+    def test_stand_in_pick_with_no_bracket_takes_the_top_ranked_release(self):
+        nas = describe("Example Film (2017) HDR10 DV upscaled.mkv", "", None, "movie").release
+        cands = [cand("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-AAA", 1, seeders=50),
+                 cand("Example.Film.2017.1080p.BluRay.x264.DTS-BBB", 2, seeders=10),
+                 cand("Example.Film.2017.2160p.UHD.BluRay.REMUX.HDR.HEVC.TrueHD.7.1-CCC", 3, seeders=5)]
+        p = pick(nas, None, [], cands, set(), stand_in=True)
+        self.assertEqual([(c.infohash, k) for c, k in p.adds], [(hx(3), "stand-in"), (hx(2), "stand-in"), (hx(1), "stand-in")])
+        self.assertNotIn("stand-in", {k for _, k in pick(nas, None, [], cands, set()).adds})   # only when asked
+
+    def test_stand_in_pick_meets_the_bracket_but_never_the_masters_video(self):
+        nas = describe("Example Film (2017) [2160p BluRay HEVC 10bit DTS-HD MA 5.1]-GRP HDR10 DV upscaled.mkv",
+                       "", None, "movie").release
+        cands = [cand("Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP", 1, seeders=90),          # source worse
+                 cand("Example.Film.2017.720p.BluRay.x264.DTS-HD.MA.5.1-OTHER", 2, seeders=40),  # 720p, SDR: fine
+                 cand("Example.Film.2017.1080p.BluRay.x264.DTS-HD.MA.5.1-GRP", 3, seeders=4),
+                 cand("Example.Film.2017.1080p.BluRay.x264.AAC2.0-ZZZ", 4, seeders=60)]          # audio worse
+        p = pick(nas, None, [], cands, set(), stand_in=True)
+        self.assertEqual([c.infohash for c, _ in p.adds], [hx(3), hx(2)])       # the master's group first
+
 
     def test_low_score_target_researched_after_seven_days(self):
         def ids(items):

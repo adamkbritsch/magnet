@@ -658,9 +658,9 @@ def primary_links(doc) -> list:
         best = None
         got = search._unit(doc, unit, kind, file)
         if got is not None:
-            nas, size, existing = got[0], got[1], got[2]
+            nas, size, existing, stand_in = got[0], got[1], got[2], got[5]
             held = {e["infohash"]: e for e in existing if e["alive"] or e["unchecked"]}
-            ranked = rank(nas, size, [e["candidate"] for e in held.values()])
+            ranked = rank(nas, size, [e["candidate"] for e in held.values()], stand_in)
             if ranked:
                 best = next((ln for ln in live if ln.infohash.lower() == ranked[0].infohash), None)
         if best is None and kind != "movie":

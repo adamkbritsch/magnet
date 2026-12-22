@@ -7,7 +7,7 @@ from unittest import mock
 from automatic.nfo import check, queue, search
 from automatic.nfo.check import JOBS_KEY, LAST_RESULT_KEY, STALE_KEY, delete_result
 from automatic.nfo.constants import WORKER_ROOT
-from automatic.nfo.doc import Episode, Found, Link, MovieDoc, Search, Season, ShowDoc, UniqueId, Version
+from automatic.nfo.doc import Episode, Found, Link, MadeFrom, MovieDoc, Search, Season, ShowDoc, UniqueId, Version
 from automatic.nfo.types import Check
 from automatic.sorter import RelayError
 
@@ -532,6 +532,33 @@ class SearchRunnerTest(unittest.TestCase):
     def site_rows(self, results, error="", query=QUERY):
         return [{"query": query, "site": "apibay", "error": error, "results": results}] + \
                [{"query": query, "site": s, "error": error or "", "results": []} for s in ("knaben", "eztv")]
+
+    def test_a_master_with_an_unknown_source_gets_a_stand_in_link(self):
+        master = "Example Film (2017) [2160p BluRay HEVC 10bit DTS-HD MA 5.1]-GRP HDR10 DV upscaled.mkv"
+        self.ctx.docs[MOVIE] = MovieDoc(title="Example Film", year=2017, ids=[UniqueId("imdb", "tt0000001")],
+                                        versions=[Version(file=master, size=40000, release="",
+                                                          made_from=MadeFrom(release="", by="visionary"))])
+        q = "Example Film 2017"
+        self.pending("srch-1", {q: [[MOVIE, "", "movie", master]]})
+        self.put_result("srch-1", self.site_rows([res(5, "Example.Film.2017.1080p.BluRay.x264.DTS-HD.MA.5.1-GRP", size=9000),
+                                                  res(6, "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP")], query=q))
+        search.tick(self.ctx)
+        [ln] = self.ctx.kinds("link")
+        self.assertEqual((ln[3]["link"]["infohash"], ln[3]["link"]["match"]), (hx(5), "stand-in"))
+        [sr] = self.ctx.kinds("search")
+        self.assertEqual(sr[3]["result"], "matched")
+
+    def test_a_season_of_masters_is_matched_as_stand_in(self):
+        eps = [Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n} [1080p WEB-DL x264 DDP 5.1]-GRP HDR10 DV upscaled.mkv",
+                       size=4000) for n in (1, 2)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps)])
+        q = "Example Show S01"
+        self.pending("srch-1", {q: [[SHOW, "S01", "season", ""]]})
+        self.put_result("srch-1", self.site_rows([res(7, "Example.Show.S01.1080p.WEB-DL.x264.DDP5.1-GRP"),
+                                                  res(8, "Example.Show.S01.720p.HDTV.x264-AAA")], query=q))
+        search.tick(self.ctx)
+        self.assertEqual([(r[3]["link"]["infohash"], r[3]["link"]["match"]) for r in self.ctx.kinds("link")],
+                         [(hx(7), "stand-in")])                # the masters' HDR10 DV never constrains; HDTV < WEB-DL
 
     def test_search_result_adds_links_and_records_the_search(self):
         self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
