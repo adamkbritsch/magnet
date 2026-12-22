@@ -955,6 +955,56 @@ The owner's ruling (2026-12-21, "sounds good do what's best"): every Visionary m
   `test_a_master_with_an_unknown_source_gets_a_stand_in_link`, `test_a_season_of_masters_is_matched_as_stand_in`),
   implement, suite green, commit `408eec8`.
 
+### Task 19: The metadata check's safety and pace (hub rulings 2026-12-22) - done
+
+- (a) A hash already in qB, in any category (magnet-check too), is read where it is: nothing added or removed.
+- (b) Only a torrent the checker recorded adding is removed (the add goes on record before it is made), and a
+  metadata check never deletes with deleteFiles on. Each check has its own folder, `<qB default>/magnet-check/<hash>`,
+  with automatic management off.
+- (c) Checks stop at metadata (`stopCondition=MetadataReceived`).
+- Pace: one check at a time; while checks wait, the runner comes back every 5 minutes (`CHECK_FAST_S = 300`) and
+  the next check starts in the tick that finishes one, so 288 a day. Scrape jobs keep their hour. No new check
+  while one of the owner's own downloads waits for a qB slot (`queuedDL` outside magnet-check).
+- Links that gate an action go first: targets in the store key `nfo.meta.first` (W1 writes it, through an
+  authenticated `PUT /v1/nfo/first`; W4 only reads it) are read every tick until checked and queued first.
+
+### Task 20: The worker stays under the seedbox's task cap (hub and Plexify hub, 2026-12-22) - done
+
+- The account's container allows 150 tasks, threads included. Before each job the worker reads its cgroup's
+  `pids.current`; above 125 the job waits for a later run. An unreadable count does not block. Each run's log
+  line carries the count. The worker is one process, one thread; outside load (bot ssh logins, ssh sessions)
+  is why the margin is kept.
+
+### Task 21: Evidence for what release names leave out (the owner's ruling, 2026-12-22)
+
+The owner: "intelligence bug, make it smarter so it knows how to handle this". W1's `match_detail(nas, cand, *,
+stand_in=False, cand_name=None, evidence=None) -> (kind, states)` gives each floor attribute stated, evidenced,
+inferred or unknown, and `unconfirmed(states)` the unknown ones; an unknown is no longer a refusal: the link is
+kept as unconfirmed and ranked lower, and W4 looks for evidence, in this order, stopping when none is unknown:
+1. The full name from the torrent's metadata (site titles get cut).
+2. The search result's own page, read on the seedbox by the worker, when it carries a description or mediainfo.
+   A page behind a bot check is skipped, never solved.
+3. The release's own notes: only its text `.nfo` or mediainfo `.txt`, fetched by file priorities (every other
+   file 0), so no payload is written beyond the pieces that file sits in. The file is read through the relay,
+   then the torrent is removed; deleteFiles is on only when its save path is the check's own folder
+   (`magnet-check/<hash>`), which never holds a real download, with a test. One at a time, in Task 19's pace,
+   gating links first.
+Each finding goes to W1 as `queue.evidence(target, infohash, {"name", "attrs": {attr: {"value", "source":
+"metadata-name" | "detail-page" | "nfo-file" | "mediainfo"}}, "at"})` once W1 adds that builder; W4 never builds
+the row itself. Waits on W1's `match_detail`, `unconfirmed` and `queue.evidence` on main.
+
+### Task 22: The worker ships as a zipapp until the relay's upload fix (hub and Seedbox chat, 2026-12-22)
+
+Uploads from the Mac to the seedbox fail past about 16 KB (the FTP server drops the TLS 1.3 data connection);
+Files fixes it inside Magnet. Until then the worker goes up as `magnet_worker.pyz` (about 11 KB, one
+`__main__.py`, built with a fixed timestamp so the same source gives the same bytes):
+- check the copy on the box against the built file's sha256 before the first start; record the build commit and
+  the sha256 in the private seedbox notes;
+- updates go up as `magnet_worker.pyz.new`, are checked, then moved over the old file, so the loop never starts a
+  half-written one;
+- all state lives under the folder given as its argument; nothing reads or writes relative to `__file__`;
+- the loop runs `/usr/bin/python3 <folder>/magnet_worker.pyz <folder>`. Once the fix lands, the plain file returns.
+
 ## Related workstreams (2026-12-21)
 
 - **W8, the automated folders and categories** (Automatic leads, with Torrents and Files). Torrents' Mac side is
@@ -975,7 +1025,8 @@ The owner's ruling (2026-12-21, "sounds good do what's best"): every Visionary m
 6. Task 14 after G2 and N2.
 7. Task 16 once W1's `NfoContext` and `queue.py` are merged and P1-P5 are agreed.
 8. Task 15 last.
-9. Tasks 17 and 18 after Task 16 (done 2026-12-22).
+9. Tasks 17 and 18 after Task 16 (done 2026-12-22). Tasks 19 and 20 done 2026-12-22; Task 22 before the first
+   start; Task 21 once W1's match_detail is on main.
 
 W5 starts after Task 12's results flow through `pick`.
 
