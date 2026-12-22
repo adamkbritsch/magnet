@@ -7,6 +7,7 @@ import threading
 import time
 
 from . import queue
+from .archive import Archive
 from .constants import NFO_MOVIE, NFO_SHOW, SAMPLE, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .doc import NfoUnreadable, MovieDoc, read_doc
 from .release import parse_release
@@ -411,16 +412,18 @@ class WriterWatch:
             attention_clear(self.store, WRITER_KEY)
 
 
-def watch_run(ctx, finder=None, interval=60, stop=None):
+def watch_run(ctx, finder=None, interval=60, stop=None, archive_dir=None):
     """The `nfo-watch` thread: the relay watcher every minute, the sweep when it is due.
     `finder` is the sorter's torrent_for (a seedbox path to its torrent); `stop` ends the loop."""
     stop = stop or threading.Event()
     hooks = NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
     relay = RelayWatch(ctx.store, ctx.relay, ctx.roots, finder or (lambda src: None), ctx.log, hooks=hooks)
     sweep = Sweep(ctx.store, ctx.roots, ctx.streaming, ctx.log, paths=ctx.paths, clock=ctx.clock)
-    writer = WriterWatch(ctx.store, ctx.clock)
+    parts = [WriterWatch(ctx.store, ctx.clock), relay, sweep]
+    if archive_dir:
+        parts.append(Archive(ctx.store, ctx.paths, ctx.streaming, archive_dir, ctx.log, clock=ctx.clock))
     while True:
-        for part in (writer, relay, sweep):
+        for part in parts:
             try:
                 part.tick()
             except Exception as e:              # one bad pass must not end the thread

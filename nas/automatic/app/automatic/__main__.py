@@ -94,8 +94,8 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming,
                        created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"))
     threading.Thread(target=writer.run, name="nfo", daemon=True).start()
-    threading.Thread(target=watch_run, args=(ctx,), kwargs={"finder": sorter.torrent_for}, name="nfo-watch",
-                     daemon=True).start()
+    threading.Thread(target=watch_run, args=(ctx,), name="nfo-watch", daemon=True, kwargs={
+        "finder": sorter.torrent_for, "archive_dir": os.path.join(env("DATA_DIR", "/data"), "nfo-archive")}).start()
     if nfo_check_enabled():
         from .nfo import search
         threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()

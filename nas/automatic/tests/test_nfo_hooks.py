@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import automatic.sorter as so
 from automatic.api import API
@@ -419,9 +420,13 @@ class Watch(Base):
         stop.set()                                      # one pass, then return
         ctx = SimpleNamespace(store=self.store, relay=Down(), roots=self.roots, paths=self.paths,
                               log=logged.append, streaming=lambda: False, clock=time.time)
-        watch_run(ctx, finder=lambda src: None, stop=stop)
+        folder = os.path.join(self.tmp, "nfo-archive")
+        watch_run(ctx, finder=lambda src: None, stop=stop, archive_dir=folder)
         self.assertEqual([r["kind"] for r in self.rows()], ["process"], "the sweep still ran")
         self.assertTrue(any("relay" in m for m in logged))
+        with mock.patch("automatic.nfo.watch.Archive") as made:
+            watch_run(ctx, finder=lambda src: None, stop=stop, archive_dir=folder)
+        self.assertEqual((made.call_args.args[3], made.return_value.tick.call_count), (folder, 1))
 
 
 
