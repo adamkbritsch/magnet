@@ -54,6 +54,13 @@ class QueueTests(unittest.TestCase):
                          "S01E01@2026-12-21T10:00:00-07:00")
         self.assertEqual(Q.abandon(SHOW, H, "dead-a-month", "2026-12-21T00:00:00-07:00", "")[1], "abandon")
 
+    def test_evidence_row_key_is_infohash_at(self):
+        payload = {"name": "Example.Show.S01.1080p.WEB-DL.DDP5.1.Atmos-GRP",
+                   "attrs": {"atmos": {"value": "true", "source": "metadata-name"}}, "at": "2026-12-22T09:00:00-07:00"}
+        target, kind, key, body = Q.evidence(SHOW, H.upper(), payload)
+        self.assertEqual((target, kind, key), (SHOW, "evidence", f"{H}@2026-12-22T09:00:00-07:00"))
+        self.assertEqual(body, {"infohash": H, **payload})
+
     def test_concurrent_queue_entries_same_show_all_land(self):
         start = threading.Barrier(4)
 

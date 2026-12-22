@@ -78,5 +78,12 @@ def abandon(target, infohash, reason, since, recheck_until):
                                                        "recheck_until": recheck_until}
 
 
+def evidence(target, infohash, payload):
+    """A W4 finding for what a link's name left out (W4 Task 21): payload {"name", "attrs":
+    {attr: {"value", "source"}}, "at"}. Keyed by infohash and time, so a repeat is one row."""
+    h = (infohash or "").lower()
+    return target, "evidence", f"{h}@{payload.get('at', '')}", {"infohash": h, **payload}
+
+
 def search(target, unit, last, result, next):
     return target, "search", f"{unit}@{last}", {"unit": unit, "last": last, "result": result, "next": next}

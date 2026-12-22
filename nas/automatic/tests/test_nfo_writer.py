@@ -418,6 +418,64 @@ class Writer(unittest.TestCase):
         self.assertEqual((r["state"], r["due"]), ("waiting", self.now + 86400))
         self.assertEqual(self.lib.calls, [])
 
+    # -- evidence (W1 Task 18) -----------------------------------------------------------
+    CUT = "Quiet.Bay.2015.1080p.BluRay.x264-OTHER"
+
+    def with_search_link(self, name=CUT, states=None):
+        self.lib.answers[HD_FILE] = streams()
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        found = {"infohash": H2, "uri": f"magnet:?xt=urn:btih:{H2}", "name": name, "kind": "movie", "covers": "",
+                 "size": 9, "found": {"how": "search", "site": "s1", "at": "x"},
+                 "states": states or {"resolution": "stated", "audio": "unknown", "atmos": "unknown"}}
+        self.store.nfo_enqueue(*queue.link(t, "", found))
+        self.w.tick()
+        return t
+
+    def evidence(self, t, attrs, name="", h=H2, at="2026-12-22T09:00:00-07:00"):
+        payload = {"name": name, "attrs": {a: {"value": v, "source": "mediainfo"} for a, v in attrs.items()}, "at": at}
+        self.store.nfo_enqueue(*queue.evidence(t, h, payload))
+        self.w.tick()
+        return next(ln for ln in read_doc(self.nfo(t)).links if ln.infohash == h)
+
+    def test_a_link_row_records_its_states(self):
+        t = self.with_search_link()
+        ln = next(ln for ln in read_doc(self.nfo(t)).links if ln.infohash == H2)
+        self.assertEqual(ln.states, "resolution:stated, audio:unknown, atmos:unknown")
+
+    def test_evidence_fills_only_unknowns(self):
+        t = self.with_search_link()
+        ln = self.evidence(t, {"atmos": "true", "resolution": "2160p"})
+        self.assertEqual((ln.quality.atmos, ln.quality.resolution), ("true", "1080p"), "a stated value is kept")
+        self.assertEqual(ln.states, "resolution:stated, audio:unknown, atmos:evidenced")
+
+    def test_metadata_name_replaces_a_cut_site_title(self):
+        t = self.with_search_link()
+        full = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-HD.MA.7.1-OTHER"
+        ln = self.evidence(t, {}, name=full)
+        self.assertEqual((ln.name, ln.quality.audio, ln.quality.channels), (full, "DTS-HD MA", "7.1"))
+        self.assertEqual(ln.states, "resolution:stated, audio:stated, channels:stated, atmos:unknown")
+        other = self.evidence(t, {}, name="Loud.Harbor.2015.1080p.BluRay.x264.DTS-HD.MA.7.1.Atmos-OTHER",
+                              at="2026-12-22T10:00:00-07:00")
+        self.assertEqual(other.name, full, "another film's name is never taken")
+
+    def test_a_finding_for_an_unknown_link_is_dropped(self):
+        t = self.with_search_link()
+        before = read_doc(self.nfo(t))
+        self.store.nfo_enqueue(*queue.evidence(t, "3" * 40, {"name": "", "attrs": {"atmos": {"value": "true",
+                               "source": "mediainfo"}}, "at": "2026-12-22T09:00:00-07:00"}))
+        self.w.tick()
+        self.assertEqual(read_doc(self.nfo(t)), before)
+        self.assertIn("nfo_evidence_dropped", [e["kind"] for e in self.store.events()])
+
+    def test_learned_table_counts_agree_and_disagree(self):
+        from automatic.nfo.evidence import LEARNED_KEY
+        from automatic.nfo.match import learned_key
+        t = self.with_search_link()
+        self.evidence(t, {"atmos": "true", "resolution": "2160p"})
+        self.assertEqual(self.store.get(LEARNED_KEY), {learned_key("OTHER", "BluRay", "atmos"): {"true": 1}},
+                         "only what the name left out teaches; the stated resolution does not")
+
     def test_w4_rows_update_links_checks_history_and_search(self):
         from automatic.nfo.types import Check
         self.lib.answers[HD_FILE] = streams()

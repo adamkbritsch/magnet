@@ -124,6 +124,18 @@ class Document(unittest.TestCase):
         said = Quality(hdr="HDR10", dv="true", atmos="true").to_release()
         self.assertEqual((said.hdr, said.dv, said.atmos), ("HDR10", True, True))
 
+    def test_link_states_round_trip(self):
+        d = movie_doc(links=[link(states="resolution:stated, hdr:inferred, atmos:evidenced")])
+        self.assertEqual(read_doc(write(d)).links[0].states, "resolution:stated, hdr:inferred, atmos:evidenced")
+
+    def test_an_old_link_reads_without_states(self):
+        d = movie_doc(links=[link(states="atmos:unknown")])
+        raw = render(d).replace(b' states="atmos:unknown"', b"")
+        path = write(d)
+        with open(path, "wb") as f:
+            f.write(raw)
+        self.assertEqual(read_doc(path).links[0].states, "")
+
     def test_a_check_without_confirmed_reads_as_zero(self):
         d = movie_doc(links=[link(checks=[check("2026-12-21T15:30:00-07:00", confirmed=4)])])
         raw = render(d).replace(b' confirmed="4"', b"")

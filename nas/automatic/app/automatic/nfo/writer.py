@@ -14,6 +14,8 @@ from dataclasses import fields
 from datetime import datetime, timezone
 
 from .constants import CHECKS_KEPT, EXTRAS_DIRS, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video
+from .evidence import EVIDENCE_SOURCES, LEARNED_KEY, add_finding, format_states, parse_states
+from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render)
 from .release import SEASONS, parse_release
@@ -50,6 +52,17 @@ def _iso_local(t):
 
 def _iso_utc(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _states_text(states):
+    """A link row's states (a dict, or a states string) as the .nfo writes them."""
+    return format_states(states if isinstance(states, dict) else parse_states(str(states or "")))
+
+
+def _same_film(a, b):
+    ra, rb = parse_release(a), parse_release(b or "")
+    key = (lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower()))
+    return bool(key(ra.title)) and key(ra.title) == key(rb.title) and (rb.year is None or ra.year == rb.year)
 
 
 def _rel(target, path):
@@ -515,6 +528,8 @@ class NfoWriter:
                     old.reason = old.since = old.recheck_until = ""
                     o.doc.links.append(old)
                 o.touched = True
+        elif kind == "evidence":
+            self._evidence(o, b)
         elif kind == "abandon":
             ln = self._link(o.doc, b["infohash"])
             if ln is not None:
@@ -699,7 +714,45 @@ class NfoWriter:
         o.doc.links.append(Link(id=_next_id(o.doc), kind=d.get("kind", ""), covers=d.get("covers", b.get("unit", "")),
                                 covers_from=d.get("covers_from", "name"), status=d.get("status", "unchecked"),
                                 odds=d.get("odds"), uri=d.get("uri", ""), infohash=infohash, name=d.get("name", ""),
-                                size=d.get("size"), quality=q, found=f, match=d.get("match", "")))
+                                size=d.get("size"), quality=q, found=f, match=d.get("match", ""),
+                                states=_states_text(d.get("states"))))
+        o.touched = True
+
+    def _evidence(self, o, b):
+        """A W4 finding (W4 Task 21): the metadata's full name replaces a cut site title of the
+        same film, and fills what it states; each attribute the link's name left unknown takes
+        the finding's value, marked evidenced, and counts toward the learned table. A stated
+        value is never overwritten. A finding for a link the doc doesn't have is dropped."""
+        infohash = (b.get("infohash") or "").lower()
+        ln = self._link(o.doc, infohash)
+        if ln is None:
+            self.store.event("nfo_evidence_dropped", infohash, f"{o.target}: no link {infohash} for its finding")
+            return
+        states = parse_states(ln.states)
+        name = str(b.get("name") or "").strip()
+        if name and len(name) > len(ln.name or "") and _same_film(name, ln.name):
+            ln.name = name
+            full = Quality.from_release(parse_release(name))
+            for a in FLOOR_ATTRS:
+                if not getattr(ln.quality, a) and getattr(full, a):
+                    setattr(ln.quality, a, getattr(full, a))
+                    states[a] = "stated"
+        r = parse_release(ln.name or "")
+        table = dict(self.store.get(LEARNED_KEY) or {})
+        learned = False
+        for a, item in (b.get("attrs") or {}).items():
+            value = str((item or {}).get("value", "")).strip()
+            if a not in FLOOR_ATTRS or not value or (item or {}).get("source") not in EVIDENCE_SOURCES:
+                continue
+            if getattr(ln.quality, a):
+                continue                        # stated: kept, and it teaches nothing about silent names
+            setattr(ln.quality, a, value)
+            states[a] = "evidenced"
+            add_finding(table, r.group, r.source, a, value)
+            learned = True
+        ln.states = format_states(states)
+        if learned:
+            self.store.put(LEARNED_KEY, table)
         o.touched = True
 
     def _removed(self, o, path):

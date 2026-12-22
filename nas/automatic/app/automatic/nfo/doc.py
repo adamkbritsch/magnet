@@ -168,6 +168,7 @@ class Link:
     reason: str = ""                # history only: dead-a-month | wrong | displaced | superseded
     since: str = ""
     recheck_until: str = ""
+    states: str = ""                # ", "-separated attr:state for the floor attributes (W1 Task 18)
 
 
 @dataclass
@@ -249,6 +250,8 @@ def _link(parent, ln, in_history):
              ("odds", None if ln.odds is None else f"{ln.odds:.2f}")]
     if in_history or ln.reason or ln.since or ln.recheck_until:
         attrs += [("reason", ln.reason), ("since", ln.since), ("recheck_until", ln.recheck_until)]
+    if ln.states:
+        attrs.append(("states", ln.states))
     e = _el(parent, "link", attrs)
     _el(e, "uri", text=ln.uri)
     _el(e, "infohash", text=ln.infohash)
@@ -385,7 +388,7 @@ def _read_link(e):
                 found=Found(*(f.get(a, "") for a in ("how", "site", "via", "at", "page"))) if f is not None
                 else Found(),
                 checks=checks, reason=e.get("reason", ""), since=e.get("since", ""),
-                recheck_until=e.get("recheck_until", ""))
+                recheck_until=e.get("recheck_until", ""), states=e.get("states", ""))
 
 
 def _read_episode(e):
