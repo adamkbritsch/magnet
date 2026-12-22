@@ -134,5 +134,54 @@ do {
     check("test_pacer_403_stops", stopUntil(r.recordRefusal(status: 403, retryAfter: nil, at: t0)) == t0 + 3600)
 }
 
+print("\nNAS live types and outbox")
+func json(_ s: String) -> Data { s.data(using: .utf8)! }
+func object(_ e: some Encodable) -> [String: Any] {
+    (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(e))) as? [String: Any] ?? [:]
+}
+do {
+    let n = try? JSONDecoder().decode(LiveNext.self,
+        from: json(#"{"items":[{"id":"m1","query":"Harbor of Glass 2031","target":"movie","min_seeders":2}]}"#))
+    let i = n?.items.first
+    check("test_live_next_decodes_i3", i?.minSeeders == 2 && i?.target == .movie && i?.page == nil && n?.remaining == nil,
+          "\(String(describing: n))")
+    let p = try? JSONDecoder().decode(LiveNext.self, from: json(
+        #"{"items":[{"id":"s1","query":"Night Desk S01","target":"season","min_seeders":2,"page":"https://1337x.to/torrent/5550002/x/"}],"remaining":412}"#))
+    check("test_live_next_carries_page_and_remaining",
+          p?.items.first?.page == "https://1337x.to/torrent/5550002/x/" && p?.remaining == 412, "\(String(describing: p))")
+}
+let entry = LiveResult.Entry(name: "Harbor.of.Glass.2031-FAKEGRP", magnet: hexMagnet, seeders: 412, leechers: 31,
+                             size: 65712999628, sizeTol: 53687091, page: "https://1337x.to/torrent/5550001/x/")
+do {
+    let r = object(LiveResult(id: "m1", outcome: .results, results: [entry]))
+    let e = (r["results"] as? [[String: Any]])?.first ?? [:]
+    check("test_live_result_encodes_i3_keys",
+          Set(r.keys) == ["id", "outcome", "results"] && r["outcome"] as? String == "results"
+          && Set(e.keys) == ["name", "magnet", "seeders", "leechers", "size", "size_tol", "page"]
+          && e["size_tol"] as? Int == 53687091, "\(r.keys) \(e.keys)")
+    let none = object(LiveResult(id: "m2", outcome: .noResults, results: []))
+    check("test_live_result_no_results_spelling", none["outcome"] as? String == "no-results", "\(none)")
+    let unknownSize = LiveResult.Entry(name: "x", magnet: hexMagnet, seeders: 3, leechers: 0, size: nil, sizeTol: 0, page: "p")
+    let u = object(unknownSize)
+    check("test_live_result_unknown_size_is_null", u["size"] is NSNull && u["size_tol"] as? Int == 0, "\(u)")
+}
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("livequeue-\(UUID().uuidString)")
+    let file = dir.appendingPathComponent("live-queue/outbox.json")
+    let one = LiveResult(id: "m1", outcome: .results, results: [entry])
+    let two = LiveResult(id: "m2", outcome: .noResults, results: [])
+    let box = LiveOutbox(file: file)
+    box.add(one); box.add(two)
+    check("test_outbox_survives_reload", LiveOutbox(file: file).pending.map(\.id) == ["m1", "m2"],
+          "\(LiveOutbox(file: file).pending.map(\.id))")
+    let newer = LiveResult(id: "m1", outcome: .noResults, results: [])
+    box.add(newer)
+    let after = LiveOutbox(file: file).pending
+    check("test_outbox_one_entry_per_item", after.filter { $0.id == "m1" } == [newer] && after.count == 2, "\(after.map(\.id))")
+    box.remove(id: "m1")
+    check("test_outbox_remove_only_acknowledged", LiveOutbox(file: file).pending.map(\.id) == ["m2"])
+    try? FileManager.default.removeItem(at: dir)
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

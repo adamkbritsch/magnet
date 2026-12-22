@@ -116,6 +116,72 @@ struct LiveItem: Codable, Equatable {
     enum CodingKeys: String, CodingKey { case id, query, target, minSeeders = "min_seeders", page }
 }
 
+/// I3 GET /v1/nfo/live/next reply. `remaining` is optional: without it the bar shows a done count only.
+struct LiveNext: Codable, Equatable {
+    let items: [LiveItem]
+    let remaining: Int?
+}
+
+/// I3 POST /v1/nfo/live/result body.
+struct LiveResult: Codable, Equatable {
+    enum Outcome: String, Codable { case results, noResults = "no-results" }
+
+    struct Entry: Codable, Equatable {
+        let name: String
+        let magnet: String
+        let seeders: Int
+        let leechers: Int
+        let size: Int?        // from the list's rounded text; null when unreadable
+        let sizeTol: Int      // half a unit of the last digit shown; 0 when the size is unknown
+        let page: String
+
+        enum CodingKeys: String, CodingKey { case name, magnet, seeders, leechers, size, sizeTol = "size_tol", page }
+
+        /// Every key is always sent (size as null when unknown), so the service never meets a missing key.
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(magnet, forKey: .magnet)
+            try c.encode(seeders, forKey: .seeders)
+            try c.encode(leechers, forKey: .leechers)
+            try c.encode(size, forKey: .size)
+            try c.encode(sizeTol, forKey: .sizeTol)
+            try c.encode(page, forKey: .page)
+        }
+    }
+
+    let id: String
+    let outcome: Outcome
+    let results: [Entry]
+}
+
+/// Results not yet acknowledged by the NAS service, kept on disk so a result survives the NAS being
+/// down or Magnet quitting. At most one entry per item: a newer result for an id replaces the older.
+final class LiveOutbox {
+    let file: URL
+    private(set) var pending: [LiveResult]
+
+    init(file: URL) {
+        self.file = file
+        pending = (try? JSONDecoder().decode([LiveResult].self, from: Data(contentsOf: file))) ?? []
+    }
+
+    func add(_ r: LiveResult) {
+        if let i = pending.firstIndex(where: { $0.id == r.id }) { pending[i] = r } else { pending.append(r) }
+        save()
+    }
+
+    func remove(id: String) {
+        pending.removeAll { $0.id == id }
+        save()
+    }
+
+    private func save() {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(pending).write(to: file, options: .atomic)
+    }
+}
+
 // MARK: - 1337x
 
 enum LeetxQuery {
