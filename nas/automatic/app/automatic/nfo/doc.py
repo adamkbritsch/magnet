@@ -499,9 +499,15 @@ def _when(iso):
         return float("-inf")
 
 
+def _master_source(entry, key):
+    """What the name of a master with an unknown source says of it, or None when the file is no such master."""
+    from .search import _master_release, _unknown_master
+    return _master_release(entry.file, "show" if key else "movie") if _unknown_master(entry) else None
+
+
 def derive(doc, match_fn=match):
     """Regenerate covered_by, the counts and the trimmed checks from the rest of the doc.
-    redownload stays empty until the score hook fills it."""
+    redownload stays empty: scoring.rate fills it."""
     live = [ln for ln in doc.links if ln.status != "abandoned"]
     for ln in doc.links + doc.history:
         ln.checks = sorted(ln.checks, key=lambda c: _when(c.at), reverse=True)[:CHECKS_KEPT]
@@ -509,20 +515,27 @@ def derive(doc, match_fn=match):
     link_releases = [(ln, ln.quality.to_release(edition=parse_release(ln.name).edition if ln.name else ""))
                      for ln in live]
 
-    def covered_by(key, quality, size, edition="", made_from=None):
+    def covered_by(key, entry, edition=""):
+        made_from, size = entry.made_from, entry.size
         # A master (Visionary, AI-made) matches its SOURCE release, not itself.
         if made_from and made_from.release:
             source = parse_release(made_from.release)
             mine = Quality.from_release(source).to_release(edition=source.edition or "")
         else:
-            mine = quality.to_release(edition=edition)
-        return " ".join(ln.id for ln, theirs in link_releases
-                        if covers(ln.covers, key) and match_fn(mine, theirs, size, ln.size) is not None)
+            mine = entry.quality.to_release(edition=edition)
+        # A stand-in is judged as the search judged it: against what the master's name says of its source.
+        original = _master_source(entry, key) if any(ln.match == "stand-in" for ln in live) else None
+
+        def fits(ln, theirs):
+            if ln.match == "stand-in":
+                return original is not None and match_fn(original, parse_release(ln.name), None, ln.size, True) is not None
+            return match_fn(mine, theirs, size, ln.size) is not None
+        return " ".join(ln.id for ln, theirs in link_releases if covers(ln.covers, key) and fits(ln, theirs))
 
     checked = newest.at if newest else ""
     if isinstance(doc, MovieDoc):
         for v in doc.versions:
-            v.covered_by = covered_by("", v.quality, v.size, v.edition, v.made_from)
+            v.covered_by = covered_by("", v, v.edition)
             v.redownload = None
         doc.summary = Summary(versions=len(doc.versions), covered=sum(1 for v in doc.versions if v.covered_by),
                               links=len(live), checked=checked)
@@ -532,7 +545,7 @@ def derive(doc, match_fn=match):
     for season in doc.seasons:
         files = held_files = missing = held = 0
         for ep in season.episodes:
-            ep.covered_by = covered_by(ep.key, ep.quality, ep.size, made_from=ep.made_from)
+            ep.covered_by = covered_by(ep.key, ep)
             if ep.on_nas:
                 files += 1
                 held_files += bool(ep.covered_by)
@@ -549,7 +562,7 @@ def derive(doc, match_fn=match):
             if weakest is None or share < weakest[0]:
                 weakest = (share, "Specials" if season.number == 0 else season.folder)
     for ep in doc.extras:
-        ep.covered_by = covered_by(ep.key, ep.quality, ep.size, made_from=ep.made_from)
+        ep.covered_by = covered_by(ep.key, ep)
     doc.summary = Summary(files=sum(s.files for s in doc.seasons), covered=sum(s.covered for s in doc.seasons),
                           missing=sum(s.missing for s in doc.seasons), seasons=len(doc.seasons), links=len(live),
                           checked=checked, uncovered=", ".join(uncovered), missing_keys=", ".join(missing_keys),

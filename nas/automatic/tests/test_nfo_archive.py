@@ -51,6 +51,13 @@ class Nightly(unittest.TestCase):
         self.archive.tick()
         self.assertEqual(self.names(), ["nfo-2026-12-22.tar.gz", "nfo-2026-12-23.tar.gz"])
 
+    def test_the_nightly_copy_of_the_data_folder_can_read_it(self):
+        old = os.umask(0o077)
+        self.addCleanup(os.umask, old)
+        self.archive.tick()
+        path = os.path.join(self.folder, self.names()[0])
+        self.assertEqual([oct(os.stat(p).st_mode & 0o777) for p in (self.folder, path)], ["0o755", "0o644"])
+
     def test_it_waits_for_the_night_and_for_a_stream_to_end(self):
         self.now = NIGHT - 3600
         self.archive.tick()

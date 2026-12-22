@@ -22,6 +22,7 @@ from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render, link_from_xml, link_xml)
 from .release import SEASONS, parse_release
+from .scoring import rate
 from .step1 import describe, stream_hdr
 from .types import Check
 from .units import episode_key
@@ -524,8 +525,10 @@ class NfoWriter:
         if o.on_disk is None:
             self._hold_split(o)
         wrote = 0
+        why = (self.store.nfo_item(o.target) or {}).get("reason") or ""
         if not index_only or o.on_disk is None:
             derive(o.doc)
+            why = rate(o.doc, self.store, o.target)
             if self.rename:
                 self.rename(o.target, o.doc)
             old = o.doc.written
@@ -548,7 +551,7 @@ class NfoWriter:
                     raise
                 o.on_disk, wrote = data, 1
         st = os.stat(o.nfo)
-        self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, "", st.st_size, st.st_mtime)
+        self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, why, st.st_size, st.st_mtime)
         self.store.nfo_links_set(o.target, self._link_rows(o.doc))
         self.store.nfo_keep(o.target, [(ln.id, False, link_xml(ln)) for ln in o.doc.links]
                             + [(ln.id, True, link_xml(ln, True)) for ln in o.doc.history])
@@ -689,7 +692,8 @@ class NfoWriter:
                     doc = None
                 if doc is not None:
                     st = os.stat(nfo)
-                    self.store.nfo_index(new, got[1], doc.summary.redownload, "", st.st_size, st.st_mtime)
+                    why = (self.store.nfo_item(old) or {}).get("reason") or ""
+                    self.store.nfo_index(new, got[1], doc.summary.redownload, why, st.st_size, st.st_mtime)
                     self.store.nfo_links_set(new, self._link_rows(doc))
             self.store.nfo_links_set(old, [])
             self.store.nfo_unindex(old)

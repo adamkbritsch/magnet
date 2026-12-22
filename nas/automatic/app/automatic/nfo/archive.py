@@ -31,6 +31,7 @@ class Archive:
         if now.tm_hour < FROM_HOUR or os.path.exists(path) or self.streaming():
             return
         os.makedirs(self.folder, exist_ok=True)
+        os.chmod(self.folder, 0o755)            # the NAS's own nightly copy skips what only its owner can read
         tmp, n = path + ".tmp", 0
         try:
             with tarfile.open(tmp, "w:gz") as tar:
@@ -46,6 +47,7 @@ class Archive:
                     n += 1
             if not n:
                 return
+            os.chmod(tmp, 0o644)
             os.replace(tmp, path)
         finally:
             if os.path.exists(tmp):
