@@ -8,6 +8,7 @@ from automatic.nfo import check, queue, search
 from automatic.nfo.check import JOBS_KEY, LAST_RESULT_KEY, STALE_KEY, delete_result
 from automatic.nfo.constants import WORKER_ROOT
 from automatic.nfo.doc import Episode, Found, Link, MadeFrom, MovieDoc, Search, Season, ShowDoc, UniqueId, Version
+from automatic.nfo.match import RULES
 from automatic.nfo.types import Check
 from automatic.sorter import RelayError
 
@@ -862,7 +863,8 @@ class SearchRunnerTest(SearchFixture):
         search.tick(self.ctx)
         self.assertEqual(self.ctx.relay.job_files(), {})
         written = NOW.isoformat(timespec="seconds")                    # the writer stamps the row's own time
-        self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=written, result="no-match", next="2027-01-20T12:00:00+00:00"))
+        self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=written, result="no-match", next="2027-01-20T12:00:00+00:00",
+                                                             rules=RULES))
         self.ctx.now = NOW + datetime.timedelta(hours=4)
         search.tick(self.ctx)
         self.assertEqual((self.ctx.relay.job_files(), self.ctx.store.get(search.RECENT_KEY)), ({}, {}))
@@ -900,7 +902,7 @@ class SearchRunnerTest(SearchFixture):
     def test_backfill_scan_is_linear(self):
         names = [f"/queue/Vol/Movies/Film {n} (2001)" for n in range(40)]
         for t in names:
-            self.ctx.docs[t] = movie_doc(search_state=Search(last=ago(days=1), result="matched"), redownload=90)
+            self.ctx.docs[t] = movie_doc(search_state=Search(last=ago(days=1), result="matched", rules=RULES), redownload=90)
         self.ctx.store.items = [{"path": t, "kind": "movie", "redownload": 90, "reason": ""} for t in names]
         seen = []
         real = search.backfill_targets
@@ -950,7 +952,7 @@ class SearchRunnerTest(SearchFixture):
                          [("S01E01", "no-match"), ("S01E02", "no-match")])
 
     def test_backfill_idles_for_an_hour_when_nothing_is_due(self):
-        self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=ago(days=1), result="matched"), redownload=90)
+        self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=ago(days=1), result="matched", rules=RULES), redownload=90)
         self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": 90, "reason": ""}]
         reads = []
         real = self.ctx.read

@@ -25,6 +25,11 @@ DV_PROFILE = re.compile(r'(?i)(?<![a-z0-9])(?:dv|dovi|dolby[\s._-]?vision)(?:[\s
 _UHD_DISC = {"UHD BluRay REMUX", "UHD BluRay"}
 
 
+# The rules' version, saved with each search and with each link a search found. Raise it with every change to what
+# matches: whatever older rules judged is then due again at once (search._items), not after its wait (the hub, 12-22).
+RULES = 1
+
+
 def _key(s):
     return re.sub(r'[^a-z0-9]', '', (s or "").lower())
 

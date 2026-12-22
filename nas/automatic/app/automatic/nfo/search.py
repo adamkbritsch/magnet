@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
 from .magnets import PUBLIC_TRACKERS, public_magnet
-from .match import SeasonFloor, alive, match, match_detail, rank, version_words
+from .match import RULES, SeasonFloor, alive, match, match_detail, rank, version_words
 from .names import SEASON_WORDS, country_off, only_extras, short_titles
 from .release import is_visionary_master, parse_release
 from .types import Candidate
@@ -238,21 +238,28 @@ def _due(it, now):
     return score is not None and score < LOW_SCORE and now - last >= datetime.timedelta(days=LOW_SCORE_RESEARCH_DAYS)
 
 
+def _old_rules(it) -> bool:
+    """Did an older version of the match rules judge this item's last search, or a link a search found for it?"""
+    return bool((it.get("search") or {}).get("last")) and it.get("rules", RULES) < RULES
+
+
 def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> list[dict]:
     """The next targets to search: movie versions, then seasons, then uncovered episodes; never-searched
     first, then the lowest score. An item is {"id", "kind", "title", "year", "release", "made_from",
-    "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"}."""
+    "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"[, "rules"]}; one judged
+    by older rules is due whatever its wait, its score or its links."""
     picked = []
     for it in items:
         kind = it.get("kind")
-        if kind not in KIND_ORDER or (kind == "episode" and it.get("covered")):
+        old = _old_rules(it)
+        if kind not in KIND_ORDER or (kind == "episode" and it.get("covered") and not old):
             continue
         made = it.get("made_from")
         stand_in = made is not None and not (made.get("release") or "")     # a master whose source is unknown
         score = it.get("score")
-        if it.get("alive_links", 0) >= MAX_LINKS and score is not None and score >= LOW_SCORE:
+        if not old and it.get("alive_links", 0) >= MAX_LINKS and score is not None and score >= LOW_SCORE:
             continue
-        if not _due(it, now):
+        if not old and not _due(it, now):
             continue
         release = (made or {}).get("release") or it.get("release") or ""
         r = parse_release(release) if release else None
@@ -691,7 +698,7 @@ def _unit_of(doc, unit, kind, file, listed=None):
 
 def _link_row(c, kind_match, kind, unit, now_iso, via):
     return {"infohash": c.infohash, "name": c.name, "uri": c.magnet, "size": c.size, "kind": _KIND_LINK[kind],
-            "covers": unit, "covers_from": "name", "match": kind_match, "status": "unchecked",
+            "covers": unit, "covers_from": "name", "match": kind_match, "status": "unchecked", "rules": RULES,
             "found": {"how": "search", "site": c.site, "via": via, "at": now_iso, "page": c.page or ""}}
 
 
@@ -737,18 +744,19 @@ def _job_line(job_id, items, tally) -> str:
 
 
 # A film nothing answered under its full title is searched once more by its shorter ones (the hub, 12-22):
-# {"target|file": {"row": [target, unit, kind, file], "query": the full title's, "asked": the shorter queries}}.
+# {"target|file": {"row": [target, unit, kind, file], "query": the full title's, "asked": the shorter queries,
+# "errored": did a site fail the full title's}}.
 # Until those are answered it is no miss: nothing is recorded, and its live search waits.
 SHORT_KEY = "nfo.search.short"
 
 
-def _ask_shorter(ctx, query, doc, row, now) -> bool:
+def _ask_shorter(ctx, query, doc, row, now, errored) -> bool:
     """Note a film for one more search by its shorter titles. False when it has none, or they were just asked."""
     waiting = ctx.store.get(SHORT_KEY, {}) or {}
     key = f"{row[0]}|{row[3]}"
     if not short_titles(doc.title) or query in (waiting.get(key) or {}).get("asked", []):
         return False
-    waiting[key] = {"row": row, "query": query, "asked": []}
+    waiting[key] = {"row": row, "query": query, "asked": [], "errored": errored}
     ctx.store.put(SHORT_KEY, waiting)
     recent = ctx.store.get(RECENT_KEY, {}) or {}
     recent[f"{row[0]}|{row[1]}"] = now.isoformat(timespec="seconds")      # the backfill leaves it alone meanwhile
@@ -780,6 +788,32 @@ def _short_targets(ctx, now) -> list:
     return out
 
 
+def _rejudge(ctx, target, doc, unit, now_iso) -> set:
+    """The links an older version of the match rules chose for this unit, judged by today's against every copy
+    each stands for: one that still matches some is renewed, one that matches none is abandoned as wrong. Returns
+    the abandoned hashes. The file's own download and a known record were chosen by no search."""
+    from . import check, queue as nfoqueue
+    from .evidence import link_evidence
+    dropped, listed = set(), _listed(ctx, target)
+    for ln in doc.links:
+        if ln.found.how != "search" or (ln.rules or 0) >= RULES or not (unit == "" or _covers(ln, unit)):
+            continue
+        how, r = None, parse_release(ln.name or "")
+        for u, kind, file in check._primary_units(doc, [ln]):
+            if how or (kind != "movie" and not (_covers(ln, u) and _names_unit(ln.name, u) is not False)):
+                continue
+            got = _unit(doc, u, kind, file, target=target, store=ctx.store, listed=listed)
+            if got is not None:
+                how = match_detail(got[0], r, stand_in=got[5], cand_name=ln.name, evidence=link_evidence(ln),
+                                   nas_size=got[1], cand_size=ln.size, season=got[6])[0]
+        if how:
+            ctx.enqueue(nfoqueue.rejudge(target, ln.infohash, how, RULES))
+        else:
+            dropped.add(ln.infohash.lower())
+            ctx.enqueue(nfoqueue.abandon(target, ln.infohash, "wrong", now_iso, ""))
+    return dropped
+
+
 def _handle(ctx, query, rows, units, now, live, acc, tally=None):
     """One query's rows (every site) for the targets that asked it. Search rows gather in `acc`
     ({(target, unit): {"matched", "next"}}), written once per tick by _flush: W1 keys them by unit and time.
@@ -805,6 +839,8 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
         if info is None:
             continue
         nas, size, existing, excluded, record, stand_in, season = info
+        dropped = _rejudge(ctx, target, doc, unit, now_iso)
+        existing, excluded = [e for e in existing if e["infohash"] not in dropped], excluded | dropped
         cands = found if kind == "movie" else [c for c in found if _names_unit(c.name, unit) is not False]
         p = pick(nas, size, existing, cands, excluded, stand_in, season)
         matched = any(c.infohash not in excluded and alive(c)
@@ -824,9 +860,10 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
         by_id = {e["id"]: e["infohash"] for e in existing}
         for lid in p.displaced:
             ctx.enqueue(nfoqueue.abandon(target, by_id[lid], "displaced", now_iso, ""))
-        if kind == "movie" and not (matched or live or short) and _ask_shorter(ctx, query, doc, [target, unit, kind, file], now):
+        if kind == "movie" and not (matched or live or short) \
+                and _ask_shorter(ctx, query, doc, [target, unit, kind, file], now, errored):
             continue
-        nxt = next_search(matched, now) if matched or not errored else \
+        nxt = next_search(matched, now) if matched or not (errored or short and short["errored"]) else \
             (now + datetime.timedelta(days=PARTIAL_RETRY_DAYS)).isoformat(timespec="seconds")
         for u in record:
             got = acc.setdefault((target, u), {"matched": False, "next": None})
@@ -857,7 +894,8 @@ def _flush(ctx, acc, now):
         ctx.store.put(SHORT_KEY, waiting)
     recent = ctx.store.get(RECENT_KEY, {}) or {}
     for (target, unit), got in acc.items():
-        ctx.enqueue(nfoqueue.search(target, unit, now_iso, "matched" if got["matched"] else "no-match", got["next"]))
+        ctx.enqueue(nfoqueue.search(target, unit, now_iso, "matched" if got["matched"] else "no-match", got["next"],
+                                    RULES))
         recent[f"{target}|{unit}"] = now_iso
     ctx.store.put(RECENT_KEY, recent)
     acc.clear()
@@ -871,6 +909,12 @@ def _asdict(x):
     return None if x is None else {k: getattr(x, k) for k in x.__dataclass_fields__}
 
 
+def _rules_of(searches, links) -> int:
+    """The oldest rules among these searches and the links a search found; RULES when there is neither."""
+    return min([s.rules or 0 for s in searches if s is not None and s.last]
+               + [ln.rules or 0 for ln in links if ln.found.how == "search"], default=RULES)
+
+
 def _items(target, doc):
     """A doc's backfill items (see backfill_targets), each with its target, unit and version file."""
     out = []
@@ -882,7 +926,8 @@ def _items(target, doc):
             out.append({"id": f"{target}|{v.file}", "kind": "movie", "title": doc.title, "year": doc.year,
                         "release": v.release or v.file, "made_from": _asdict(_made(v)), "search": _asdict(v.search),
                         "score": score, "alive_links": alive, "season": None, "episodes": (), "air_date": None,
-                        "imdb": imdb, "covered": False, "_where": [target, "", "movie", v.file]})
+                        "imdb": imdb, "covered": False, "rules": _rules_of([v.search], doc.links),
+                        "_where": [target, "", "movie", v.file]})
         return out
     for season in getattr(doc, "seasons", []):
         eps = [e for e in season.episodes if e.on_nas]
@@ -895,7 +940,8 @@ def _items(target, doc):
         out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
                     "release": next((e.release for e in eps if e.release), ""), "made_from": None,
                     "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
-                    "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""]})
+                    "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""],
+                    "rules": _rules_of(states, [l for l in doc.links if _covers(l, unit)])})
         for e in eps:
             m = _EP_KEY.fullmatch(e.key)
             date = e.key if re.fullmatch(r"\d{4}-\d{2}-\d{2}", e.key) else None
@@ -906,6 +952,7 @@ def _items(target, doc):
                         "release": e.release or e.file, "made_from": _asdict(_made(e)), "search": _asdict(e.search),
                         "score": season.redownload, "alive_links": 0, "season": int(m.group(1)) if m else None,
                         "episodes": nums, "air_date": date, "imdb": imdb, "covered": bool(e.covered_by),
+                        "rules": _rules_of([] if e.covered_by else [e.search], [l for l in doc.links if l.covers == e.key]),
                         "_where": [target, e.key, "episode", ""]})
     return out
 

@@ -1,14 +1,17 @@
 """The hub's list (2026-12-22) on the search side: which copy a unit is searched for, which results are kept as
 backups, what a name that says little still leaves open, and what counts. Made-up names; the real match rule."""
+import tempfile
 import unittest
 
 from automatic.nfo import check, search
-from automatic.nfo.doc import Episode, Link, MadeFrom, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version
-from automatic.nfo.match import match_detail, rank, unconfirmed
+from automatic.nfo.doc import (Episode, Link, MadeFrom, MovieDoc, Quality, Search, Season, ShowDoc, UniqueId, Version,
+                               read_doc, render)
+from automatic.nfo.match import RULES, match_detail, rank, unconfirmed
 from automatic.nfo.release import parse_release
 from automatic.nfo.search import _names_unit, pick
 from automatic.nfo.types import Check
-from test_nfo_runners import MOVIE, NOW, SHOW, FakeChecker, FakeCtx, SearchFixture, ago, hx, link_obj, movie_doc, res, row
+from test_nfo_runners import (MOVIE, NOW, QUERY, SHOW, FakeChecker, FakeCtx, SearchFixture, ago, hx, link_obj, movie_doc, res,
+                              row, web_name)
 from test_nfo_search import WEB, FakeSonarr, cand, link, web
 
 SIXTY = "Example Film (2017) {edition-60 FPS} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos AI-Enhanced RIFE]-GRP.mkv"
@@ -197,11 +200,101 @@ class ShorterTitle(SearchFixture):
         self.assertEqual([v["query"] for v in search._live_items(self.ctx.store).values()], [self.full])
         self.assertEqual(self.ctx.store.get(search.SHORT_KEY), {}, "and it is not asked a third time")
 
+    def test_a_site_that_failed_the_first_time_still_brings_it_back_tomorrow(self):
+        search.tick(self.ctx)
+        jid = self.job()[0]
+        rows = self.site_rows([], query=self.full)
+        rows[1]["error"] = "network"
+        self.put_result(jid, rows)
+        search.tick(self.ctx)
+        self.answer(self.job()[0], {})
+        [r] = self.ctx.kinds("search")
+        self.assertEqual(r[3]["next"], ago(days=-search.PARTIAL_RETRY_DAYS))
+
     def test_a_film_found_by_its_full_title_is_not_searched_again(self):
         search.tick(self.ctx)
         self.answer(self.job()[0], {self.full: [res(5, "Big.Saga.The.Example.2017.1080p.WEB-DL.x264.DDP5.1-AAA")]})
         self.assertEqual([r[3]["result"] for r in self.ctx.kinds("search")], ["matched"])
         self.assertFalse(self.ctx.store.get(search.SHORT_KEY))
+
+
+class RulesVersion(SearchFixture):
+    """Each search and each link it found says which rules judged it; one judged by older rules is due at once."""
+    SOON = "2027-01-15T00:00:00+00:00"          # a no-match's next search
+
+    def film(self, rules, *links, result="no-match"):
+        self.ctx.docs[MOVIE] = movie_doc(links, search_state=Search(last=ago(days=2), result=result,
+                                                                    next=self.SOON if result == "no-match" else "", rules=rules))
+        self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": None}]
+        return self.ctx.docs[MOVIE]
+
+    def found(self, n, name, rules):
+        ln = link_obj(f"L{n}", n, "GRP", 20)
+        ln.name, ln.rules, ln.found.how = name, rules, "search"
+        return ln
+
+    def due(self, doc):
+        return [t["id"] for t in search.backfill_targets(search._items(MOVIE, doc), NOW, 5)]
+
+    def test_a_search_by_older_rules_is_due_at_once(self):
+        self.assertEqual(len(self.due(self.film(None))), 1, "saved before there was a version")
+        self.assertEqual(len(self.due(self.film(RULES - 1))), 1)
+        self.assertEqual(self.due(self.film(RULES)), [], "a no-match by today's rules waits out its 30 days")
+
+    def test_a_link_by_older_rules_makes_its_film_due_whatever_its_score(self):
+        links = [self.found(n, web_name(g), RULES) for n, g in enumerate("ABCDE", 1)]
+        doc = self.film(RULES, *links, result="matched")
+        doc.versions[0].redownload = 99
+        self.assertEqual(self.due(doc), [])
+        links[2].rules = RULES - 1
+        self.assertEqual(len(self.due(doc)), 1)
+        links[2].found.how = "original-download"
+        self.assertEqual(self.due(doc), [], "no rule chose the file's own download")
+
+    def test_a_season_is_due_by_its_oldest_rules_and_an_episode_by_its_own(self):
+        done = lambda rules: Search(last=ago(days=2), result="matched", rules=rules)
+        eps = [Episode(key=f"S01E0{n}", file=f"Example Show - S01E0{n} [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=9,
+                       covered_by="L1", search=done(r)) for n, r in ((1, RULES), (2, RULES - 1))]
+        doc = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=eps)])
+        due = lambda: [t["kind"] for t in search.backfill_targets(search._items(SHOW, doc), NOW, 5)]
+        self.assertEqual(due(), ["season"], "a covered episode is judged with its season")
+        eps[1].search = done(RULES)
+        self.assertEqual(due(), [])
+
+    def test_what_a_search_saves_carries_the_rules(self):
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(5, web_name("AAA"))]))
+        search.tick(self.ctx)
+        self.assertEqual([r[3]["link"]["rules"] for r in self.ctx.kinds("link")], [RULES])
+        self.assertEqual([r[3]["rules"] for r in self.ctx.kinds("search")], [RULES])
+
+    def test_a_search_judges_the_older_links_again(self):
+        good, bad = self.found(1, web_name("AAA"), None), self.found(2, "Example.Film.2017.1080p.HDTS.x264-BBB", None)
+        kept = self.found(3, "Example.Film.2017.1080p.HDTS.x264-CCC", None)
+        kept.found.how = "original-download"
+        self.film(None, good, bad, kept)
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([res(2, bad.name)]))
+        search.tick(self.ctx)
+        self.assertEqual([r[3] for r in self.ctx.kinds("rejudge")], [{"infohash": hx(1), "match": "exact", "rules": RULES}])
+        self.assertEqual([(r[3]["infohash"], r[3]["reason"]) for r in self.ctx.kinds("abandon")], [(hx(2), "wrong")])
+        self.assertEqual(self.ctx.kinds("link"), [], "nor is it found again")
+
+    def test_a_result_no_site_answered_judges_nothing(self):
+        self.film(None, self.found(2, "Example.Film.2017.1080p.HDTS.x264-BBB", None))
+        self.pending("srch-1", {QUERY: [[MOVIE, "", "movie", WEB]]})
+        self.put_result("srch-1", self.site_rows([], error="network"))
+        search.tick(self.ctx)
+        self.assertEqual(self.ctx.rows, [])
+
+    def test_the_nfo_keeps_the_rules_and_an_older_file_stays_as_it_was(self):
+        doc = self.film(RULES, self.found(1, web_name("AAA"), RULES))
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(render(doc))
+            f.flush()
+            again = read_doc(f.name)
+        self.assertEqual((again.versions[0].search.rules, again.links[0].rules), (RULES, RULES))
+        self.assertNotIn(b"rules=", render(self.film(None, self.found(1, web_name("AAA"), None))))
 
 
 class Country(unittest.TestCase):
