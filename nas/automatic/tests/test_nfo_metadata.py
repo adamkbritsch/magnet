@@ -6,9 +6,10 @@ import shutil
 import tempfile
 import unittest
 import urllib.parse
+from unittest import mock
 
 import fakes
-from automatic.nfo.check import AT_ONCE, QB_BUSY, MetadataChecker
+from automatic.nfo.check import AT_ONCE, METACHECK_KEY, QB_BUSY, MetadataChecker
 from automatic.nfo.constants import CHECK_CATEGORY, METADATA_TIMEOUT_S
 from automatic.qbit import QBit
 from automatic.store import Store
@@ -16,9 +17,22 @@ from automatic.torrents import Torrents
 
 
 class _Handler(fakes._QBHandler):
-    """The shared fake, plus `torrents/info?filter=...` (every torrent; the checker reads the states)."""
+    """The shared fake, plus `torrents/info?filter=...` (every torrent; the checker reads the states), qB's
+    default save path, and the save path an add asks for."""
     def _go(self, method):
         path, _, query = self.path.partition("?")
+        if path == "/api/v2/app/defaultSavePath" and "QBT_SID_6885=sess" in (self.headers.get("Cookie") or ""):
+            self.server.owner.calls.append((method, path, []))
+            return self._send(200, b"/downloads")
+        if path == "/api/v2/torrents/add":
+            got = super()._go(method)
+            q = self.server.owner
+            fields = {f["name"]: f["data"].decode() for f in q.calls[-1][2] if f["filename"] is None}
+            for u in fields.get("urls", "").splitlines():
+                t = q.torrents[fakes.magnet_hash(u)]
+                t["save_path"] = fields.get("savepath", "/downloads")
+                t["downloaded"] = 0
+            return got
         if (path == "/api/v2/torrents/info" and "filter" in dict(urllib.parse.parse_qsl(query))
                 and "QBT_SID_6885=sess" in (self.headers.get("Cookie") or "")):
             q = self.server.owner
@@ -93,7 +107,7 @@ class MetadataCheckTest(unittest.TestCase):
         self.qb.finish_metadata(h(2), [("Example.Show.S01E01.mkv", 900)])
         self.assertEqual(self.checker.tick(), [{"infohash": h(2), "verdict": "ok", "files": [["Example.Show.S01E01.mkv", 900]]}])
         [gone] = self.deletes()
-        self.assertEqual((gone["hashes"], gone["deleteFiles"]), (h(2), "true"))
+        self.assertEqual((gone["hashes"], gone["deleteFiles"]), (h(2), "false"))
 
     def test_metadata_results_carry_the_file_list(self):
         self.checker.queue(h(6), magnet(6), ["S01"], None)
@@ -111,9 +125,10 @@ class MetadataCheckTest(unittest.TestCase):
         self.assertEqual(self.checker.tick(), [])
         self.now[0] += 1
         self.assertEqual(self.checker.tick(), [{"infohash": h(3), "verdict": "dead"}])
-        self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(3), "true")])
+        self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(3), "false")])
         self.assertNotIn(h(3), self.qb.torrents)
 
+    @mock.patch("automatic.nfo.check.AT_ONCE", 2)      # two at once, to see both outcomes in one tick
     def test_downloaded_bytes_means_keep_files_and_flag(self):
         self.checker.queue(h(4), magnet(4), [], 1000)
         self.checker.queue(h(5), magnet(5), [], 1000)
@@ -136,6 +151,7 @@ class MetadataCheckTest(unittest.TestCase):
         self.now[0] += METADATA_TIMEOUT_S
         self.assertEqual(self.checker.tick(), [{"infohash": h(4), "verdict": "unknown"}])
 
+    @mock.patch("automatic.nfo.check.AT_ONCE", 2)      # two running, the error between their finishes
     def test_a_finished_check_survives_a_qb_error_later_in_the_tick(self):
         for n in (5, 6):
             self.checker.queue(h(n), magnet(n), [], None)
@@ -155,14 +171,54 @@ class MetadataCheckTest(unittest.TestCase):
         self.assertEqual(sorted(d["infohash"] for d in self.checker.tick()), [h(5), h(6)])
 
     def test_check_torrent_left_by_a_crash_is_cleaned_up(self):
-        # added by a checker that died before saving: the hash sits in magnet-check, a category only the checker uses
+        # a checker that recorded the add, added it, and died before saving the check as running
+        item = {"infohash": h(7), "magnet": magnet(7), "covers": [], "nas_size": 1000, "first": False}
+        self.store.put(METACHECK_KEY, {"queue": [], "active": {}, "finished": [], "adding": {h(7): item}})
         self.qb.torrents[h(7)] = {"hash": h(7), "name": h(7), "category": CHECK_CATEGORY, "state": "stoppedDL",
                                   "progress": 0.0, "added_on": 2, "downloaded": 0,
+                                  "save_path": "/downloads/magnet-check/" + h(7),
                                   "files": [{"name": "Example.Film.2017.mkv", "size": 1000}]}
-        self.checker.queue(h(7), magnet(7), [], 1000)
-        self.assertEqual(self.checker.tick(), [{"infohash": h(7), "verdict": "ok", "files": [["Example.Film.2017.mkv", 1000]]}])
+        self.assertEqual(self.make().tick(), [{"infohash": h(7), "verdict": "ok", "files": [["Example.Film.2017.mkv", 1000]]}])
         self.assertEqual(self.adds(), [])
-        self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(7), "true")])
+        self.assertEqual([(d["hashes"], d["deleteFiles"]) for d in self.deletes()], [(h(7), "false")])
+
+    def test_a_recorded_add_that_never_reached_qb_is_added_again(self):
+        item = {"infohash": h(8), "magnet": magnet(8), "covers": [], "nas_size": 1000, "first": False}
+        self.store.put(METACHECK_KEY, {"queue": [], "active": {}, "finished": [], "adding": {h(8): item}})
+        self.make().tick()
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(8)])
+
+    def test_a_torrent_in_magnet_check_it_never_added_is_read_and_left(self):
+        # the hub's rule (a): a hash already in qB, in any category, is read where it is; nothing added or removed
+        self.qb.torrents[h(9)] = {"hash": h(9), "name": "Example.Film.2017", "category": CHECK_CATEGORY,
+                                  "state": "stoppedDL", "progress": 0.0, "added_on": 2, "downloaded": 0,
+                                  "files": [{"name": "Example.Film.2017.mkv", "size": 1000}]}
+        self.checker.queue(h(9), magnet(9), [], 1000)
+        self.assertEqual(self.checker.tick(), [{"infohash": h(9), "verdict": "ok", "files": [["Example.Film.2017.mkv", 1000]]}])
+        self.assertEqual((self.adds(), self.deletes()), ([], []))
+        self.assertIn(h(9), self.qb.torrents)
+
+    def test_each_check_gets_its_own_save_folder(self):
+        self.checker.queue(h(2), magnet(2), [], None)
+        self.checker.tick()
+        [fields] = self.adds()
+        self.assertEqual((fields["savepath"], fields["autoTMM"]), ("/downloads/magnet-check/" + h(2), "false"))
+
+    def test_gating_links_are_checked_first(self):
+        for n in (10, 11):
+            self.checker.queue(h(n), magnet(n), [], 1000)
+        self.checker.queue(h(12), magnet(12), [], 1000, first=True)
+        self.checker.tick()
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(12)])
+
+    def test_no_new_check_while_a_real_download_waits_for_a_slot(self):
+        self.qb.torrents[h(300)] = {"hash": h(300), "name": "z", "category": "Movies", "state": "queuedDL",
+                                    "progress": 0.0, "added_on": 1, "files": []}
+        self.checker.queue(h(6), magnet(6), [], 1000)
+        self.assertEqual((self.checker.tick(), self.adds()), ([], []))
+        self.qb.torrents[h(300)]["state"] = "downloading"
+        self.checker.tick()
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(6)])
 
     def test_no_new_checks_while_qb_busy(self):
         for n in range(QB_BUSY):
@@ -176,23 +232,25 @@ class MetadataCheckTest(unittest.TestCase):
         self.checker.tick()
         self.assertEqual([a["urls"] for a in self.adds()], [magnet(6)])
 
-    def test_three_at_once_and_queue_survives_restart(self):
-        self.assertEqual(AT_ONCE, 3)
-        for n in range(10, 15):
+    def test_one_at_a_time_and_queue_survives_restart(self):
+        self.assertEqual(AT_ONCE, 1)                                 # the hub, 2026-12-22: one at a time
+        for n in range(10, 13):
             self.checker.queue(h(n), magnet(n), [], 1000)
         self.checker.queue(h(10), magnet(10), [], 1000)               # queued twice: still one check
         self.checker.tick()
-        self.assertEqual([a["urls"] for a in self.adds()], [magnet(n) for n in (10, 11, 12)])
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(10)])
         again = self.make()                                          # a service restart
         again.tick()
-        self.assertEqual(len(self.adds()), 3)
-        for n in (10, 11, 12):
-            self.qb.torrents[h(n)]["downloaded"] = 0
-            self.qb.finish_metadata(h(n), [("Example.Film.2017.mkv", 1000)])
-        out = again.tick()
-        self.assertEqual(sorted(r["infohash"] for r in out), [h(10), h(11), h(12)])
+        self.assertEqual(len(self.adds()), 1)
+        self.qb.finish_metadata(h(10), [("Example.Film.2017.mkv", 1000)])
+        self.assertEqual([r["infohash"] for r in again.tick()], [h(10)])
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(10), magnet(11)])   # started in the same tick
+        self.assertTrue(again.waiting())
+        self.qb.finish_metadata(h(11), [("Example.Film.2017.mkv", 1000)])
         again.tick()
-        self.assertEqual([a["urls"] for a in self.adds()], [magnet(n) for n in range(10, 15)])
+        self.qb.finish_metadata(h(12), [("Example.Film.2017.mkv", 1000)])
+        again.tick()
+        self.assertFalse(again.waiting())
 
 
 if __name__ == "__main__":

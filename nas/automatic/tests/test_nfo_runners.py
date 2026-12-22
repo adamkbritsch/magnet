@@ -131,10 +131,15 @@ def zero(at, trackers=3):
 
 class FakeChecker:
     def __init__(self, done=()):
-        self.queued, self.done = [], list(done)
+        self.queued, self.done, self.firsts, self.wait = [], list(done), [], False
 
-    def queue(self, infohash, magnet, covers, nas_size):
+    def queue(self, infohash, magnet, covers, nas_size, first=False):
         self.queued.append((infohash, magnet, covers, nas_size))
+        if first:
+            self.firsts.append(infohash)
+
+    def waiting(self):
+        return self.wait
 
     def tick(self):
         out, self.done = self.done, []
@@ -402,6 +407,26 @@ class CheckRunnerTest(unittest.TestCase):
         self.ctx.now = NOW + datetime.timedelta(hours=1)
         check.tick(self.ctx, checker=checker)
         self.assertEqual(len(checker.queued), 1)                        # the target's links didn't change
+
+    def test_checks_waiting_bring_the_next_tick_in_five_minutes(self):
+        checker = FakeChecker()
+        checker.wait = True
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.CHECK_FAST_S)
+        self.assertEqual(check.CHECK_FAST_S, 300)
+        checker.wait = False
+        self.ctx.now = NOW + datetime.timedelta(hours=1)
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.TICK_S)
+
+    def test_targets_that_gate_an_action_are_checked_first(self):
+        other = "/queue/Vol/Movies/Other Film (2019)"
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3)])
+        self.ctx.docs[other] = movie_doc([link_obj("L1", 2, "GRP", 3)])
+        self.ctx.store.links = [row(MOVIE, "L1", 1), row(other, "L1", 2)]
+        self.ctx.store.put(check.META_FIRST_KEY, [other])        # a delete waits on this target's links
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual([q[0] for q in checker.queued], [hx(2), hx(1)])
+        self.assertEqual(checker.firsts, [hx(2)])
 
     def test_a_link_that_becomes_primary_is_checked_then(self):
         self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3), link_obj("L2", 2, "OTHER", 30)])

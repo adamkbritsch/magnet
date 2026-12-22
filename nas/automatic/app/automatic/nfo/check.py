@@ -24,7 +24,8 @@ from .types import Check
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
 SCRAPE_JOB_MAX = 2000       # infohashes per I4 scrape job
 SIZE_TOLERANCE = 0.15       # a movie's largest video file vs the NAS copy
-AT_ONCE = 3                 # metadata checks running at once
+AT_ONCE = 1                 # metadata checks running at once (the hub, 2026-12-22: one at a time)
+CHECK_FAST_S = 300          # while checks wait, the check tick comes every 5 minutes (the hub, 2026-12-22)
 QB_BUSY = 10                # no new metadata check while qB has this many torrents downloading (its limit is 12)
 METACHECK_KEY = "nfo.check.metacheck"
 _LOADING = {"downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "queuedDL", "checkingDL",
@@ -289,48 +290,94 @@ class MetadataChecker:
     def _load(self):
         st = self.store.get(METACHECK_KEY) or {}
         return {"queue": list(st.get("queue") or []), "active": dict(st.get("active") or {}),
-                "finished": list(st.get("finished") or [])}
+                "finished": list(st.get("finished") or []), "adding": dict(st.get("adding") or {})}
 
-    def queue(self, infohash: str, magnet: str, covers, nas_size):
+    def queue(self, infohash: str, magnet: str, covers, nas_size, first=False):
+        """first: a link that gates an action (a delete waiting on it), checked before the rest."""
         h = str(infohash or "").lower()
         if not re.fullmatch(r"[0-9a-f]{40}", h):
             raise ValueError("an infohash is 40 hex digits")
         st = self._load()
-        if h in st["active"] or any(q["infohash"] == h for q in st["queue"]):
+        if h in st["active"] or h in st["adding"]:
             return
-        st["queue"].append({"infohash": h, "magnet": magnet or "magnet:?xt=urn:btih:" + h,
-                            "covers": covers if isinstance(covers, str) else list(covers or []),
-                            "nas_size": nas_size})
+        old = next((q for q in st["queue"] if q["infohash"] == h), None)
+        if old is not None and (old.get("first") or not first):
+            return
+        if old is not None:
+            st["queue"].remove(old)
+        item = old or {"infohash": h, "magnet": magnet or "magnet:?xt=urn:btih:" + h,
+                       "covers": covers if isinstance(covers, str) else list(covers or []), "nas_size": nas_size}
+        item["first"] = bool(first)
+        at = next((i for i, q in enumerate(st["queue"]) if not q.get("first")), len(st["queue"])) if first \
+            else len(st["queue"])
+        st["queue"].insert(at, item)
         self.store.put(METACHECK_KEY, st)
+
+    def waiting(self) -> bool:
+        """Checks queued or running: the runner comes back in CHECK_FAST_S, not TICK_S."""
+        st = self._load()
+        return bool(st["queue"] or st["active"] or st["adding"])
 
     def _row(self, h):
         rows = self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
         return rows[0] if rows else None
 
-    def _busy(self):
+    def _load_of_qb(self):
+        """(torrents loading qB, whether one of the owner's own downloads waits for a slot)."""
         rows = self.qbit.get_json("/api/v2/torrents/info", {"filter": "downloading"}) or []
-        return sum(1 for r in rows if r.get("state") in _LOADING)
+        busy = sum(1 for r in rows if r.get("state") in _LOADING)
+        waits = any(r.get("state") == "queuedDL" and r.get("category") != CHECK_CATEGORY for r in rows)
+        return busy, waits
+
+    def _check_root(self):
+        """qB's own path for magnet-check's folder: its default save path, then magnet-check."""
+        status, _, body = self.qbit.request("GET", "/api/v2/app/defaultSavePath")
+        base = (body or b"").decode("utf-8", "replace").strip() if status == 200 else ""
+        if not base.startswith("/"):
+            raise ValueError("qB gave no default save path")
+        return base.rstrip("/") + "/" + CHECK_CATEGORY
+
+    def _add(self, h, magnet):
+        """Metadata only, in magnet-check, in a folder of its own (magnet-check/<hash>) that no real
+        download shares: automatic management off, so the category never moves it."""
+        root = self._check_root()
+        if CHECK_CATEGORY not in (self.qbit.get_json("/api/v2/torrents/categories") or {}):
+            self.qbit.post("/api/v2/torrents/createCategory", {"category": CHECK_CATEGORY, "savePath": root})
+        self.qbit.post("/api/v2/torrents/add", {"urls": magnet, "category": CHECK_CATEGORY, "savepath": f"{root}/{h}",
+                                                 "autoTMM": "false", "stopCondition": "MetadataReceived"})
 
     def _start(self, st, now):
+        # An add recorded before a restart: in qB, it is this checker's own and running; not in qB, it
+        # never got there and goes back to the head of the queue.
+        for h, item in list(st["adding"].items()):
+            if self._row(h) is not None:
+                st["active"][h] = dict(item, started=now, added=True)
+            else:
+                st["queue"].insert(0, item)
+            del st["adding"][h]
         room = AT_ONCE - len(st["active"])
-        free = None                      # download slots, counted once a tick, only if something is added
+        load = None                      # counted once a tick, only if something is added
         while room > 0 and st["queue"]:
             item = st["queue"][0]
             h = item["infohash"]
             row = self._row(h)
             if row is not None:
-                # Read in place. One in magnet-check is this checker's own (W1 reserves the category for
-                # it): a check whose state was lost in a restart, so it is removed like any other.
-                st["active"][h] = dict(item, started=now, added=row.get("category") == CHECK_CATEGORY)
+                # Already in qB, in whatever category (magnet-check too): read where it is. It was not
+                # added here, so it is never removed.
+                st["queue"].pop(0)
+                st["active"][h] = dict(item, started=now, added=False)
             else:
-                if free is None:
-                    free = QB_BUSY - self._busy()
-                if free <= 0:
-                    return
-                self.torrents.add([item["magnet"]], category=CHECK_CATEGORY, metadata_only=True)
+                if load is None:
+                    load = list(self._load_of_qb())
+                if load[1] or load[0] >= QB_BUSY:
+                    return               # qB is full, or one of the owner's downloads waits: a turn missed
+                st["queue"].pop(0)
+                st["adding"][h] = item
+                self.store.put(METACHECK_KEY, st)    # the add is on record before it is made
+                self._add(h, item["magnet"])
+                del st["adding"][h]
                 st["active"][h] = dict(item, started=now, added=True)
-                free -= 1
-            st["queue"].pop(0)
+                load[0] += 1
             room -= 1
 
     def _finish(self, h, job, row, verdict, files=None):
@@ -342,10 +389,10 @@ class MetadataChecker:
         if row.get("category") != CHECK_CATEGORY:
             out["left"] = True           # someone moved it out of magnet-check: theirs now, left alone
             return out
-        empty = row.get("downloaded") == 0
-        self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "true" if empty else "false"})
-        if not empty:
-            out["left"] = True           # bytes were written: the torrent goes, its files stay
+        # A metadata check writes nothing, so it never deletes files (the hub, 2026-12-22).
+        self.qbit.post("/api/v2/torrents/delete", {"hashes": h, "deleteFiles": "false"})
+        if row.get("downloaded"):
+            out["left"] = True           # bytes were written all the same: the torrent goes, its files stay
         return out
 
     def tick(self) -> list[dict]:
@@ -369,6 +416,7 @@ class MetadataChecker:
             st["finished"].append(self._finish(h, job, row, verdict, files))
             del st["active"][h]
             self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
+        self._start(st, now)                  # the next check starts in the tick that finished one
         done, st["finished"] = st["finished"], []
         self.store.put(METACHECK_KEY, st)
         return done
@@ -393,6 +441,8 @@ LAST_SUBMIT_KEY = "nfo.check.last_submit"
 META_FILES_PREFIX = "nfo.meta.files."   # + infohash: {"at", "verdict", "files"}, every check that got metadata
 META_SEEN_KEY = "nfo.meta.seen"         # {target: its index links' signature}, as last read for primaries
 META_SCAN_MAX = 100                     # targets with changed links read per tick
+META_FIRST_KEY = "nfo.meta.first"       # [target, ...]: links that gate an action (a delete waits on them):
+                                        # read every tick until checked, and checked before the rest
 _LIVE = ("alive", "unchecked")
 DROPPED_SUFFIX = ".dropped"         # <runner key>.dropped: {id: {"at", "job", "tries"}}, stale jobs to clear up
 LATE_WINDOW_S = 600                 # a worker run (285 s) that had a dropped job open has written by then
@@ -686,10 +736,11 @@ def _first_record(ctx, checker) -> None:
     for r in ctx.store.nfo_links():
         by.setdefault(r["target"], []).append(r)
     seen = {t: sig for t, sig in (ctx.store.get(META_SEEN_KEY, {}) or {}).items() if t in by}
+    firsts = set(ctx.store.get(META_FIRST_KEY, []) or [])
     looked = 0
-    for target, rows in by.items():
+    for target, rows in sorted(by.items(), key=lambda kv: kv[0] not in firsts):
         sig = _signature(rows)
-        if seen.get(target) == sig:
+        if seen.get(target) == sig and target not in firsts:
             continue
         if looked >= META_SCAN_MAX:
             break
@@ -706,7 +757,8 @@ def _first_record(ctx, checker) -> None:
             if r is None or link_files(ctx.store, h) is not None:
                 continue            # not in the index yet (the next change brings it), or already read
             try:
-                checker.queue(h, r.get("uri") or ln.uri, units_of(r.get("covers")), _expected_size(r))
+                checker.queue(h, r.get("uri") or ln.uri, units_of(r.get("covers")), _expected_size(r),
+                              first=target in firsts)
             except ValueError as e:
                 ctx.log(f"nfo: the metadata check of {h} for {target} was not queued: {e}")
         seen[target] = sig
@@ -739,11 +791,13 @@ def tick(ctx, checker=None) -> float:
         ctx.store.put(JOBS_KEY, jobs)
     _first_record(ctx, checker)
     _metadata(ctx, checker, now)
+    # Checks waiting: back in 5 minutes. Scrape jobs keep their own hour (LAST_SUBMIT_KEY), whatever the pace.
+    pace = CHECK_FAST_S if checker is not None and checker.waiting() else TICK_S
     if any(not job.get("saved") for job in jobs.values()):
-        return TICK_S               # one scrape job in flight: a worker that is away never piles them up
+        return pace                 # one scrape job in flight: a worker that is away never piles them up
     last = _when(ctx.store.get(LAST_SUBMIT_KEY, "") or "")
     if last is not None and now - last < datetime.timedelta(seconds=TICK_S):
-        return TICK_S               # a restart within the hour sends nothing yet
+        return pace                 # within the hour of the last scrape job: nothing sent yet
     links = ctx.store.nfo_links()
     recent = _recent(ctx, links, now)
     due_rows = []
@@ -765,7 +819,7 @@ def tick(ctx, checker=None) -> float:
                                                       for r in due_rows if r["infohash"] in hashes]}
         ctx.store.put(JOBS_KEY, jobs)
         ctx.store.put(LAST_SUBMIT_KEY, _iso(now))
-    return TICK_S
+    return pace
 
 
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
