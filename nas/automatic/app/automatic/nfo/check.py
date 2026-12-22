@@ -382,6 +382,9 @@ class MetadataChecker:
 
     def _finish(self, h, job, row, verdict, files=None):
         out = {"infohash": h, "verdict": verdict}
+        name = str((row or {}).get("name") or "").strip()
+        if files and name and name.lower() != h:
+            out["name"] = name          # the torrent's own name: a site title may be cut or retitled
         if files:
             out["files"] = [[str(f.get("name", "")), f.get("size") or 0] for f in files]
         if not job.get("added") or row is None:
@@ -396,8 +399,9 @@ class MetadataChecker:
         return out
 
     def tick(self) -> list[dict]:
-        """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "files"][, "left": True]}],
-        "files" being [[name, size], ...] whenever metadata came back."""
+        """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "name"][, "files"]
+        [, "left": True]}], "files" being [[name, size], ...] and "name" the torrent's own name whenever
+        metadata came back."""
         st = self._load()
         now = self.clock()
         self._start(st, now)
@@ -665,11 +669,20 @@ def _metadata(ctx, checker, now):
         return
     for done in checker.tick() or []:
         h = str(done.get("infohash") or "").lower()
+        name = str(done.get("name") or "")
         if done.get("files"):
-            ctx.store.put(META_FILES_PREFIX + h, {"at": _iso(now), "verdict": done.get("verdict"),
-                                                  "files": done["files"]})
+            got = {"at": _iso(now), "verdict": done.get("verdict"), "files": done["files"]}
+            if name:
+                got["name"] = name
+            ctx.store.put(META_FILES_PREFIX + h, got)
         for r in ctx.store.nfo_links():
-            if (r.get("infohash") or "").lower() != h or r.get("status") == "dead-a-month":
+            if (r.get("infohash") or "").lower() != h:
+                continue
+            if name and name != (r.get("name") or ""):
+                # The torrent's own name, for W1's writer (W4 Task 21): it replaces a cut site title
+                # and fills what it states. W4 never writes the .nfo itself.
+                ctx.enqueue(nfoqueue.evidence(r["target"], h, {"name": name, "attrs": {}, "at": _iso(now)}))
+            if r.get("status") == "dead-a-month":
                 continue
             ab = abandon(_history(ctx, r["target"], r["link_id"]), done.get("verdict"), now)
             if ab is not None:

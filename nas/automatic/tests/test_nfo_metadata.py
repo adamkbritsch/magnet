@@ -90,7 +90,7 @@ class MetadataCheckTest(unittest.TestCase):
                                   "progress": 1.0, "added_on": 1, "downloaded": 1000,
                                   "files": [{"name": "Example.Film.2017/Example.Film.2017.mkv", "size": 1000}]}
         self.checker.queue(h(1), magnet(1), [], 1050)
-        self.assertEqual(self.checker.tick(), [{"infohash": h(1), "verdict": "ok",
+        self.assertEqual(self.checker.tick(), [{"infohash": h(1), "verdict": "ok", "name": "Example.Film.2017",
                                                 "files": [["Example.Film.2017/Example.Film.2017.mkv", 1000]]}])
         self.assertEqual((self.adds(), self.deletes()), ([], []))
         self.assertIn(h(1), self.qb.torrents)
@@ -116,6 +116,15 @@ class MetadataCheckTest(unittest.TestCase):
         names = [("Example.Show.S01/Example.Show.S01E01.mkv", 900), ("Example.Show.S01/Example.Show.S01E02.mkv", 901)]
         self.qb.finish_metadata(h(6), names)
         self.assertEqual(self.checker.tick(), [{"infohash": h(6), "verdict": "ok", "files": [list(n) for n in names]}])
+
+    def test_the_full_name_from_metadata_comes_back_with_the_result(self):
+        self.checker.queue(h(9), magnet(9), ["S01"], None)
+        self.checker.tick()
+        self.qb.torrents[h(9)]["downloaded"] = 0
+        full = "Example.Show.S01.2160p.WEB-DL.DDP5.1.Atmos.HDR.H.265-GRP"
+        self.qb.finish_metadata(h(9), [(full + "/Example.Show.S01E01.mkv", 900)], name=full)
+        [done] = self.checker.tick()
+        self.assertEqual(done["name"], full)
 
     def test_timeout_gives_dead_and_removes_check_torrent(self):
         self.checker.queue(h(3), magnet(3), [], 1000)
@@ -194,7 +203,8 @@ class MetadataCheckTest(unittest.TestCase):
                                   "state": "stoppedDL", "progress": 0.0, "added_on": 2, "downloaded": 0,
                                   "files": [{"name": "Example.Film.2017.mkv", "size": 1000}]}
         self.checker.queue(h(9), magnet(9), [], 1000)
-        self.assertEqual(self.checker.tick(), [{"infohash": h(9), "verdict": "ok", "files": [["Example.Film.2017.mkv", 1000]]}])
+        self.assertEqual(self.checker.tick(), [{"infohash": h(9), "verdict": "ok", "name": "Example.Film.2017",
+                                                "files": [["Example.Film.2017.mkv", 1000]]}])
         self.assertEqual((self.adds(), self.deletes()), ([], []))
         self.assertIn(h(9), self.qb.torrents)
 

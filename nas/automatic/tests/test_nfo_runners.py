@@ -472,6 +472,22 @@ class CheckRunnerTest(unittest.TestCase):
                                                                    "verdict": "ok", "files": files})
         self.assertIsNone(check.link_files(self.ctx.store, hx(2)))
 
+    def test_a_metadata_name_goes_to_w1_as_evidence(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        full = "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1.Atmos-GRP"
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": [["a.mkv", 2000]],
+                                                   "name": full}]))
+        [ev] = self.ctx.kinds("evidence")
+        self.assertEqual((ev[0], ev[3]["infohash"], ev[3]["name"], ev[3]["attrs"], ev[3]["at"]),
+                         (MOVIE, hx(1), full, {}, NOW.isoformat(timespec="seconds")))
+        self.assertEqual(check.link_files(self.ctx.store, hx(1))["name"], full)
+
+    def test_a_metadata_name_the_link_already_has_sends_no_evidence(self):
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "ok", "files": [["a.mkv", 2000]],
+                                                   "name": "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP"}]))
+        self.assertEqual(self.ctx.kinds("evidence"), [])
+
     def test_dead_a_month_link_is_rechecked_monthly(self):
         until = (NOW + datetime.timedelta(days=150)).isoformat(timespec="seconds")
         self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=29), status="dead-a-month", since=ago(days=40), until=until)]
