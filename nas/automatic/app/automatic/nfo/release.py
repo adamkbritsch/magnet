@@ -262,7 +262,7 @@ def _scene(tail, edition):
         audio.append("DTS-X")
     elif re.search(r'(?<![a-z0-9])dts(?![a-z])', nl):
         audio.append("DTS")
-    if "ddp" in nl or "eac3" in nl or "dd+" in nl:
+    if "ddp" in nl or "eac3" in nl or "dd+" in nl or re.search(r'(?<![a-z0-9])e-ac-?3(?![a-z0-9])', nl):
         audio.append("DDP")
     elif (re.search(r'(?<![a-z0-9])ac-?3(?![a-z0-9])', nl)
           or re.search(r'(?<![a-z0-9])dd[\s._-]?[1-7][.\s_][01](?!\d)', nl)):
@@ -291,7 +291,7 @@ def _scene(tail, edition):
         sm = SPACED_CHANNELS.search(tail)
         if sm and sm.group(1) + "." + sm.group(2) in CHANNELS:
             f["channels"] = sm.group(1) + "." + sm.group(2)
-    if "atmos" in nl:
+    if "atmos" in nl or re.search(r'(?<![a-z0-9])(?:ddpa|dd\+a)(?=[\d\s._-]|$)', nl):   # DDPA, DD+A: DDP Atmos
         f["atmos"] = True
 
     edn = (edition or "").lower()

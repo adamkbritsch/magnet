@@ -1,7 +1,8 @@
 """match / rank: the equal-or-better rule and link ordering (made-up titles only)."""
 import unittest
 
-from automatic.nfo.match import EDITION_LIKE, KIND_ORDER, LOCAL_SPECIALS, match, rank
+from automatic.nfo.match import (BITRATE_FLOOR, EDITION_LIKE, FLOOR_ATTRS, KIND_ORDER, LEARN_MIN, LOCAL_SPECIALS,
+                                 STATES, learned_key, match, match_detail, rank, unconfirmed)
 from automatic.nfo.release import SPECIALS_ORDER, parse_release
 from automatic.nfo.types import Candidate
 
@@ -21,20 +22,28 @@ class Match(unittest.TestCase):
         self.assertEqual(match(plex_sdr, name, None, None), "exact")
         self.assertEqual(match(name, plex_sdr, None, None), "exact")
         hdr = parse_release("Quiet.Bay.2015.1080p.BluRay.HDR10.x265.DTS.5.1-GRP")
-        self.assertIsNone(match(hdr, name, None, None), "a name with no HDR token is no HDR release")
+        kind, states = match_detail(hdr, name)
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["hdr"]),
+                         "a name with no HDR token says nothing of HDR: unconfirmed, never refused")
 
     def test_same_release_is_exact(self):
         self.assertEqual(match(NAS, parse_release(SAME.format("GRP")), None, None), "exact")
 
-    def test_missing_dv_or_lossless_or_atmos_is_no_match(self):
-        for worse in ("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.HEVC.TrueHD.7.1.Atmos-X",
-                      "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.DDP.7.1.Atmos-X",
-                      "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.TrueHD.7.1-X"):
-            self.assertIsNone(match(NAS, parse_release(worse), None, None), worse)
+    def test_lossy_for_lossless_is_no_match(self):
+        worse = "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.DDP.7.1.Atmos-X"
+        self.assertIsNone(match(NAS, parse_release(worse), None, None), "a stated worse value still refuses")
 
-    def test_sdr_never_matches_hdr(self):
+    def test_a_name_silent_on_dv_or_atmos_is_unconfirmed(self):
+        for silent, attr in (("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.HEVC.TrueHD.7.1.Atmos-X", "dv"),
+                             ("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.DV.HEVC.TrueHD.7.1-X", "atmos")):
+            kind, states = match_detail(NAS, parse_release(silent), cand_name=silent)
+            self.assertEqual((kind, unconfirmed(states)), ("exact", [attr]), silent)
+
+    def test_known_sdr_never_matches_hdr(self):
         hdr = parse_release("Quiet Bay (2015) [1080p WEB-DL HDR x264 AAC 2.0].mkv")
-        self.assertIsNone(match(hdr, parse_release("Quiet.Bay.2015.1080p.WEB-DL.x264.AAC2.0-X"), None, None))
+        silent = parse_release("Quiet.Bay.2015.1080p.WEB-DL.x264.AAC2.0-X")
+        self.assertIsNone(match_detail(hdr, silent, evidence={"hdr": "none"})[0], "evidence says SDR")
+        self.assertEqual(unconfirmed(match_detail(hdr, silent)[1]), ["hdr"], "the name alone says nothing")
 
     def test_edition_like_specials_must_match(self):
         imax = parse_release("Quiet Bay (2015) {edition-IMAX} [1080p BluRay x264 DTS 5.1].mkv")
@@ -61,7 +70,7 @@ class Match(unittest.TestCase):
         for name, want in (
                 ("Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.DV.HEVC.TrueHD.7.1-OTHER", "better"),
                 ("Quiet.Bay.2015.2160p.UHD.BluRay.DV.x265.DDP.5.1-OTHER", "better"),
-                ("Quiet.Bay.2015.2160p.DSNP.WEB-DL.DV.HEVC.DDP5.1-OTHER", None),         # often Profile 5
+                ("Quiet.Bay.2015.2160p.DSNP.WEB-DL.DV.HEVC.DDP5.1-OTHER", "better"),     # HDR unconfirmed, below
                 ("Quiet.Bay.2015.2160p.DSNP.WEB-DL.DV.HDR.HEVC.DDP5.1-OTHER", "better"),
                 ("Quiet.Bay.2015.2160p.WEB-DL.DV.P8.HEVC.DDP5.1-OTHER", "better"),
                 ("Quiet.Bay.2015.2160p.UHD.BluRay.DV.P5.x265.DDP.5.1-OTHER", None),       # a stated profile wins
@@ -73,6 +82,9 @@ class Match(unittest.TestCase):
                          "an inferred HDR10 base is the same HDR10")
         self.assertEqual(plain(floor, "Quiet.Bay.2015.2160p.BluRay.DV.x265.AAC.5.1-OTHER"), "better",
                          "a 2160p BluRay is a UHD disc")
+        streaming = "Quiet.Bay.2015.2160p.DSNP.WEB-DL.DV.HEVC.DDP5.1-OTHER"     # often Profile 5
+        states = match_detail(parse_release(floor), parse_release(streaming), cand_name=streaming)[1]
+        self.assertEqual(states["hdr"], "unknown", "streaming DV alone: no HDR10 base until evidence says")
 
     def test_codec_and_repack_are_ignored_and_more_channels_is_better(self):
         nas = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1].mkv")
@@ -96,9 +108,120 @@ class Match(unittest.TestCase):
         webdl = parse_release("Quiet Bay (2015) [1080p WEB-DL x264 AAC 2.0].mkv")
         self.assertIsNone(match(webdl, parse_release("Quiet.Bay.2015.1080p.WEB.x264.AAC2.0-X"), None, None))
 
-    def test_a_candidate_without_a_feature_the_nas_has_fails(self):
+    def test_a_candidate_silent_on_a_feature_the_nas_has_is_unconfirmed(self):
         nas = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1].mkv")
-        self.assertIsNone(match(nas, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS-X"), None, None))
+        kind, states = match_detail(nas, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS-OTHER"))
+        self.assertEqual((kind, unconfirmed(states)), ("exact", ["channels"]))   # ("DTS-X" reads as DTS:X)
+
+
+GB = 1000 ** 3
+
+
+def detail(nas, name, **kw):
+    return match_detail(parse_release(nas), parse_release(name), cand_name=name, **kw)
+
+
+class Detail(unittest.TestCase):
+    """W1 Task 17, the owner's ruling: an unknown is never worse."""
+    WEB = "Quiet Bay (2015) [2160p WEB-DL HDR10 HEVC DDP 5.1 Atmos]-GRP.mkv"
+
+    def test_the_constants(self):
+        self.assertEqual(FLOOR_ATTRS, ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos"))
+        self.assertEqual(STATES, ("stated", "evidenced", "inferred", "unknown"))
+        self.assertEqual((BITRATE_FLOOR, LEARN_MIN), (0.5, 3))
+
+    def test_an_unknown_floor_attribute_is_unconfirmed_not_refused(self):
+        kind, states = detail(self.WEB, "Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER")
+        self.assertEqual(kind, "exact")
+        self.assertEqual(states, {"resolution": "stated", "source": "stated", "hdr": "stated", "audio": "stated",
+                                  "channels": "stated", "atmos": "unknown"}, "only what the NAS file has")
+        self.assertEqual(unconfirmed(states), ["atmos"])
+
+    def test_atmos_the_nas_file_lacks_is_better(self):
+        nas = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+        self.assertEqual(detail(nas, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1.Atmos-OTHER")[0], "better")
+        self.assertEqual(detail(nas, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER")[0], "exact")
+
+    def test_a_stated_worse_value_is_still_refused(self):
+        self.assertIsNone(detail(self.WEB, "Quiet.Bay.2015.1080p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER")[0])
+
+    def test_uhd_bluray_dv_infers_an_hdr10_base(self):
+        kind, states = detail(self.WEB, "Quiet.Bay.2015.2160p.UHD.BluRay.DV.HEVC.DDP5.1.Atmos-OTHER")
+        self.assertEqual((kind, states["hdr"]), ("better", "inferred"))
+
+    def test_dv_profile_8_infers_hdr10_and_profile_5_none(self):
+        kind, states = detail(self.WEB, "Quiet.Bay.2015.2160p.WEB-DL.DV.P8.HEVC.DDP5.1.Atmos-OTHER")
+        self.assertEqual((kind, states["hdr"]), ("better", "inferred"))
+        self.assertIsNone(detail(self.WEB, "Quiet.Bay.2015.2160p.WEB-DL.DV.P5.HEVC.DDP5.1.Atmos-OTHER")[0],
+                          "an inferred none is a value: worse")
+
+    def test_dv_with_hdr_in_the_name_states_both(self):
+        nas = "Quiet Bay (2015) [2160p WEB-DL HDR10 DV HEVC DDP 5.1]-GRP.mkv"
+        kind, states = detail(nas, "Quiet.Bay.2015.2160p.WEB-DL.DV.HDR10.HEVC.DDP5.1-OTHER")
+        self.assertEqual((kind, states["hdr"], states["dv"]), ("exact", "stated", "stated"))
+
+    def test_streaming_dv_alone_leaves_hdr_unknown(self):
+        kind, states = detail(self.WEB, "Quiet.Bay.2015.2160p.DSNP.WEB-DL.DV.HEVC.DDP5.1.Atmos-OTHER")
+        self.assertEqual((kind, unconfirmed(states)), ("better", ["hdr"]))
+
+    def test_evidence_fills_an_unknown(self):
+        name = "Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER"
+        kind, states = detail(self.WEB, name, evidence={"atmos": "true"})
+        self.assertEqual((kind, states["atmos"], unconfirmed(states)), ("exact", "evidenced", []))
+        self.assertIsNone(detail(self.WEB, name, evidence={"atmos": "false"})[0], "evidence of worse refuses")
+        stated = detail(self.WEB, "Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER",
+                        evidence={"atmos": "false"})[1]
+        self.assertEqual(stated["atmos"], "stated", "a stated value is never overridden")
+
+    def test_a_learned_rule_infers_after_three_agreeing_findings(self):
+        name = "Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER"
+        key = learned_key("OTHER", "WEB-DL", "atmos")
+        for table, want in (({key: {"true": 3}}, "inferred"), ({key: {"true": 2}}, "unknown"),
+                            ({key: {"true": 3, "false": 1}}, "unknown"), ({}, "unknown")):
+            self.assertEqual(detail(self.WEB, name, learned=table)[1]["atmos"], want, table)
+        other = learned_key("ELSE", "WEB-DL", "atmos")
+        self.assertEqual(detail(self.WEB, name, learned={other: {"true": 9}})[1]["atmos"], "unknown",
+                         "another group's rule says nothing")
+
+    def test_under_half_the_size_is_worse(self):
+        same = SAME.format("OTHER")
+        self.assertIsNone(match(NAS, parse_release(same), 40 * GB, 19.9 * GB))
+        self.assertEqual(match(NAS, parse_release(same), 40 * GB, 20 * GB), "exact")
+        self.assertEqual(match(NAS, parse_release(same), None, 1), "exact", "an unknown size checks nothing")
+
+    def test_the_size_floor_skips_different_covers_and_stand_ins(self):
+        ep = parse_release("Example Show (2019) - S01E01 [1080p WEB-DL x264 AAC 2.0].mkv")
+        pack = parse_release("Example.Show.2019.S01.1080p.WEB-DL.x264.AAC2.0-X")
+        self.assertIsNotNone(match(ep, pack, 10 * GB, 1 * GB), "a season pack against one episode: no size check")
+        same_ep = parse_release("Example.Show.2019.S01E01.1080p.WEB-DL.x264.AAC2.0-X")
+        self.assertIsNone(match(ep, same_ep, 2 * GB, 0.5 * GB), "the same episode: checked")
+        master = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP HDR10 DV upscaled.mkv")
+        self.assertEqual(match(master, parse_release("Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER"), 90 * GB,
+                               1 * GB, stand_in=True), "stand-in", "a master's size says nothing")
+
+    def test_rank_puts_confirmed_before_inferred_before_unconfirmed(self):
+        cands = [cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER", "unconfirmed", 90, 30 * GB),
+                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-LRN", "inferred", 50, 30 * GB),
+                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER", "stated", 1, 30 * GB)]
+        learned = {learned_key("LRN", "WEB-DL", "atmos"): {"true": 3}}
+        got = rank(parse_release(self.WEB), 20 * GB, cands, learned=learned)
+        self.assertEqual([c.infohash for c in got], ["stated", "inferred", "unconfirmed"])
+        evidence = {"unconfirmed": {"atmos": "true"}}
+        got = rank(parse_release(self.WEB), 20 * GB, cands, learned=learned,
+                   evidence_of=lambda c: evidence.get(c.infohash))
+        self.assertEqual([c.infohash for c in got], ["unconfirmed", "stated", "inferred"],
+                         "evidenced counts as stated; then seeders")
+
+    def test_rank_keeps_same_size_first(self):
+        cands = [cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER", "stated", 90, 30 * GB),
+                 cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-GRP", "same-size", 1, 20 * GB)]
+        self.assertEqual([c.infohash for c in rank(parse_release(self.WEB), 20 * GB, cands)], ["same-size", "stated"])
+
+    def test_an_unconfirmed_exact_never_hides_a_confirmed_better(self):
+        cands = [cand("Quiet.Bay.2015.2160p.WEB-DL.HDR10.HEVC.DDP5.1-OTHER", "unconfirmed-exact", 9, 30 * GB),
+                 cand("Quiet.Bay.2015.2160p.UHD.BluRay.HDR10.HEVC.DDP5.1.Atmos-OTHER", "better", 1, 30 * GB)]
+        self.assertEqual({c.infohash for c in rank(parse_release(self.WEB), 20 * GB, cands)},
+                         {"unconfirmed-exact", "better"})
 
 
 class Rank(unittest.TestCase):
@@ -159,9 +282,12 @@ class StandIn(unittest.TestCase):
                 ("Quiet.Bay.2015.1080p.WEB-DL.x264.TrueHD.7.1.Atmos-OTHER", None),        # a lower source
                 ("Quiet.Bay.2015.1080p.BluRay.x264.DTS.7.1.Atmos-OTHER", None),           # lossy for lossless
                 ("Quiet.Bay.2015.1080p.BluRay.x264.TrueHD.5.1.Atmos-OTHER", None),        # fewer channels
-                ("Quiet.Bay.2015.1080p.BluRay.x264.TrueHD.7.1-OTHER", None),              # no Atmos
-                ("Quiet.Bay.2015.1080p.BluRay.x264-OTHER", None)):                        # says nothing of audio
+                ("Quiet.Bay.2015.1080p.BluRay.x264.TrueHD.7.1-OTHER", "stand-in"),        # Atmos unconfirmed
+                ("Quiet.Bay.2015.1080p.BluRay.x264-OTHER", "stand-in")):                  # audio unconfirmed
             self.assertEqual(stand_in(master, name), want, name)
+        silent = "Quiet.Bay.2015.1080p.BluRay.x264-OTHER"
+        states = match_detail(parse_release(master), parse_release(silent), stand_in=True, cand_name=silent)[1]
+        self.assertEqual(unconfirmed(states), ["audio", "channels", "atmos"])
 
     def test_stand_in_keeps_the_edition_but_not_what_was_made_here(self):
         sixty = "Quiet Bay (2015) {edition-60 FPS} [1080p BluRay x264 DTS 5.1 RIFE 60fps]-GRP HDR10 DV upscaled.mkv"

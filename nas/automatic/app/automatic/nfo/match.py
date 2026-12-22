@@ -40,45 +40,129 @@ def _hdr(r):
     return r.hdr if r.hdr not in ("", "none") else ""
 
 
-def _offered_hdr(r, name=None):
-    """The HDR a candidate release offers, from its parse and its name (see DV_PROFILE)."""
-    profile = DV_PROFILE.search(name or "")
-    if profile:
-        return "" if profile.group(1) == "5" else (_hdr(r) or "HDR10")
-    if _hdr(r):
-        return _hdr(r)
-    uhd = r.source in _UHD_DISC or (r.resolution == "2160p" and r.source in ("BluRay", "BluRay REMUX", "REMUX"))
-    return "HDR10" if r.dv and uhd else ""
-
-
 def _high_fps(r, name=None):
     keys = {_key(s) for s in r.specials} | ({_key(r.edition)} if r.edition else set())
     return bool(keys & _FPS_KEYS) or bool(name and HIGH_FPS.search(name))
 
 
+FLOOR_ATTRS = ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos")
+STATES = ("stated", "evidenced", "inferred", "unknown")
+BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runtime: half its bitrate) is worse
+LEARN_MIN = 3           # agreeing findings before a learned rule infers; one disagreement retires it
+
+
+def learned_key(group, source, attr):
+    """The learned table's key: kv nfo.learned is {key: {value: findings}}."""
+    return f"{(group or '').lower()}|{source or ''}|{attr}"
+
+
+def unconfirmed(states):
+    """The unknown floor attributes, in FLOOR_ATTRS order."""
+    return [a for a in FLOOR_ATTRS if states.get(a) == "unknown"]
+
+
+def _from_quality(attr, v):
+    """A .nfo quality value (or an evidence or learned one) in Release terms; None for unknown."""
+    v = "" if v is None else str(v).strip()
+    if not v:
+        return None
+    if attr == "atmos":
+        return v.lower() in ("true", "yes", "1")
+    if attr == "dv":
+        return v.lower() not in ("none", "false", "no", "0")
+    return v
+
+
+def _learned(learned, cand, attr):
+    seen = (learned or {}).get(learned_key(cand.group, cand.source, attr)) or {}
+    if len(seen) == 1:
+        (value, n), = seen.items()
+        if n >= LEARN_MIN:
+            return _from_quality(attr, value)
+    return None
+
+
+def _values(cand, cand_name, evidence, learned):
+    """{attr: (value, state)} for the floor attributes, in Release terms (hdr "none" is known SDR).
+    Order: the name (stated), then evidence (evidenced), then the spec rules and the learned
+    table (inferred), else (None, "unknown")."""
+    ev = {a: _from_quality(a, v) for a, v in (evidence or {}).items()}
+    own = {"resolution": cand.resolution, "source": cand.source, "hdr": cand.hdr or None,
+           "dv": True if cand.dv else (False if cand.dv is False else None), "audio": cand.audio,
+           "channels": cand.channels, "atmos": True if cand.atmos else (False if cand.atmos is False else None)}
+    profile = DV_PROFILE.search(cand_name or "")
+    if profile and profile.group(1) == "5":
+        own["hdr"] = None                       # a stated Profile 5 wins over an HDR word: no HDR10 base
+    out = {}
+    for a in FLOOR_ATTRS:
+        if own[a] is not None:
+            out[a] = (own[a], "stated")
+        elif ev.get(a) is not None:
+            out[a] = (ev[a], "evidenced")
+        else:
+            out[a] = (None, "unknown")
+    if out["hdr"][1] == "unknown":
+        dv = out["dv"][0]
+        uhd = cand.source in _UHD_DISC or (cand.resolution == "2160p" and cand.source in ("BluRay", "BluRay REMUX", "REMUX"))
+        if profile:
+            out["hdr"] = ("none" if profile.group(1) == "5" else "HDR10", "inferred")
+        elif dv and uhd:
+            out["hdr"] = ("HDR10", "inferred")
+    for a in FLOOR_ATTRS:
+        if out[a][1] == "unknown":
+            v = _learned(learned, cand, a)
+            if v is not None:
+                out[a] = (v, "inferred")
+    return out
+
+
 def _source_ok(nas, cand):
     """(passes, equal). A NAS WEB needs WEB-DL or better; a candidate's WEB counts as WEBRip."""
-    if nas is None:
-        return True, True
-    if cand is None:
-        return False, False
     need = SOURCE_RANK["WEB-DL"] if nas == "WEB" else SOURCE_RANK.get(nas, 0)
     have = SOURCE_RANK.get(cand, 0)
     return have >= need, nas == cand or (nas != "WEB" and have == need)
 
 
-def _audio_ok(nas, cand):
-    """Lossless needs lossless, channels equal or more, Atmos when the NAS has it."""
-    if nas.audio is not None and (cand.audio is None or (nas.audio in LOSSLESS and cand.audio not in LOSSLESS)):
-        return False
-    if nas.channels is not None and (cand.channels is None or float(cand.channels) < float(nas.channels)):
-        return False
-    return not (nas.atmos and not cand.atmos)
+def _same_cover(nas, cand):
+    """Two films, or the same season and episodes: only then do their sizes compare."""
+    film = (lambda r: r.season is None and not r.air_date and not r.episodes and not r.pack)
+    if film(nas) and film(cand):
+        return True
+    return (nas.season is not None and nas.season == cand.season and tuple(nas.episodes) == tuple(cand.episodes)
+            and not cand.pack and bool(nas.episodes))
 
 
-def match(nas, cand, nas_size, cand_size, stand_in=False, cand_name=None):
-    """'exact', 'better', 'source-unverified', 'stand-in', or None. Sizes are not part of the
-    rule; rank orders by them.
+def _audio(nas, vals, states):
+    """False when a known candidate value is worse: lossless needs lossless, channels equal or
+    more, Atmos when the NAS has it. An unknown one is recorded and never refuses."""
+    if nas.audio is not None:
+        v, states["audio"] = vals["audio"]
+        if v is not None and nas.audio in LOSSLESS and v not in LOSSLESS:
+            return False
+    if nas.channels is not None:
+        v, states["channels"] = vals["channels"]
+        try:
+            if v is not None and float(v) < float(nas.channels):
+                return False
+        except ValueError:
+            pass
+    if nas.atmos:
+        v, states["atmos"] = vals["atmos"]
+        if v is False:
+            return False
+    return True
+
+
+def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, learned=None, nas_size=None,
+                 cand_size=None):
+    """(kind, states): the kind as match gives it ('exact', 'better', 'source-unverified',
+    'stand-in' or None) and {attr: stated | evidenced | inferred | unknown} for each floor
+    attribute the NAS file has (the owner's ruling, 2026-12-22: an unknown is never worse).
+
+    A stated, evidenced or inferred value that is worse is no match. An unknown one never
+    refuses and never makes a match unequal: unconfirmed(states) lists it, and rank puts the
+    link below confirmed ones until evidence fills it. evidence is {attr: value} from the link
+    (.nfo quality terms); learned is the table in kv nfo.learned.
 
     stand_in (design 10.6): nas is a Visionary master's name parse, and the question is whether
     cand could make it again. The master's own video fields (resolution, codec, hdr, dv,
@@ -89,73 +173,119 @@ def match(nas, cand, nas_size, cand_size, stand_in=False, cand_name=None):
     is a regular-frame-rate release unless the master's name says its original was 60fps (60fps
     without RIFE or AI-Enhanced, which mark Visionary's own).
 
+    Sizes: a candidate under BITRATE_FLOOR of the NAS file's size is worse, when both are known
+    and cover the same thing (_same_cover), never for a stand-in.
+
     cand_name, the candidate's full name, is where a frame-rate word or a DV profile the parse
     keeps no field for is read (rank passes it)."""
+    states = {}
     if _key(nas.title) != _key(cand.title):
-        return None
+        return None, states
     if nas.year is not None and cand.year is not None and nas.year != cand.year:
-        return None
+        return None, states
     if nas.year is not None and cand.year is None and nas.season is None and not nas.air_date:
-        return None
+        return None, states
     drop = (_LOCAL_KEYS if stand_in else set()) | _FPS_KEYS       # frame rate is its class, below
     if _editions(nas) - drop != _editions(cand) - drop:
-        return None
+        return None, states
     high = _high_fps(nas) and not set(nas.specials) & MADE_HERE
     if _high_fps(cand, cand_name) != high:
-        return None
+        return None, states
+    vals = _values(cand, cand_name, evidence, learned)
     if stand_in:
-        return "stand-in" if _source_ok(nas.source, cand.source)[0] and _audio_ok(nas, cand) else None
+        if nas.source is not None:
+            v, states["source"] = vals["source"]
+            if v is not None and not _source_ok(nas.source, v)[0]:
+                return None, states
+        return ("stand-in" if _audio(nas, vals, states) else None), states
 
     equal = True
     if nas.resolution is not None:
-        if cand.resolution is None or RESOLUTION_RANK[cand.resolution] < RESOLUTION_RANK[nas.resolution]:
-            return None
-        equal &= cand.resolution == nas.resolution
-    ok, same = _source_ok(nas.source, cand.source)
-    if not ok:
-        return None
-    equal &= same
-    if nas.dv and not cand.dv:
-        return None
-    offered = _offered_hdr(cand, cand_name)
-    if nas.hdr == "HDR10+" and offered != "HDR10+":
-        return None
-    if _hdr(nas) and not offered:
-        return None
-    equal &= bool(nas.dv) == bool(cand.dv) and _hdr(nas) == offered
-    if not _audio_ok(nas, cand):
-        return None
-    equal &= nas.audio is None or nas.audio == cand.audio
-    equal &= bool(nas.atmos) == bool(cand.atmos)
-    equal &= nas.channels is None or cand.channels == nas.channels
+        v, states["resolution"] = vals["resolution"]
+        if v is not None:
+            if RESOLUTION_RANK.get(v, 0) < RESOLUTION_RANK[nas.resolution]:
+                return None, states
+            equal &= v == nas.resolution
+    if nas.source is not None:
+        v, states["source"] = vals["source"]
+        if v is not None:
+            ok, same = _source_ok(nas.source, v)
+            if not ok:
+                return None, states
+            equal &= same
+    dv = vals["dv"][0]
+    if nas.dv:
+        states["dv"] = vals["dv"][1]
+        if dv is False:
+            return None, states
+    elif dv:
+        equal = False                                   # DV the NAS file lacks: better
+    hdr = vals["hdr"][0]
+    offered = hdr if hdr not in (None, "none") else ""
+    if _hdr(nas):
+        states["hdr"] = vals["hdr"][1]
+        if hdr is not None:
+            if nas.hdr == "HDR10+" and offered != "HDR10+":
+                return None, states
+            if not offered:
+                return None, states
+            equal &= _hdr(nas) == offered
+    elif offered:
+        equal = False
+    if not _audio(nas, vals, states):
+        return None, states
+    audio, channels, atmos = vals["audio"][0], vals["channels"][0], vals["atmos"][0]
+    equal &= nas.audio is None or audio is None or nas.audio == audio
+    equal &= nas.channels is None or channels is None or channels == nas.channels
+    equal &= bool(nas.atmos) == bool(atmos) or (bool(nas.atmos) and atmos is None)
 
+    if (nas_size and cand_size and _same_cover(nas, cand) and cand_size < BITRATE_FLOOR * nas_size):
+        return None, states
     if nas.source is None:
-        return "source-unverified"
-    return "exact" if equal else "better"
+        return "source-unverified", states
+    return ("exact" if equal else "better"), states
+
+
+def match(nas, cand, nas_size, cand_size, stand_in=False, cand_name=None):
+    """match_detail's kind: 'exact', 'better', 'source-unverified', 'stand-in', or None."""
+    return match_detail(nas, cand, stand_in=stand_in, cand_name=cand_name, nas_size=nas_size,
+                        cand_size=cand_size)[0]
+
+
+def tier(states):
+    """0: every floor attribute stated or evidenced; 1: some inferred; 2: some unknown (unconfirmed)."""
+    if unconfirmed(states):
+        return 2
+    return 1 if "inferred" in states.values() else 0
 
 
 def _same_size(cand, nas_size):
     return nas_size is not None and cand.size is not None and abs(cand.size - nas_size) <= cand.size_tol
 
 
-def rank(nas, nas_size, cands, stand_in=False):
-    """The candidates that match, best first: same size as the NAS file, then same group, then
-    exact before better before source-unverified, then seeders. Better ones are dropped when an
-    exact one exists; duplicates by infohash keep the most seeders.
+def rank(nas, nas_size, cands, stand_in=False, learned=None, evidence_of=None):
+    """The candidates that match, best first: same size as the NAS file, then the tier (stated
+    or evidenced, inferred, unconfirmed), then same group, then exact before better before
+    source-unverified, then seeders. Better ones are dropped when an exact one with nothing
+    unknown exists; duplicates by infohash keep the most seeders. evidence_of(cand) gives a
+    candidate's evidence ({attr: value}, or None).
 
-    stand_in: a master's sources (see match), best first: the master's group, then the highest
-    SOURCE_RANK, then the highest resolution, then seeders. The master's size says nothing."""
+    stand_in: a master's sources (see match_detail), best first: the tier, the master's group,
+    then the highest SOURCE_RANK, then the highest resolution, then seeders. The master's size
+    says nothing."""
     best = {}
     for c in cands:
         r = parse_release(c.name)
-        kind = match(nas, r, nas_size, c.size, stand_in, cand_name=c.name)
+        kind, states = match_detail(nas, r, stand_in=stand_in, cand_name=c.name, learned=learned,
+                                    evidence=evidence_of(c) if evidence_of else None,
+                                    nas_size=nas_size, cand_size=c.size)
         if kind is None:
             continue
         held = best.get(c.infohash)
         if held is None or c.seeders > held[0].seeders:
-            best[c.infohash] = (c, r, kind)
+            best[c.infohash] = (c, r, kind, tier(states))
     kept = list(best.values())
-    if any(k == "exact" for _, _, k in kept):
+    if any(k == "exact" and t < 2 for _, _, k, t in kept):
         kept = [x for x in kept if x[2] != "better"]
     group = (nas.group or "").lower()
 
@@ -163,9 +293,9 @@ def rank(nas, nas_size, cands, stand_in=False):
         return bool(group) and (r.group or "").lower() == group
 
     def order(x):
-        c, r, kind = x
+        c, r, kind, t = x
         if stand_in:
-            return (not same_group(r), -SOURCE_RANK.get(r.source, 0), -RESOLUTION_RANK.get(r.resolution, 0),
+            return (t, not same_group(r), -SOURCE_RANK.get(r.source, 0), -RESOLUTION_RANK.get(r.resolution, 0),
                     -c.seeders)
-        return (not _same_size(c, nas_size), not same_group(r), KIND_ORDER[kind], -c.seeders)
-    return [c for c, _, _ in sorted(kept, key=order)]
+        return (not _same_size(c, nas_size), t, not same_group(r), KIND_ORDER[kind], -c.seeders)
+    return [c for c, _, _, _ in sorted(kept, key=order)]

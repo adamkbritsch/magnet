@@ -135,6 +135,11 @@ class RoundTrip(unittest.TestCase):
         r = parse_release("Quiet Bay (2015).mkv")
         self.assertEqual(format_movie_name(r, ".mkv"), "Quiet Bay (2015).mkv")
 
+    def test_eac3_spellings_and_ddpa(self):
+        for spelling, atmos in (("E-AC-3.5.1", None), ("EAC3.5.1", None), ("DDPA5.1", True), ("DD+A.5.1", True)):
+            r = parse_release(f"Quiet.Bay.2015.1080p.WEB-DL.{spelling}.H.264-GRP")
+            self.assertEqual((r.audio, r.channels, r.atmos), ("DDP", "5.1", atmos), spelling)
+
     def test_source_rank_is_best_first(self):
         order = ["UHD BluRay REMUX", "BluRay REMUX", "UHD BluRay", "BluRay", "WEB-DL", "WEBRip", "HDTV", "DVD",
                  "DVDRip"]
