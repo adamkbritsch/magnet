@@ -598,7 +598,7 @@ git commit -m "MCP: magnet_nfo_weak, and .nfo notes from the file tools" -- mcp/
 
 - [x] **Step 1: Tests** `a Visionary master is known by its name`, `Automatic's own folder is labelled with the manual TV category, whatever the order`, `an automated folder is known, and what is inside it`, `a master is not offered the automated categories`, `anything else is offered them all, except the one it is in`, `an automated category refuses a master, before asking the NAS`, `the manual Movies category takes a master as before`, `anything else goes into an automated category through the NAS's place`, `the NAS's master refusal is shown as it says it`, `moving or sending a master into an automated folder is refused`, `a master into a manual folder, or anything else into an automated one, is not`. Expected RED against empty stubs: 9 FAIL.
 - [x] **Step 2: Implement**, run the Files suite (PASS) and `macapp/build.sh`.
-- [ ] **Step 3:** once Torrents' `AutoCategory.automated` is on main, `FilesLibrary.library` copies it (`automated: $0.automated ?? false`); build; full `tools/tests/run.sh`; commit by path; push.
+- [x] **Step 3:** once Torrents' `AutoCategory.automated` is on main (6cb5d8c), `FilesLibrary.library` copies it (`automated: $0.automated ?? false`); build; full `tools/tests/run.sh`; commit by path; push.
 
 ---
 
