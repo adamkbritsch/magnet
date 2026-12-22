@@ -183,5 +183,166 @@ do {
     try? FileManager.default.removeItem(at: dir)
 }
 
+print("\nQueue state machine")
+let limit = LiveQueueConstants.fetchLimit
+func item(_ id: String, _ q: String = "Harbor of Glass 2031", _ t: LiveItem.Target = .movie, min: Int = 2, page: String? = nil) -> LiveItem {
+    LiveItem(id: id, query: q, target: t, minSeeders: min, page: page)
+}
+func lrow(_ id: Int, _ seeds: Int) -> ListRow {
+    ListRow(name: "Harbor of Glass 2031 Cut \(id)-FAKEGRP", href: "/torrent/\(id)/Harbor-of-Glass-\(id)/", sub: "76",
+            seeders: seeds, leechers: id % 7, size: "61.2 GB")
+}
+func detailURL(_ id: Int) -> URL { u("https://1337x.to/torrent/\(id)/Harbor-of-Glass-\(id)/") }
+func posts(_ cs: [LiveCommand]) -> [LiveResult] { cs.compactMap { if case .post(let r) = $0 { return r }; return nil } }
+func loads(_ cs: [LiveCommand]) -> [URL] { cs.compactMap { if case .load(let url, _) = $0 { return url }; return nil } }
+func notifies(_ cs: [LiveCommand]) -> Int { cs.filter { if case .notifyPause = $0 { return true }; return false }.count }
+let searchURL = LeetxURL.search(mirror: mirror, query: "Harbor of Glass 2031", target: .movie)
+/// A machine that has fetched `items` and is waiting on the first page load.
+func started(_ items: [LiveItem], batchPages: Int = LiveQueueConstants.batchSize) -> LiveQueueMachine {
+    var m = LiveQueueMachine(mirror: mirror, batchPages: batchPages)
+    _ = m.start(now: t0)
+    _ = m.fetched(LiveNext(items: items, remaining: 10), now: t0)
+    return m
+}
+/// Finishes the current load and hands the machine what the page turned out to be.
+func page(_ m: inout LiveQueueMachine, _ s: PageState, at now: Date = t0) -> [LiveCommand] {
+    _ = m.pageEvent(.finished, now: now)
+    return m.classified(s, now: now)
+}
+let m1 = hexMagnet + "&dn=Harbor.of.Glass.2031.Cut.412-FAKEGRP"
+let m2 = "magnet:?xt=urn:btih:89abcdef0123456789abcdef0123456789abcdef"
+
+do {
+    var m = LiveQueueMachine(mirror: mirror)
+    let s = m.start(now: t0)
+    let f = m.fetched(LiveNext(items: [item("m1")], remaining: 10), now: t0)
+    let fin = m.pageEvent(.finished, now: t0)
+    let list = m.classified(.results([lrow(1, 5), lrow(412, 412), lrow(3, 1), lrow(9, 9)]), now: t0)
+    let d1 = page(&m, .magnet(uri: m1, name: "Harbor.of.Glass.2031.Cut.412-FAKEGRP"))
+    let d2 = page(&m, .magnet(uri: m2, name: nil))
+    let p = posts(d2)
+    let e = p.first?.results ?? []
+    let ok = s == [.fetch(limit: limit)] && f == [.beginActivity, .load(searchURL, after: 18)]
+        && fin == [.snapshot(after: 1.5)] && list == [.load(detailURL(412), after: 18)]
+        && d1 == [.load(detailURL(9), after: 18)] && p.count == 1 && p[0].outcome == .results && e.count == 2
+        && e[0] == LiveResult.Entry(name: "Harbor.of.Glass.2031.Cut.412-FAKEGRP", magnet: m1, seeders: 412, leechers: 412 % 7,
+                                    size: 65712999628, sizeTol: 53687091, page: detailURL(412).absoluteString)
+        && e[1].name == "Harbor of Glass 2031 Cut 9-FAKEGRP" && e[1].seeders == 9 && e[1].magnet == m2
+        && m.done == 1 && m.total == 10 && d2.last == .fetch(limit: limit)
+    check("test_machine_search_then_two_details_then_post", ok, "\(s) \(f) \(fin) \(list) \(d1) \(d2)")
+}
+do {
+    var m = started([item("m1", min: 2)])
+    let c = page(&m, .results([lrow(1, 1), lrow(2, 0)]))
+    check("test_machine_low_seed_rows_skip_detail",
+          loads(c).isEmpty && posts(c) == [LiveResult(id: "m1", outcome: .noResults, results: [])], "\(c)")
+    var n = started([item("m1")])
+    check("test_machine_no_results_posts_no_results", posts(page(&n, .noResults)).map(\.outcome) == [.noResults])
+    var b = started([item("m1")])
+    check("test_machine_bad_query_posts_no_results", posts(page(&b, .badQuery)).map(\.outcome) == [.noResults])
+}
+do {
+    var m = started([item("m1")])
+    let c = page(&m, .unknown("no rows"))
+    check("test_machine_unknown_pauses_and_posts_nothing",
+          m.phase == .paused(.unknown("no rows")) && c.contains(.capturePage) && c.contains(.notifyPause(.unknown("no rows")))
+          && c.contains(.endActivity) && posts(c).isEmpty, "\(m.phase) \(c)")
+    let later = page(&m, .unknown("again")) + m.classified(.unknown("again"), now: t0) + m.pageEvent(.finished, now: t0)
+    check("test_machine_notifies_once_per_pause", notifies(c) + notifies(later) == 1, "\(later)")
+}
+do {
+    var m = started([item("m1")])
+    _ = page(&m, .results([lrow(412, 412)]))
+    let c = page(&m, .challenge("title: just a moment"))
+    let r = m.resume(now: t0 + 300)
+    check("test_machine_pauses_on_challenge_then_resume_reruns_step",
+          m.phase == .working && c.contains(.notifyPause(.check("title: just a moment")))
+          && r == [.clearPause, .beginActivity, .load(detailURL(412), after: 0)], "\(c) \(r)")
+    let again = page(&m, .challenge("marker: cf-turnstile"), at: t0 + 600)
+    let early = m.resume(now: t0 + 700)
+    let stoppedUntil: Date? = { if case .paused(.stopped(let until, _)) = m.phase { return until }; return nil }()
+    let late = m.resume(now: t0 + 4300)
+    check("test_machine_second_check_in_hour_stops",
+          stoppedUntil == t0 + 600 + 3600 && notifies(again) == 1 && early == [] && loads(late) == [detailURL(412)],
+          "\(String(describing: stoppedUntil)) \(early) \(late)")
+}
+do {
+    var m = started([item("m1")])
+    _ = page(&m, .rateLimited(retryAfter: nil))
+    check("test_machine_429_stops", { if case .paused(.stopped(let until, _)) = m.phase { return until == t0 + 3600 }; return false }(),
+          "\(m.phase)")
+}
+do {
+    var m = started([item("m1")])
+    _ = m.pageEvent(.finished, now: t0)
+    let r = m.rebuilt(now: t0)
+    let stale = m.classified(.results([lrow(412, 412)]), now: t0)
+    check("test_machine_rebuild_reruns_current_step", r == [.load(searchURL, after: 18)] && stale == [], "\(r) \(stale)")
+}
+do {
+    var m = started([item("m1")])
+    let c = page(&m, .noResults)
+    let dup = m.pageEvent(.finished, now: t0) + m.classified(.noResults, now: t0)
+    check("test_machine_posts_once_per_item", posts(c).count == 1 && posts(dup).isEmpty, "\(dup)")
+}
+do {
+    var m = started([item("m1"), item("m2", "Night Desk S01", .season)])
+    let first = page(&m, .serverError(503))
+    let second = page(&m, .serverError(503))
+    let next = LeetxURL.search(mirror: mirror, query: "Night Desk S01", target: .season)
+    check("test_machine_server_error_retries_once_then_skips",
+          first == [.load(searchURL, after: 18)] && posts(second).isEmpty && loads(second) == [next], "\(first) \(second)")
+    var f = started([item("m1")])
+    let failed = f.pageEvent(.failed("timed out"), now: t0)
+    check("test_machine_failed_load_retries", failed == [.load(searchURL, after: 18)], "\(failed)")
+}
+do {
+    var m = started([item("m1")])
+    let c = page(&m, .noResults)
+    let empty = m.fetched(LiveNext(items: [], remaining: 0), now: t0)
+    check("test_machine_empty_reply_idles", c.last == .fetch(limit: limit) && empty == [.endActivity, .fetchAfter(1800)]
+          && m.phase == .idle, "\(empty)")
+    var fresh = LiveQueueMachine(mirror: mirror)
+    _ = fresh.start(now: t0)
+    check("test_machine_fetch_failure_waits", fresh.fetchFailed(now: t0) == [.fetchAfter(300)] && fresh.phase == .idle)
+}
+do {
+    var m = started([item("m1")], batchPages: 1)
+    let c = page(&m, .noResults)
+    check("test_machine_rests_after_a_batch", c.last == .fetchAfter(300), "\(c)")
+}
+do {
+    var m = started([item("m1")])
+    _ = page(&m, .noResults)
+    let again = m.fetched(LiveNext(items: [item("m1"), item("m3", "Rock Kin 2030")], remaining: 8), now: t0)
+    check("test_machine_skips_items_done_this_session",
+          loads(again) == [LeetxURL.search(mirror: mirror, query: "Rock Kin 2030", target: .movie)], "\(again)")
+}
+do {
+    var m = started([item("m1")])
+    let p = m.pauseByOwner()
+    let r = m.resume(now: t0)
+    check("test_machine_owner_pause_and_resume",
+          p == [.endActivity] && r == [.clearPause, .beginActivity, .load(searchURL, after: 0)], "\(p) \(r)")
+}
+do {
+    var m = started([item("m1")])
+    let c = m.close()
+    let after = m.pageEvent(.finished, now: t0) + m.classified(.noResults, now: t0) + m.resume(now: t0) + m.start(now: t0)
+        + m.fetched(LiveNext(items: [item("m9")], remaining: 1), now: t0)
+    check("test_machine_close_ignores_later_events", c == [.endActivity, .clearPause] && after == [] && m.phase == .closed,
+          "\(c) \(after)")
+}
+do {
+    var m = LiveQueueMachine(mirror: mirror)
+    _ = m.start(now: t0)
+    let c = m.fetched(LiveNext(items: [item("s1", "Night Desk S01", .season, page: "https://x1337x.ws/torrent/5550002/Night-Desk-S01/")],
+                               remaining: 1), now: t0)
+    check("test_machine_page_item_skips_search",
+          loads(c) == [u("https://1337x.to/torrent/5550002/Night-Desk-S01/")], "\(c)")
+}
+check("test_notice_copy", PauseReason.check("x").notice?.title == "Search queue paused" && PauseReason.byOwner.notice == nil
+      && PauseReason.stopped(until: t0, why: "the site answered 429").notice?.title == "Search queue stopped")
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

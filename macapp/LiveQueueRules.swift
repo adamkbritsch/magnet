@@ -95,7 +95,8 @@ enum LiveQueueConstants {
     static let site = "1337x"
     static let pageGap: TimeInterval = 18            // fixed, no jitter
     static let detailPagesPerItem = 2
-    static let batchSize = 100
+    static let batchSize = 100                       // pages between 5-minute rests
+    static let fetchLimit = 100                      // items asked for per /live/next
     static let batchRest: TimeInterval = 300
     static let settleAfterFinish: TimeInterval = 1.5
     static let checkWindow: TimeInterval = 3600
