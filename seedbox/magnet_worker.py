@@ -38,6 +38,8 @@ LOG_NAME = "worker.log"     # where the loop appends each run's output
 LOG_MAX = 1 << 20           # past 1 MiB ...
 LOG_KEEP = 256 << 10        # ... keep the last 256 KiB, from a line start
 JOB_GLOB = "jobs/*.json"
+HEAD_BYTES = 4 << 20        # a head job copies this much of a file's start: the relay's fetch limit
+CHECK_DIR = "magnet-check"  # the NAS checker's torrents, each in its own magnet-check/<hash>, beside the root
 
 DEFAULT_TRACKERS = (        # asked for every hash; in the 2026-12 spike these five answered for all of them
     "udp://tracker.opentrackr.org:1337/announce",
@@ -859,7 +861,30 @@ def detail(items, deadline, sleep=time.sleep, now=time.time, run=None, state=Non
     return out
 
 
-def run_job(job, state, deadline, run=None):
+def head(job, root):
+    """W4 Task 21 step 4: the start of one file of a check torrent, to results/<id>.head (written before
+    the result). Only a file inside that torrent's own magnet-check/<hash> is ever read."""
+    h, jid = str(job.get("hash") or "").lower(), str(job.get("id") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", h) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", jid):
+        return {"error": "bad job"}
+    own = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(root)), CHECK_DIR, h))
+    path = os.path.realpath(os.path.join(own, str(job.get("file") or "")))
+    if not path.startswith(own + os.sep):
+        return {"error": "not in its own folder"}
+    if not os.path.isfile(path):
+        return {"error": "not found"}
+    with open(path, "rb") as f:
+        data = f.read(HEAD_BYTES)
+    out = os.path.join(root, "results", jid + ".head")
+    with open(out + ".tmp", "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(out + ".tmp", out)
+    return {"bytes": len(data)}
+
+
+def run_job(job, state, deadline, run=None, root=None):
     """One job dict in, its I4 result dict out. Never raises. run: main()'s run-wide state."""
     kind = job.get("kind")
     out = {"id": job.get("id")}
@@ -870,6 +895,8 @@ def run_job(job, state, deadline, run=None):
             out["items"] = search(job.get("items") or [], deadline, run=run, state=state)
         elif kind == "detail":
             out["items"] = detail(job.get("items") or [], deadline, run=run, state=state)
+        elif kind == "head" and root:
+            out.update(head(job, root))
         else:
             out["error"] = "unknown kind"
     except Exception as e:      # a bug in one job must not wedge the queue
@@ -931,7 +958,7 @@ def main(root, now=time.time):
                 os.replace(path, path + ".bad")
                 continue
             job.setdefault("id", stem)
-            result = run_job(job, state, deadline, run)
+            result = run_job(job, state, deadline, run, root)
             _write_json(os.path.join(root, "results", stem + ".json"), result)
             os.remove(path)
             _write_json(os.path.join(root, "state.json"), state)

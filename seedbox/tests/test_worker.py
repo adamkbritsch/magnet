@@ -146,8 +146,8 @@ class JobLoopTest(unittest.TestCase):
         clock = [5000.0]
         real_run_job = magnet_worker.run_job
 
-        def run_job(job, state, deadline, run=None):
-            res = real_run_job(job, state, deadline, run)
+        def run_job(job, state, deadline, run=None, root=None):
+            res = real_run_job(job, state, deadline, run, root)
             clock[0] += magnet_worker.RUN_BUDGET_S + 1     # the first job used the whole budget
             return res
 
@@ -184,6 +184,74 @@ class JobLoopTest(unittest.TestCase):
         self.assertFalse(exists(root, "jobs/j2.json"))
         self.assertFalse(exists(root, "results/j2.json"))
         self.assertTrue(exists(root, "results/j3.json"))
+
+
+H = "ab" * 20
+
+
+class HeadJobTest(unittest.TestCase):
+    """A head job (W4 Task 21 step 4) copies the start of one file of a check torrent, and reads nothing
+    outside that torrent's own folder, magnet-check/<hash> beside the worker's root."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.downloads = os.path.join(self._tmp.name, "downloads")
+        self.root = os.path.join(self.downloads, ".magnet-worker")
+        self.own = os.path.join(self.downloads, "magnet-check", H)
+        os.makedirs(os.path.join(self.own, "Show.S01"))
+        p = mock.patch.object(magnet_worker, "_log")
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(self._tmp.cleanup)
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def run_head(self, file, hash_=H, job_id="h1"):
+        write(self.root, f"jobs/{job_id}.json", {"id": job_id, "kind": "head", "hash": hash_, "file": file})
+        magnet_worker.main(self.root)
+        return read(self.root, f"results/{job_id}.json")
+
+    def test_the_first_4_mib_are_copied_beside_the_result(self):
+        data = os.urandom(5 << 20)
+        self.put(os.path.join(self.own, "Show.S01", "E01.mkv"), data)
+        res = self.run_head("Show.S01/E01.mkv")
+        self.assertEqual((res.get("error"), res["bytes"]), (None, 4 << 20))
+        with open(os.path.join(self.root, "results", "h1.head"), "rb") as f:
+            self.assertEqual(f.read(), data[:4 << 20])
+        self.assertFalse(exists(self.root, "jobs/h1.json"))
+
+    def test_a_short_file_is_copied_whole(self):
+        self.put(os.path.join(self.own, "Film.mkv"), b"x" * 1000)
+        self.assertEqual(self.run_head("Film.mkv")["bytes"], 1000)
+
+    def test_nothing_outside_its_own_folder_is_read(self):
+        other = os.path.join(self.downloads, "Movies", "Film.mkv")
+        self.put(other, b"secret")
+        os.symlink(other, os.path.join(self.own, "link.mkv"))
+        self.put(os.path.join(self.downloads, "magnet-check", "cd" * 20, "Film.mkv"), b"other check")
+        away = "not in its own folder"
+        for n, (file, hash_, error) in enumerate((("../../Movies/Film.mkv", H, away), ("link.mkv", H, away),
+                                                  (other, H, away), ("../" + "cd" * 20 + "/Film.mkv", H, away),
+                                                  ("", H, away), ("Film.mkv", "../Movies", "bad job"),
+                                                  ("Show.S01", H, "not found"))):
+            with self.subTest(file=file, hash=hash_):
+                res = self.run_head(file, hash_, job_id=f"h{n}")
+                self.assertEqual(res.get("error"), error)
+                self.assertFalse(exists(self.root, f"results/h{n}.head"))
+
+    def test_a_missing_file_says_so(self):
+        self.assertEqual(self.run_head("Show.S01/E02.mkv")["error"], "not found")
+
+    def test_a_job_id_that_isnt_a_plain_name_writes_no_head(self):
+        self.put(os.path.join(self.own, "Film.mkv"), b"x" * 10)
+        write(self.root, "jobs/h1.json", {"id": "../h1", "kind": "head", "hash": H, "file": "Film.mkv"})
+        magnet_worker.main(self.root)
+        self.assertEqual(read(self.root, "results/h1.json").get("error"), "bad job")
+        self.assertEqual([n for n in os.listdir(self.root) if n.endswith(".head")], [])
+        self.assertEqual([n for n in os.listdir(os.path.join(self.root, "results")) if n.endswith(".head")], [])
 
 
 if __name__ == "__main__":
