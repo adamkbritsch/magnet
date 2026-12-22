@@ -42,6 +42,23 @@ class Release(unittest.TestCase):
         self.assertEqual((r.title, r.season, r.resolution, r.source, r.audio, r.channels, r.group, r.pack),
                          ("Example Show", 1, "1080p", "WEB-DL", "DDP", "5.1", "GRP", None))
 
+    def test_an_nxnn_key_is_a_season_and_episode(self):
+        # Torrents (12-22): a gate season named "1x03" parsed as title text, so no link could match it.
+        r = P("Example.Show.1x03.The.Title.ITA.ENG.1080p.AMZN.WEB-DLMux.H.264-GRP.mkv")
+        self.assertEqual((r.title, r.season, r.episodes, r.resolution, r.group), ("Example Show", 1, (3,), "1080p", "GRP"))
+        self.assertEqual(set(r.languages), {"en", "it"})
+        r = P("Example Show 12x104 720p HDTV.mkv")
+        self.assertEqual((r.season, r.episodes), (12, (104,)))
+        self.assertEqual(P("Example.Show.2x01x02.720p.WEB.mkv").episodes, (1, 2))
+        self.assertEqual(P("Example.Show.2x01-02.720p.WEB.mkv").episodes, (1, 2))
+        self.assertEqual(P("Example.Show.S02E05.1x03.720p.WEB.mkv").episodes, (5,), "an SxxEyy key wins")
+
+    def test_nxnn_lookalikes_are_not_keys(self):
+        for name in ("Quiet Bay (2015) [1080p WEB-DL DD5.1x264]-GRP.mkv", "Quiet.Bay.2015.1920x1080.WEB.x264-GRP.mkv",
+                     "Quiet.Bay.2015.720x480.DVDRip.x264-GRP.mkv", "Quiet.Bay.2015.1080p.DD5.1x264-GRP.mkv"):
+            r = P(name)
+            self.assertEqual((r.season, r.episodes), (None, ()), name)
+
     def test_defaults(self):
         r = P("Quiet Bay (2015) [1080p WEB-DL x264 AAC 2.0].mkv")
         self.assertEqual((r.hdr, r.dv, r.edition, r.specials, r.episodes, r.season, r.air_date, r.pack, r.atmos),

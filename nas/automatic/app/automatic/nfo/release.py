@@ -356,6 +356,8 @@ def _scene_group(tail, f, leading_group):
 
 
 EP_KEY = re.compile(r'(?<![A-Za-z0-9])S(\d{1,2})E(\d{2,3})((?:-?E\d{2,3})*)(?![0-9])', re.I)
+# "1x03", "1x03x04", "1x03-04" (Torrents, 12-22): only when no SxxEyy key is there; never "5.1x264" or "1920x1080".
+XEP_KEY = re.compile(r'(?<![A-Za-z0-9])(?<!\d\.)(\d{1,2})x(\d{2,3})((?:[x-]\d{2,3})*)(?![0-9A-Za-z])', re.I)
 SEASONS = re.compile(r'(?<![A-Za-z0-9])S(\d{1,2})(?:-S?(\d{1,2}))?(?![A-Za-z0-9])', re.I)
 DAILY = re.compile(r'(?<!\d)((?:19|20)\d{2})[.\-](\d{2})[.\-](\d{2})(?!\d)')
 COMPLETE = re.compile(r'(?<![A-Za-z0-9])complete(?:[\s._-]+series)?(?![A-Za-z0-9])', re.I)
@@ -427,7 +429,7 @@ def format_movie_name(r, ext):
 def parse_release(name):
     base = _strip_ext(name.strip())
     m = CANONICAL.match(base)
-    if m and not EP_KEY.search(m.group("t")):
+    if m and not (EP_KEY.search(m.group("t")) or XEP_KEY.search(m.group("t"))):
         f = _bracket(m.group("s") or "")
         return _release(m.group("t").strip(), int(m.group("y")), (m.group("e") or "").strip(), f, m.group("g"))
 
@@ -446,6 +448,10 @@ def parse_release(name):
     k = EP_KEY.search(base)
     if k:
         eps = (int(k.group(2)),) + tuple(int(x) for x in re.findall(r'E(\d{2,3})', k.group(3) or "", re.I))
+    else:
+        k = XEP_KEY.search(base)
+        eps = k and (int(k.group(2)),) + tuple(int(x) for x in re.findall(r'[x-](\d{2,3})', k.group(3) or "", re.I))
+    if k:
         tail = base[k.end():]
         f = _scene(tail, edition)
         return _release(_tv_title(base[:k.start()]), None, edition, f, _scene_group(tail, f, leading),
