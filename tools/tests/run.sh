@@ -105,6 +105,21 @@ else
 fi
 echo
 
+# Scripts the install tool and the chats run by path. A commit that drops their executable
+# bit breaks every install silently (12-21: 9e40b4b), so the file and git's copy are both checked.
+echo "=============== executable scripts ==============="
+for f in macapp/build.sh tools/tests/run.sh; do
+  mode="$(git -C "$ROOT" ls-files -s -- "$f" 2>/dev/null | awk '{print $1}')"
+  if [ ! -x "$ROOT/$f" ]; then
+    echo "  FAIL  $f is not executable: chmod +x $f"; fail=1
+  elif [ -n "$mode" ] && [ "$mode" != "100755" ]; then
+    echo "  FAIL  $f is $mode in git: git update-index --chmod=+x $f"; fail=1
+  else
+    echo "  PASS  $f is executable"
+  fi
+done
+echo
+
 # Nothing that identifies one person's setup may reach the repository. Checked here
 # rather than left to review, because these creep back in one commit at a time.
 #
