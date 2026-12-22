@@ -53,6 +53,16 @@ class Release(unittest.TestCase):
         self.assertEqual(P("Example.Show.2x01-02.720p.WEB.mkv").episodes, (1, 2))
         self.assertEqual(P("Example.Show.S02E05.1x03.720p.WEB.mkv").episodes, (5,), "an SxxEyy key wins")
 
+    def test_a_name_that_says_sdr_is_known_sdr(self):
+        # Torrents (12-22): "SDR" in a name read as unknown, so it matched an HDR copy as exact.
+        self.assertEqual(P("Example Show S01E05 2160p SDR DDP 5 1 Atmos x265 MKV-GRP").hdr, "none")
+        self.assertEqual(P("Quiet Bay (2015) [2160p WEB-DL SDR HEVC DDP 5.1]-GRP.mkv").hdr, "none")
+        self.assertEqual(P("Quiet.Bay.2015.2160p.WEB-DL.SDR.HEVC-GRP.mkv").hdr, "none")
+        self.assertEqual(P("Quiet.Bay.2015.2160p.WEB-DL.HDR10.SDR.HEVC-GRP.mkv").hdr, "HDR10", "an HDR word wins")
+        self.assertEqual(P("Quiet Bay (2015) [2160p WEB-DL SDR HDR10 HEVC]-GRP.mkv").hdr, "HDR10", "in brackets too")
+        self.assertEqual(P("Quiet.Bay.2015.1080p.WEB-DL.x264-GRP.mkv").hdr, "", "a silent name is still unknown")
+        self.assertEqual(P("Quiet.Bay.2015.1080p.WEB-DL.x264-SDRGRP.mkv").hdr, "", "only the word itself")
+
     def test_nxnn_lookalikes_are_not_keys(self):
         for name in ("Quiet Bay (2015) [1080p WEB-DL DD5.1x264]-GRP.mkv", "Quiet.Bay.2015.1920x1080.WEB.x264-GRP.mkv",
                      "Quiet.Bay.2015.720x480.DVDRip.x264-GRP.mkv", "Quiet.Bay.2015.1080p.DD5.1x264-GRP.mkv"):

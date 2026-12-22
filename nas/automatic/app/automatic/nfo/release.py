@@ -192,6 +192,8 @@ def _bracket(tokens):
                 break
         else:
             i += 1          # a word the vocabulary does not know
+    if "hdr" not in f and "sdr" in low:
+        f["hdr"] = "none"   # a name that says SDR is known SDR (Torrents, 12-22); an HDR word wins
     return f
 
 
@@ -241,6 +243,8 @@ def _scene(tail, edition):
         f["hdr"] = "HDR10"
     elif re.search(r'\bhdr\b', nl):
         f["hdr"] = "HDR"
+    elif re.search(r'(?<![a-z0-9])sdr(?![a-z0-9])', nl):
+        f["hdr"] = "none"   # a name that says SDR is known SDR (Torrents, 12-22)
     if (re.search(r'(?:^|[\s\.\-_\[])dv(?:[\s\.\-_\]]|$)', nl) or "dolby.vision" in nl
             or "dolby vision" in nl or "dovi" in nl):
         f["dv"] = True

@@ -299,6 +299,10 @@ class Detail(unittest.TestCase):
         self.assertEqual(detail(nas, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1.Atmos-OTHER")[0], "better")
         self.assertEqual(detail(nas, "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-OTHER")[0], "exact")
 
+    def test_a_name_that_says_sdr_is_refused_against_hdr(self):
+        self.assertIsNone(detail(self.WEB, "Quiet.Bay.2015.2160p.WEB-DL.SDR.HEVC.DDP5.1.Atmos-OTHER")[0],
+                          "SDR stated is known SDR: worse than HDR10")
+
     def test_a_stated_worse_value_is_still_refused(self):
         self.assertIsNone(detail(self.WEB, "Quiet.Bay.2015.1080p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos-OTHER")[0])
 
