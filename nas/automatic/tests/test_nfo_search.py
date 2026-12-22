@@ -1,0 +1,203 @@
+"""W4 Task 12: search queries, I4 search jobs, candidates from the worker's rows, pick, backfill order.
+Made-up names; the real parse_release, match and rank (W1)."""
+import ast
+import base64
+import datetime
+import os
+import unittest
+import urllib.parse
+
+from automatic.nfo import search
+from automatic.nfo.constants import MAX_LINKS
+from automatic.nfo.release import parse_release
+from automatic.nfo.search import (SEARCH_JOB_MAX, SITES, Pick, backfill_targets, candidates, next_search, pick,
+                                  query_for, search_jobs, searched)
+from automatic.nfo.types import Candidate
+
+UTC = datetime.timezone.utc
+NOW = datetime.datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+WEB = "Example Film (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"
+REMUX = "Example Film (2017) [2160p UHD BluRay REMUX DV HDR10 HEVC 10bit TrueHD 7.1 Atmos]-GROUP.mkv"
+
+
+def hx(n):
+    return "%040x" % (0xfeed0000 + n)
+
+
+def cand(name, n, seeders=10, size=None, tol=0):
+    return Candidate(name, hx(n), "magnet:?xt=urn:btih:" + hx(n), seeders, 1, size, None, "apibay", tol)
+
+
+def web(group, n, seeders=10):
+    return cand(f"Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-{group}", n, seeders)
+
+
+def link(id, c, alive=True, kind="exact"):
+    return {"id": id, "infohash": c.infohash, "match": kind, "alive": alive, "candidate": c}
+
+
+def ago(**kw):
+    return (NOW - datetime.timedelta(**kw)).isoformat(timespec="seconds")
+
+
+def item(id, kind="movie", score=None, last="", nxt="", alive=0, made_from=None, release=WEB, season=None,
+         episodes=(), covered=False, imdb=None):
+    return {"id": id, "kind": kind, "title": "Example Film" if kind == "movie" else "Example Show",
+            "year": 2017 if kind == "movie" else None, "release": release, "made_from": made_from,
+            "search": {"last": last, "result": "matched" if last else "", "next": nxt} if last or nxt else None,
+            "score": score, "alive_links": alive, "season": season, "episodes": episodes, "air_date": None,
+            "imdb": imdb, "covered": covered}
+
+
+class QueryTest(unittest.TestCase):
+    def test_query_normalises_ampersand_unicode_punctuation(self):
+        t = {"kind": "movie", "title": "Am\u00e9 & Li\u00e9: D\u00e9j\u00e0 Vu (Cut)", "year": 2017, "resolution": "2160p"}
+        self.assertEqual(query_for(t), "Ame and Lie Deja Vu Cut 2017 2160p")
+        self.assertEqual(query_for(dict(t, title="It's [Not] {A} \"Test\"!?, Really.", resolution=None)),
+                         "It s Not A Test Really 2017")
+
+    def test_season_and_episode_and_daily_queries(self):
+        show = {"title": "Example Show", "year": None, "resolution": None}
+        self.assertEqual(query_for(dict(show, kind="season", season=1)), "Example Show S01")
+        self.assertEqual(query_for(dict(show, kind="episode", season=1, episodes=(5,))), "Example Show S01E05")
+        self.assertEqual(query_for(dict(show, kind="episode", season=2, episodes=(3, 4))), "Example Show S02E03")
+        self.assertEqual(query_for(dict(show, kind="episode", season=None, episodes=(), air_date="2026-03-14")),
+                         "Example Show 2026 03 14")
+
+    def test_jobs_dedupe_queries_and_cap_25(self):
+        targets = [{"kind": "movie", "title": f"Example Film {n}", "year": 2017, "resolution": None} for n in range(27)]
+        targets += targets[:3]                                       # the same queries again
+        ids = iter(["j1", "j2", "j3"])
+        jobs = search_jobs(targets, lambda: next(ids))
+        self.assertEqual(SEARCH_JOB_MAX, 25)
+        self.assertEqual([(j["id"], j["kind"], len(j["items"])) for j in jobs], [("j1", "search", 25), ("j2", "search", 2)])
+        self.assertEqual(len({i["query"] for j in jobs for i in j["items"]}), 27)
+        self.assertEqual(jobs[0]["items"][0]["sites"], list(SITES))
+        self.assertEqual(SITES, ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv"))
+
+    def test_episode_job_items_carry_the_imdb_id_when_known(self):
+        ep = {"kind": "episode", "title": "Example Show", "year": None, "resolution": None, "season": 1,
+              "episodes": (5,), "imdb": "tt0000001"}
+        movie = {"kind": "movie", "title": "Example Film", "year": 2017, "resolution": None}
+        [job] = search_jobs([ep, movie], lambda: "j")
+        self.assertEqual(job["items"][0], {"query": "Example Show S01E05", "sites": list(SITES), "imdb": "tt0000001"})
+        self.assertNotIn("imdb", job["items"][1])
+
+
+class CandidatesTest(unittest.TestCase):
+    def test_candidates_merge_sites_by_hash_and_build_magnet(self):
+        short = "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-G"            # cut, as Knaben and LimeTorrents do
+        full = "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP"
+        b32 = base64.b32encode(bytes.fromhex(hx(1))).decode()
+        items = [
+            {"query": "q", "site": "knaben", "error": "", "results": [
+                {"name": short, "infohash": b32, "magnet": "", "seeders": 9, "leechers": 1, "size": 2000,
+                 "size_tol": 5, "page": "https://example.invalid/a"},
+                {"name": full, "infohash": "not-a-hash", "magnet": "", "seeders": 50, "leechers": 0, "size": 1,
+                 "size_tol": 0, "page": ""}]},
+            {"query": "q", "site": "apibay", "error": "", "results": [
+                {"name": full, "infohash": hx(1).upper(), "magnet": "", "seeders": 4, "leechers": 2, "size": 2003,
+                 "size_tol": 0, "page": "https://example.invalid/b"}]},
+            {"query": "q", "site": "limetorrents", "error": "challenge", "results": []}]
+        [c] = candidates(items)
+        self.assertEqual((c.infohash, c.name, c.seeders, c.page), (hx(1), full, 9, "https://example.invalid/a"))
+        self.assertEqual((c.size, c.size_tol), (2003, 0))               # the exact size, with its own tolerance
+        parts = urllib.parse.parse_qs(urllib.parse.urlsplit(c.magnet).query)
+        self.assertEqual(parts["xt"], ["urn:btih:" + hx(1)])
+        self.assertEqual(parts["dn"], [full])
+        self.assertEqual(parts["tr"], list(search.DEFAULT_TRACKERS))
+
+    def test_default_trackers_match_the_workers(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "seedbox", "magnet_worker.py")
+        tree = ast.parse(open(path).read())
+        worker = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                      and any(getattr(t, "id", "") == "DEFAULT_TRACKERS" for t in n.targets))
+        self.assertEqual(tuple(worker), tuple(search.DEFAULT_TRACKERS))
+
+    def test_site_error_does_not_count_as_no_match(self):
+        errs = [{"query": "q", "site": s, "error": "network", "results": []} for s in SITES]
+        self.assertFalse(searched(errs))
+        self.assertFalse(searched([]))
+        self.assertTrue(searched(errs[:-1] + [{"query": "q", "site": "eztv", "error": "", "results": []}]))
+
+
+class PickTest(unittest.TestCase):
+    def test_worse_release_is_never_added(self):
+        nas = parse_release(REMUX)
+        p = pick(nas, None, [], [cand("Example.Film.2017.1080p.BluRay.x264.DTS-GRP", 1, seeders=500)], set())
+        self.assertEqual(p, Pick((), ()))
+
+    def test_better_dropped_when_exact_exists(self):
+        nas = parse_release(WEB)
+        bluray = cand("Example.Film.2017.1080p.BluRay.x264.DDP5.1-ABC", 2, seeders=90)
+        self.assertEqual(pick(nas, None, [link("L1", web("GRP", 1))], [bluray], set()).adds, ())
+        self.assertEqual(pick(nas, None, [], [bluray, web("XYZ", 3)], set()).adds, ((web("XYZ", 3), "exact"),))
+        self.assertEqual(pick(nas, None, [], [bluray], set()).adds, ((bluray, "better"),))   # no exact anywhere
+        self.assertEqual(pick(nas, None, [], [web("XYZ", 4, seeders=1)], set()).adds, ())    # under ALIVE_MIN_SEEDERS
+
+    def test_fills_to_five_preferring_new_groups(self):
+        nas = parse_release(WEB)
+        cands = [web("GRP", 2, 50), web("GRP", 3, 40), web("AAA", 4, 30), web("BBB", 5, 20), web("CCC", 6, 10)]
+        p = pick(nas, None, [link("L1", web("GRP", 1))], cands, set())
+        self.assertEqual(len(p.adds), MAX_LINKS - 1)
+        self.assertEqual([c.name[-3:] for c, _ in p.adds], ["AAA", "BBB", "CCC", "GRP"])
+        self.assertEqual(p.adds[-1][0].infohash, hx(2))              # the rest by rank: the one with more seeders
+        self.assertEqual(p.displaced, ())
+
+    def test_full_list_displaces_weakest_only_when_beaten(self):
+        nas = parse_release(WEB)
+        held = [link(f"L{i}", web(g, i, s)) for i, (g, s) in enumerate([("GRP", 90), ("AAA", 80), ("BBB", 70),
+                                                                        ("CCC", 60), ("DDD", 30)], 1)]
+        self.assertEqual(pick(nas, None, held, [web("EEE", 9, 20)], set()), Pick((), ()))
+        stronger = web("EEE", 9, 40)
+        self.assertEqual(pick(nas, None, held, [stronger], set()), Pick(((stronger, "exact"),), ("L5",)))
+        held[1]["alive"] = False                                     # a dead link is the weakest, however it ranks
+        self.assertEqual(pick(nas, None, held, [web("EEE", 9, 20)], set()), Pick(((web("EEE", 9, 20), "exact"),), ("L2",)))
+
+    def test_excluded_hash_never_returns(self):
+        nas = parse_release(WEB)
+        self.assertEqual(pick(nas, None, [], [web("AAA", 7, 99)], {hx(7)}).adds, ())
+        self.assertEqual(pick(nas, None, [link("L1", web("AAA", 7, 99))], [web("AAA", 7, 99)], set()).adds, ())
+
+    def test_next_search(self):
+        self.assertEqual(next_search(True, NOW), "")
+        self.assertEqual(next_search(False, NOW), "2027-01-20T12:00:00+00:00")
+
+
+class BackfillTest(unittest.TestCase):
+    def test_backfill_order_movies_seasons_episodes_lowest_first(self):
+        items = [item("ep-covered", "episode", season=1, episodes=(1,), covered=True),
+                 item("ep-open", "episode", season=1, episodes=(2,)),
+                 item("season", "season", score=10, season=1, release=""),
+                 item("movie-low", score=20, last=ago(days=10)),
+                 item("movie-new"),
+                 item("movie-waiting", score=0, last=ago(days=3), nxt=(NOW + datetime.timedelta(days=27)).isoformat()),
+                 item("movie-full", score=90, alive=MAX_LINKS, last=ago(days=90)),
+                 item("movie-good", score=80, alive=2, last=ago(days=60))]
+        out = backfill_targets(items, NOW, 10)
+        self.assertEqual([t["id"] for t in out], ["movie-new", "movie-low", "season", "ep-open"])
+        self.assertEqual([t["id"] for t in backfill_targets(items, NOW, 2)], ["movie-new", "movie-low"])
+        movie = out[0]
+        self.assertEqual((movie["kind"], movie["title"], movie["year"], movie["resolution"], movie["release"]),
+                         ("movie", "Example Film", 2017, "1080p", WEB))
+        self.assertEqual(query_for(out[3]), "Example Show S01E02")
+
+    def test_made_from_version_searches_its_source_release(self):
+        source = "Example.Film.2017.1080p.BluRay.x264.DTS-GRP"
+        master = item("master", release=REMUX, made_from={"release": source, "by": "visionary"})
+        unknown = item("unknown", release=REMUX, made_from={"release": "", "by": "ai"})
+        [t] = backfill_targets([master, unknown], NOW, 10)
+        self.assertEqual((t["id"], t["release"], t["resolution"]), ("master", source, "1080p"))
+        self.assertEqual(query_for(t), "Example Film 2017 1080p")
+
+    def test_low_score_target_researched_after_seven_days(self):
+        def ids(items):
+            return [t["id"] for t in backfill_targets(items, NOW, 10)]
+        self.assertEqual(ids([item("a", score=40, last=ago(days=6, hours=23))]), [])
+        self.assertEqual(ids([item("a", score=40, last=ago(days=7))]), ["a"])
+        self.assertEqual(ids([item("b", score=70, last=ago(days=30))]), [])       # good enough: left alone
+        self.assertEqual(ids([item("c", score=70, last=ago(days=31), nxt=ago(days=1))]), ["c"])   # a no-match retry due
+
+
+if __name__ == "__main__":
+    unittest.main()
