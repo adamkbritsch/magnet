@@ -62,6 +62,11 @@ class WhatIsGood(Case):
         self.refused(FILM, "fps", film("2160p.WEB-DL.60fps.H.265-GRP"))
         self.refused(FILM, "edition", film("Fan.Edit.1080p.BluRay.x264-GRP"), film("Extended.1080p.BluRay.x264-GRP"))
 
+    def test_an_imax_version_is_the_same_film(self):
+        self.fine(FILM, film("IMAX.2160p.WEB-DL.DV.HDR.H.265-GRP"))
+        self.refused(FILM, "edition", film("IMAX.Extended.2160p.WEB-DL.DV.HDR.H.265-GRP"))
+        self.assertEqual(number(FILM, [(film("IMAX.2160p.WEB-DL.H.265-GRP"), checks(80), True)]), 99)
+
     def test_another_title_or_year_is_refused(self):
         self.refused(FILM, "title", cand("Another.Film.2019.1080p.WEB-DL.H.264-GRP"))
         self.refused(FILM, "year", cand("A.Film.2010.1080p.WEB-DL.H.264-GRP"))
@@ -133,6 +138,17 @@ class Order(Case):
     def test_what_the_name_leaves_open_goes_after_what_it_says(self):
         """A plain WEB may be a WEB-DL or a WEBRip."""
         self.in_order(FILM, film("2160p.WEB-DL.HDR.H.265-GRP", seeders=9), film("2160p.WEB.HDR.H265-GRP", seeders=90, size=9 * GB))
+
+    def test_imax_goes_before_the_same_without(self):
+        self.in_order(FILM, film("2160p.WEB-DL.DV.HDR.H.265-GRP", seeders=9), film("IMAX.2160p.WEB-DL.HDR.H.265-GRP", seeders=9),
+                      film("2160p.WEB-DL.HDR.H.265-GRP", seeders=90))
+
+    def test_english_subtitles_in_the_name_go_first_when_the_audio_is_not_english(self):
+        """Within a line of the order: a small 1080p one that says so doesn't pass a 2160p WEB-DL, whose name never does."""
+        for said in ("ESub", "ESubs", "Eng.Subs", "English.Subtitles", "MSubs", "Multi.Subs", "MultiSub"):
+            self.in_order(Audio.KOREAN, film("KOREAN.2160p.WEB-DL.HDR.H.265-GRP"), film(f"KOREAN.1080p.WEB-DL.{said}.H.264-GRP", seeders=5),
+                          film("KOREAN.1080p.WEB-DL.H.264-GRP", seeders=90))
+        self.in_order(FILM, film("1080p.WEB-DL.H.264-GRP", seeders=90), film("1080p.WEB-DL.ESub.H.264-GRP", seeders=5))
 
     def test_a_season_of_its_own_goes_before_a_pack_with_more(self):
         self.in_order(SHOW, show("S01.1080p.WEB-DL.H.264-GRP", seeders=9), show("S01-S02.1080p.WEB-DL.H.264-GRP", seeders=90), season=1)

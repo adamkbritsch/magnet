@@ -7,23 +7,26 @@ here either. On top of that come a size limit, a floor for the running time, and
 
 What can't be told from a name is kept and counts half, as everywhere, except who the title is: with no copy whose
 length or ids could settle it, a release that may be another film or show is refused."""
+import re
 from dataclasses import dataclass
 
 from .constants import MAX_LINKS
 from .match import HEALTHY_SEEDERS, _hdr, alive, match_detail, unconfirmed
-from .names import dubbed
+from .names import cuts_of, dubbed
 from .release import Release, parse_release
 from .score import ScoredLink, dep_key, link_odds, redownload
 from .search import _group, _names_unit
 
 # What comes first: (resolution, source, people sharing it at least). A release's place is the first line it fits; one
-# that fits none is refused. Within a line: what the name says for sure, enough people sharing, Dolby Vision, HDR10, SDR.
+# that fits none is refused. Within a line: English subtitles in the name when the audio isn't English, what the name
+# says for sure, enough people sharing, Dolby Vision, HDR10, SDR, and an IMAX version (the same film, a taller picture).
 ORDER = {
     "movie": (("2160p", "WEB-DL", 0), ("2160p", "REMUX", 0), ("2160p", "BluRay", 0), ("1080p", "", 0)),
     "show": (("2160p", "WEB-DL", HEALTHY_SEEDERS), ("1080p", "", 0), ("2160p", "WEB-DL", 0), ("2160p", "BluRay", 0)),
 }
 GB = 10 ** 9
 MOST = {"movie": 60 * GB, "show": 100 * GB}         # a film, and one season of a show (L4 section 7)
+ENGLISH_SUBS = re.compile(r"(?i)(?<![a-z])(?:e|eng|english|m|multi)[\s._-]?sub(?:s|titles?|bed)?(?![a-z])")
 LEAST_MBPS = {"2160p": 7, "1080p": 2}               # nine in ten of the library's own WEB-DLs are above these
 
 
@@ -50,10 +53,11 @@ def targets(title: Title) -> list[dict]:
     return [dict(base, kind="season", season=n, also=title.also) for n, _ in title.seasons]
 
 
-def _wanted(title, season) -> Release:
-    """The least copy worth having, as the matcher reads a copy on the NAS."""
+def _wanted(title, season, imax=False) -> Release:
+    """The least copy worth having, as the matcher reads a copy on the NAS. imax: that version of a film."""
     return Release(title=title.title, year=title.year, edition="", resolution="1080p", source="WEB-DL", hdr="", dv=None,
-                   codec=None, bitdepth=None, audio=None, channels=None, atmos=None, specials=(), group=None,
+                   codec=None, bitdepth=None, audio=None, channels=None, atmos=None, group=None,
+                   specials=("IMAX",) if imax else (),
                    season=season, episodes=(), air_date=None, pack=None if season is None else "season-pack",
                    languages=(title.language,), shared_title=title.shared, also=title.also, country=title.country)
 
@@ -79,7 +83,8 @@ def _judge(title, c, season):
     seconds = title.seconds
     if held and seconds:
         seconds *= sum(count for n, count in title.seasons if n in held)
-    how, states = match_detail(_wanted(title, season), r, cand_name=c.name, cand_size=c.size, cand_runtime=seconds)
+    imax = title.kind == "movie" and "imax" in cuts_of(r)[0]
+    how, states = match_detail(_wanted(title, season, imax), r, cand_name=c.name, cand_size=c.size, cand_runtime=seconds)
     if how is None:
         return states["refused"], None, states
     if r.resolution is None or r.source is None:
@@ -99,7 +104,9 @@ def _judge(title, c, season):
     if not alive(c):
         return "seeders", None, states
     colour = 0 if r.dv else 1 if _hdr(r.hdr) else 2
-    return "", (line, bool(unconfirmed(states)), c.seeders < HEALTHY_SEEDERS, colour, len(held), -c.seeders), states
+    unsaid = title.language != "en" and not ENGLISH_SUBS.search(c.name)
+    place = (line, unsaid, bool(unconfirmed(states)), c.seeders < HEALTHY_SEEDERS, colour, not imax, len(held), -c.seeders)
+    return "", place, states
 
 
 def why_not(title: Title, c, season=None) -> str:
