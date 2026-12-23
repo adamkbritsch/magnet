@@ -46,7 +46,7 @@ def _episodes(plays):
     return {p["episode_guid"] or p["rating_key"] for p in plays}
 
 
-def _recent(plays, titles, now):
+def last_two_weeks(plays, titles, now):
     """[(title's row, season or None, finished)] of the last two weeks, the newest first."""
     out = []
     for kind in ("movie", "episode"):
@@ -58,8 +58,12 @@ def _recent(plays, titles, now):
 
 def lately(plays, titles, now):
     """The rows of "The last two weeks"."""
-    return [{"title": one_line(t["title"]), "year": str(t["year"] or "?"), "genres": ", ".join(genres(t["genres"])) or "?",
-             "what they did": "finished" if finished else "watching"} for t, _, finished in _recent(plays, titles, now)]
+    return [lately_row(t, finished) for t, _, finished in last_two_weeks(plays, titles, now)]
+
+
+def lately_row(t, finished):
+    return {"title": one_line(t["title"]), "year": str(t["year"] or "?"), "genres": ", ".join(genres(t["genres"])) or "?",
+            "what they did": "finished" if finished else "watching"}
 
 
 def _tried(all_titles, good, titles):
@@ -159,7 +163,7 @@ def counted(plays, titles, now):
         return []
     finished, followed = _went_well(films, shows)
     recent = [f"season {season} of {one_line(t['title'])}" if season is not None else
-              f"{one_line(t['title'])} ({', '.join([*genres(t['genres'])[:1], str(t['year'] or '?')])})" for t, season, _ in _recent(plays, titles, now)]
+              f"{one_line(t['title'])} ({', '.join([*genres(t['genres'])[:1], str(t['year'] or '?')])})" for t, season, _ in last_two_weeks(plays, titles, now)]
     lines = [_week_line(films, shows, now),
              _genre_line("Films by genre, finished of started", films, finished, titles) if len(films) >= LEAST_TITLES else "",
              _genre_line(f"Shows by genre, more than {EPISODES} episodes of started", shows, followed, titles) if len(shows) >= LEAST_TITLES else "",

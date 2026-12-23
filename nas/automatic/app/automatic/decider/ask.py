@@ -1,4 +1,4 @@
-"""A question to the AI: asked at most twice, recorded, counted, and stopped by the owner's limit.
+"""A question to the AI: asked at most twice unless its job says otherwise, recorded, counted, and stopped by the owner's limit.
 
 A bad answer costs its own question only. A fault (nothing answered, or it refused the request) ends the job's session:
 its next question would meet the same one. What the owner has to mend is one notice, and so is a week without an answer."""
@@ -46,7 +46,7 @@ class Session:
     def over(self):
         return self.fault is not None
 
-    def ask(self, job, part, system, page, form, check, versions, until=None, least=LEAST_S):
+    def ask(self, job, part, system, page, form, check, versions, until=None, least=LEAST_S, tries=TRIES):
         """The checked answer, or None when this question is skipped, with the reason in self.why. check(text) -> (kept | None,
         [why, ...]); until: the epoch after which an answer is of no use; least: the seconds before it in which nothing is asked."""
         asker = self.asker
@@ -54,7 +54,7 @@ class Session:
             return None                 # its why stands
         self.why, self.unusable, conn = "", False, load(asker.store)
         try:
-            for _ in range(TRIES):
+            for _ in range(tries):
                 with asker.turn:        # waiting for it takes time, and the AI may be another one afterwards
                     if self._gone(conn):
                         return None

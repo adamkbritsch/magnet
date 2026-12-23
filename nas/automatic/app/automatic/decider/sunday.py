@@ -110,6 +110,10 @@ class ChooseJob:
         self._save(result=result, **more)
         self.log(f"decider: what may leave: {result}")
 
+    def settled(self):
+        """Nothing more is asked about what may leave in this night, for now."""
+        return self.week.stage() == "off" or not self.running and self._state().get("night") == self.clock.now().date().isoformat()
+
     def start(self, path=None):
         """By the owner's hand, for every volume or for one: "" or why not. The week's own run comes all the same."""
         if self.week.stage() == "off":

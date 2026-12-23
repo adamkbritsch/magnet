@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 
 from .check import fits
 from .clock import US_DAYS
-from .page import WORDS, _read, columns_in, genres, one_line, opening, plain, table_of
+from .page import WORDS, _read, columns_in, genres, one_line, opening, plain, table_of, versions
 from .taste import EPISODES, WEEK, was_finished
 
 EXPECTED, WISHED, BACK = 3, 5, 2        # titles a kind stands out with: that they would have played, that stood in front, that they finished
@@ -95,6 +95,22 @@ def answer_line(day, title, answer):
     return f'{day}: asked "{title}", they chose "{answer}"'
 
 
+def answers(store, zone, day=None):
+    """The owner's answers as lines of their own, the newest first. day: only what they had said by then."""
+    found = [(datetime.fromtimestamp(m["done"], zone).date(), m) for m in store.decider_messages() if m["answer"]]
+    return [answer_line(on.isoformat(), m["title"], m["answer"]) for on, m in sorted(found, key=lambda one: one[1]["done"], reverse=True) if day is None or on <= day]
+
+
+def merged(own, answers):
+    """Both in one list, the newest first; the owner's own lines keep their order. Each answer begins with its day."""
+    out, left = [], list(answers)
+    for line in own:
+        while left and re.match(r"\d{4}-\d\d-\d\d\b", line) and left[0][:10] > line[:10]:
+            out.append(left.pop(0))
+        out.append(line)
+    return out + left
+
+
 def _said_on(line):
     try:
         day = date.fromisoformat(line[:10])
@@ -125,6 +141,12 @@ def stands_out(some, words, had, done):
 
 
 # ---- the page ----
+def system_text():
+    """(the text, {file: its version}): its guide alone."""
+    files = {name: _read(name) for name in ("guides/message.md", "forms/message.md", "forms/message.json", "forms/MESSAGES.md", "forms/viewer.md")}
+    return files["guides/message.md"].strip() + "\n", versions(files)
+
+
 def key(row):
     """What makes a title the same one in two lists."""
     return row["kind"], plain(row["title"]), row["year"]

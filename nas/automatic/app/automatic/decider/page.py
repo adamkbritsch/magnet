@@ -285,7 +285,12 @@ def system_text(job, private_dir):
         parts.append(f"# Examples\n\n{own}")
         files["examples.md"] = examples
     files |= {name: _read(name) for name in (f"forms/{job}.json", f"forms/{job}.md", "forms/viewer.md")}
-    return "\n\n".join(parts) + "\n", {name: hashlib.sha256(text.encode()).hexdigest()[:12] for name, text in files.items()}
+    return "\n\n".join(parts) + "\n", versions(files)
+
+
+def versions(files):
+    """{file: the first 12 of its SHA-256}. files: {file: its text}."""
+    return {name: hashlib.sha256(text.encode()).hexdigest()[:12] for name, text in files.items()}
 
 
 def own_words(private_dir, day=None):

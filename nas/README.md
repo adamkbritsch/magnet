@@ -62,6 +62,11 @@ list with every title's files. Titles you are watching, keep, or that have no ch
 it. A volume over 95% is asked about on any night. `POST /v1/decider/choose` asks now, and `POST /v1/decider/room` with
 `path` asks for one volume.
 
+With `DECIDER_MESSAGE=on` the AI may write to you, once a week at most: on Sunday after 04:05, and only when what it put in
+front and what you watched don't fit together. `GET /v1/decider/message` has the message, and `POST` takes `{"do": "answer", "id": 1, "answer": "Keep
+Trying"}`, or `do` as `seen`, `close`, or `now` to have it asked at once. Your answer is read before the next order; the message itself
+changes nothing. `PUT` with `{"write": false}` ends it. It needs `DECIDER_ROWS`, and the genres of the catalogue.
+
 Without any AI, `POST /v1/decider/keep` with `folder`, `title` and `keep` (true or false) keeps a title: it stays from that
 moment, and with `LIBRARY_MOVE` on it moves to your own folder. False moves it back; that deletes nothing.
 

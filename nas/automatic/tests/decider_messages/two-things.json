@@ -55,13 +55,13 @@
     "genres": "drama",
     "nights in front": "8",
     "what happened": "never played",
-    "id": 2
+    "id": 5
    },
    {
-    "title": "Tall Grass County",
-    "kind": "show",
+    "title": "Vale of Tin",
+    "kind": "film",
     "genres": "drama",
-    "nights in front": "14",
+    "nights in front": "6",
     "what happened": "never played",
     "id": 4
    },
@@ -71,39 +71,15 @@
     "genres": "drama",
     "nights in front": "8",
     "what happened": "never played",
-    "id": 10
+    "id": 2
    },
    {
-    "title": "Low Harbour Radio",
+    "title": "Tall Grass County",
     "kind": "show",
-    "genres": "mystery, drama",
-    "nights in front": "12",
+    "genres": "drama",
+    "nights in front": "14",
     "what happened": "never played",
     "id": 6
-   },
-   {
-    "title": "Cold Ledger",
-    "kind": "show",
-    "genres": "crime, drama",
-    "nights in front": "11",
-    "what happened": "never played",
-    "id": 9
-   },
-   {
-    "title": "Vale of Tin",
-    "kind": "film",
-    "genres": "drama",
-    "nights in front": "6",
-    "what happened": "never played",
-    "id": 11
-   },
-   {
-    "title": "Moss and Iron",
-    "kind": "film",
-    "genres": "drama, history",
-    "nights in front": "7",
-    "what happened": "never played",
-    "id": 5
    },
    {
     "title": "The Aldermen",
@@ -111,7 +87,15 @@
     "genres": "drama, history",
     "nights in front": "13",
     "what happened": "never played",
-    "id": 7
+    "id": 8
+   },
+   {
+    "title": "Moss and Iron",
+    "kind": "film",
+    "genres": "drama, history",
+    "nights in front": "7",
+    "what happened": "never played",
+    "id": 1
    },
    {
     "title": "Winter at Corvane",
@@ -124,25 +108,25 @@
   ],
   "lately": [
    {
-    "title": "Ash Lantern",
-    "year": "1981",
-    "genres": "horror",
-    "what they did": "finished",
-    "id": 12
-   },
-   {
     "title": "The Hollow Choir",
     "year": "2018",
     "genres": "horror",
     "what they did": "finished",
-    "id": 1
+    "id": 10
+   },
+   {
+    "title": "Ash Lantern",
+    "year": "1981",
+    "genres": "horror",
+    "what they did": "finished",
+    "id": 9
    },
    {
     "title": "What the Ferryman Saw",
     "year": "2022",
     "genres": "horror, mystery",
     "what they did": "finished",
-    "id": 8
+    "id": 7
    }
   ]
  },
@@ -198,9 +182,7 @@
       7,
       8,
       9,
-      10,
-      11,
-      12
+      10
      ]
     }
    },

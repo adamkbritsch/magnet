@@ -132,6 +132,23 @@ class Night(unittest.TestCase):
 
 
 class When(Night):
+    def test_when_the_message_may_come(self):
+        """decider/writing.py waits until nothing more is asked here."""
+        self.assertFalse(self.job.settled())
+        self.ai.answers = [Fault("later", "it is busy")]
+        self.turn(SUNDAY, "04:30")
+        self.assertFalse(self.job.settled(), "it is tried again")
+        self.turn(SUNDAY, "05:05")
+        self.assertTrue(self.job.settled())
+        self.at("2027-03-21", "04:05")
+        self.assertFalse(self.job.settled())
+        self.stage = "off"
+        self.assertTrue(self.job.settled())
+        self.assertFalse(self.week.asks())
+        t = self.titles[next(iter(self.titles))]
+        self.week.ask({"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []})
+        self.assertTrue(self.week.asks())
+
     def test_it_runs_once_on_a_sunday_and_after_a_restart(self):
         self.ai.wants = {"let_go": ["Quiet Bay", "Old Harbour"]}
         self.turn(SUNDAY, "04:29")

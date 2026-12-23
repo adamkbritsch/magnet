@@ -9,7 +9,8 @@ the guide says. So the counting decides whether there is anything to say, and th
 ## What stands out
 
 Counted over the titles that stood among the first ten of a row in the last 8 weeks, on nights when Plex showed the AI's own order (what
-`up front` is counted from, kept for 8 weeks). Films and shows together, by main genre. Played = finished or started. Three things stand out:
+`up front` is counted from, kept for 8 weeks). Films and shows together, by main genre, the first one a title names: in the counting, in rule 3 and in
+"What you put in front". Played = finished or started. Three things stand out:
 
 1. **A kind they leave alone.** None of its titles was played, though at the rate of the other kinds at least 3 would have been: (titles of
    this kind) x (played of the others) / (titles of the others) >= 3. So a small kind doesn't count, and neither does a time in which they
@@ -25,10 +26,11 @@ in the rows' pages; the words are matched whole, with their plurals.
 
 ## When it is asked
 
-- Once a week, on Sunday, after the night's two rows are done, and only when something stands out.
+- Once a week, on Sunday, after the night's two rows and Choose are done, and only when something stands out.
 - Not while the last message hasn't been opened yet, and not while another question waits for the viewer.
 - After two messages in a row that were closed without an answer: every fourth week only, until one is answered.
 - Not at all when "Write to me" is off (Settings, AI). It is on by default.
+- By hand at any time ("now"): through the same checks, only not tied to Sunday.
 - While the catalogue is off, all genres are "?", so nothing stands out by itself.
 
 ## The request
@@ -45,8 +47,10 @@ As in PAGES.md ("A request", "Rules for every page"), with these differences:
   - "drama: you put 43 titles in front in the last 8 weeks, and none was played. Of the other kinds they played 14."
   - "western: they asked for it on 18 April. You put 16 titles in front in the last 8 weeks, and none was played."
   - "horror: they said no to it on 11 April. In the last two weeks they finished 3."
-- `# What you put in front`: id, title, kind, genres, nights in front, what happened. Only titles of the kinds that stand out: the ten films and
+- `# What you put in front`: id, title, kind, genres, nights in front, what happened. Only titles whose main genre stands out: the ten films and
   the ten shows with the most nights. `what happened` = "finished", "watching", "stopped", "never played", counted from the first night in front.
+  A film is finished when seen to the end. Otherwise, and for every show, "watching" while the last play is at most two weeks old or more than
+  three episodes were seen, else "stopped": a show is never finished, as in "The last two weeks".
 - `# Your record`: "In front in the last 8 weeks: 171 titles. Finished 10, started 5, never played 156." Under it "By main genre, played of
   put in front: drama 0 of 43, crime 5 of 32, horror 0 of 6.", the most titles first, only genres with five or more.
 - `# The last two weeks`: id, title, year, genres, what they did. As in PAGES.md (Rows), with ids.
@@ -77,7 +81,7 @@ last full one; an id that isn't on the page, is there twice, or whose title the 
   title, the paragraphs, up to three posters, the two answers, and an X. It can't look like a message from Magnet.
 - It changes nothing by itself.
 - An answer becomes a line in "In their own words" on every later page, with its day:
-  `2027-03-14: asked "Fewer dramas for a while?", they chose "Leave Them Out"`. The viewer sees that line in Settings, AI, and can
-  remove it like any other.
+  `2027-03-14: asked "Fewer dramas for a while?", they chose "Leave Them Out"`. The viewer will see that line in Settings, AI, and remove
+  it like any other, once a screen for their own words exists; until then it stays on every page.
 - Closing it with the X means "closed it". It isn't their own words, and nothing is made of it but the rules above.
 - Counted for each model: messages, answered, closed. Settings shows it next to the switch.

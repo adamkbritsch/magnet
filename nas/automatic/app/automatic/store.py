@@ -93,6 +93,14 @@ CREATE TABLE IF NOT EXISTS decider_orders (  -- what a night's row was, beside w
     plain TEXT NOT NULL, ordered TEXT,               -- the front of each: [[id, title, year], ...] and [id, ...]
     PRIMARY KEY (night, row)
 );
+CREATE TABLE IF NOT EXISTS decider_messages (  -- what the AI wrote to the owner: decider/writing.py
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL, night TEXT NOT NULL,           -- the owner's date
+    model TEXT NOT NULL, title TEXT NOT NULL,
+    text TEXT NOT NULL, titles TEXT NOT NULL, answers TEXT NOT NULL,     -- [a paragraph, ...], [{"id", "imdb", ...}, ...], [a button's words, ...]
+    seen REAL, done REAL,                            -- when it was opened first, and when it was answered or closed
+    answer TEXT NOT NULL DEFAULT ''                  -- the button's words; '' with done: they closed it
+);
 CREATE TABLE IF NOT EXISTS decider_week (    -- what may leave: decider/week.py
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     side TEXT NOT NULL,                              -- leave: may leave | ask: one that stays, and the owner is asked
@@ -602,6 +610,16 @@ class Store:
         """The open lines; with since also those that changed from then on."""
         return self._rows("SELECT * FROM decider_week WHERE state NOT IN ('gone', 'off', 'refused') OR changed>=? ORDER BY id",
                           (since if since is not None else float("inf"),))
+
+    def decider_message_add(self, **fields):
+        return self._exec(f"INSERT INTO decider_messages ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))
+
+    def decider_message_set(self, message, **fields):
+        self._exec(f"UPDATE decider_messages SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), message))
+
+    def decider_messages(self):
+        """The newest first."""
+        return [{**r, **{k: json.loads(r[k]) for k in ("text", "titles", "answers")}} for r in self._rows("SELECT * FROM decider_messages ORDER BY id DESC")]
 
     def decider_trim(self, before):
         with self._lock:

@@ -248,7 +248,8 @@ def make_decider(store, data, plex, catalogue):
     keys, limit = KeyFile(data), choose_limit()
     return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log,
                    private=os.path.join(data, "decider"), owner=owner_account(), known=Known(catalogue), limit=limit,
-                   switches={"rows": os.environ.get("DECIDER_ROWS", "").strip().lower() == "on", "choose": limit != "off"})
+                   switches={"rows": os.environ.get("DECIDER_ROWS", "").strip().lower() == "on", "choose": limit != "off",
+                             "message": os.environ.get("DECIDER_MESSAGE", "").strip().lower() == "on"})
 
 
 def coming_days():
@@ -322,6 +323,19 @@ def make_choose(decider, nfo, fresh):
     store, clock = decider.store, decider.clock
     decider.week = Week(store, clock, OnlyPlans(nfo.paths.to_disk), fresh, decider.stage, log, whole=fresh.whole)
     return ChooseJob(store, decider.asker, clock, fresh, decider.goals, decider.week, decider.viewer, decider.ready, log, private=decider.private, days=fresh.days)
+
+
+def make_writing(decider):
+    """The AI's own message, or None. It comes after make_choose, whose question goes first."""
+    if not decider.switches["message"]:
+        return None
+    if not decider.switches["rows"]:
+        log("DECIDER_MESSAGE is on, but its messages are about the two rows, and DECIDER_ROWS is off; it writes none")
+        return None
+    from .decider.writing import Writing
+    decider.writing = Writing(decider.store, decider.asker, decider.clock, decider.viewer, decider.played, decider.ready, decider.known, log,
+                              choose=decider.choose, days=coming_days())
+    return decider.writing
 
 
 def make_tags(store, nfo, plex):
@@ -464,6 +478,8 @@ def main():
         choose = api.decider.choose = make_choose(api.decider, nfo, fresh)
         if choose:
             threading.Thread(target=choose.run, name="choose", daemon=True).start()
+        if make_writing(api.decider):
+            threading.Thread(target=api.decider.writing.run, name="message", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
     api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))
     threading.Thread(target=gate_srv.serve_forever, name="gate", daemon=True).start()

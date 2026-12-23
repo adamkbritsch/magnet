@@ -6,7 +6,7 @@ import re
 import unittest
 from datetime import datetime, timezone
 
-from automatic.decider.message import form, kinds, message_check, message_page, named, record, stands_out, standing, with_ids
+from automatic.decider.message import form, front_rows, kinds, message_check, message_page, named, record, stands_out, standing, with_ids
 
 HERE = os.path.join(os.path.dirname(__file__), "decider_messages")
 DAY = 86400
@@ -37,6 +37,19 @@ class TheTestPages(unittest.TestCase):
             some, done = counted(doc)
             had = [m["title"] for m in doc["lists"].get("messages", [])]
             self.assertEqual([list(one) for one in stands_out(some, doc["viewer"]["words"], had, done)], doc["out"], name)
+
+    def test_which_titles_are_on_it(self):
+        for name, doc in pages():
+            given = [line.split(" | ") for line in doc["given"]]
+            rows = [{"title": title, "year": None, "kind": "movie" if kind == "film" else "show", "genres": tuple(genres.split(", ")), "nights": int(nights), "happened": happened}
+                    for title, kind, genres, nights, happened in given]
+            got = [{k: str(row[k]) for k in ("title", "kind", "genres", "nights in front", "what happened")} for row in front_rows(rows, doc["out"])]
+            want = [{k: row[k] for k in got[0]} for row in doc["lists"].get("front", [])] if got else doc["lists"].get("front", [])
+            self.assertEqual(sorted(got, key=str), sorted(want, key=str), name)
+
+    def test_ten_films_and_ten_shows_at_most_the_most_nights_first(self):
+        rows = [{"title": f"{kind} {n}", "year": 2001, "kind": kind, "genres": ("drama",), "nights": n, "happened": "never played"} for kind in ("movie", "show") for n in range(12)]
+        self.assertEqual([row["title"] for row in front_rows(rows, [("drama", "")])], [f"{kind} {n}" for kind in ("movie", "show") for n in range(11, 1, -1)])
 
     def test_the_page_and_its_form(self):
         seen = 0

@@ -13,7 +13,7 @@ import urllib.request
 from datetime import datetime, timezone
 from unittest import mock
 
-from automatic.__main__ import make_choose, make_decider, make_fresh, make_keeping, make_rows, make_tags
+from automatic.__main__ import make_choose, make_decider, make_fresh, make_keeping, make_rows, make_tags, make_writing
 from automatic.api import API, make_handler
 from automatic.decider import service
 from automatic.decider.ask import NOTICE, Asker
@@ -22,6 +22,7 @@ from automatic.decider.connect import KeyFile, load
 from automatic.decider.goal import Goals
 from automatic.decider.known import Known
 from automatic.decider.service import COMPANY, Conflict, Decider
+from automatic.decider.writing import Writing
 from automatic.nfo.doc import Link, MovieDoc, Version
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.types import Check
@@ -528,6 +529,38 @@ class TheWeek(Service):
         self.assertEqual(self.call("GET", "/v1/decider/week")[0], 404)
 
 
+class ItsMessage(Service):
+    """The job's own rules are tested in test_decider_writing.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.message = self.store.decider_message_add(at=self.now, night="2027-04-18", model="made-up-1", title="Fewer dramas?", text='["You played none."]',
+                                                      titles="[]", answers='["Leave Them Out", "Keep Trying"]')
+
+    def write(self):
+        self.decider.writing = Writing(self.store, self.decider.asker, self.decider.clock, self.decider.viewer, self.decider.played, self.decider.ready,
+                                       self.decider.known, self.lines.append)
+
+    def test_it_is_shown_and_answered(self):
+        self.write()
+        status, got = self.call("GET", "/v1/decider/message")
+        self.assertEqual((status, got["message"]["title"], got["write"]), (200, "Fewer dramas?", True))
+        self.assertEqual(self.call("PUT", "/v1/decider/message", {"write": False})[1]["write"], False)
+        self.assertEqual(self.call("PUT", "/v1/decider/message", {"write": "no"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/decider/message", {"do": "answer", "id": self.message, "answer": "Maybe"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/decider/message", {"do": "answer", "id": self.message, "answer": "Keep Trying"})[0], 200)
+        self.assertEqual(self.call("POST", "/v1/decider/message", {"do": "close", "id": self.message}), (409, {"error": "it is answered already"}))
+
+    def test_without_it_there_is_no_such_route_but_an_answer_stays_on_every_page(self):
+        self.assertEqual(self.call("GET", "/v1/decider/message")[0], 404)
+        with open(os.path.join(self.tmp, "words.md"), "w", encoding="utf-8") as f:
+            f.write("- 2027-04-21: more ships\n- 2027-01-01: fewer jokes\n")
+        self.store.decider_message_set(self.message, seen=self.now, done=self.now, answer="Keep Trying")
+        line = '2027-04-20: asked "Fewer dramas?", they chose "Keep Trying"'
+        self.assertEqual(self.decider.viewer()[0], ["2027-04-21: more ships", line, "2027-01-01: fewer jokes"])
+        self.assertEqual(self.decider.viewer(self.now - 86400)[0], ["2027-01-01: fewer jokes"])
+
+
 class ChoosingNow(Service):
     """The job's own rules are tested in test_decider_sunday.py."""
 
@@ -664,7 +697,7 @@ class Runs(Service):
 class Wiring(unittest.TestCase):
     def made(self, **env):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log"):
-            for name in ("DECIDER_ROWS", "DECIDER_CHOOSE", "DECIDER_LIBRARIES", "OWNER_TZ"):
+            for name in ("DECIDER_ROWS", "DECIDER_CHOOSE", "DECIDER_MESSAGE", "DECIDER_LIBRARIES", "OWNER_TZ"):
                 if name not in env:
                     os.environ.pop(name, None)
             plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
@@ -683,6 +716,14 @@ class Wiring(unittest.TestCase):
             d = self.made(DECIDER_CHOOSE=word)
             self.assertEqual((d.limit, d.switches["choose"]), (limit, limit != "off"), word)
         self.assertEqual(self.made().limit, "off")
+
+    def test_a_message_is_about_the_rows(self):
+        for env, on in (({}, False), ({"DECIDER_MESSAGE": "on"}, False), ({"DECIDER_ROWS": "on"}, False), ({"DECIDER_ROWS": "on", "DECIDER_MESSAGE": "on"}, True)):
+            d = self.made(**env)
+            with mock.patch("automatic.__main__.log") as said:
+                job = make_writing(d)
+            self.assertEqual((job is not None, said.called), (on, env == {"DECIDER_MESSAGE": "on"}), env)
+            self.assertIs(d.writing, job)
 
     def test_a_zone_that_is_none_is_no_zone(self):
         self.assertEqual(self.made(OWNER_TZ="Mars/Base").zone, "")

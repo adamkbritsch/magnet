@@ -126,6 +126,10 @@ class Week:
             if all(r["guid"] != pick["guid"] for r in self._open()):
                 self._list(pick, {**self.offload.ask({"folder": pick["folder"]}), "why": []}, "ai", "A", "ask")
 
+    def asks(self):
+        """Whether a question waits for the owner."""
+        return any(r["state"] == "asked" for r in self._open())
+
     def asked(self):
         """{guid: when the owner was last asked about it}, as far back as that matters."""
         since = self.clock.clock() - sundays(AGAIN)

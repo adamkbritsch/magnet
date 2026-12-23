@@ -24,16 +24,14 @@ Nothing yet.
 # What you put in front
 
 id | title | kind | genres | nights in front | what happened
-10 | Winter at Corvane | film | drama | 9 | never played
-8 | Vale of Tin | film | drama | 6 | never played
-4 | The Aldermen | show | drama, history | 13 | never played
+8 | The Aldermen | show | drama, history | 13 | never played
+4 | Vale of Tin | film | drama | 6 | never played
 2 | Eleven Quiet Dogs | film | drama | 8 | never played
-5 | Grey Harvest | film | drama | 8 | never played
-12 | Cold Ledger | show | crime, drama | 11 | never played
-11 | Moss and Iron | film | drama, history | 7 | never played
-6 | Low Harbour Radio | show | mystery, drama | 12 | never played
-7 | Tall Grass County | show | drama | 14 | never played
+1 | Moss and Iron | film | drama, history | 7 | never played
+6 | Tall Grass County | show | drama | 14 | never played
 3 | Send No Message, Ever | film | drama | 9 | never played
+5 | Grey Harvest | film | drama | 8 | never played
+10 | Winter at Corvane | film | drama | 9 | never played
 
 # Your record
 
@@ -43,9 +41,9 @@ By main genre, played of put in front: drama 0 of 43, crime 5 of 32, comedy 4 of
 # The last two weeks
 
 id | title | year | genres | what they did
-13 | Port Selwyn | 1974 | mystery | finished
-1 | Signal from Ostra | 2021 | science fiction | finished
-9 | Low Tide Detectives | 2014 | crime, comedy | watching
+11 | Signal from Ostra | 2021 | science fiction | finished
+9 | Port Selwyn | 1974 | mystery | finished
+7 | Low Tide Detectives | 2014 | crime, comedy | watching
 
 # Your form
 

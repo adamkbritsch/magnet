@@ -14,6 +14,7 @@ from .ask import NOTICE, TEST_JOB, TIME_LIMIT_S, TOKENS
 from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
 from .known import Known
+from .message import answers, merged
 from .page import columns, form_for, own_words, rows_page, system_text
 from .styles import Fault
 from .taste import by_genre, counted, lately, mine
@@ -22,7 +23,7 @@ COMPANY = ("This AI belongs to a company. Every page goes to it: what you watche
            "taste. A free service may keep them or train on them. Unless it is free, every run costs you money. The monthly limit stops it.")
 TEST, BEFORE = "decider.test", "decider.before"         # the second: what was connected until the owner took it away
 ON_SCREEN = "in Plex within about 5 minutes after it is ordered, or after the stream ends"      # the script's own pace
-JOBS = ("rows", "choose")       # each has its own switch
+JOBS = ("rows", "choose", "message")    # each has its own switch
 STAGE, STAGES = "decider.stage", ("off", "paper", "ask", "auto")        # how far the week's list may go; on paper no title leaves
 REST_S = {"later": 30 * 60, "stop": 86400}      # after a fault of that kind a job asks nothing for so long
 STEPS = ("key", "form", "long")
@@ -77,6 +78,7 @@ class Decider:
         self.week = None                # week.Week: what may leave
         self.choose = None              # sunday.ChooseJob, which fills it
         self.keeping = None             # keeping.Keeping: the owner's Keep and Stop Keeping
+        self.writing = None             # writing.Writing: the AI's own message
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
         self._rests = {}                # {job: (until, why)}, after a fault
@@ -123,12 +125,17 @@ class Decider:
             self._rests[job] = self.clock.clock() + REST_S[session.fault.kind], session.why
         return kept, session.why
 
+    def played(self, at=None):
+        """(the owner's plays of a year, {guid: title with its genres}). at: as it was at that past moment. It raises when Plex doesn't answer."""
+        now = self.clock.clock() if at is None else at
+        return mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S, now), self.known.played(self.store.titles())
+
     def viewer(self, at=None):
         """(the owner's own lines, what the play log says, the last two weeks, by_genre()) for a page. at: a past moment, for a page as
         it would have been then: nothing newer is on it. It raises when Plex doesn't answer."""
         now, day = (self.clock.clock(), None) if at is None else (at, datetime.fromtimestamp(at, self.clock.zone).date())
-        plays, titles = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S, now), self.known.played(self.store.titles())
-        return own_words(self.private, day), counted(plays, titles, now), lately(plays, titles, now), by_genre(plays, titles)
+        plays, titles = self.played(at)
+        return merged(own_words(self.private, day), answers(self.store, self.clock.zone, day)), counted(plays, titles, now), lately(plays, titles, now), by_genre(plays, titles)
 
     def order_now(self):
         """The two rows by the owner's hand. The night's own run comes all the same."""
