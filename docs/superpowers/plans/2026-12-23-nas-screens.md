@@ -18,10 +18,12 @@
 | Tasks 1-9, 11 | Magnet: App & releases | `macapp/library/*`, `macapp/AutomaticViews.swift`, `macapp/RootView.swift`, `macapp/build.sh`, `tools/tests/library/*`, `tools/tests/run.sh`, `README.md`; `macapp/Automatic.swift` after telling Automatic; `nas/automatic/app/automatic/titles.py` in Task 1 |
 | Task 10 | Magnet: Files | `macapp/shuttle/*`, `macapp/FilesLibrary.swift` |
 
-Order: 1 and 2 first. 3 after 2, 4 after 3, then 5-9 in any order but 7 after 5. 10 after 5. 11 last. The app is built against a stand-in for the service (Task 2), so no task waits for the service; the check on the real NAS in Task 11 does.
+Order: 1, 2, 3; then 4-9 at the same time, each in its own worktree from the commit that ends Task 3; 10 after 5, by Files, once its trial is over; 11 last. So that 4-9 never touch the same file, Tasks 2 and 3 leave a stub for each page: its view, its own `NasModel+<Page>.swift` and `NasWords+<Page>.swift` where it needs them, its tests (`tools/tests/library/<Page>Tests.swift`) and its pictures (`tools/tests/library/draw/<Page>.swift`). Asking the Trash is in the store (Task 2), so 7 doesn't wait for 5. The app is built against a stand-in for the service (Task 2), so no task waits for the service; the check on the real NAS in Task 11 does.
 
 ## Global Constraints
 
+- **While the NAS is still reading, no half-built list.** The last complete list stays on screen and changes all at once when the next one is complete. On a first load the page shows only "Reading the NAS…".
+- Pictures come only through the service. The Plex token never reaches the Mac.
 - **Not in the app at all**, not even greyed out or as "not available": a title's links, how sure a comeback is, a look for titles with bad links, Get a Movie, Get a Show, Incoming, new arrivals, returning titles, Bring Back, choosing seasons to bring back, "every show is followed", judging links. When in doubt whether a part serves only finding or fetching titles, the hub is asked.
 - A title that leaves goes to the Trash, which deletes it after 30 days. **Nothing on screen says or hints that a title can come back.** Put Back exists only for what is still in the Trash.
 - Nothing that stays leaves without the owner's yes to that exact title. Nothing automatic is started by the app.
@@ -36,32 +38,32 @@ Order: 1 and 2 first. 3 after 2, 4 after 3, then 5-9 in any order but 7 after 5.
 - Commit with `git commit -F <file> -- <paths>`; full suites only through the shared lock: `lockf -k /private/tmp/magnet-suite.lock nice -n 10 bash tools/tests/run.sh`.
 - No install and no release without the owner's own yes. Never take over the screen: pages are looked at as pictures drawn off screen (Task 3).
 
-## Rulings, for the hub to confirm or change
+## Rulings, all settled by the hub on 2026-12-23
 
 - **R1. Following stays reachable.** The mockup drops it because every show would be followed. That isn't built, so without it nobody could follow or unfollow a show. The strip gets one last entry, Following, with today's three views (Following, Coming Up, Suggestions) inside it, unchanged.
 - **R2. One way out per title page.** "Offload…" and "Move to Trash…" would now do the same thing, so a title's page has only Move to Trash….
-- **R3. Files keeps today's look here.** This plan gives Files its NAS buttons (Task 10). Its new look is a plan of its own, written with Files, because it changes none of the pages here and touches files that chat owns.
+- **R3. Files keeps today's look here.** This plan gives Files its NAS buttons (Task 10). Its new look is part of the owner's go and isn't dropped: Files plans it after its trial.
 - **R4. "Too much is staying" never opens by itself.** It was to open when an arrival got stuck. It opens from Make Room….
 - **R5. Follow stays in Files' menus**, for the reason in R1. The new page is Show Movie Page or Show Page; the page of a followed show's episodes opens from there as Episodes….
 - **R6. Next lists what the AI does and what the Trash deletes next.** The mockup's other jobs find or fetch titles.
-- **R7. `TRASH=true` for good.** After Files' trial it goes back to false, and then nothing on these pages can leave. Task 11 has a step for it; the hub says when.
-- **R8. The key through the app (S7).** Until now it was typed on the NAS and never went over the network. If the answer is no, the command stays and the key field isn't built.
-- **R9. The taste lines through the app (S8).** The hub had put them off. If the answer is no, that part of Settings isn't built.
+- **R7. `TRASH=true` for good.** After Files' trial it goes back to false, and then nothing on these pages can leave. Yes, with the remover, at Task 11 Step 5, on the hub's word.
+- **R8. The key through the app (S7).** Until now it was typed on the NAS and never went over the network. Yes, on conditions: the key leaves the Mac only over Tailscale or https, else the field says so and sends nothing; it goes only to the address it is for; it is never kept on the Mac and never in an answer, a log line or a crash report.
+- **R9. The taste lines through the app (S8).** The hub had put them off. Yes, with the note beside them.
 
 ## What the service adds (Magnet: Automatic)
 
-Agreed with Automatic on 2026-12-23. It builds them once the hub has read this plan; S7 and S8 also need the hub's yes (R8, R9). The Mac hides what isn't there.
+Agreed with Automatic on 2026-12-23. The hub has read it and said yes to all, S7 and S8 included. The Mac hides what isn't there.
 
 | | What | Used by |
 |---|---|---|
 | S1 | The week's yes puts the title into the Trash: something in `OnlyPlans`' place with the same `rows()` and `ask(body)`. It needs `TRASH=true` (R7). It carries the line's exact files and refuses a title in the owner's own folder unless the yes names it. The Trash takes every copy of a title, so the line of one in two folders has the files of both and never leaves without his yes to that line. A line the owner added himself can be agreed to at every stage, also off: `/v1/decider/week` then answers while choosing is off, so whether it is on is read from `choose.stage` and `choose.limit`. | 6 |
-| S2 | `DECIDER_CHOOSE` takes off, paper, ask and auto. The deployed limit stays paper until the hub says otherwise. | 6, 9 |
+| S2 | `DECIDER_CHOOSE` takes off, paper, ask and auto. The deployed limit stays off until the hub says otherwise. | 6, 9 |
 | S3 | `GET /v1/departed` → `{"titles":[{"title","year","kind","at","by":"you"\|"week","why"}]}`, newest first; gone from it after Put Back, still in it after the Trash has deleted it. `at`: seconds since 1970. | 4 |
 | S4 | `POST /v1/decider/keep` with `keep: false` from the owner holds the title for 30 days: a tag `moved` with its last day, which `/v1/titles` shows as `keep`. Only his own yes, or Keep, ends it sooner. For a title in his own folder the move is only queued when the answer comes: the tag is there at once and goes again if the move fails. **Asked again, open:** `keep: true` while that move is still queued has to take the move back; on 65d7ba2 `_keep` answers "" for a title in his own folder and the queued move goes on. | 2, 4, 6 |
 | S5 | `next` (ISO time or null) for the rows and the message, as `choose.next` is now a day. | 8 |
 | S6 | The Trash's events in words, a title first and no paths: `<title>: in the Trash until <date>`, `put back`, `deleted for good`. | 8 |
-| S7 | `PUT /v1/decider/key` `{"address","key"}` → the status. Only for the address it is sent with; never answered, never logged, the file stays 0600. Needs R8. | 9 |
-| S8 | `GET` and `PUT /v1/decider/words` `{"text"}`: the owner's own lines about their taste. Each line that isn't empty becomes one dated line for the AI; GET gives them without the dates. Needs R9. | 9 |
+| S7 | `PUT /v1/decider/key` `{"address","key"}` → the status. Only for the address it is sent with; never answered, never logged, the file stays 0600. R8. | 9 |
+| S8 | `GET` and `PUT /v1/decider/words` `{"text"}`: the owner's own lines about their taste. Each line that isn't empty becomes one dated line for the AI; GET gives them without the dates. R9. | 9 |
 | S9 | Is there already. A show is unmonitored in Sonarr before anything moves and gets its old setting again after Put Back. If Sonarr then counts another number of episodes, it stays unmonitored and the job's warning says so. | 5 |
 | S10 | `POST /v1/nfo/process` with reason `manual` does a title over each time it is asked. Today a file whose size and time haven't changed is taken once and then ignored (`nfo_enqueue` keeps the first row), so it would answer `{"queued": 0}`. | 5 |
 
@@ -75,6 +77,9 @@ Agreed with Automatic on 2026-12-23. It builds them once the hub has read this p
 4. A drag let go outside every word: nothing moves and no word stays blue. Test: Task 4 `a drag that ends nowhere ends`.
 5. A move that fails after the NAS said it was queued: the page says it didn't happen, instead of "moved". Test: Task 2 `a queued move that fails is said`.
 6. Several titles offloaded at once where one is refused: the others leave, and the one that didn't is named with its reason. Test: Task 6 `one refusal doesn't stop the others and is named`.
+
+7. Undo while the move is still queued: the move is taken back and the title stays (S4; the service's own test, and Task 2 `undo during a queued move asks for the title back`).
+8. The NAS reads its library again while a page is open: nothing disappears for a while. Test: Task 2 `a half-read list never replaces a complete one`.
 
 ## File structure
 
@@ -90,8 +95,8 @@ Agreed with Automatic on 2026-12-23. It builds them once the hub has read this p
 | `macapp/library/LibraryView.swift`, `TitleView.swift`, `DeparturesView.swift`, `StorageView.swift`, `ActivityView.swift` | One page each |
 | `macapp/library/NasDialogs.swift` | Trash, delete, offload, keep, make room, choose, the AI's message |
 | `macapp/library/AISettings.swift` | Settings > AI |
-| `tools/tests/library/main.swift`, `Fake.swift` | The tests and the stand-in for the service, with made-up titles |
-| `tools/tests/library/draw.swift`, `draw.sh` | Draws every page into a PNG, light and dark |
+| `tools/tests/library/main.swift`, `<Page>Tests.swift`, `Fake.swift` | The tests, one file for each page, and the stand-in for the service, with made-up titles |
+| `tools/tests/library/draw/main.swift`, `draw/<Page>.swift`, `draw.sh` | Draws every page into a PNG, light and dark |
 
 `build.sh` and `run.sh` take the folder as `"$SRC"/library/*.swift`.
 
@@ -142,6 +147,7 @@ struct NasTitle: Codable, Hashable, Identifiable {
     var stays: Bool { home == "staying" }
 }
 struct NasTitles: Codable { let titles: [NasTitle], reading: Bool }
+struct NasRoom: Codable { let volumes: [NasVolume], reading: Bool }
 struct NasSeason: Codable, Hashable { let number: Int, here: Int, of: Int, size: Int64, format: String? }
 struct NasWay: Codable, Hashable { let to: String, why: String }                   // why: "" when it can move
 struct NasPage: Decodable { let title: NasTitle, format: String?, seasons: [NasSeason], move: NasWay? }     // one flat object on the wire
@@ -169,7 +175,7 @@ enum NasPart: Hashable { case titles, room, week, trash, departed, decider, mess
 protocol NasService: Sendable {
     func titles(since tag: String?) async throws -> (list: NasTitles, tag: String?)?      // nil: nothing changed
     func page(_ id: String) async throws -> NasPage
-    func room() async throws -> [NasVolume]
+    func room() async throws -> NasRoom
     func week() async throws -> NasWeek
     func weekDo(_ body: [String: Any]) async throws
     func keep(_ t: NasTitle, _ keep: Bool) async throws -> String                         // what it still waits for, or ""
@@ -183,12 +189,22 @@ protocol NasService: Sendable {
     func messageDo(_ body: [String: Any]) async throws
     func describeAgain(_ folders: [String]) async throws                                  // /v1/nfo/process, reason "manual" (S10)
     func picture(_ key: String, width: Int) async throws -> Data
+    // Settings, AI (Task 9)
+    func connect(_ body: [String: Any]) async throws -> NasDecider
+    func disconnect() async throws -> NasDecider
+    func testAI() async throws -> NasDecider
+    func setKey(_ key: String, for address: String) async throws -> NasDecider
+    func words() async throws -> String
+    func setWords(_ text: String) async throws -> String
+    func runRows() async throws, runChoose() async throws
+    var base: URL { get }
 }
 
 @MainActor final class NasModel: ObservableObject {
     init(service: @escaping () -> NasService?)
-    @Published private(set) var titles: [NasTitle], reading: Bool, has: Set<NasPart>
-    @Published private(set) var volumes: [NasVolume], week: NasWeek?, trash: NasTrash?, gone: [NasGone]
+    @Published private(set) var titles: [NasTitle]?, volumes: [NasVolume]?     // the last complete ones; nil: "Reading the NAS…"
+    @Published private(set) var has: Set<NasPart>
+    @Published private(set) var week: NasWeek?, trash: NasTrash?, gone: [NasGone]
     @Published private(set) var decider: NasDecider?, writing: NasWriting?
     @Published var said: NasSaid?                    // the line with Undo, or a refusal
     @Published private(set) var busy: Set<String>    // title ids
@@ -197,6 +213,8 @@ protocol NasService: Sendable {
     func title(in folder: String) -> NasTitle?       // the title whose folder holds this path
     func move(_ t: NasTitle, stays: Bool) async
     func undo() async
+    @Published var open: (id: String, back: String)?, asking: NasAsk?
+    func askTrash(_ titles: [NasTitle]) async, sayYes() async                 // Task 5 has their tests and NasAsk
 }
 struct NasSaid: Equatable { let text: String, undo: String?, stays: Bool, bad: Bool }     // undo: the title's id
 ```
@@ -213,9 +231,18 @@ fake.answers404 = ["departed"]
 await model.refresh([.titles, .departed])
 check("a part the NAS doesn't have isn't in has", model.has == [.titles])
 
+let fresh = NasModel { fake }
+fake.reading = true
+await fresh.refresh([.titles, .room])
+check("a first load waits for the whole list", fresh.titles == nil && fresh.volumes == nil && fresh.has == [.titles, .room])
+fake.titles.removeLast()
+await model.refresh([.titles])
+check("a half-read list never replaces a complete one", model.titles?.count == 2)
+fake.reading = false; fake.titles = both
+
 fake.fails = ["titles"]
 await model.refresh([.titles])
-check("an answer that fails keeps the last list", model.titles.count == 2)
+check("an answer that fails keeps the last list", model.titles?.count == 2)
 
 fake.waits = ""
 await model.move(movie, stays: false)
@@ -226,6 +253,8 @@ check("undo is the opposite move", fake.calls.suffix(2) == ["keep Example Movie 
 fake.waits = "its move to the automated folder is queued"
 await model.move(movie, stays: false)
 check("a queued move isn't called done", model.said?.text == "Example Movie is moving to Visiting. It stays there for at least a month.")
+await model.undo()
+check("undo during a queued move asks for the title back", fake.calls.last == "keep Example Movie true")
 fake.titles = [staying(keep: NasKeep(why: "moved", until: "2027-01-22"))]; await model.refresh([.titles])
 fake.titles = [staying(keep: nil)]; await model.refresh([.titles])
 check("a queued move that fails is said", model.said == NasSaid(text: "Example Movie didn\u{2019}t move to Visiting. It still stays.", undo: nil, stays: true, bad: true))
@@ -238,7 +267,7 @@ check("without the Trash nothing can leave", !model.canLeave)
 
 fake.refuses["keep"] = "it is being upscaled now"
 await model.move(movie, stays: false)
-check("an action that fails says why and changes nothing", model.said?.text == "Example Movie can\u{2019}t move: it is being upscaled now" && model.said?.undo == nil && model.titles.first { $0.id == movie.id }!.stays)
+check("an action that fails says why and changes nothing", model.said?.text == "Example Movie can\u{2019}t move: it is being upscaled now" && model.said?.undo == nil && model.titles!.first { $0.id == movie.id }!.stays)
 check("a path inside a title's folder finds it", model.title(in: movie.id + "/Example Movie.mkv")?.id == movie.id)
 check("a folder that only begins the same doesn't", model.title(in: movie.id + " II") == nil)
 ```
@@ -253,7 +282,7 @@ check("a folder that only begins the same doesn't", model.title(in: movie.id + "
 ### Task 3: The words, the look and the strip
 
 **Files:**
-- Create: `macapp/library/NasWords.swift`, `Look.swift`, `Posters.swift`, `tools/tests/library/draw.swift`, `draw.sh`
+- Create: `macapp/library/NasWords.swift`, `Look.swift`, `Posters.swift`, `tools/tests/library/draw/main.swift`, `draw.sh`, and the stubs for Tasks 4-9
 - Modify: `macapp/Automatic.swift:1089-1111` (`AutoPane`), `:1152` (`count`), `macapp/AutomaticViews.swift:20-117` (strip and cover), `:171` (banners), `macapp/RootView.swift:339` (`filesChrome`; it owns the `NasModel`)
 
 **Interfaces:**
@@ -313,7 +342,7 @@ check("different days, or he is asked", [NasWords.leavingHeading([due("2026-12-2
 
 - [ ] **Step 2: Run the suite.** Expected: BUILD FAILED, `cannot find 'NasWords'`.
 - [ ] **Step 3: Implement** the words, then the look and the strip. The strip shows Files; then Library and Storage when `has` holds `.titles`, Arrivals & Departures when it holds `.week`; Activity; Following; and Pause at the right. The orange count on Arrivals & Departures is the lines that need him, the one on Activity what needs a person and an unseen message. The NAS's state moves from the strip to Activity (Task 8). Following shows `WordTabs` over today's three views. The banners keep their words and buttons but lose the tinted boxes: a line in the warning's colour, a plain action, a rule. `Posters` asks for 160, 320 or 640 by the pixels it fills, at most six at once, and keeps pictures in an `NSCache` by key and width.
-- [ ] **Step 4: Write `draw.sh`**: it compiles `draw.swift` with the library's sources and the `Fake`, puts each page into an `NSHostingView` of 880 x 680 off screen, and writes `<page>-<light|dark>.png` into the folder it is given. No window is ordered in, and no bundle id is used, so no setting of the app is touched. Run `tools/tests/library/draw.sh "$TMPDIR/pages"`. Expected: `strip-light.png` and `strip-dark.png`.
+- [ ] **Step 4: Write `draw.sh`**: it compiles `draw/*.swift` with the library's sources and the `Fake`, puts each page into an `NSHostingView` of 880 x 680 off screen, and writes `<page>-<light|dark>.png` into the folder it is given. No window is ordered in, and no bundle id is used, so no setting of the app is touched. Run `tools/tests/library/draw.sh "$TMPDIR/pages"`. Expected: `strip-light.png` and `strip-dark.png`.
 - [ ] **Step 5: Look at both pictures** beside the mockup's strip. Run the suite and `macapp/build.sh`. Expected: PASS, exit 0.
 - [ ] **Step 6: Commit** `Transfer's strip has the new pages, and Following keeps its three views`
 
@@ -323,7 +352,7 @@ check("different days, or he is asked", [NasWords.leavingHeading([due("2026-12-2
 
 **Files:**
 - Create: `macapp/library/LibraryView.swift`, `Creep.swift`
-- Test: `tools/tests/library/main.swift`
+- Test: `tools/tests/library/LibraryTests.swift`, `draw/Library.swift`
 
 **Interfaces:**
 - Consumes: `NasModel`, `NasWords.mark`, `WordTabs`, `PosterView`
@@ -370,7 +399,8 @@ check("a drag that ends nowhere ends", drag.held == nil)
   - Staying: "They never leave without your yes. Drag one onto Visiting to let it leave."
   - Visiting: "Here for now: they can leave when Magnet needs the room. The ones you move here yourself stay for at least a month."
   - Offloaded: "What left the NAS, the newest first."
-  - while `reading`: "Still reading the NAS. More titles are coming."
+
+  Before the first complete list there is only "Reading the NAS…", without words, counts or search.
 
   Offloaded is a list: name and year, "Left December 13", why. No size, no picture, no action. Without `.departed` the word isn't there. Empty: "Nothing left yet."; Visiting, empty: "Nothing is visiting. Drag a title here from Staying to let it leave."; a search without a hit: "Nothing here has "xyz" in its name."
 - [ ] **Step 4: Run the suite and `draw.sh`;** look at `library-all`, `library-staying`, `library-visiting`, `library-offloaded`, light and dark, beside the mockup. Expected: PASS.
@@ -383,7 +413,7 @@ check("a drag that ends nowhere ends", drag.held == nil)
 **Files:**
 - Create: `macapp/library/TitleView.swift`, `NasDialogs.swift`
 - Modify: `NasModel.swift`
-- Test: `tools/tests/library/main.swift`
+- Test: `tools/tests/library/TitleTests.swift`, `draw/Title.swift`
 
 **Interfaces:**
 - Consumes: Tasks 2-4; `POST /v1/trash` answers `state: "ask"` with `confirm` until the yes carries the same `confirm`
@@ -391,7 +421,7 @@ check("a drag that ends nowhere ends", drag.held == nil)
 
 ```swift
 struct OffloadPlan: Equatable { var titles: [NasTitle], questions: [NasQuestion], lines: [NasLine]; var bytes: Int64 { get } }
-// NasModel gains, in its own file:
+// in the store since Task 2:
     @Published var open: (id: String, back: String)?                  // the title's page, and the word on its back link
     @Published var asking: NasAsk?                                    // the one dialog that is open
     func askTrash(_ titles: [NasTitle]) async                         // fetches every question, then opens the dialog
@@ -442,7 +472,7 @@ check("the yes carried what he saw", fake.calls.last == "trash in Example Movie 
 **Files:**
 - Create: `macapp/library/DeparturesView.swift`
 - Modify: `NasModel.swift`, `NasWords.swift`, `NasDialogs.swift`
-- Test: `tools/tests/library/main.swift`
+- Test: `tools/tests/library/DeparturesTests.swift`, `draw/Departures.swift`
 
 **Interfaces:**
 - Consumes: `NasWeek`, `NasAsk.offload`, `weekDo`: `{"do":"add","folder"}`, `{"do":"yes","id","files"}`, `{"do":"off","id"}`, `{"do":"take_back","id"}`
@@ -485,7 +515,7 @@ check("nothing to do", NasWords.zone(volumes: [under], lines: []) == ("Every vol
 **Files:**
 - Create: `macapp/library/StorageView.swift`
 - Modify: `NasModel.swift`, `NasWords.swift`, `NasDialogs.swift`
-- Test: `tools/tests/library/main.swift`
+- Test: `tools/tests/library/StorageTests.swift`, `draw/Storage.swift`
 
 **Interfaces:**
 - Consumes: `NasVolume`, `NasTrash`, `AutoClient.seedboxSpace()`, `NasModel.askTrash` (Task 5), `NasTitle.last` (Task 1)
@@ -531,7 +561,7 @@ check("a goal step is within 50 and 95", [MakeRoom.step(95, 1), MakeRoom.step(50
 **Files:**
 - Create: `macapp/library/ActivityView.swift`
 - Modify: `macapp/AutomaticViews.swift` (its Activity views go; `AutoChip` stays), `NasModel.swift`, `NasDialogs.swift`
-- Test: `tools/tests/library/main.swift`
+- Test: `tools/tests/library/ActivityTests.swift`, `draw/Activity.swift`
 
 **Interfaces:**
 - Consumes: `AutoActivity` (`text`, `date`, `category`), `AutoHealth`, `NasDecider`, `NasWriting`, `messageDo`: `{"do":"seen"|"close","id"}`, `{"do":"answer","id","answer"}`, `{"do":"now"}`
@@ -572,10 +602,11 @@ check("closing it says so to the NAS", fake.calls.last == "message close 4")
 **Files:**
 - Create: `macapp/library/AISettings.swift`
 - Modify: `macapp/RootView.swift:806` (`SettingsTab.ai`, title "AI", symbol `brain`, after Automatic; only when the NAS answers `/v1/decider`), `NasClient.swift` (connect, disconnect, test, key, words)
-- Test: `tools/tests/library/main.swift`
+- Test: `tools/tests/library/AISettingsTests.swift`, `draw/AISettings.swift`
 
 **Interfaces:**
-- Produces: `enum AIStage { static func written(on: Bool, ask: Bool, limit: String) -> String }` (never above `limit`) and `struct AIForm { enum Service { case own, claude, deepseek, other }; var service, address, model, key, tokens: Int; var body: [String: Any] { get }; var missing: String? { get }; static func tasteNote(home: Bool) -> String? }`
+- Consumes: `Tailnet.isTailnetHost` (`macapp/Tailnet.swift`)
+- Produces: `enum AIStage { static func written(on: Bool, ask: Bool, limit: String) -> String; static func shown(limit: String) -> Bool }` (never above `limit`), `enum AIKey { static func may(go base: URL) -> Bool }` and `struct AIForm { enum Service { case own, claude, deepseek, other }; var service, address, model, key, tokens: Int; var body: [String: Any] { get }; var missing: String? { get }; static func tasteNote(home: Bool) -> String? }`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -586,12 +617,16 @@ check("another service does", AIForm(.other, address: "https://ai.example.com/v1
 check("a company's AI is only connected after his yes", fake.connects.map { $0["agreed"] as? Bool } == [nil, true])
 check("the key is in no answer, line or error", !allTexts.contains("sk-made-up"))
 check("his lines go to a company, and it says so", AIForm.tasteNote(home: false) == "These lines go to the company that runs your AI." && AIForm.tasteNote(home: true) == nil)
+check("where choosing is off on the NAS there is no switch", !AIStage.shown(limit: "off") && AIStage.shown(limit: "paper"))
+check("the key goes only over Tailscale or https", AIKey.may(go: URL(string: "https://nas.example.com")!) && AIKey.may(go: URL(string: "http://[fd7a:115c:a1e0::1]:8000")!) && !AIKey.may(go: URL(string: "http://nas.local:8000")!))
+await keyForm.save("sk-made-up", to: plainHTTP)
+check("else nothing is sent, and it says why", fake.calls.isEmpty && keyForm.said == "The key isn\u{2019}t sent: Magnet reaches your NAS without Tailscale or https.")
 check("switched on where the NAS only practises", AIStage.written(on: true, ask: true, limit: "paper") == "paper")
 check("switched on", AIStage.written(on: true, ask: true, limit: "auto") == "ask" && AIStage.written(on: true, ask: false, limit: "auto") == "auto")
 ```
 
 - [ ] **Step 2: Run the suite.** Expected: BUILD FAILED.
-- [ ] **Step 3: Implement**, in the form style of the other tabs. Service (Your own computer, Claude, DeepSeek, Another service), Address (not for Claude and DeepSeek), API key (a secure field, emptied once it is saved; "Saved" after that), Model, Connect; Connection with what the last test said, and Test; Monthly limit in tokens and what is used of it. Where the service answers with its sentence about a company's AI, that sentence is shown with Cancel and Agree and Connect. What it does: "Choose what may leave", under it "Ask me before offloading" ("Titles in Staying always need your yes, even with this off"), "Order the Recommended rows in Plex" as a state only while the service has no switch for it, "Write to me" ("At most once a week, in its own words. A message can't change anything by itself"). At limit `paper` the first one says "It only practises for now: it lists what it would pick, and nothing leaves." and the second isn't shown. Then "Staying is read-only for it. It knows what's in there and can't change a thing.", About your taste (with "These lines go to the company that runs your AI." under it when the connection isn't at home; R9), and under Film and show data the notice "Information courtesy of IMDb (https://www.imdb.com). Used with permission."
+- [ ] **Step 3: Implement**, in the form style of the other tabs. Service (Your own computer, Claude, DeepSeek, Another service), Address (not for Claude and DeepSeek), API key (a secure field, emptied as soon as it is sent, whatever the answer; "Saved" after that; the request follows no redirect, and the key is in no error text), Model, Connect; Connection with what the last test said, and Test; Monthly limit in tokens and what is used of it. Where the service answers with its sentence about a company's AI, that sentence is shown with Cancel and Agree and Connect. What it does: "Choose what may leave", under it "Ask me before offloading" ("Titles in Staying always need your yes, even with this off"), "Order the Recommended rows in Plex" as a state only while the service has no switch for it, "Write to me" ("At most once a week, in its own words. A message can't change anything by itself"). At limit `off` neither is shown. At limit `paper` the first one says "It only practises for now: it lists what it would pick, and nothing leaves." and the second isn't shown. Then "Staying is read-only for it. It knows what's in there and can't change a thing.", About your taste (with "These lines go to the company that runs your AI." under it when the connection isn't at home; R9), and under Film and show data the notice "Information courtesy of IMDb (https://www.imdb.com). Used with permission."
 - [ ] **Step 4: Run the suite and `draw.sh`;** look at `settings-ai-own`, `settings-ai-company`.
 - [ ] **Step 5: Commit** `Settings has a page for the AI`
 
