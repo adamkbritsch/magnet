@@ -11,8 +11,9 @@ from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
 from .clock import US_DAYS, today_line
-from .page import form_for, numbered, one_line, rows_cells, rows_page, system_text
+from .page import form_for, genres, numbered, one_line, rows_cells, rows_page, system_text
 from .check import rows_check
+from .taste import never
 
 STATE = "decider.rows"
 ROWS = ("films", "shows")
@@ -21,7 +22,8 @@ START, WAIT, LAST, ANSWERED, READ = "03:30", "03:40", "03:57", "03:59", "04:00" 
 LEAST_S = 120               # from LAST to ANSWERED: with less than this left nothing is asked
 PART, BEST, WINNERS = 40, 120, 10
 STALE_S = 48 * 3600
-FRONT, NIGHTS = 10, 7
+FRONT, NIGHTS, LONG = 10, 7, 5       # a title that stood among the first ten on 5 of 7 nights had its week
+TOP, OF_ONE_GENRE = 6, 2
 SHOWN_FROM = timedelta(hours=4)     # what the script calls shown went up at the last 04:00
 TICK_S = 30
 
@@ -76,12 +78,25 @@ def _row(doc, name):
     return [i for i in shown if _is_id(i)] if isinstance(shown, list) else [], list(known.values())
 
 
+def _two_of_a_genre(titles):
+    """The same order, but among the first six at most two of one main genre: the third one stands behind them."""
+    front, many = [], {}
+    for t in titles:
+        main = (genres(t.get("genres")) or [None])[0]
+        if len(front) < TOP and (main is None or many.get(main, 0) < OF_ONE_GENRE):
+            front.append(t)
+            many[main] = many.get(main, 0) + 1
+    there = {t["id"] for t in front}
+    return front + [t for t in titles if t["id"] not in there]
+
+
 class Run(NamedTuple):
     """What one run's questions share."""
     day: str                # the owner's date the order is for
     made: str               # the candidates' own time
     rows: dict              # {name: (shown, titles)}
     fronts: dict            # {day: {name: what stood in front}}
+    tried: dict             # taste.by_genre's
     page: object            # (tonight's cells) -> the page
     system: tuple           # system_text's
     until: float | None     # the epoch after which an answer is of no use
@@ -90,8 +105,8 @@ class Run(NamedTuple):
 
 class RowsJob:
     def __init__(self, store, asker, clock, folder, viewer, ready, log, *, private, days="", rng=None):
-        """folder: where the two files are; viewer() -> (the owner's words, the counted lines, the last two weeks); ready() -> ""
-        or why nothing may be asked; private: the folder with the examples; days: today_line's."""
+        """folder: where the two files are; viewer() -> (the owner's words, the counted lines, the last two weeks, taste.by_genre's);
+        ready() -> "" or why nothing may be asked; private: the folder with the examples; days: today_line's."""
         self.store, self.asker, self.clock, self.folder = store, asker, clock, folder
         self.viewer, self.ready, self.log, self.private = viewer, ready, log, private
         self.days, self.rng = days or US_DAYS, rng or random.Random()
@@ -177,11 +192,11 @@ class RowsJob:
         first = (date.fromisoformat(day) - timedelta(days=NIGHTS)).isoformat()
         fronts = {**fronts, shown_on: {name: shown[:FRONT] for name, (shown, _) in rows.items()}}
         fronts = {d: fronts[d] for d in sorted(fronts)[-NIGHTS:] if d >= first}
-        words, counted, lately = self.viewer()
+        words, counted, lately, tried = self.viewer()
 
         def page(tonight):
             return rows_page(today_line(self.clock.now().date(), self.days), (words, counted), lately, tonight)
-        return Run(day, doc["made"], rows, fronts, page, system_text("rows", self.private), until, self.asker.session())
+        return Run(day, doc["made"], rows, fronts, tried, page, system_text("rows", self.private), until, self.asker.session())
 
     def _order_all(self, run, result):
         """Fills result: "ordered", or why not, for each row."""
@@ -207,22 +222,41 @@ class RowsJob:
 
     def _order(self, run, name, titles):
         """The ids in the AI's order and then the plain one, or None."""
-        best, parts = titles[:BEST], -(-min(len(titles), BEST) // PART)
         fronts = [day.get(name, []) for day in run.fronts.values()]
+        behind = {t["id"] for t in titles if self._behind(t, fronts, run.tried[name])}
+        ahead = [t for t in titles if t["id"] not in behind]
+        if len(ahead) > 1:
+            got = self._best(run, name, ahead, fronts)
+            if got is None:
+                return None
+            place = {i: n for n, i in enumerate(got)}
+            ahead.sort(key=lambda t: place.get(t["id"], len(got)))
+        return [t["id"] for t in _two_of_a_genre(ahead[:FRONT]) + ahead[FRONT:] + [t for t in titles if t["id"] in behind]]
+
+    @staticmethod
+    def _behind(t, fronts, tried):
+        """What the page says nothing of: it follows behind the others."""
+        series = t.get("series")
+        return (isinstance(series, dict) and series.get("before_seen") is False or sum(t["id"] in ids for ids in fronts) >= LONG
+                or never(genres(t.get("genres")), tried))
+
+    def _best(self, run, name, titles, fronts):
+        """The ids the AI named, the best first, or None."""
+        best, parts = titles[:BEST], -(-min(len(titles), BEST) // PART)
 
         def ask(part, some):
             return self._ask(run, f"{name} {part}".strip(), some, fronts)
         if parts > 1:
             winners = []
             for n in range(parts):              # every third title and so on: strong ones in each part
-                got = ask(f"{n + 1} of {parts}", best[n::parts])
-                if got is None:
+                part = best[n::parts]
+                got = ask(f"{n + 1} of {parts}", part)
+                if got is None and not run.ai.unusable:
                     return None
-                winners += got[:WINNERS]
+                winners += (got or [t["id"] for t in part])[:WINNERS]
             place = {t["id"]: n for n, t in enumerate(best)}
             best = [best[n] for n in sorted(place[i] for i in winners)]
-        got = ask("last" if parts > 1 else "", best)
-        return got and got + [t["id"] for t in titles if t["id"] not in set(got)]
+        return ask("last" if parts > 1 else "", best)
 
     def _ask(self, run, part, titles, fronts):
         """The script's ids of one page's answer, the best first, or None."""

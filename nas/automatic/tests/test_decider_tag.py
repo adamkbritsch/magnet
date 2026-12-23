@@ -187,6 +187,17 @@ class Nfo(Base):
         self.tags.tick(quiet=True)
         self.assertEqual(self.docs[B].keeps[0].until, "2027-08-20")
 
+    def test_thirty_shows_at_once_take_five_a_minute(self):
+        for n in range(12):
+            self.play(1500, episode=f"n{n}", guid=f"plex://show/n{n}")
+        looks = []
+        for _ in range(4):
+            before = len(self.asked)
+            self.tags.tick(quiet=True)
+            looks.append(len(self.asked) - before)
+            self.now += 60
+        self.assertEqual((looks, len({guid for guid, _ in self.asked})), ([5, 5, 2, 0], 12), "the play log runs in the same thread")
+
     def test_no_folder_is_said_and_tried_again(self):
         self.places[SHOW] = ([], False)
         self.watch("2027-04-20")

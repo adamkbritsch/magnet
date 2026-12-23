@@ -34,6 +34,7 @@ class Session:
 
     def __init__(self, asker):
         self.asker, self.fault, self.why = asker, None, ""      # why: the last question had no answer
+        self.unusable = False                                   # it had answers, and none of them could be used
 
     @property
     def over(self):
@@ -45,7 +46,7 @@ class Session:
         asker = self.asker
         if self.over:
             return None                 # its why stands
-        self.why, conn = "", load(asker.store)
+        self.why, self.unusable, conn = "", False, load(asker.store)
         try:
             for _ in range(TRIES):
                 with asker.turn:        # waiting for it takes time, and the AI may be another one afterwards
@@ -64,6 +65,7 @@ class Session:
                     self.why = ""
                     return got.kept
                 self.why = got.why
+            self.unusable = True
             asker.log(f"decider: {job} {part}: no usable answer, skipped")
         except styles.Fault as fault:
             if self._gone(conn):

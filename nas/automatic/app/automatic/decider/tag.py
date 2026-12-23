@@ -14,6 +14,7 @@ from ..plays import as_of
 TAG_DAYS, LONG_ENOUGH_S = 122, 600
 WATCHING = "watching"
 LOOK_S, SOON_S = 86400, 3600        # a tag's folders are looked at once a day; after an entry was queued, an hour later
+LOOKS = 5                           # a tick: each may wait for Plex, and the play log runs in the same thread
 WAITING, QUEUED, WRITTEN = "waiting", "queued", "in the .nfo"
 NO_NFO, NO_FOLDER, OUTSIDE = "no .nfo yet", "no folder found", "outside"      # outside: no TV show, so no tag
 
@@ -95,10 +96,12 @@ class Tags:
                     self.store.tag_put(guid, WATCHING, start, until, "magnet")
         if not quiet or not self.folders:
             return
+        looks = 0
         for t in self.store.tags():
             if t["ended"] or t["until"] and t["until"] < today:
                 self._take_out(t, today)
-            elif t["reason"] == WATCHING and now - t["looked"] >= (SOON_S if t["state"] == QUEUED else LOOK_S):
+            elif t["reason"] == WATCHING and looks < LOOKS and now - t["looked"] >= (SOON_S if t["state"] == QUEUED else LOOK_S):
+                looks += 1
                 _, _, file, when = watched.get(t["guid"], ("", "", "", 0))
                 self._look(t, file, f"{t['until']}/{int(when)}/{today}", now)
 

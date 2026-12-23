@@ -58,14 +58,14 @@ class Night(unittest.TestCase):
         os.makedirs(self.folder)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
         save(self.store, Connection("c1", "openai", "http://127.0.0.1:9", "made-up-1", True))
-        self.ai, self.lines, self.why_not = AI(self), [], ""
+        self.ai, self.lines, self.why_not, self.tried = AI(self), [], "", {"films": {}, "shows": {}}
         self.at("2027-04-20", "03:29")
         self.job = self.make()
 
     def make(self, **kw):
         clock = OwnerClock(ZONE, lambda: self.now)
         asker = Asker(self.store, KeyFile(self.tmp), clock, self.lines.append, send=self.ai.send)
-        return RowsJob(self.store, asker, clock, self.folder, lambda: (["2027-01-01: \"ships\""], ["Films: 3."], []), lambda: self.why_not,
+        return RowsJob(self.store, asker, clock, self.folder, lambda: (["2027-01-01: \"ships\""], ["Films: 3."], [], self.tried), lambda: self.why_not,
                        self.lines.append, private=self.tmp, rng=random.Random(4), **kw)
 
     def at(self, day, hhmm):
@@ -173,8 +173,46 @@ class Ordering(Night):
             self.next_night(f"2027-04-{day}")
             self.candidates(films=12, shows=0)
             self.night()
-        self.assertIn("7 of 7", self.ai.asked[0]["page"])
         self.assertEqual(len(self.store.get("decider.rows")["fronts"]), 7)
+
+    def with_films(self, **changes):
+        """The file with films 0 to 11, some of them changed: {"f3": {...}}."""
+        self.candidates(films=12, shows=0)
+        with open(self.path(), encoding="utf-8") as f:
+            doc = json.load(f)
+        for n, more in changes.items():
+            doc["rows"]["films"]["titles"][int(n[1:])].update(more)
+        self.write(json.dumps(doc))
+
+    def test_what_stands_behind_the_others_is_not_asked_about(self):
+        self.tried = {"films": {"horror": (0, 4)}, "shows": {}}
+        self.with_films(f11={"series": {"part": 2, "of": 3, "before_seen": False}}, f10={"genres": ["Horror"]}, f9={"series": {"part": 2, "of": 3}},
+                        f8={"series": {"part": 2, "of": 3, "before_seen": True}})
+        self.night()
+        asked = {int(t.split()[-1]) for t in self.ai.asked[0]["titles"]}
+        self.assertEqual(asked, set(range(10)), "not known whether the part before was seen: it stays on the page")
+        self.assertEqual(self.order()["rows"]["films"], [1000 + n for n in (9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 10, 11)], "in the plain order")
+
+    def test_a_title_has_its_week_in_front(self):
+        for day in range(20, 25):
+            self.next_night(f"2027-04-{day}")
+            self.candidates(films=12, shows=0)
+            self.night()
+        self.assertEqual({int(t.split()[-1]) for t in self.ai.asked[0]["titles"]}, {10, 11}, "the other ten stood there for five nights")
+        self.assertEqual(self.order()["rows"]["films"], [1011, 1010, *self.film_ids[:10]])
+
+    def test_nothing_is_asked_when_one_title_is_left(self):
+        gone = {f"f{n}": {"genres": ["Horror"]} for n in range(11)}
+        self.tried = {"films": {"horror": (0, 4)}, "shows": {}}
+        self.with_films(**gone)
+        self.night()
+        self.assertEqual((self.ai.asked, self.order()["rows"]["films"][:2], self.result()["films"]), ([], [1011, 1000], "ordered"))
+
+    def test_two_of_one_genre_among_the_first_six(self):
+        self.with_films(**{f"f{n}": {"genres": ["Comedy"]} for n in (11, 10, 9, 8, 3, 2)}, **{f"f{n}": {"genres": [g]} for n, g in
+                                                                                            ((7, "Drama"), (6, "Drama"), (5, "Crime"), (4, "Curling"), (1, "Curling"))})
+        self.night()
+        self.assertEqual(self.order()["rows"]["films"][:10], [1000 + n for n in (11, 10, 7, 6, 5, 4, 9, 8, 3, 2)])
 
     def test_the_same_file_two_nights_is_one_night_up_front(self):
         self.candidates(films=12, shows=0)
@@ -281,12 +319,26 @@ class Stopping(Night):
         self.assertEqual((len(self.ai.asked), self.order(), self.result()),
                          (1, None, {"films": "there is no credit left", "shows": "there is no credit left"}))
 
-    def test_a_part_that_is_skipped_skips_its_row_only(self):
+    def test_a_part_without_an_answer_sends_its_plain_first_ten(self):
         self.candidates(films=100, shows=12)
         self.ai.answers = ["good", "no", "no"]
         self.night()
-        self.assertEqual([len(r["ids"]) for r in self.ai.asked], [34, 33, 33, 12])
+        self.assertEqual([len(r["ids"]) for r in self.ai.asked], [34, 33, 33, 33, 30, 12], "asked twice, then the next part")
+        number = lambda titles: {int(t.split()[-1]) for t in titles}
+        self.assertLessEqual({1, 4, 7, 28}, number(self.ai.asked[4]["titles"]), "the second part's first ones of the plain order")
+        self.assertEqual(self.result(), {"films": "ordered", "shows": "ordered"})
+
+    def test_a_last_round_without_an_answer_leaves_its_row_only(self):
+        self.candidates(films=100, shows=12)
+        self.ai.answers = ["good", "good", "good", "no", "no"]
+        self.night()
         self.assertEqual((list(self.order()["rows"]), self.result()), (["shows"], {"films": "not JSON", "shows": "ordered"}))
+
+    def test_a_fault_in_a_part_ends_it(self):
+        self.candidates(films=100, shows=12)
+        self.ai.answers = ["good", 503]
+        self.night()
+        self.assertEqual((len(self.ai.asked), self.order(), set(self.result().values())), (2, None, {"it can't be reached"}))
 
     def test_a_second_try_has_the_ids_of_the_first(self):
         self.candidates(films=12, shows=0)
@@ -294,12 +346,12 @@ class Stopping(Night):
         self.night()
         self.assertEqual(self.ai.asked[0]["page"], self.ai.asked[1]["page"])
 
-    def test_an_id_twice_or_unknown_leaves_the_plain_order(self):
+    def test_an_answer_without_good_lines_leaves_the_plain_order(self):
         self.candidates(films=12, shows=0)
         bad = json.dumps({"what_matters": "", "first": [], "next": [1, 1], "note": ""})
         self.ai.answers = [bad, bad.replace("1, 1", "1, 77")]
         self.night()
-        self.assertEqual((self.order(), self.result()["films"]), (None, "an id that isn't on the list"))
+        self.assertEqual((self.order(), self.result()["films"]), (None, "too few good lines"))
 
     def test_it_stops_before_the_script_runs(self):
         self.candidates(films=100, shows=12)
