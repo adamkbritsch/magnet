@@ -444,14 +444,16 @@ class Stopping(Night):
     def test_only_one_at_a_time(self):
         self.at("2027-04-20", "03:00")
         self.candidates()
-        go, send = threading.Event(), self.ai.send
+        go, began, send = threading.Event(), threading.Event(), self.ai.send
 
         def slow(*a):
-            go.wait(5)
+            began.set()
+            go.wait(60)
             return send(*a)
         self.job.asker.send = slow
         self.assertEqual(self.job.start(), "")
         self.assertEqual(self.job.start(), "the rows are being ordered")
+        self.assertTrue(began.wait(60), "moved now, the clock would end it before it asked")
         self.at("2027-04-20", "03:41")
         self.job.tick()
         self.assertEqual((self.ai.asked, (self.store.get("decider.rows") or {}).get("last")), ([], None), "the night waits for it")
