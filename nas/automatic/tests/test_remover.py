@@ -344,7 +344,7 @@ class Jobs(Base):
 
     def test_a_job_that_says_too_little_or_too_much_is_refused(self):
         good = self.job()
-        for n, change in enumerate(({"version": 2}, {"id": "other"}, {"files": []}, {"files": "all"}, {"files": [{"path": good["files"][0]["path"]}]},
+        for n, change in enumerate(({"version": 2}, {"id": "other"}, {"files": "all"}, {"files": [{"path": good["files"][0]["path"]}]},
                                     {"made": "now"}, {"folder": None}, {"all": True})):
             with self.subTest(change):
                 self.hand({**good, "id": f"n{n}", **change}, f"n{n}.json")
@@ -362,6 +362,39 @@ class Jobs(Base):
         with mock.patch.object(rm.os, "rename", too_late):
             self.remover.tick()
         self.assertEqual((len(self.left()), os.listdir(os.path.join(self.tmp, "jobs")), self.said), (4, [], []))
+
+    def test_one_that_is_taken_back_while_it_works_stops(self):
+        job, unlink = self.job(), os.unlink
+
+        def once(name, *a, **k):
+            unlink(name, *a, **k)
+            if "dir_fd" in k and (at := os.path.join(self.tmp, "jobs", f"{job['id']}.taken.json")) and os.path.exists(at):
+                unlink(at)
+        self.hand(job)
+        with mock.patch.object(rm.os, "unlink", once):
+            self.remover.tick()
+        self.assertEqual(len(self.left()), 3, "one file, and no more")
+        self.assertEqual(sum("Error" in s for s in self.said), 0)
+
+    def test_a_folder_with_nothing_left_in_it_goes(self):
+        for f in self.files(SHOW):
+            os.remove(self.disk(f["path"]))
+        self.assertEqual(self.run_job(self.job(files=[]))["state"], "removed")
+        self.assertFalse(os.path.exists(self.disk(SHOW)))
+        self.refused(self.job(FILM, files=[]), "not on the list", folder=FILM)
+
+    def test_without_any_trash_folder_it_waits(self):
+        made, sleeps = rm.Remover, []
+
+        def sleep(s):
+            sleeps.append(s)
+            if len(sleeps) == 3:
+                raise KeyboardInterrupt
+        nowhere = [os.path.join(self.tmp, d) for d in ("jobs", "state", "nowhere")]
+        with mock.patch.object(rm, "Remover", lambda log: made(*nowhere, log=self.said.append)), \
+                mock.patch.object(rm.time, "sleep", sleep), self.assertRaises(KeyboardInterrupt):
+            rm.main()
+        self.assertEqual(self.said, ["the remover is up: no folders"])
 
     def test_a_job_that_fails_does_not_stop_the_next(self):
         bad, good = self.job(), self.job(FILM)

@@ -10,7 +10,7 @@ import time
 
 EVERY_S = 1
 AWAY_S = 600                    # a job nobody began by then is taken back; the remover refuses one after 15 minutes
-STUCK_S = 3600                  # one that was begun and has no answer: the remover goes on with it once it is back
+STUCK_S = 3600                  # one that was begun and has no answer by then is taken back too
 
 
 class Removals:
@@ -20,13 +20,13 @@ class Removals:
         self._one = threading.Lock()
         # Whoever made these is gone, and nobody knows whether somebody is watching by now.
         for name in os.listdir(folder) if os.path.isdir(folder) else ():
-            if re.fullmatch(r"[^.]+\.json(\.tmp)?", name):
+            if re.fullmatch(r"[^.]+(\.json(\.tmp)?|\.(taken|done)\.json)", name):
                 self._take_back(os.path.join(folder, name))
 
     def __call__(self, folder, files):
         """files: [{"path", "size", "mtime"}] of everything in the folder, as it was when the owner put it in the Trash ->
-        {"state": "removed" | "refused" | "part" | "waiting", "removed": [path], "why": [text]}. "waiting": nothing was
-        deleted, or the remover has begun and is away; ask again later."""
+        {"state": "removed" | "refused" | "part" | "waiting", "removed": [path], "why": [text]}. "waiting": the
+        remover didn't answer, and the job was taken back; ask again later, for what is still there."""
         with self._one:
             made = int(self.clock())
             id = f"{made}-{secrets.token_hex(4)}"
@@ -54,7 +54,8 @@ class Removals:
             if waited > AWAY_S and self._take_back(path):
                 self.log(f"nfo: the remover did not begin {id}, so it was taken back")
                 return _said("waiting", "the remover does not answer, so nothing was deleted")
-            if waited > STUCK_S:
+            # Nobody may go on with it once the owner can put the title back. Gone already: its answer is there now.
+            if waited > STUCK_S and (self._take_back(path[:-5] + ".taken.json") or waited > 2 * STUCK_S):
                 return _said("waiting", "the remover has begun and does not say that it is done")
 
     @staticmethod

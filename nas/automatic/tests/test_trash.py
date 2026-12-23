@@ -32,11 +32,10 @@ class Mover:
     def __init__(self, disk):
         self.disk, self.jobs, self.asked, self.forgotten = disk, {}, [], []
 
-    def enqueue(self, path, by="", to="library", files=None, journal=None):
+    def enqueue(self, path, by="", to="library", name=None, files=None, journal=None):
         n = len(self.jobs) + 1
         self.asked.append((path, to, journal))
-        dest = f"/{'/'.join(path.split('/')[1:3])}/magnet-trash/{os.path.basename(path)}" if to == "trash" \
-            else self.jobs[journal]["src"]
+        dest = f"/{'/'.join(path.split('/')[1:3])}/magnet-trash/{name}" if to == "trash" else self.jobs[journal]["src"]
         self.jobs[n] = {"id": n, "state": "queued", "step": "check", "src": path, "dest": dest, "note": None, "error": None}
         return {"id": n}
 
@@ -152,7 +151,7 @@ class PutIn(Base):
         self.mover.ends()
         self.trash.tick()
         item = self.item()
-        self.assertEqual((item["state"], item["folder"], item["from"]), ("in", f"{BIN}/Quiet Harbor (2019)", SHOW))
+        self.assertEqual((item["state"], item["folder"], item["from"]), ("in", f"{BIN}/Quiet Harbor (2019) #1", SHOW))
         self.assertEqual((item["until"] - item["at"], item["at"]), (DAYS * DAY, self.now))
         self.assertEqual((item["files"], item["bytes"]), (4, 302))
 
@@ -399,7 +398,7 @@ class Leaves(Base):
         self.assertIn("S01E03", self.item()["why"])
         self.now += DAYS * DAY + 60
         self.trash.tick()
-        self.assertTrue(self.there(f"{BIN}/Quiet Harbor (2019)/Season 01/Quiet Harbor - S01E03.mkv"))
+        self.assertTrue(self.there(f"{BIN}/Quiet Harbor (2019) #1/Season 01/Quiet Harbor - S01E03.mkv"))
 
     def test_without_the_remover_it_waits_and_nothing_else_deletes(self):
         folder = self.in_the_trash()
@@ -418,6 +417,90 @@ class Leaves(Base):
         self.now += DAYS * DAY + 60
         self.trash.tick()
         self.assertEqual((self.items(), self.there(SHOW)), ([], True))
+
+
+class Stays(Base):
+    """A job the remover has begun and not ended is about one stay in the Trash, and never about a later one."""
+
+    def begun_and_dead(self, folder):
+        """The remover writes down that it begins, and its container dies before the first file."""
+        self.yes(folder, "now")
+        with mock.patch.object(self.remover, "_delete", mock.Mock(side_effect=KeyboardInterrupt)):
+            sleep, self.up = self.sleep, False
+
+            def dies(s):
+                sleep(s)
+                if not os.path.exists(os.path.join(self.tmp, "state", "state.json")):
+                    self.assertRaises(KeyboardInterrupt, self.remover.tick)
+            self.trash.remove.sleep = dies
+            self.trash.tick()
+        self.trash.remove.sleep = sleep
+        self.assertEqual((self.there(folder), self.item()["state"]), (True, "deleting"))
+        self.assertIn("begun", self.item()["why"])
+
+    def jobs(self):
+        return os.listdir(os.path.join(self.tmp, "jobs"))
+
+    def test_an_old_job_never_deletes_a_later_stay(self):
+        first = self.in_the_trash()
+        self.begun_and_dead(first)
+        self.ask(first, "back")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertTrue(self.there(SHOW))
+        second = self.in_the_trash()
+        self.assertNotEqual(first, second)
+        self.now += 3600
+        self.remover.tick()                             # the container is back
+        self.trash.tick()
+        self.assertEqual((self.there(second), self.item()["state"], len(self.trash._list(second))), (True, "in", 3))
+
+    def test_even_one_that_could_not_be_taken_back_finds_nothing(self):
+        first = self.in_the_trash()
+        self.trash.remove._take_back = lambda path: False
+        self.begun_and_dead(first)
+        self.assertEqual(len(self.jobs()), 1)
+        self.ask(first, "back")
+        self.mover.ends()
+        self.trash.tick()
+        second = self.in_the_trash()
+        self.remover.tick()
+        self.assertEqual(len(self.trash._list(second)), 3)
+
+    def test_one_that_is_on_its_way_back_is_safe_from_an_old_job(self):
+        folder = self.in_the_trash()
+        self.begun_and_dead(folder)
+        self.assertEqual(self.jobs(), [], "taken back with the hour")
+        self.assertEqual(self.ask(folder, "back")[0], 202)
+        self.remover.tick()                             # back, while the mover still waits for a stream
+        self.assertEqual(len(self.trash._list(folder)), 3)
+
+    def test_two_copies_on_one_volume_have_a_place_each(self):
+        twin = f"{AUTO}/Quiet Harbor (2019)"
+        self.put(f"{twin}/Season 02/Quiet Harbor - S02E01.mkv", "x" * 50)
+        self.yes()
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual([(i["from"], i["folder"], i["state"]) for i in self.items()],
+                         [(SHOW, f"{BIN}/Quiet Harbor (2019) #1", "in"), (twin, f"{BIN}/Quiet Harbor (2019) #2", "in")])
+
+    def test_a_long_name_still_fits(self):
+        long = f"{FILMS}/" + "\u00e9" * 124 + " (2001)"  # 255 bytes, the most a name can have
+        self.put(f"{long}/a.mkv")
+        folder = self.in_the_trash(long)
+        self.assertLessEqual(len(os.path.basename(folder).encode()), 255)
+        self.assertTrue(folder.endswith(" #1"))
+
+    def test_one_that_died_half_way_is_finished_by_the_next_job(self):
+        for after in (1, 3):                            # after one file, and after the last with its folder still there
+            with self.subTest(after):
+                folder = self.in_the_trash(SHOW if after == 1 else FILM)
+                gone = [f"{folder}/{f['path']}" for f in self.trash._list(folder)][:after]
+                self.yes(folder, "now")
+                for path in gone:
+                    os.remove(self.disk(path))
+                self.trash.tick()
+                self.assertEqual((self.there(folder), self.items()), (False, []))
 
 
 class PutBack(Base):

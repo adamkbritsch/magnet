@@ -8,8 +8,8 @@ A job is /jobs/<id>.json, written under another name and renamed:
   folder: /queue/<Volume>/magnet-trash/<title>. files: every file in it, the .nfo and what is hidden too, as they were
   when the owner put it in the Trash. mtime is in nanoseconds, made in seconds.
 The answer is /jobs/<id>.done.json: {"id", "state": "removed" | "refused" | "part", "removed": [path], "why": [text]}
-A job is renamed to <id>.taken.json before anything else happens, so whoever still finds <id>.json can take it back by
-deleting it."""
+A job is renamed to <id>.taken.json before anything else happens. Whoever made it can take it back by deleting it, under
+either name: the remover looks before every file whether its job is still there, and goes on with none that isn't."""
 import hashlib
 import json
 import os
@@ -38,7 +38,7 @@ def shape(job, id):
         return "it is not a job of version 1 with its own id"
     if not isinstance(job["folder"], str) or not whole(job["made"]):
         return "its folder or made is not what it has to be"
-    if not isinstance(job["files"], list) or not job["files"] or not all(
+    if not isinstance(job["files"], list) or not all(
             isinstance(f, dict) and set(f) == {"path", "size", "mtime"} and isinstance(f["path"], str)
             and whole(f["size"]) and whole(f["mtime"]) for f in job["files"]):
         return "its files are not a list of {path, size, mtime}"
@@ -79,8 +79,10 @@ class Remover:
             except FileNotFoundError:
                 return                                  # taken back
         job, sum = self._read(at)
-        self._answer(self._do(id, job, sum))
-        os.unlink(at)
+        out = self._do(id, job, sum)
+        if os.path.exists(at):                          # else it was taken back, and nobody waits for an answer
+            self._answer(out)
+            os.unlink(at)
 
     @staticmethod
     def _read(path):
@@ -223,6 +225,8 @@ class Remover:
     def _delete(self, job):
         """Deletes the files on the list, and then the folder. Why it stopped, or []."""
         for f in job["files"]:
+            if not os.path.exists(os.path.join(self.jobs, f"{job['id']}.taken.json")):
+                return ["it was taken back"]
             like = (f["size"], f["mtime"])
             try:
                 if self._stat(f["path"], unlink=like) not in (None, like):
@@ -292,8 +296,11 @@ def write(path, what):
 
 def main():
     remover = Remover(log=lambda s: print(s, flush=True))
-    remover.log("the remover is up: " + (", ".join(sorted(
-        f"{v}/{s}" for v in os.listdir(remover.queue) for s in os.listdir(os.path.join(remover.queue, v)))) or "no folders"))
+    try:
+        sees = sorted(f"{v}/{s}" for v in os.listdir(remover.queue) for s in os.listdir(os.path.join(remover.queue, v)))
+    except OSError:                                     # no trash folder is mounted
+        sees = []
+    remover.log("the remover is up: " + (", ".join(sees) or "no folders"))
     while True:
         try:
             remover.tick()

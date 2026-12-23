@@ -90,13 +90,35 @@ class Handing(Base):
         self.assertEqual(got["state"], "waiting")
         self.assertIn("begun", got["why"][0])
         self.assertLessEqual(self.slept, 3700)
+        self.assertEqual(os.listdir(self.jobs), [], "taken back, so nobody goes on with it later")
+
+    def test_an_answer_that_comes_with_the_hour_counts(self):
+        self.up, sleep = False, self.sleep
+
+        def last_moment(s):
+            sleep(s)
+            name = next((n for n in os.listdir(self.jobs) if n.count(".") == 1), None)
+            if name:
+                os.rename(os.path.join(self.jobs, name), os.path.join(self.jobs, name.replace(".json", ".taken.json")))
+        self.remove.sleep = last_moment
+        take_back = self.remove._take_back
+
+        def ended(path):
+            if path.endswith(".taken.json"):
+                os.unlink(path)
+                with open(path.replace(".taken.", ".done."), "w") as f:
+                    json.dump({"id": "x", "state": "removed", "removed": [], "why": []}, f)
+            return take_back(path)
+        self.remove._take_back = ended
+        self.assertEqual(self.ask()["state"], "removed")
 
     def test_a_job_from_before_a_restart_is_taken_back(self):
         # Nobody waits for it any more, and nobody looked whether somebody is watching since.
         self.hand(self.job())
         self.hand(self.job(), "job-7.taken.json")
+        self.hand(self.job(), "job-8.done.json")
         self.service()
-        self.assertEqual(os.listdir(self.jobs), ["job-7.taken.json"])
+        self.assertEqual(os.listdir(self.jobs), [])
 
     def test_two_titles_have_two_ids(self):
         self.assertEqual(self.ask()["state"], "removed")

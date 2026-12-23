@@ -88,7 +88,7 @@ class Trash:
             item = {"id": self._next_id(), "title": name, "from": c, "folder": None, "state": "moving", "list": lists[c],
                     "move": None, "back": None, "at": self.clock(), "until": None, "why": ""}
             try:
-                item["move"] = self.mover.enqueue(c, "the owner", to="trash", files=lists[c])["id"]
+                item["move"] = self.mover.enqueue(c, "the owner", to="trash", name=_stay(item), files=lists[c])["id"]
             except Refused as e:
                 if not n:
                     raise
@@ -214,7 +214,9 @@ class Trash:
             self.removing = folder
         self._said(f"{folder}: deleting {len(item['list'])} files, {_bytes(item['list'])} bytes, for good")
         try:
-            got = self.remove(folder, [{**f, "path": f"{folder}/{f['path']}"} for f in item["list"]])
+            # Without what an earlier job for it had deleted before it broke off.
+            got = self.remove(folder, [{**f, "path": f"{folder}/{f['path']}"} for f in item["list"]
+                                       if os.path.lexists(self._disk(f"{folder}/{f['path']}"))])
         finally:
             self.removing = None
         with self._lock:
@@ -309,6 +311,13 @@ def _junk(name):
 def _bin(path):
     """The trash folder of a path's volume."""
     return "/".join(path.split("/")[:3]) + f"/{NAME}"
+
+
+def _stay(item):
+    """The folder's name in the Trash. Every stay has its own, so an old job of the remover never fits a later one, and two
+    copies of a title on one volume both have a place."""
+    end = f" #{item['id']}"
+    return item["title"].encode()[:255 - len(end)].decode(errors="ignore") + end
 
 
 def _bytes(files):
