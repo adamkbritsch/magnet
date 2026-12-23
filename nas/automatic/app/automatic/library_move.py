@@ -4,11 +4,12 @@
 
 The rename itself is instant; the care is around it. Nothing moves while someone watches, while Plex scans,
 while a copy or an episode is on its way into the folder, or while Visionary has a hand in it (unless Visionary
-asked). An upscale never goes into an automated folder. Before it: every file and Plex item is written to
-a journal, the .nfo writer and Sonarr leave the show alone, and Plex's automatic trash emptying is held off.
-After it: only the new folder is scanned, and unless every item is there under its own key with the same
-labels, watch state and subtitles, the folder is renamed back. Only then is the old folder scanned and Sonarr
-told. A picture Plex changed by itself meanwhile undoes nothing: it is put back from a copy made before.
+asked). An upscale never goes into an automated folder, and a folder with a subtitle file Plex would lose a
+track of is left alone. Before it: every file and Plex item is written to a journal, the .nfo writer and Sonarr
+leave the show alone, and Plex's automatic trash emptying is held off. After it: only the new folder is scanned,
+and unless every item is there under its own key with the same labels, watch state and subtitles, the folder is
+renamed back. Only then is the old folder scanned and Sonarr told. A picture Plex changed by itself meanwhile
+undoes nothing: it is put back from a copy made before.
 
 One at a time. Each step is saved before it starts and can be run again, so a restart carries on.
 """
@@ -23,6 +24,7 @@ import time
 from .nfo.constants import NFO_MOVIE, NFO_SHOW
 from .nfo.names import upscaled
 from .nfo.release import is_visionary_master, parse_release
+from .nfo.subtitles import idx_tracks
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
 from .pictures import Pictures
 from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, differences, lost_subtitles
@@ -278,6 +280,11 @@ class LibraryMove:
             raise Refused("there is no such folder")
         if os.path.lexists(self._disk(job["dest"])):
             raise Refused("a folder of that name is already where it would go")
+        for p in _listing(self._disk(job["src"])):
+            tracks = idx_tracks(os.path.join(self._disk(job["src"]), p)) if p.lower().endswith(".idx") else 0
+            if tracks > 1:
+                raise Refused(f"{os.path.basename(p)} holds {tracks} subtitle tracks, and Plex keeps only one of them "
+                              "after any change to its folder")
         if job["to"] == "rename":
             for root in self.roots().tv:
                 if os.path.lexists(self._disk(f"{root}/{job['name']}")):

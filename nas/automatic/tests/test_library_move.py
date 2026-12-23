@@ -376,6 +376,54 @@ class Refusals(Base):
         self.assertEqual(self.mover.enqueue(self.src + "/", "test"), first)
 
 
+def idx(*languages):
+    """An .idx file with one subtitle track for each language."""
+    return b"# VobSub index file, v7 (do not modify this line!)\r\nsize: 720x576\r\n\r\nlangidx: 0\r\n" + b"".join(
+        f"\r\nid: {x}, index: {n}\r\n# alt: {x}\r\ntimestamp: 00:00:0{n}:000, filepos: 000000000\r\n".encode()
+        for n, x in enumerate(languages))
+
+
+class TwoTracks(Base):
+    """An .idx with several subtitle tracks: Plex keeps only one after any change to its folder."""
+    REL = f"tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.IDX"
+
+    def assertLeftAlone(self, got):
+        self.assertEqual(got["state"], "refused", got)
+        self.assertIn(f"{SHOW} - S01E02.IDX holds 2 subtitle tracks", got["error"])
+        self.assertUntouched()
+        self.assertEqual([c for c in self.plex.calls if c[0] != "get"], [])
+
+    def test_a_folder_with_one_is_never_moved(self):
+        self.put(self.REL, idx("en", "zh"))
+        self.assertLeftAlone(self.move())
+
+    def test_nor_given_another_name(self):
+        self.put(self.REL, idx("en", "zh"))
+        self.assertLeftAlone(self.move(name="Example Show"))
+
+    def test_a_track_without_a_language_counts(self):
+        self.put(self.REL, idx("en", "--"))
+        self.assertLeftAlone(self.move())
+
+    def test_one_track_is_no_reason(self):
+        self.put(self.REL, idx("en"))
+        self.assertEqual(self.move()["state"], "moved")
+
+    def test_one_that_arrives_while_the_journal_is_written_stops_the_move(self):
+        others = self.mover.items.others_views
+        self.plex.items["11"]["extras"] = [{"rk": "50", "title": "Making It", "views": 0, "offset": 0,
+                                            "file": f"/media/tv-automated/{SHOW}/Season 1/Featurettes/Making It.mkv"}]
+
+        def arrives(rk):
+            self.put(self.REL, idx("en", "zh"))
+            return others(rk)
+        self.mover.items.others_views = arrives
+        got = self.move()
+        self.assertEqual(got["state"], "failed", got)
+        self.assertIn("2 subtitle tracks", got["error"])
+        self.assertUntouched()
+
+
 class ShowMoves(Base):
     def test_a_show_moves_and_everything_is_put_back_as_it_was(self):
         got = self.move()
