@@ -1,6 +1,7 @@
 """The .nfo service: the context its runners share (W1's writer and watcher, W4's link checks
 and searches), and what the /v1/nfo endpoints do."""
 import importlib
+import json
 import os
 import time
 from dataclasses import dataclass, replace
@@ -244,6 +245,30 @@ class Nfo:
     def weak(self, below=WEAK_BELOW):
         return [{k: i[k] for k in ("path", "kind", "redownload", "reason")} for i in self.ctx.store.nfo_items()
                 if i["redownload"] is not None and i["redownload"] < below]
+
+    # -- the shows with missing episodes (W6; it only lists them) ------------------------
+    def missing(self):
+        """Every show with confirmed missing episodes, most first, and the free space where it lives."""
+        out, free = [], {}
+        for i in self.ctx.store.nfo_items("show"):
+            n = json.loads(i["missing"] or "{}")
+            if not n.get("n"):
+                continue
+            volume = next((r for r in sorted(self.ctx.paths.relay_map, key=len, reverse=True)
+                           if i["path"].startswith(r.rstrip("/") + "/")), "")
+            if volume not in free:
+                free[volume] = self._free(volume)
+            out.append({"show": i["path"].rsplit("/", 1)[-1], "missing_real": n["n"], "with_links": n["linked"],
+                        "est_bytes": n["bytes"], "volume": volume, "volume_free_bytes": free[volume]})
+        return sorted(out, key=lambda m: (-m["missing_real"], m["show"]))
+
+    def _free(self, volume):
+        """The bytes free on a volume, None when it can't be read."""
+        try:
+            st = os.statvfs(self.ctx.paths.to_disk(volume) or "")
+        except OSError:
+            return None
+        return st.f_bavail * st.f_frsize
 
     # -- the Mac's live searches (W4's search module, W5's queue) ------------------------
     def _search(self):

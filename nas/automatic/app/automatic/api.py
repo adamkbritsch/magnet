@@ -1301,6 +1301,8 @@ def make_handler(api):
                         return self._json(200, n.known(body))
                     if path == "/v1/nfo/weak" and method == "GET":
                         return self._json(200, n.weak(int(q.get("below") or WEAK_BELOW)))
+                    if path == "/v1/nfo/missing" and method == "GET":
+                        return self._json(200, n.missing())
                     try:
                         if path == "/v1/nfo/live/next" and method == "GET":
                             return self._json(200, n.live_next(str(q.get("site") or ""), int(q.get("limit") or 10)))
