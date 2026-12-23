@@ -6,7 +6,7 @@ from unittest import mock
 
 from automatic.nfo import check, scoring, search
 from automatic.nfo.constants import MAX_LINKS
-from automatic.nfo.doc import Episode, Found, Link, Quality, Search, Season, ShowDoc, UniqueId
+from automatic.nfo.doc import Episode, Found, Link, Quality, Search, Season, ShowDoc, UniqueId, derive
 from automatic.nfo.match import RULES
 from automatic.nfo.types import Check, Candidate
 from test_nfo_runners import NOW, SearchFixture, ago, hx, res, uri
@@ -131,6 +131,45 @@ class Steps(ShowFixture):
         self.ctx.store.put(search.SHOW_PREFIX + SHOW, {"last": ago(days=1), "result": "matched", "next": "", "rules": RULES - 1})
         search.tick(self.ctx)
         self.assertEqual(self.out(), [COMPLETE, RANGE])
+
+
+class Missing(ShowFixture):
+    """An episode that is not on the NAS and that no link has makes its season's number 0. A search for the files that
+    are here goes by theirs."""
+    def lacking(self, seeders=60, missing=True):
+        done = Search(last=ago(days=8), result="matched", rules=RULES)
+        eps = [[ep(s, n, search=done) for n in (1, 2)] + [Episode(key=f"S{s:02d}E03", on_nas=not missing, file="" if missing else "x.mkv",
+                                                                  quality=Quality(resolution="1080p"), search=done)] * missing for s in (1, 2)]
+        links = [link(f"L{i}", i, f"S{s:02d}E{n:02d}", "episode", seeders, group=g, size=2 * 10 ** 9 + i * 10 ** 7)
+                 for i, (s, n, g) in enumerate(((s, n, g) for s in (1, 2) for n in (1, 2) for g in ("AAA", "BBB", "CCC")), 1)]
+        self.ctx.docs[SHOW] = self.doc = show(*eps, links=links)
+        for ln in links:
+            self.ctx.store.put(check.META_FILES_PREFIX + ln.infohash, {"at": ago(days=1), "verdict": "ok", "files": [[ln.name + ".mkv", ln.size]]})
+        self.ctx.store.put(search.TITLE_LOOKUP_KEY, {search.show_title("Example Show")[0]: {"at": NOW.isoformat(), "n": 1}})
+        derive(self.doc)
+        scoring.rate(self.doc, self.ctx.store, SHOW)
+        self.ctx.store.put(search.SHOW_PREFIX + SHOW, {"last": ago(days=8), "result": "matched", "next": "", "rules": RULES})
+
+    def due(self):
+        return [t["where"][1] for t in search._targets(self.ctx, self.ctx.now)]
+
+    def test_files_with_good_links_are_not_searched_again_each_week_for_it(self):
+        self.lacking()
+        self.assertEqual([s.redownload for s in self.doc.seasons] + [self.doc.summary.redownload], [0, 0, 0], "the number itself stays")
+        self.assertEqual(self.due(), [])
+        self.assertEqual([s.redownload for s in self.doc.seasons], [0, 0])
+
+    def test_files_with_weak_links_still_are(self):
+        self.lacking(seeders=1)
+        self.assertEqual(self.due(), ["all"])
+        self.ctx.store.put(search.SHOW_PREFIX + SHOW, {"last": ago(days=1), "result": "no-match", "next": ago(days=-29), "rules": RULES})
+        self.ctx.store.put(search.SCAN_IDLE_KEY, "")
+        self.assertEqual(self.due()[:2], ["S01", "S02"])
+
+    def test_the_missing_episode_keeps_its_own_turn(self):
+        self.lacking()
+        self.ctx.store.put(search.SEARCH_MISSING_KEY, True)
+        self.assertEqual(self.due(), ["S01E03", "S02E03"])
 
 
 class Unsafe(ShowFixture):

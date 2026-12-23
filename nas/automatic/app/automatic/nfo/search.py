@@ -1352,8 +1352,9 @@ def _rules_of(searches, links) -> int:
                + [ln.rules or 0 for ln in links if ln.found.how == "search"], default=RULES)
 
 
-def _items(target, doc):
-    """A doc's backfill items (see backfill_targets), each with its target, unit and version file."""
+def _items(target, doc, here=None):
+    """A doc's backfill items (see backfill_targets), each with its target, unit and version file. here: the numbers of
+    a show's files (scoring.of_files): its own search and its seasons' go by those."""
     out = []
     imdb = _imdb(doc)
     if hasattr(doc, "versions"):
@@ -1371,7 +1372,7 @@ def _items(target, doc):
     if len(real) > 1 and any(e.on_nas for s in doc.seasons for e in s.episodes):
         whole = [ln for ln in doc.links if ln.kind in WHOLE_KINDS]
         out.append({"id": f"{target}|{WHOLE}", "kind": "show", "title": doc.title, "year": None, "version": doc.edition,
-                    "also": also, "release": "", "made_from": None, "search": None, "score": doc.summary.redownload,
+                    "also": also, "release": "", "made_from": None, "search": None, "score": (here or {}).get(None, doc.summary.redownload),
                     "alive_links": sum(ln.status == "alive" for ln in whole), "season": None, "last_season": max(real),
                     "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "rules": _rules_of([], whole),
                     "_where": [target, WHOLE, "show", ""]})
@@ -1386,7 +1387,7 @@ def _items(target, doc):
             out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
                         "also": also,
                         "release": next((e.release for e in eps if e.release), ""), "made_from": None,
-                        "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
+                        "search": _asdict(state), "score": (here or {}).get(season.number, season.redownload), "alive_links": alive, "season": season.number,
                         "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""],
                         "rules": _rules_of(states, [l for l in doc.links if _covers(l, unit)])})
         for e in episodes:
@@ -1438,19 +1439,19 @@ def _record_units(it, doc):
     return [unit]
 
 
-def _unsafe(doc, season) -> bool:
+def _unsafe(doc, season, score) -> bool:
     """Is a season still under SAFE_SCORE now that every link it has is checked?"""
     links = [ln for ln in doc.links if _covers(ln, f"S{season.number:02d}")]
-    return season.redownload is not None and season.redownload < SAFE_SCORE \
+    return score is not None and score < SAFE_SCORE \
         and bool(links) and all(ln.checks for ln in links)
 
 
-def _by_steps(ctx, target, doc, items, waits, now) -> list:
+def _by_steps(ctx, target, doc, items, waits, now, here) -> list:
     """A show's items, a step at a time: the whole show, then its seasons, then its episodes (the owner, 12-23).
     While a step is due, out or not yet written (waits(item)), the smaller ones under it are left out, since a pack may
     cover them. An episode's own search is told apart from its season's, which is recorded on every episode and says
     nothing about their own releases (12-23: they would wait 30 days with it): it is asked once by itself after that,
-    when no link covers it or its season isn't safe."""
+    when no link covers it or its season isn't safe (here: scoring.of_files, for the files that are here)."""
     if hasattr(doc, "versions"):
         return items
     said = ctx.store.get(SHOW_PREFIX + target) or {}
@@ -1461,7 +1462,7 @@ def _by_steps(ctx, target, doc, items, waits, now) -> list:
             return [it]
     season_of = {e.key: f"S{x.number:02d}" for x in doc.seasons for e in x.episodes}
     held = {it["_where"][1] for it in items if it["kind"] == "season" and (waits(it) or backfill_targets([it], now, 1))}
-    unsafe = {f"S{x.number:02d}" for x in doc.seasons if _unsafe(doc, x)}
+    unsafe = {f"S{x.number:02d}" for x in doc.seasons if _unsafe(doc, x, here[x.number])}
     own = set(ctx.store.get(OWN_PREFIX + target, []) or [])
     out = []
     for it in items:
@@ -1503,7 +1504,7 @@ def _targets(ctx, now, flying=frozenset()):
     year, title and special version come with them. When only missing episodes are due, only their shows are read
     for an hour: there can be thousands, and each job would read the whole library. They are left out until
     SEARCH_MISSING_KEY is on."""
-    from . import check
+    from . import check, scoring
     idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
     if idle is not None and now < idle:
         return []
@@ -1540,8 +1541,9 @@ def _targets(ctx, now, flying=frozenset()):
 
         def waits_for(it):
             return tuple(it["_where"]) in flying or any(f"{target}|{u}" in recent for u in _record_units(it, doc))
-        due = [it for it in _items(target, doc) if absent or not it.get("missing")]
-        for it in _by_steps(ctx, target, doc, due, waits_for, now):
+        here = scoring.of_files(doc, ctx.store, target) if hasattr(doc, "seasons") else {}
+        due = [it for it in _items(target, doc, here) if absent or not it.get("missing")]
+        for it in _by_steps(ctx, target, doc, due, waits_for, now, here):
             if waits_for(it):
                 continue
             items[it["id"]] = it

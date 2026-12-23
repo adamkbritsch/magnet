@@ -80,6 +80,18 @@ def _reason(live, uncovered, score):
     return "low odds" if score < LOW_SCORE else ""
 
 
+def of_files(doc, store, target="") -> dict:
+    """{season number: its number, None: the show's} without the episodes that are missing on the NAS: a season that
+    lacks one nobody shares stands at 0, however good the links of its files are."""
+    if not any(not e.on_nas and not e.missing for s in doc.seasons for e in s.episodes):
+        here = doc
+    else:
+        here = replace(doc, summary=replace(doc.summary), seasons=[
+            replace(s, episodes=[e for e in s.episodes if e.on_nas or e.missing]) for s in doc.seasons])
+        rate(here, store, target)
+    return {None: here.summary.redownload, **{s.number: s.redownload for s in here.seasons}}
+
+
 def rate(doc, store, target="", choices=True):
     """Fill the numbers of a doc that derive() just went over. Returns why the lowest one is low, for the weak
     list ("" when it is not). Nothing looked for yet: no numbers, for that is unknown, not zero. choices False: the
