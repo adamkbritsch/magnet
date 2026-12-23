@@ -2,7 +2,7 @@
 
     ... | docker exec -i magnet-automatic python -m automatic.plays_import [--dry-run]
 
-It prints counts, never a title. A second run adds nothing. Undo: DELETE FROM plays WHERE source='tautulli'."""
+It prints counts, never a title. A second run adds nothing. To undo it, delete the rows whose source is "tautulli" (by hand: the service never prunes)."""
 import json
 import os
 import sys
