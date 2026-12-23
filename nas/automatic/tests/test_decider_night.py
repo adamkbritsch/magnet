@@ -63,7 +63,8 @@ class WholeNight(unittest.TestCase):
         self.decider.clock.clock = self.tags.clock.clock = lambda: self.now
         self.rows = service.make_rows(self.decider)
         self.plays = PlayLog(self.store, lambda: {"MediaContainer": {"Metadata": self.playing}}, clock=lambda: self.now, log=self.lines.append,
-                             details=lambda key: plex.get(f"/library/metadata/{key}")["Metadata"][0], after=self.tags.tick)
+                             details=lambda key: plex.get(f"/library/metadata/{key}")["Metadata"][0], after=self.tags.tick,
+                             libraries=self.decider.libraries)
         gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""), known={})
         api = API(gate, None, self.store, "tok", ("/downloads/", "/seedbox/downloads/"), log=self.lines.append)
         api.decider = self.decider

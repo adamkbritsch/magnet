@@ -33,16 +33,38 @@ def _play(meta):
             "duration_s": _seconds(meta.get("duration")), "reached_s": _seconds(meta.get("viewOffset"))}
 
 
+class Libraries:
+    """The libraries the owner named. A title is read and kept only when it is in one of them."""
+
+    def __init__(self, names, sections):
+        """sections() -> {library's name: Plex's number}, and it may raise."""
+        self.names, self.sections, self._known = tuple(names), sections, {}
+
+    def numbers(self):
+        """Their numbers in Plex now. It raises when Plex doesn't answer."""
+        self._known = self.sections()
+        return {self._known[name] for name in self.names if name in self._known}
+
+    def __contains__(self, section):
+        """Plex is asked only about a number it hasn't named yet. No answer is a no."""
+        if self.names and section and section not in self._known.values():
+            try:
+                self.numbers()
+            except Exception:               # whatever Plex's client raises
+                return False
+        return any(self._known.get(name) == section for name in self.names)
+
+
 class PlayLog:
     """A play is (sessionKey, ratingKey). It is new when the previous poll did not list it; the
     plays under way are kept in kv plays.open, so a restart mid-stream goes on with the same rows.
 
     watched_s counts the time between two looks that both say "playing", so a paused play counts nothing."""
 
-    def __init__(self, store, fetch, clock=time.time, log=print, details=None, after=None):
+    def __init__(self, store, fetch, clock=time.time, log=print, details=None, after=None, libraries=None):
         """details(rating key) -> one item of Plex: a played title's year, genres and length, read once and only
-        while nobody watches. after(quiet): called after every look; quiet: no film or episode is open."""
-        self.after = after
+        while nobody watches, and only in libraries (Libraries; None: none). after(quiet): called after every look; quiet: no film or episode is open."""
+        self.after, self.libraries = after, libraries or Libraries((), dict)
         self.store, self.fetch, self.clock, self.log, self.details = store, fetch, clock, log, details
         self._failed_logged = float("-inf")
 
@@ -91,12 +113,15 @@ class PlayLog:
 
     def _title_due(self, p, meta):
         key = meta.get("grandparentRatingKey") if p["kind"] == "episode" else p["rating_key"]
-        if p["kind"] != "other" and p["guid"] and key and p["guid"] not in self.store.titles():
-            self.store.update("plays.titles_due", lambda due: {**(due or {}), p["guid"]: [str(key), 0]})
+        if p["kind"] != "other" and p["guid"] and key and p["section"] in self.libraries and p["guid"] not in self.store.titles():
+            self.store.update("plays.titles_due", lambda due: {**(due or {}), p["guid"]: [str(key), 0, p["section"]]})
 
     def _read_titles(self):
         due = self.store.get("plays.titles_due") or {}
-        for guid, (key, tries) in list(due.items())[:TITLES_AT_ONCE]:
+        for guid, (key, tries, section) in list(due.items())[:TITLES_AT_ONCE]:
+            if section not in self.libraries:               # no longer named
+                del due[guid]
+                continue
             try:
                 m = self.details(key)
                 self.store.title_put(guid, "show" if m.get("type") == "show" else "movie", m.get("title") or "", m.get("year"),
@@ -104,7 +129,7 @@ class PlayLog:
                                      round(m["duration"] / 60_000) if m.get("duration") else None)
                 del due[guid]
             except Exception as e:
-                due[guid] = [key, tries + 1]
+                due[guid] = [key, tries + 1, section]
                 if tries + 1 >= TITLE_TRIES:
                     del due[guid]
                     self.log(f"plays: Plex gives nothing for a played title: {type(e).__name__}")

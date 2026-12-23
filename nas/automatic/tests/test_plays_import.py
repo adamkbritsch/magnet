@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
+from automatic.plays import Libraries
 from automatic.plays_import import Shows, copy, main
 from automatic.store import Store
 
@@ -26,7 +27,8 @@ class FakePlex:
         if self.down:
             raise OSError("timed out")
         if path == "/library/sections":
-            return {"Directory": [{"key": "2", "type": "movie"}, {"key": "4", "type": "show"}]}
+            return {"Directory": [{"key": "2", "type": "movie", "title": "Films"}, {"key": "4", "type": "show", "title": "Shows"},
+                                  {"key": "9", "type": "show", "title": "Home Videos"}]}
         if path == "/library/sections/4/all?type=2":
             return {"Metadata": [{k: s[k] for k in ("ratingKey", "title", "year", "guid") if k in s} for s in self.shows.values()]}
         key = path.rsplit("/", 1)[1]
@@ -41,7 +43,7 @@ class Copy(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
         self.store.put("plays.detail_since", 50_000.0)
-        self.plex, self.previewed = FakePlex(SHOW), []
+        self.plex, self.previewed, self.named = FakePlex(SHOW), [], ["Films", "Shows"]
 
     def line(self, ref=7, **kw):
         return {"ref": ref, "at": 1000, "last": 1600, "watched_s": 600, "reached_s": 500, "duration_s": 1440, "section": "4", "rating_key": "501",
@@ -58,7 +60,8 @@ class Copy(unittest.TestCase):
 
     def run_it(self, *lines, dry=False, owner="1"):
         out = io.StringIO()
-        code = copy(self.store, io.StringIO("".join(json.dumps(p) + "\n" for p in lines)), Shows(self.plex.get), owner, self.preview, dry, out)
+        code = copy(self.store, io.StringIO("".join(json.dumps(p) + "\n" for p in lines)), Shows(self.plex.get),
+                    Libraries(self.named, lambda: {"Films": "2", "Shows": "4", "Home Videos": "9"}), owner, self.preview, dry, out)
         self.said = out.getvalue()
         return code
 
@@ -102,6 +105,22 @@ class Copy(unittest.TestCase):
             self.run_it(self.line(n))
             self.assertIn("added 0", self.said, shows)
             self.assertIn("without a show 1", self.said)
+
+    def test_a_play_from_another_library_is_not_copied(self):
+        self.run_it(self.line(section="9"), {**self.film(), "section": "9"}, self.film(10))
+        self.assertEqual(([p["session"] for p in self.store.plays()], list(self.store.titles()), self.plex.asked),
+                         (["tautulli:10"], ["plex://movie/m1"], []))
+        self.assertIn("read 3, added 1, already there 0, too new 0, without a show 0, from other libraries 2", self.said)
+
+    def test_a_show_is_looked_for_in_the_named_libraries_only(self):
+        self.run_it(self.line(show_key=""))
+        self.assertEqual(self.plex.asked, ["/library/sections", "/library/sections/4/all?type=2", "/library/metadata/500"])
+
+    def test_with_no_library_named_nothing_is_copied(self):
+        self.named = []
+        self.assertEqual(self.run_it(self.line(), self.film()), 1)
+        self.assertEqual((self.store.plays(), self.store.titles(), self.plex.asked), ([], {}, []))
+        self.assertIn("no library is named", self.said)
 
     def test_a_show_made_after_the_episode_is_another_one(self):
         self.plex = FakePlex({**SHOW, "ratingKey": "600"}, {**SHOW, "ratingKey": "601", "guid": "plex://show/s2", "year": 2024})
@@ -155,7 +174,7 @@ class Copy(unittest.TestCase):
                     return {"Metadata": [s for s in self.shows.values() if s["guid"].rsplit("/", 1)[1] == path[-2:]]}
                 return super().get(path)
         lines = [self.line(at=now - 9000, last=now - 8000), self.line(8, at=now - 9000, last=now - 8000, show_key="600", title="Third Show")]
-        env = {"DATA_DIR": self.tmp, "RELAY_MAP": "/queue/Disk2=/vol2", "PLEX_MAP": "/vol2=/data/disk2", "LIBRARY_MAP": "", "OWNER_TZ": "", "OWNER_ACCOUNT": ""}
+        env = {"DATA_DIR": self.tmp, "RELAY_MAP": "/queue/Disk2=/vol2", "PLEX_MAP": "/vol2=/data/disk2", "LIBRARY_MAP": "", "OWNER_TZ": "", "OWNER_ACCOUNT": "", "DECIDER_LIBRARIES": "Films|Shows"}
         for args, said in ((["--dry-run"], "shows that would be kept: 2, of them without a folder: 1"), ([], "read 2, added 2,")):
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.plex_access", lambda: ("http://plex.invalid", "x")), \

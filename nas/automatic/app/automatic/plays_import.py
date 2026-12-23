@@ -13,7 +13,7 @@ class Shows:
     """A show as Plex has it now. Tautulli knows only its item number and its title."""
 
     def __init__(self, get):
-        self.get, self._known, self._titles = get, {}, None
+        self.get, self.sections, self._known, self._titles = get, set(), {}, None       # sections: where a title is looked for
 
     def find(self, key, title, year):
         """The show's metadata, or None. year is an episode's: a show with this title that is younger is another one."""
@@ -43,7 +43,7 @@ class Shows:
         if self._titles is None:
             self._titles = {}
             for section in self.get("/library/sections").get("Directory") or []:
-                if section.get("type") == "show":
+                if section.get("type") == "show" and section["key"] in self.sections:
                     for m in self.get(f"/library/sections/{section['key']}/all?type=2").get("Metadata") or []:
                         self._titles.setdefault(m["title"].casefold(), []).append((m["ratingKey"], m["guid"], m.get("year")))
         return self._titles
@@ -56,18 +56,24 @@ def _row(line, guid, owner):
                                     "season", "episode")}}
 
 
-def copy(store, lines, shows, owner, preview, dry, out):
-    """owner: the owner's account. preview(plays): Tags.preview. The exit code; nothing is written unless all of it could be read."""
+def copy(store, lines, shows, libraries, owner, preview, dry, out):
+    """libraries: Libraries; a play from another one is left out. owner: the owner's account. preview(plays): Tags.preview. The exit code; nothing is written unless all of it could be read."""
     since = store.get("plays.detail_since")
     if since is None:
         print("the play log has not begun: nothing copied", file=out)
         return 1
+    if not libraries.names:
+        print("no library is named (DECIDER_LIBRARIES): nothing copied", file=out)
+        return 1
     have, known = {p["session"] for p in store.plays()}, store.titles()
-    plays, titles, read, there, new, lost = [], {}, 0, 0, 0, 0
+    plays, titles, read, there, new, lost, other = [], {}, 0, 0, 0, 0, 0
     try:
+        shows.sections = libraries.numbers()
         for line in map(json.loads, lines):
             read += 1
-            if f"tautulli:{line['ref']}" in have:
+            if line["section"] not in shows.sections:
+                other += 1
+            elif f"tautulli:{line['ref']}" in have:
                 there += 1
             elif line["at"] >= since:
                 new += 1
@@ -92,7 +98,8 @@ def copy(store, lines, shows, owner, preview, dry, out):
         for guid, title in titles.items():
             if guid not in known:
                 store.title_put(guid, *title)
-    print(f"read {read}, {'would add' if dry else 'added'} {len(plays)}, already there {there}, too new {new}, without a show {lost}", file=out)
+    print(f"read {read}, {'would add' if dry else 'added'} {len(plays)}, already there {there}, too new {new}, without a show {lost}, "
+          f"from other libraries {other}", file=out)
     if dry:
         print("shows that would be kept: {}, of them without a folder: {}".format(*preview(plays)), file=out)
     return 0
@@ -102,7 +109,7 @@ def main(argv):
     if argv not in ([], ["--dry-run"]):
         print("usage: python -m automatic.plays_import [--dry-run]", file=sys.stderr)
         return 2
-    from .__main__ import make_tags, plex_access
+    from .__main__ import make_tags, named_libraries, plex_access
     from .nfo.dryrun import library
     from .seasons import Plex
     from .store import Store
@@ -112,7 +119,7 @@ def main(argv):
     data, plex = os.environ.get("DATA_DIR", "/data"), Plex(*px, timeout=20)
     store = Store(os.path.join(data, "automatic.db"))
     tags = make_tags(store, library(data), plex)
-    return copy(store, sys.stdin, Shows(plex.get), tags.owner, tags.preview, bool(argv), sys.stdout)
+    return copy(store, sys.stdin, Shows(plex.get), named_libraries(plex), tags.owner, tags.preview, bool(argv), sys.stdout)
 
 
 if __name__ == "__main__":

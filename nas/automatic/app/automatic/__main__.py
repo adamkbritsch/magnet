@@ -19,7 +19,7 @@ from .space import SeedboxSpace
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
 from .plexmatch import PlexMatch
-from .plays import PlayLog, plex_sessions
+from .plays import Libraries, PlayLog, plex_sessions
 from .sonarr import Sonarr, read_api_key
 from .sources import Prowlarr, ProwlarrError, SourceSync, read_api_key as prowlarr_key
 from .store import Store
@@ -179,6 +179,11 @@ def owner_account():
     return os.environ.get("OWNER_ACCOUNT", "").strip() or "1"       # Plex gives the server's owner account 1
 
 
+def named_libraries(plex):
+    names = [name.strip() for name in os.environ.get("DECIDER_LIBRARIES", "").split("|") if name.strip()]
+    return Libraries(names, lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
+
+
 def make_decider(store, data, plex):
     """The owner's AI, if one is connected. plex: its client, or None."""
     from .decider.ask import Asker
@@ -186,11 +191,9 @@ def make_decider(store, data, plex):
     from .decider.service import Decider
     clock, zone = owner_clock()
     keys = KeyFile(data)
-    libraries = [name.strip() for name in os.environ.get("DECIDER_LIBRARIES", "").split("|") if name.strip()]
-    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=libraries, log=log, private=os.path.join(data, "decider"),
+    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log, private=os.path.join(data, "decider"),
                    owner=owner_account(),
-                   rows=os.environ.get("DECIDER_ROWS", "").strip().lower() == "on",
-                   sections=lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
+                   rows=os.environ.get("DECIDER_ROWS", "").strip().lower() == "on")
 
 
 def make_rows(decider):
@@ -336,7 +339,7 @@ def main():
         threading.Thread(target=rows.run, name="rows", daemon=True).start()
     if px:
         api.tags = make_tags(store, nfo, item)
-        plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick,
+        plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick, libraries=api.decider.libraries,
                         details=lambda key: item.get(f"/library/metadata/{key}")["Metadata"][0])
         threading.Thread(target=plays.run, name="plays", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))

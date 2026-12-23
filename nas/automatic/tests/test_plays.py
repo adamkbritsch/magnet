@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from automatic.plays import PlayLog
+from automatic.plays import Libraries, PlayLog
 from automatic.store import Store
 
 APP = os.path.join(os.path.dirname(__file__), "..", "app", "automatic")
@@ -107,6 +107,9 @@ EPISODE = {"type": "episode", "ratingKey": "501", "guid": "plex://episode/e1", "
            "duration": 1_440_000, "librarySectionID": 4, "Media": [{"Part": [{"file": "/data/disk2/TV-Shows/Example Show/e04.mkv"}]}]}
 FILM = {"type": "movie", "ratingKey": "77", "guid": "plex://movie/m1", "title": "Quiet Orbit", "year": 2019,
         "duration": 6_240_000, "librarySectionID": "2", "Genre": [{"tag": "Science Fiction"}, {"tag": "Drama"}]}
+
+
+ALL = Libraries(["Films", "Shows"], lambda: {"Films": "2", "Shows": "4"})
 
 
 class Progress(Log):
@@ -219,7 +222,7 @@ class Progress(Log):
         def details(key):
             asked.append(key)
             return items[key]
-        log = self.log(details=details)
+        log = self.log(details=details, libraries=ALL)
         self.look("playing", 0, log=log), self.look("playing", 0, log=log, item=FILM)
         self.assertEqual(asked, [], "somebody is watching")
         self.playing()
@@ -234,19 +237,80 @@ class Progress(Log):
         log.tick()
         self.assertEqual(len(asked), 2, "known by now")
 
+    def third(self, libraries):
+        """What is asked and kept of a film from a third library, and of one from Films."""
+        asked = []
+
+        def details(key):
+            asked.append(key)
+            return {"77": FILM, "88": {**FILM, "guid": "plex://movie/m2", "title": "Quiet Bay"}}[key]
+        log = self.log(details=details, libraries=libraries)
+        self.look("playing", 0, log=log, item={**FILM, "ratingKey": "88", "guid": "plex://movie/m2", "librarySectionID": 9})
+        self.look("playing", 0, log=log, item={**FILM, "librarySectionID": 2})
+        due = self.store.get("plays.titles_due") or {}
+        self.playing()
+        log.tick()
+        return asked, sorted(due), sorted(self.store.titles())
+
+    def test_only_titles_of_the_named_libraries_are_asked_for_and_kept(self):
+        libraries = Libraries(["Films", "Shows"], lambda: {"Films": "2", "Shows": "4", "Home Videos": "9"})
+        self.assertEqual(self.third(libraries), (["77"], ["plex://movie/m1"], ["plex://movie/m1"]))
+        self.assertEqual(len(self.store.plays()), 2, "the play itself is in the log")
+
+    def test_with_no_library_named_no_title_is_kept_and_plex_is_not_asked(self):
+        asked = []
+        for libraries in (Libraries([], lambda: asked.append(1) or {"Films": "2"}), None):
+            self.assertEqual(self.third(libraries), ([], [], []))
+        self.assertEqual(asked, [])
+
+    def test_a_library_that_is_no_longer_named_is_left_alone_from_then_on(self):
+        asked, names = [], lambda: {"Films": "2"}
+        self.look("playing", 0, log=self.log(details=asked.append, libraries=Libraries(["Films"], names)), item={**FILM, "librarySectionID": 2})
+        self.playing()
+        self.log(details=asked.append, libraries=Libraries([], names)).tick()
+        self.assertEqual((asked, self.store.get("plays.titles_due")), ([], {}))
+
     def test_a_title_plex_cannot_give_is_dropped_after_a_few_tries(self):
         asked = []
 
         def details(key):
             asked.append(key)
             raise OSError("404")
-        log = self.log(details=details)
+        log = self.log(details=details, libraries=ALL)
         self.look("playing", 0, log=log)
         self.playing()
         for _ in range(9):
             self.now[0] += 60
             log.tick()
         self.assertEqual((len(asked), self.store.titles()), (3, {}))
+
+
+class Named(unittest.TestCase):
+    """The libraries the owner named."""
+
+    def setUp(self):
+        self.known, self.asked = {"Films": "2", "Home Videos": "9"}, 0
+
+    def sections(self):
+        self.asked += 1
+        if self.known is None:
+            raise OSError("timed out")
+        return dict(self.known)
+
+    def test_plex_is_asked_once_and_again_for_a_section_it_did_not_name(self):
+        named = Libraries(["Films", "Shows"], self.sections)
+        self.assertEqual([("2" in named), ("9" in named), ("2" in named), ("" in named), self.asked], [True, False, True, False, 1])
+        self.known["Shows"] = "11"
+        self.assertEqual([("11" in named), ("11" in named), self.asked], [True, True, 2])
+
+    def test_a_section_plex_cannot_name_is_not_one_of_them(self):
+        self.known = None
+        named = Libraries(["Films"], self.sections)
+        self.assertNotIn("2", named)
+        self.assertRaises(OSError, named.numbers)
+        self.known = {"Films": "2"}
+        self.assertIn("2", named)
+        self.assertEqual(named.numbers(), {"2"})
 
 
 if __name__ == "__main__":

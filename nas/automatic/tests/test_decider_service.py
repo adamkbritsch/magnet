@@ -20,6 +20,7 @@ from automatic.decider.ask import Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import KeyFile, load
 from automatic.decider.service import COMPANY, Decider
+from automatic.plays import Libraries
 from automatic.store import Store
 from fake_ai import FakeAI
 
@@ -61,7 +62,7 @@ class Service(unittest.TestCase):
     def make(self, zone="Europe/Berlin", libraries=("Films", "Shows"), on=True):
         clock = OwnerClock(zone, lambda: self.now)
         self.decider = Decider(self.store, self.keys, Asker(self.store, self.keys, clock, self.lines.append), clock, zone=zone,
-                               rows=on, libraries=libraries, sections=self.sections, private=self.tmp, log=self.lines.append)
+                               rows=on, libraries=Libraries(libraries, self.sections), private=self.tmp, log=self.lines.append)
 
     def sections(self):
         if self.plex is None:
@@ -381,11 +382,11 @@ class Wiring(unittest.TestCase):
 
     def test_nothing_set_is_off(self):
         d = self.made()
-        self.assertEqual((d.rows, d.zone, d.libraries, d.clock.month()), (False, "", (), datetime.now(timezone.utc).strftime("%Y-%m")))
+        self.assertEqual((d.rows, d.zone, d.libraries.names, d.clock.month()), (False, "", (), datetime.now(timezone.utc).strftime("%Y-%m")))
 
     def test_the_settings(self):
         d = self.made(DECIDER_ROWS="on", DECIDER_LIBRARIES="Films | Shows|", OWNER_TZ="Europe/Berlin")
-        self.assertEqual((d.rows, d.zone, d.libraries, d.sections()), (True, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
+        self.assertEqual((d.rows, d.zone, d.libraries.names, d.libraries.sections()), (True, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
 
     def test_a_zone_that_is_none_is_no_zone(self):
         self.assertEqual(self.made(OWNER_TZ="Mars/Base").zone, "")

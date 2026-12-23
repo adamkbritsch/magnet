@@ -56,12 +56,12 @@ def _whole(value, least, most, what):
 
 
 class Decider:
-    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, sections, private, log, owner="1"):
-        """zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: Plex library names;
-        sections() -> {name: Plex's number}, and it may raise; private: the folder with the owner's own words and examples;
+    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, private, log, owner="1"):
+        """zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: plays.Libraries, the
+        ones the AI may hear of; private: the folder with the owner's own words and examples;
         owner: the Plex account whose plays are the viewer's."""
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
-        self.zone, self.rows, self.libraries, self.sections, self.private = zone, rows, tuple(libraries), sections, private
+        self.zone, self.rows, self.libraries, self.private = zone, rows, libraries, private
         self.owner = owner
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
@@ -82,18 +82,18 @@ class Decider:
             return "the key changed since its test"
         if not self.zone:
             return "no time zone is set"
-        if not self.libraries:
+        if not self.libraries.names:
             return "no library is named"
         try:
-            known = self.sections()
+            known = self.libraries.sections()
         except Exception:               # whatever Plex's client raises: the job can't run without it
             return "Plex doesn't answer"
-        return next((f"Plex has no library called {name}" for name in self.libraries if name not in known), "")
+        return next((f"Plex has no library called {name}" for name in self.libraries.names if name not in known), "")
 
     def viewer(self):
         """(the owner's own lines, what the play log says, the last two weeks) for a page. It raises when Plex doesn't answer."""
-        now, known = self.clock.clock(), self.sections()
-        plays = mine(self.store, self.owner, {known[name] for name in self.libraries if name in known}, now - YEAR_S)
+        now = self.clock.clock()
+        plays = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S)
         titles = self.store.titles()
         return own_words(self.private), counted(plays, titles, now), lately(plays, titles, now)
 
