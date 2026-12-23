@@ -128,6 +128,7 @@ class Asker:
             reply, seconds = self.send(conn, key, system, page, form, timeout)
         except styles.Fault as fault:
             self.store.decider_run_add(**run, why=fault.why, seconds=self.clock.clock() - run["at"])
+            self.log(f"decider: {job} {part}: {fault.why}" + (f" ({fault.what})" if fault.what else ""))
             raise
         if not (reply.tokens_in or reply.tokens_out):
             sent = len(system) + len(page) + len(run["form"])

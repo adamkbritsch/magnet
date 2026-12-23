@@ -32,11 +32,12 @@ class Reply:
 
 
 class Fault(Exception):
-    """No answer. kind: "later" may be over by tomorrow; "stop" needs the owner. status: the HTTP one, if there was one."""
+    """No answer. kind: "later" may be over by tomorrow; "stop" needs the owner. status: the HTTP one, if there was one. what: for the
+    log, that status or an error's name and number, never its words."""
 
-    def __init__(self, kind, why, status=None):
+    def __init__(self, kind, why, status=None, what=""):
         super().__init__(why)
-        self.kind, self.why, self.status = kind, why, status
+        self.kind, self.why, self.status, self.what = kind, why, status, what or (f"HTTP {status}" if status else "")
 
 
 def claude_shape(form):
@@ -165,8 +166,8 @@ def send(conn, key, system, page, form, timeout=900):
             raw = _read(sock, response, start + timeout)
     except TimeoutError:
         raise Fault("later", "it took too long") from None
-    except (OSError, http.client.HTTPException):
-        raise Fault("later", "it can't be reached") from None
+    except (OSError, http.client.HTTPException) as e:
+        raise Fault("later", "it can't be reached", what=f"{type(e).__name__} {getattr(e, 'errno', None) or ''}".strip()) from None
     finally:
         if http_ is not None:
             http_.close()

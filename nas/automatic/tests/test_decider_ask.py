@@ -118,6 +118,18 @@ class Faults(Asking):
         self.assertEqual(self.night("good"), GOOD)
         self.assertEqual(self.notices(), [])
 
+    def test_the_log_says_what_kind_of_fault_it_was(self):
+        for how, said in ((503, "it can't be reached (HTTP 503)"), (401, "the key was refused (HTTP 401)"),
+                          ("hang up", "it can't be reached (RemoteDisconnected)"), ("half", "it can't be reached (HTTPException)")):
+            self.lines.clear()
+            self.night(how)
+            self.assertEqual(self.lines[0], f"decider: rows films: {said}")
+        self.reset()
+        self.ai.server.server_close()
+        self.lines.clear()
+        self.assertIsNone(self.asker.session().ask("rows", "films", "the guides", "the page", FORM, check, {}))
+        self.assertRegex(self.lines[0], r"^decider: rows films: it can't be reached \(ConnectionRefusedError \d+\)$")
+
     def test_the_same_notice_is_not_put_up_again(self):
         self.night(402)
         first = self.store.get("attention.posted")[NOTICE]
