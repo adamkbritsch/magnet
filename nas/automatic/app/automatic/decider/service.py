@@ -23,6 +23,7 @@ COMPANY = ("This AI belongs to a company. Every page goes to it: what you watche
 TEST, BEFORE = "decider.test", "decider.before"         # the second: what was connected until the owner took it away
 ON_SCREEN = "in Plex within about 5 minutes after it is ordered, or after the stream ends"      # the script's own pace
 JOBS = ("rows", "links", "choose", "look")      # each has its own switch
+STAGE, STAGES = "decider.stage", ("off", "paper", "ask", "auto")        # how far the week's list may go; on paper no title leaves
 REST_S = {"later": 30 * 60, "stop": 86400}      # after a fault of that kind a job asks nothing for so long
 STEPS = ("key", "form", "long")
 MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that thinks before it answers
@@ -62,17 +63,19 @@ def _whole(value, least, most, what):
 
 
 class Decider:
-    def __init__(self, store, keys, asker, clock, *, zone, switches, libraries, private, log, owner="1", known=None):
+    def __init__(self, store, keys, asker, clock, *, zone, switches, libraries, private, log, owner="1", known=None,
+                 limit="off"):
         """zone: the owner's time zone as it was set, "" = none; switches: {job: on}, a job that isn't named is off; libraries:
         plays.Libraries, the ones the AI may hear of; private: the folder with the owner's own words and examples;
-        owner: the Plex account whose plays are the viewer's; known: known.Known."""
+        owner: the Plex account whose plays are the viewer's; known: known.Known; limit: the last of STAGES the owner may switch to."""
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
         self.zone, self.libraries, self.private = zone, libraries, private
         self.switches = {job: bool(switches.get(job)) for job in JOBS}
-        self.owner, self.known = owner, known or Known()
+        self.owner, self.known, self.limit = owner, known or Known(), limit
         self.job = None                 # rows.RowsJob, when the rows are on
         self.goals = None               # goal.Goals, when the volumes can be seen from here
         self.week = None                # week.Week: what may leave
+        self.choose = None              # sunday.ChooseJob, which fills it
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
         self._rests = {}                # {job: (until, why)}, after a fault
@@ -133,6 +136,32 @@ class Decider:
             raise Conflict(why)
         return {"running": True, "shows": ON_SCREEN}
 
+    def stage(self):
+        return min(self.limit, self.store.get(STAGE) or "off", key=STAGES.index)
+
+    def set_stage(self, body):
+        stage = body.get("stage") if isinstance(body, dict) else None
+        if not isinstance(stage, str) or stage not in STAGES:
+            raise ValueError("the stage is one of " + ", ".join(STAGES))
+        if STAGES.index(stage) > STAGES.index(self.limit):
+            raise Conflict(f"it can't go further than {self.limit} here")
+        self.store.put(STAGE, stage)
+        self.log(f"decider: choosing what may leave: {stage}")
+        return self.status()
+
+    def choose_now(self, path=None):
+        """What may leave, asked by the owner's hand, for every volume or for one."""
+        why = self.choose.start(path) if self.choose else "choosing what may leave is switched off"
+        if why:
+            raise Conflict(why)
+        return {"running": True}
+
+    def make_room(self, body):
+        path = body.get("path") if isinstance(body, dict) else None
+        if not isinstance(path, str):
+            raise ValueError("room is made on one volume: path")
+        return self.choose_now(path)
+
     def status(self):
         conn, rows, month = load(self.store), self.store.get("decider.rows"), self.clock.month()
         shown = None
@@ -143,6 +172,8 @@ class Decider:
                      "test": {"running": running, **{k: test.get(k) for k in ("passed", "at", "steps", "month")}} if test or running else None}
         return {"rows": {"on": self.switches["rows"], "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
                          "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running)},
+                "choose": {"stage": self.stage(), "limit": self.limit, "why_not": self.ready(),
+                           **(self.choose.status() if self.choose else {"running": False, "last": None, "by_hand": None, "next": None})},
                 "connection": shown, "before": None if conn else self.store.get(BEFORE),
                 "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},
                 "timezone": self.zone}

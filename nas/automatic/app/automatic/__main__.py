@@ -194,38 +194,83 @@ def named_libraries(plex):
     return Libraries(names, lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
 
 
+def choose_limit():
+    """How far the list of what may leave can go here. "ask" and "auto" need a job that offloads a title, and there is none."""
+    limit = os.environ.get("DECIDER_CHOOSE", "").strip().lower() or "off"
+    if limit in ("off", "paper"):
+        return limit
+    log(f"DECIDER_CHOOSE is off or paper, not {limit}; it stays off")
+    return "off"
+
+
 def make_decider(store, data, plex):
     """The owner's AI, if one is connected. plex: its client, or None."""
     from .decider.ask import Asker
     from .decider.connect import KeyFile
     from .decider.service import Decider
     clock, zone = owner_clock()
-    keys = KeyFile(data)
+    keys, limit = KeyFile(data), choose_limit()
     return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log,
-                   private=os.path.join(data, "decider"), owner=owner_account(),
-                   switches={job: os.environ.get(f"DECIDER_{job.upper()}", "").strip().lower() == "on" for job in ("rows", "links")})
+                   private=os.path.join(data, "decider"), owner=owner_account(), limit=limit,
+                   switches={**{job: os.environ.get(f"DECIDER_{job.upper()}", "").strip().lower() == "on" for job in ("rows", "links")},
+                             "choose": limit != "off"})
+
+
+def coming_days():
+    """DECIDER_DAYS, or "" for the usual ones."""
+    from .decider.clock import today_line
+    days = os.environ.get("DECIDER_DAYS", "").strip()
+    try:
+        today_line(date(2024, 1, 1), days or "Easter=easter")
+    except (ValueError, IndexError) as e:
+        log(f"DECIDER_DAYS can't be read ({e}); the usual days are used")
+        return ""
+    return days
 
 
 def make_rows(decider):
     """The nightly job for the two rows, or None: it is off, or it has no folder to meet the rows' script in."""
     from .decider.ask import NOTICE
-    from .decider.clock import today_line
     from .decider.rows import RowsJob
     from .nfo.writer import attention_clear
     if not any(decider.switches.values()):
         attention_clear(decider.store, NOTICE)          # nobody asks the AI now
     if not decider.switches["rows"]:
         return None
-    folder, days = (os.environ.get(name, "").strip() for name in ("ROWS_DIR", "DECIDER_DAYS"))
+    folder = os.environ.get("ROWS_DIR", "").strip()
     if not folder:
         log("DECIDER_ROWS is on, but ROWS_DIR names no folder; the rows keep their plain order")
         return None
-    try:
-        today_line(date(2024, 1, 1), days or "Easter=easter")
-    except (ValueError, IndexError) as e:
-        log(f"DECIDER_DAYS can't be read ({e}); the usual days are used")
-        days = ""
-    return RowsJob(decider.store, decider.asker, decider.clock, folder, decider.viewer, decider.ready, log, private=decider.private, known=decider.known, days=days)
+    return RowsJob(decider.store, decider.asker, decider.clock, folder, decider.viewer, decider.ready, log, private=decider.private, known=decider.known,
+                   days=coming_days())
+
+
+def make_choose(decider, nfo, plex, sessions, tags):
+    """The weekly job for the list of what may leave, or None. nfo: the .nfo files' context; sessions() -> Plex's. Nothing here can
+    offload a title: the list says which files each one has, and refuses every yes."""
+    if decider.limit == "off":
+        return None
+    if not (nfo and plex and decider.goals):
+        log("DECIDER_CHOOSE is on, but it needs the .nfo files, Plex and the volumes; nothing is asked")
+        return None
+    from .decider.around import Surroundings, changed
+    from .decider.facts import Gatherer
+    from .decider.sunday import ChooseJob
+    from .decider.week import OnlyPlans, Week
+    from .library_move import _listing
+    from .nfo.visionary import Visionary
+    store, clock, days, url = decider.store, decider.clock, coming_days(), os.environ.get("VISIONARY_URL", "").strip()
+
+    def followed():
+        paths = [nfo.paths.from_sonarr(s["path"]) for s in nfo.sonarr.get("series") or [] if s.get("monitored") and s.get("path")] if nfo.sonarr else []
+        return {path.rstrip("/") for path in paths if path}
+    gatherer = Gatherer(store, plex.get, decider.libraries, nfo.paths, nfo.roots, nfo.read, tags, decider.owner, clock, decider.known,
+                        wait=lambda: time.sleep(1 if nfo.streaming() else 0))
+    fresh = Surroundings(gatherer, sessions, lambda folder: nfo.lists.get(folder)[0] if nfo.lists else None, followed,
+                         Visionary(store, url, os.environ.get("VISIONARY_KEY", ""), log=log) if url else None,
+                         lambda folder: changed(_listing(nfo.paths.to_disk(folder) or "")), days)
+    decider.week = Week(store, clock, OnlyPlans(nfo.paths.to_disk), fresh, decider.stage, log, whole=fresh.whole)
+    return ChooseJob(store, decider.asker, clock, fresh, decider.goals, decider.week, decider.viewer, decider.ready, log, private=decider.private, days=days)
 
 
 def make_tags(store, nfo, plex):
@@ -360,6 +405,9 @@ def main():
         plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick, libraries=api.decider.libraries,
                         details=lambda key: item.get(f"/library/metadata/{key}?includeGuids=1")["Metadata"][0])
         threading.Thread(target=plays.run, name="plays", daemon=True).start()
+        choose = api.decider.choose = make_choose(api.decider, nfo, item, plex_sessions(*px), api.tags)
+        if choose:
+            threading.Thread(target=choose.run, name="choose", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
     api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))
     threading.Thread(target=gate_srv.serve_forever, name="gate", daemon=True).start()

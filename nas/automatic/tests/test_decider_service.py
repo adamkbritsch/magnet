@@ -13,15 +13,18 @@ import urllib.request
 from datetime import datetime, timezone
 from unittest import mock
 
-from automatic.__main__ import make_decider, make_rows
+from automatic.__main__ import make_choose, make_decider, make_rows, make_tags
 from automatic.api import API, make_handler
 from automatic.decider import service
 from automatic.decider.ask import NOTICE, Asker
-from automatic.decider.clock import OwnerClock
+from automatic.decider.clock import US_DAYS, OwnerClock
 from automatic.decider.connect import KeyFile, load
 from automatic.decider.goal import Goals
 from automatic.decider.known import Known
 from automatic.decider.service import COMPANY, Conflict, Decider
+from automatic.nfo.doc import Link, MovieDoc, Version
+from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.types import Check
 from automatic.nfo.writer import attention_post
 from automatic.plays import Libraries
 from automatic.store import Store
@@ -165,6 +168,7 @@ class Connecting(Service):
         self.assertEqual(self.call("GET", "/v1/events")[0], 200)
         self.assertEqual(self.call("GET", "/v1/decider"), (200, {
             "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False}, "connection": None, "before": None,
+            "choose": {"stage": "off", "limit": "off", "why_not": "no AI is connected", "running": False, "last": None, "by_hand": None, "next": None},
             "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin"}))
         self.api.decider = None
         self.assertEqual(self.call("GET", "/v1/decider")[0], 404)
@@ -524,6 +528,50 @@ class TheWeek(Service):
         self.assertEqual(self.call("GET", "/v1/decider/week")[0], 404)
 
 
+class ChoosingNow(Service):
+    """The job's own rules are tested in test_decider_sunday.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.started, self.why = [], ""
+        self.decider.limit = "paper"
+        self.decider.choose = types.SimpleNamespace(start=self.start, status=lambda: {"running": True, "last": None, "by_hand": None, "next": "2027-04-25"})
+
+    def start(self, path=None):
+        if path == "/queue/Disk9":
+            raise ValueError("there is no such volume")
+        self.started.append(path)
+        return self.why
+
+    def stage(self, body):
+        return self.call("PUT", "/v1/decider/stage", body)
+
+    def test_the_owner_switches_it_on_as_far_as_the_setting_goes(self):
+        self.assertEqual(self.decider.stage(), "off")
+        status, got = self.stage({"stage": "paper"})
+        self.assertEqual((status, got["choose"], self.decider.stage()), (200, {"stage": "paper", "limit": "paper", "why_not": "no AI is connected", "running": True, "last": None,
+                                                                               "by_hand": None, "next": "2027-04-25"}, "paper"))
+        self.assertEqual(self.stage({"stage": "auto"}), (409, {"error": "it can't go further than paper here"}))
+        for body in ({"stage": "on"}, {}, [], {"stage": 1}, {"stage": ["paper"]}):
+            self.assertEqual(self.stage(body)[0], 400, body)
+        self.decider.limit = "off"
+        self.assertEqual((self.decider.stage(), self.store.get("decider.stage")), ("off", "paper"), "the setting is the stronger one")
+
+    def test_the_owner_can_start_it_for_every_volume_or_for_one(self):
+        self.assertEqual(self.call("POST", "/v1/decider/choose", {}), (202, {"running": True}))
+        self.assertEqual(self.call("POST", "/v1/decider/room", {"path": "/queue/Disk1"}), (202, {"running": True}))
+        self.assertEqual(self.started, [None, "/queue/Disk1"])
+        for body in ({}, [], {"path": 1}, {"path": "/queue/Disk9"}):
+            self.assertEqual(self.call("POST", "/v1/decider/room", body)[0], 400, body)
+        self.why = "it is being asked already"
+        self.assertEqual(self.call("POST", "/v1/decider/choose", {}), (409, {"error": "it is being asked already"}))
+
+    def test_without_the_job_it_is_switched_off(self):
+        self.decider.choose = None
+        self.assertEqual(self.call("POST", "/v1/decider/choose", {}), (409, {"error": "choosing what may leave is switched off"}))
+        self.assertEqual(self.call("GET", "/v1/decider")[1]["choose"]["next"], None)
+
+
 class Question(Service):
     """The one function every other module asks with."""
 
@@ -608,7 +656,7 @@ class Runs(Service):
 class Wiring(unittest.TestCase):
     def made(self, **env):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log"):
-            for name in ("DECIDER_ROWS", "DECIDER_LINKS", "DECIDER_LIBRARIES", "OWNER_TZ"):
+            for name in ("DECIDER_ROWS", "DECIDER_LINKS", "DECIDER_CHOOSE", "DECIDER_LIBRARIES", "OWNER_TZ"):
                 if name not in env:
                     os.environ.pop(name, None)
             plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
@@ -625,8 +673,89 @@ class Wiring(unittest.TestCase):
     def test_links_have_their_own_switch(self):
         self.assertEqual(self.made(DECIDER_LINKS="on").switches, {**dict.fromkeys(service.JOBS, False), "links": True})
 
+    def test_choosing_goes_as_far_as_paper(self):
+        for word, limit in (("paper", "paper"), ("Paper ", "paper"), ("off", "off"), ("ask", "off"), ("auto", "off"), ("on", "off")):
+            d = self.made(DECIDER_CHOOSE=word)
+            self.assertEqual((d.limit, d.switches["choose"]), (limit, limit != "off"), word)
+        self.assertEqual(self.made().limit, "off")
+
     def test_a_zone_that_is_none_is_no_zone(self):
         self.assertEqual(self.made(OWNER_TZ="Mars/Base").zone, "")
+
+
+class TheChooseJob(unittest.TestCase):
+    """From the settings to a list on paper, with the service's own parts: Plex, Sonarr and the .nfo files are made up."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.lines = []
+        for p in (mock.patch.dict(os.environ, {"DECIDER_CHOOSE": "paper", "DECIDER_LIBRARIES": "Films|Shows", "OWNER_TZ": "Europe/Berlin", "VISIONARY_URL": ""}),
+                  mock.patch("automatic.__main__.log", self.lines.append)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.disk = os.path.join(self.tmp, "disk")
+        self.folder = "/queue/Disk1/movies-automated/Example Film (2019)"
+        os.makedirs(self.disk + "/movies-automated/Example Film (2019)")
+        with open(self.disk + "/movies-automated/Example Film (2019)/Example Film.mkv", "wb") as f:
+            f.write(b"x" * 9)
+        self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.store.nfo_ids_set(self.folder, ["imdb://tt11"])
+        self.plex = types.SimpleNamespace(get=self.get)
+        doc = MovieDoc(versions=[Version(file="Example Film.mkv", size=9, redownload=97, covered_by="L1")],
+                       links=[Link(id="L1", match="exact", checks=[Check("2026-12-01T00:00:00Z", 40, 0, 0, 3, "scrape", 1)])])
+        paths = Paths({"/queue/Disk1": self.disk}, {self.disk: "/data/disk1"})
+        self.nfo = types.SimpleNamespace(paths=paths, roots=lambda: Roots(["/queue/Disk1/movies-automated"], ["/queue/Disk1/tv-automated"]),
+                                         read=lambda folder: doc, streaming=lambda: False, enqueue=lambda row: True, lists=None, plex=None,
+                                         sonarr=types.SimpleNamespace(get=lambda what: [{"path": "/tv1/Example Show", "monitored": True}, {"monitored": True}]))
+        self.decider = make_decider(self.store, self.tmp, self.plex)
+
+    def get(self, path):
+        if path == "/library/sections":
+            return {"Directory": [{"title": "Films", "key": "2"}, {"title": "Shows", "key": "4"}]}
+        film = {"type": "movie", "ratingKey": "11", "guid": "plex://movie/11", "title": "Example Film", "year": 2019, "duration": 6_000_000, "addedAt": 1_600_000_000,
+                "Guid": [{"id": "imdb://tt11"}], "Media": [{"Part": [{"file": "/data/disk1/movies-automated/Example Film (2019)/Example Film.mkv", "size": 9}]}]}
+        return {"Metadata": [film] if "/sections/2/" in path or "/metadata/11" in path else []}
+
+    def choose(self, **kw):
+        tags = make_tags(self.store, None, self.plex)
+        return make_choose(self.decider, **{"nfo": self.nfo, "plex": self.plex, "sessions": lambda: {}, "tags": tags, **kw})
+
+    def test_from_the_facts_to_the_list_on_paper(self):
+        disk = types.SimpleNamespace(f_frsize=1, f_blocks=1000, f_bavail=95)
+        self.decider.goals = Goals(self.store, ["/queue/Disk1"], self.lines.append, stat=lambda path: disk, device=lambda path: 1)
+        job = self.choose()
+        facts, around = job.fresh()
+        t = facts.titles["plex://movie/11"]
+        self.assertEqual((t.pool, t.folder, around.visionary, job.fresh.ahead(facts)), (True, self.folder, frozenset(), {}))
+        self.assertIs(self.decider.week, job.week)
+        self.assertEqual((job.week.stage(), self.decider.stage()), ("off", "off"))
+        self.store.put("decider.stage", "paper")
+        self.assertEqual(job.week.stage(), "paper")
+        pick = {"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []}
+        self.assertEqual(job.week.put([pick]), [t.guid])
+        line, = job.week.view()["leaving"]
+        self.assertEqual(line["files"], [{"path": self.folder + "/Example Film.mkv", "size": 9}])
+        with self.assertRaises(Conflict):
+            job.week.act({"do": "yes", "id": line["id"], "files": line["files"]})
+        self.assertTrue(os.path.exists(self.disk + "/movies-automated/Example Film (2019)/Example Film.mkv"))
+
+    def test_it_is_off_or_lacks_what_it_needs(self):
+        self.assertIsNone(self.choose(), "no volumes")
+        self.decider.goals = object()
+        self.assertIsNone(self.choose(nfo=None))
+        self.assertIsNone(self.choose(plex=None))
+        self.assertEqual(len(self.lines), 3)
+        self.assertIsNotNone(self.choose())
+        self.decider.limit = "off"
+        self.assertIsNone(self.choose())
+        self.assertEqual(len(self.lines), 3)
+
+    def test_days_that_cannot_be_read_are_the_usual_ones(self):
+        self.decider.goals = object()
+        with mock.patch.dict(os.environ, {"DECIDER_DAYS": "Easter=whenever"}):
+            job = self.choose()
+        self.assertEqual((job.days, job.fresh.days), (US_DAYS, US_DAYS))
 
 
 class ThePage(unittest.TestCase):

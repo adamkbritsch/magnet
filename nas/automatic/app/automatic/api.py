@@ -1360,6 +1360,12 @@ def make_handler(api):
                         return self._json(202, d.start_test())
                     if path == "/v1/decider/rows" and method == "POST":
                         return self._json(202, d.order_now())
+                    if path == "/v1/decider/stage" and method == "PUT":
+                        return self._json(200, d.set_stage(body))
+                    if path == "/v1/decider/choose" and method == "POST":
+                        return self._json(202, d.choose_now())
+                    if path == "/v1/decider/room" and method == "POST":
+                        return self._json(202, d.make_room(body))
                     if path == "/v1/decider/goals" and d.goals:
                         if method == "PUT":
                             if not isinstance(body, dict):

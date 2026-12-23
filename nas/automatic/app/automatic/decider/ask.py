@@ -29,6 +29,12 @@ class Answer(NamedTuple):
     reply: styles.Reply
 
 
+def notice(store, key, title, detail, clock):
+    """One notice, put up again only when it says something else."""
+    if ((store.get("attention.posted") or {}).get(key) or {}).get("detail") != detail:
+        attention_post(store, key, title, detail, clock)
+
+
 class Session:
     """One job's questions in one go. over: a fault ended it, and nothing more is asked in it."""
 
@@ -153,6 +159,4 @@ class Asker:
             self.notice(f"It gave no usable answer in its last {SILENT_NIGHTS} nights. The last reason: {why}.")
 
     def notice(self, detail):
-        """One notice, put up again only when it says something else."""
-        if ((self.store.get("attention.posted") or {}).get(NOTICE) or {}).get("detail") != detail:
-            attention_post(self.store, NOTICE, "The AI couldn't be asked", detail, self.clock.clock)
+        notice(self.store, NOTICE, "The AI couldn't be asked", detail, self.clock.clock)

@@ -124,7 +124,7 @@ def _units(doc):
 class Gatherer:
     def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, known, wait=lambda: None):
         """get(path): Plex's answer. libraries: plays.Libraries. paths, roots() and read(folder) -> doc: the .nfo files'. tags: tag.Tags.
-        owner: Plex's account number. known: known.Known. wait(): called before each title that is asked for; it returns when nobody watches."""
+        owner: Plex's account number. known: known.Known. wait(): called before each title that is asked for; it takes its time while somebody watches."""
         self.store, self.get, self.libraries, self.paths, self.roots, self.read = store, get, libraries, paths, roots, read
         self.tags, self.owner, self.clock, self.known, self.wait = tags, owner, clock, known, wait
 

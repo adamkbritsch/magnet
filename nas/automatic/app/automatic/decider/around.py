@@ -50,7 +50,7 @@ class Surroundings:
         """{volume: bytes} for the coming month's episodes of the shows that are followed. Unknown is nothing: no title leaves for a guess."""
         try:
             followed = self.followed()
-        except ASKED:
+        except Exception:                       # whatever Sonarr's client raises
             return {}
         shows = [(t.folder, [e.aired for e in episodes if e.kind == "regular"], self._sizes(t.folder)) for t, episodes in self._listed(facts) if t.folder in followed]
         return episodes_ahead(shows, self.gatherer.clock.now().date())

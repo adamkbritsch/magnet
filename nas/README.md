@@ -51,6 +51,17 @@ whole page and answer. `POST /v1/decider/rows` orders both rows now, through the
 order if it runs again the same day, and the night's own order comes all the same. Your own lines about your taste go into `decider/words.md` in the service's data folder,
 each beginning with its date: `- 2027-10-02: more films with ships`.
 
+The same AI can say once a week which titles in the automated folders would be missed least. That is only a list: nothing
+in this service deletes a title for it.
+
+1. Give each volume a goal: `PUT /v1/decider/goals` with `path` and `goal` (a percentage; 90 until you set one).
+2. `DECIDER_CHOOSE=paper`, and deploy. Then `PUT /v1/decider/stage` with `{"stage": "paper"}`.
+
+On Sunday at 04:30 (`OWNER_TZ`) it is asked about the volumes that are over their goal, and `GET /v1/decider/week` has the
+list with every title's files. Titles you are watching, keep, or that have no checked link to get them back never stand on
+it. A volume over 95% is asked about on any night. `POST /v1/decider/choose` asks now, and `POST /v1/decider/room` with
+`path` asks for one volume.
+
 Run the tests with:
 
 ```bash

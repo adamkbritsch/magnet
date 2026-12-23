@@ -80,6 +80,16 @@ class Week:
                 and r["waits"] not in WAITING]
         return sum(map(_bytes, rows)), sum(r["units"] for r in rows)
 
+    def leaving(self):
+        """The guids of what is on its way out, whoever put it there."""
+        return {r["guid"] for r in self._open() if r["state"] != "asked"}
+
+    def planned(self):
+        """Bytes of the AI's own ideas on the list since a week ago: the next ones have what is left of the week's limit."""
+        since = self.clock.clock() - WEEK_S
+        return sum(_bytes(r) for r in self.store.decider_week(since) if r["at"] > since and r["side"] == "leave" and r["by"] == "ai"
+                   and r["waits"] not in WAITING and r["state"] not in ("off", "refused"))
+
     def view(self):
         size, units = self.spent()
         rows = self.rows()
@@ -100,14 +110,15 @@ class Week:
 
     # -- on the list, and off it -----------------------------------------------------------
     def put(self, picks, waits=""):
-        """The AI's picks, as choose.py settled them. waits: what the room is for, "A" to "D"."""
+        """The AI's picks, as choose.py settled them; the guids of those that are on the list now. waits: what the room is for, "A" to "D"."""
         with self._lock:
-            have = {r["guid"] for r in self._open()}
+            have, listed = {r["guid"] for r in self._open()}, []
             for p in picks:
                 if p["guid"] not in have:
                     got = self.offload.ask({"folder": p["folder"]})
                     if got["state"] in ("plan", "refused"):         # any other: it leaves already, by another door
-                        self._list(p, got, "ai", waits)
+                        listed += [p["guid"]] if self._list(p, got, "ai", waits)["state"] == "listed" else []
+            return listed
 
     def ask(self, pick):
         """The AI's one question: may this title leave, that only the owner's own word keeps?"""
