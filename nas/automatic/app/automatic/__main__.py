@@ -60,6 +60,22 @@ def nfo_check_enabled():
     return nfo_enabled() and os.environ.get("NFO_CHECK", "").strip().lower() == "true"
 
 
+def arrivals_enabled():
+    """Arrivals from Offloaded (the arrivals design): the OFFLOADED lifecycle's reader, the LAST-LEGS
+    shortlist (GET /v1/nfo/offloaded/last-legs) and the idempotent bring-back marks (POST /v1/nfo/bring-back).
+    Its own switch, NFO_ARRIVALS=true, and the writer on too, like the checker's. Default off."""
+    return nfo_enabled() and os.environ.get("NFO_ARRIVALS", "").strip().lower() == "true"
+
+
+def arm_arrivals(api, ctx, store):
+    """Put the arrivals reader on the .nfo service and tell the lists which titles are on their way back
+    (ctx.bringing, nfo.lists._away's hook). Returns the Arrivals it attached."""
+    from .nfo.arrivals import Arrivals
+    api.nfo_api.arrivals = attached = Arrivals(store, ctx.read, clock=time.time)
+    ctx.bringing = attached.arriving
+    return attached
+
+
 def library_move_enabled():
     """Moving whole shows and films between a library folder and its "-automated" twin, and renaming a show's
     folder: LIBRARY_MOVE=true."""
@@ -108,6 +124,8 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         seasons.nfo = hooks
     rename = os.environ.get("NFO_RENAME", "0").strip().lower() in ("1", "true", "yes")
     api.nfo_api = Nfo(ctx, env_rename=rename, hooks=hooks, series_imdb=sonarr_imdb(sonarr, paths), checks=nfo_check_enabled())
+    if arrivals_enabled():
+        arm_arrivals(api, ctx, store)
 
     def moving(folders):
         from .library_move import in_flight

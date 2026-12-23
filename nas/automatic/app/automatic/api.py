@@ -1409,6 +1409,11 @@ def make_handler(api):
                         return self._json(200, n.weak(int(q.get("below") or WEAK_BELOW)))
                     if path == "/v1/nfo/missing" and method == "GET":
                         return self._json(200, n.missing())
+                    # Arrivals (NFO_ARRIVALS): off, the two routes answer as if they were not there (404 below).
+                    if path == "/v1/nfo/offloaded/last-legs" and method == "GET" and n.arrivals:
+                        return self._json(200, n.offloaded_last_legs())
+                    if path == "/v1/nfo/bring-back" and method == "POST" and n.arrivals:
+                        return self._json(200, n.bring_back(body))
                     if path == "/v1/nfo/links" and method == "GET":
                         return self._json(200, n.links(q.get("target")))
                     if path == "/v1/nfo/links/look" and method == "GET":

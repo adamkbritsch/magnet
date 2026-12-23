@@ -81,6 +81,7 @@ class Nfo:
         self.hooks = hooks or NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
         self.series_imdb = series_imdb     # (show folder, its document) -> "tt..." from Sonarr's series record, or None
         self.renamer = None                # rename.Renamer, or None: no file can be given another name here
+        self.arrivals = None               # nfo.arrivals.Arrivals, or None (NFO_ARRIVALS off): nothing arrives yet
 
     # -- settings ------------------------------------------------------------------------
     def settings(self):
@@ -283,6 +284,17 @@ class Nfo:
             out[i["path"]] = {"show": i["path"].rsplit("/", 1)[-1], "missing_real": n["n"], "with_links": n["linked"],
                               "est_bytes": n["bytes"], "volume": volume, "volume_free_bytes": free[volume]}
         return sorted(out.values(), key=lambda m: (-m["missing_real"], m["show"]))
+
+    # -- arrivals from Offloaded (the arrivals design) -------------------------------------
+    def offloaded_last_legs(self):
+        """The lever's shortlist and the Offloaded list's rows: offloaded titles on their last legs, with
+        what the AI may be told of them (title, year, type, days since last play, one health word)."""
+        return {"items": self.arrivals.shortlist()}
+
+    def bring_back(self, body):
+        """One pull of the way back, whoever pulls (the Offloaded-list button, the lever): an idempotent
+        mark the mover watches; the grab, the placement and the settle are W9's."""
+        return {"row": self.arrivals.bring_back(body)}
 
     def _free(self, volume):
         """The bytes free on a volume, None when it can't be read."""
