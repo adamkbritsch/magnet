@@ -902,12 +902,13 @@ MainActor.assumeIsolated {
         """
     }
     func run(_ state: String, id: String = "r1", moved: Int = 0, note: String? = nil, halt: String = "null",
-             held: String = "[]", undo: String = "null") -> OrganizeRun {
+             held: String = "[]", undo: String = "null", canUndo: Bool = false, unsettled: Bool = false,
+             stopping: Bool = false) -> OrganizeRun {
         decode("""
         {"id": "\(id)", "plan": "p1", "root": "/queue/Disk2/Movies", "auto": false, "state": "\(state)",
          "note": \(note.map { "\"\($0)\"" } ?? "null"), "total": 120, "films_moved": \(moved), "batches": 3,
          "batches_done": 1, "held": \(held), "halt": \(halt), "undo": \(undo), "started_at": 1800000000.0,
-         "finished_at": null}
+         "finished_at": null, "can_undo": \(canUndo), "unsettled": \(unsettled), "stopping": \(stopping)}
         """)!
     }
     let plan: OrganizePlan? = decode(planJSON("p1"))
@@ -919,7 +920,7 @@ MainActor.assumeIsolated {
           "\(String(describing: plan))")
     guard let plan, let second: OrganizePlan = decode(planJSON("p2", root: "/queue/Disk3/movies-automated")) else { return }
     let overviewJSON = """
-    {"auto": false, "run": null, "last": null,
+    {"auto": false, "run": null, "last": null, "runs": [],
      "libraries": [{"root": "/queue/Disk2/Movies", "state": "offered", "plan": "p1", "moves": 2, "held": 1},
                    {"root": "/queue/Media/Movies", "state": "organized", "plan": null, "moves": 0, "held": 0}]}
     """
@@ -945,6 +946,10 @@ MainActor.assumeIsolated {
               && OrganizeText.state(run("halted", moved: 50, halt: #"{"film": "", "reason": "plex", "detail": "no answer"}"#,
                                         undo: #"{"put_back": 9, "left": [], "folders_removed": [], "folders_left": []}"#))
                   == "Undo stopped. No answer."
+              && OrganizeText.state(run("moving", moved: 50, stopping: true))
+                  == "Moving films: 50 of 120 moved. It stops after this batch."
+              && OrganizeText.state(run("undoing", moved: 50, stopping: true))
+                  == "Putting the films back. It stops after this batch."
               && OrganizeText.state(run("done")) == "Done. Nothing was moved."
               && OrganizeText.state(run("undoing", moved: 50)) == "Putting the films back."
               && OrganizeText.state(run("undone", moved: 50, undo: """
@@ -975,14 +980,34 @@ MainActor.assumeIsolated {
           OrganizeText.confirm(2) == "Organize 2 Films" && OrganizeText.confirm(1) == "Organize 1 Film"
               && OrganizeText.confirm(0) == "Leave Them All")
     let states = ["queued", "waiting", "moving", "checking", "done", "halted", "undoing", "undone"]
-    check("undo shows only for a done or halted run",
-          states.filter { run($0, moved: 1).canUndo } == ["done", "halted"] && !run("done").canUndo
-              && states.filter { run($0).going } == ["queued", "waiting", "moving", "checking", "undoing"])
+    check("a run that goes on can be stopped, once",
+          states.filter { run($0).canStop } == ["queued", "waiting", "moving", "checking", "undoing"]
+              && !run("moving", stopping: true).canStop)
+    check("the NAS says which runs can be undone", run("undone", canUndo: true).canUndo && !run("done", moved: 9).canUndo)
+    check("an earlier run is named by its library, its films and its day",
+          OrganizeText.earlier(run("done", moved: 50))
+              == "Movies on Disk2, 50 films, "
+              + Date(timeIntervalSince1970: 1_800_000_000).formatted(date: .abbreviated, time: .shortened))
+    check("Undo asks with the number of films, when there is one",
+          OrganizeText.askUndo(run("done", moved: 50)) == "Put the 50 films of this run back where they were?"
+              && OrganizeText.askUndo(run("done", moved: 1)) == "Put the film of this run back where it was?"
+              && OrganizeText.askUndo(run("halted")) == "Put this run\u{2019}s films back where they were?")
+    func library(_ held: Int) -> OrganizeOverview.Library {
+        .init(root: "/queue/Disk2/Movies", state: "organized", plan: nil, moves: 0, held: held)
+    }
+    check("with nothing on offer, the sheet does not claim more than the NAS knows",
+          OrganizeText.nothing([library(0)]) == "Every film has a folder of its own."
+              && OrganizeText.nothing([library(0), library(3)])
+                  == "Nothing to organize now. 3 films have no folder of their own and are left where they are."
+              && OrganizeText.nothing([library(1)])
+                  == "Nothing to organize now. 1 film has no folder of its own and is left where it is."
+              && OrganizeText.nothing([]) == "The NAS has not looked at the Movies libraries yet.")
 
     // The review, step by step.
     final class Stub {
         var overviews: [OrganizeOverview] = [], plans: [String: OrganizePlan] = [:], runs: [OrganizeRun] = []
-        var approved: [String] = [], excluded: [[String]] = [], undone: [String] = []
+        var approved: [String] = [], excluded: [[String]] = [], undone: [String] = [], stopped: [String] = []
+        var kept: [String] = []
         var answer: Result<String?, Error> = .success("r1"), down = false
     }
     struct Refusal: LocalizedError { let errorDescription: String? }
@@ -1004,11 +1029,17 @@ MainActor.assumeIsolated {
                 return try s.answer.get()
             },
             run: { _ in next(&s.runs) },
-            undo: { id in s.undone.append(id) })
+            undo: { id in s.undone.append(id) },
+            stop: { id in
+                s.stopped.append(id)
+                return next(&s.runs)
+            },
+            keep: { id in s.kept.append(id) })
     }
-    func over(_ plans: [OrganizePlan], run: OrganizeRun? = nil, last: OrganizeRun? = nil) -> OrganizeOverview {
+    func over(_ plans: [OrganizePlan], run: OrganizeRun? = nil, last: OrganizeRun? = nil,
+              runs: [OrganizeRun] = []) -> OrganizeOverview {
         OrganizeOverview(libraries: plans.map { .init(root: $0.root, state: "offered", plan: $0.id, moves: 2, held: 1) },
-                         run: run, last: last)
+                         run: run, last: last, runs: runs)
     }
     @MainActor func settle(_ r: OrganizeReview, _ until: () -> Bool) async {
         for _ in 0..<150 where !until() { try? await Task.sleep(for: .milliseconds(20)) }
@@ -1061,6 +1092,23 @@ MainActor.assumeIsolated {
               rb.error == "there is a newer plan for that library" && rb.plans.map(\.id) == ["p2"] && rb.run == nil,
               "\(rb.error ?? "nil") \(rb.plans.map(\.id))")
 
+        let g = Stub()
+        let newer: OrganizePlan = decode(planJSON("p9"))!
+        g.overviews = [over([plan]), over([newer])]
+        g.plans = ["p1": plan, "p9": newer]
+        g.answer = .failure(Refusal(errorDescription: "there is a newer plan for that library"))
+        use(g)
+        let rg = OrganizeReview(every: 0.02)
+        await rg.open()
+        rg.toggle(plan.entries[1], in: plan)
+        await rg.approve(plan)
+        g.answer = .success(nil)
+        await rg.approve(newer)
+        check("a film that was unticked is still unticked in the library's newer plan",
+              g.approved == ["p1", "p9"] && g.excluded == [["e2"], ["e2"]], "\(g.excluded)")
+        await rg.open()
+        check("opened again, all are ticked", rg.ticked(newer) == 2)
+
         let c = Stub()
         c.overviews = [over([plan]), over([])]
         c.plans = ["p1": plan]
@@ -1074,22 +1122,42 @@ MainActor.assumeIsolated {
               c.excluded == [["e1", "e2"]] && rc.run == nil && rc.plans.isEmpty && rc.error == nil)
 
         let d = Stub()
-        d.overviews = [over([plan], last: halted), over([plan], last: run("undone"))]
+        let stopped = run("halted", moved: 50, canUndo: true)
+        d.overviews = [over([plan], last: stopped, runs: [stopped]), over([plan], last: run("undone"))]
         d.plans = ["p1": plan]
         d.runs = [run("undoing"), run("undone")]
         use(d)
         let rd = OrganizeReview(every: 0.02)
         await rd.open()
-        check("a run that stopped is shown above what is offered", rd.run == halted && rd.plans.map(\.id) == ["p1"])
-        await rd.undo()
+        check("a run that stopped is shown above what is offered",
+              rd.run == stopped && rd.plans.map(\.id) == ["p1"] && rd.earlier.isEmpty)
+        await rd.undo(stopped)
         check("Undo is asked for once and followed", d.undone == ["r1"] && rd.run?.state == "undoing" && rd.plans.isEmpty)
-        await rd.undo()
+        await rd.undo(rd.run!)
         await settle(rd) { rd.run?.state == "undone" && !rd.plans.isEmpty }
         check("an Undo is followed to its end", d.undone == ["r1"] && rd.run?.state == "undone",
               "\(String(describing: rd.run))")
         rd.showing = false
         await rd.open()
         check("an old Undo is not shown again", rd.run == nil && rd.plans.map(\.id) == ["p1"])
+
+        let h = Stub()
+        let lost = run("halted", id: "r2", moved: 50, canUndo: true, unsettled: true)
+        let first = run("done", id: "r1", moved: 9, canUndo: true)
+        h.overviews = [over([], last: lost, runs: [lost, first]), over([], last: lost, runs: [first]),
+                       over([], run: run("undoing", id: "r1", moved: 9), last: lost)]
+        h.runs = [run("undoing", id: "r1", moved: 9)]
+        use(h)
+        let rh = OrganizeReview(every: 0.02)
+        await rh.open()
+        check("earlier runs that can be undone are listed under the last one", rh.run == lost && rh.earlier == [first])
+        await rh.keep(first)
+        await rh.keep(lost)
+        check("a loss can be kept, and nothing else", h.kept == ["r2"])
+        await rh.undo(first)
+        check("an earlier run can be undone, and is the one that is followed then",
+              h.undone == ["r1"] && rh.run?.id == "r1" && rh.earlier.isEmpty)
+        rh.close()
 
         let e = Stub()
         e.overviews = [over([], run: run("moving", moved: 3))]
@@ -1098,6 +1166,10 @@ MainActor.assumeIsolated {
         let re = OrganizeReview(every: 0.02)
         await re.open()
         check("a run that is going is shown when the sheet opens", re.run?.filmsMoved == 3 && re.following)
+        e.runs = [run("moving", moved: 3, stopping: true)]
+        await re.stop()
+        await re.stop()
+        check("Stop is asked for once, and the sheet says so", e.stopped == ["r1"] && re.run?.stopping == true && re.following)
         re.close()
         check("closing stops asking the NAS", !re.following && !re.showing)
 

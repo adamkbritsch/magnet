@@ -4,7 +4,7 @@ import SwiftUI
 // The review sheet for giving every film its own Title (Year) folder. The NAS service
 // plans it and does the moves itself: on the drive each film is on, in batches, with a
 // look in Plex after each. A library's films move only once they are approved here. The
-// sheet then follows the run, and Undo puts its films back.
+// sheet then follows the run, and Undo puts its films back, those of earlier runs too.
 
 struct OrganizeMove: Decodable, Hashable {
     let src: String
@@ -58,6 +58,8 @@ struct OrganizeRun: Decodable, Equatable {
 
     let id: String
     let plan: String
+    /// The library's.
+    let root: String
     /// queued, waiting, moving, checking, done, halted, undoing, undone.
     let state: String
     /// What it waits for.
@@ -69,10 +71,18 @@ struct OrganizeRun: Decodable, Equatable {
     let held: [Held]
     let halt: Halt?
     let undo: Undo?
+    let startedAt: Double
+    /// It ends after the batch that is moving.
+    let stopping: Bool
+    /// It has ended, and has films an Undo would put back.
+    let canUndo: Bool
+    /// Plex did not have everything after it. Until it is undone, or kept as it is, Plex's trash is not emptied and
+    /// no other run starts.
+    let unsettled: Bool
 
     /// The NAS is still working on it.
     var going: Bool { !["done", "halted", "undone"].contains(state) }
-    var canUndo: Bool { ["done", "halted"].contains(state) && filmsMoved > 0 }
+    var canStop: Bool { going && !stopping }
 }
 
 /// `GET /v1/organize`.
@@ -86,6 +96,8 @@ struct OrganizeOverview: Decodable, Equatable {
     let libraries: [Library]
     let run: OrganizeRun?
     let last: OrganizeRun?
+    /// The ones that have ended and can be undone, or wait for an answer; the newest first.
+    let runs: [OrganizeRun]
 
     /// The plans waiting for review.
     var offered: [String] { libraries.filter { $0.state == "offered" }.compactMap(\.plan) }
@@ -99,6 +111,9 @@ struct OrganizeService {
     var approve: @MainActor (_ plan: String, _ exclude: [String]) async throws -> String?
     var run: @MainActor (String) async throws -> OrganizeRun
     var undo: @MainActor (String) async throws -> Void
+    var stop: @MainActor (String) async throws -> OrganizeRun
+    /// What Plex lost in a run stays lost, and Plex goes on emptying its trash.
+    var keep: @MainActor (String) async throws -> Void
 }
 
 @MainActor
@@ -115,6 +130,10 @@ final class OrganizeReview: ObservableObject {
     @Published private(set) var plans: [OrganizePlan] = []
     /// The run that is going, or the last one.
     @Published private(set) var run: OrganizeRun?
+    /// The others that can still be undone, while none is going.
+    @Published private(set) var earlier: [OrganizeRun] = []
+    @Published private(set) var libraries: [OrganizeOverview.Library] = []
+    /// By library, since a newer plan has the same films under the same ids.
     @Published private var unticked: [String: Set<String>] = [:]
     @Published private var poller: Task<Void, Never>?
 
@@ -126,7 +145,7 @@ final class OrganizeReview: ObservableObject {
 
     func open() async {
         guard Self.service != nil else { return }
-        (error, run, plans, unticked) = (nil, nil, [], [:])
+        (error, run, plans, earlier, libraries, unticked) = (nil, nil, [], [], [], [:])
         showing = true
         loading = true
         await load()
@@ -143,12 +162,12 @@ final class OrganizeReview: ObservableObject {
     // MARK: Ticks
 
     func isTicked(_ entry: OrganizeEntry, in plan: OrganizePlan) -> Bool {
-        entry.action == "move" && unticked[plan.id]?.contains(entry.id) != true
+        entry.action == "move" && unticked[plan.root]?.contains(entry.id) != true
     }
 
     func toggle(_ entry: OrganizeEntry, in plan: OrganizePlan) {
         guard entry.action == "move" else { return }
-        unticked[plan.id, default: []].formSymmetricDifference([entry.id])
+        unticked[plan.root, default: []].formSymmetricDifference([entry.id])
     }
 
     func ticked(_ plan: OrganizePlan) -> Int { plan.moves.filter { isTicked($0, in: plan) }.count }
@@ -156,26 +175,42 @@ final class OrganizeReview: ObservableObject {
     // MARK: What the buttons do
 
     func approve(_ plan: OrganizePlan) async {
-        guard let service = Self.service, !working, plans.contains(plan) else { return }
-        working = true
-        defer { working = false }
-        do {
-            let left = plan.moves.filter { !isTicked($0, in: plan) }.map(\.id)
-            guard let id = try await service.approve(plan.id, left) else { return await load() }
-            await watch(id)
-        } catch {
-            await load()                            // a newer plan, or a run that is going
-            self.error = error.localizedDescription
+        guard plans.contains(plan) else { return }
+        await ask { service in
+            let left = plan.moves.filter { !self.isTicked($0, in: plan) }.map(\.id)
+            guard let id = try await service.approve(plan.id, left) else { return await self.load() }
+            await self.watch(id)
         }
     }
 
-    func undo() async {
-        guard let service = Self.service, !working, let run, run.canUndo else { return }
+    func undo(_ run: OrganizeRun) async {
+        guard run.canUndo else { return }
+        await ask { service in
+            try await service.undo(run.id)
+            await self.watch(run.id)
+        }
+    }
+
+    func keep(_ run: OrganizeRun) async {
+        guard run.unsettled else { return }
+        await ask { service in
+            try await service.keep(run.id)
+            await self.load()
+        }
+    }
+
+    func stop() async {
+        guard let run, run.canStop else { return }
+        await ask { self.run = try await $0.stop(run.id) }
+    }
+
+    /// One thing at a time. A refusal is shown over what is so now: a newer plan, or a run that is going.
+    private func ask(_ what: (OrganizeService) async throws -> Void) async {
+        guard let service = Self.service, !working else { return }
         working = true
         defer { working = false }
         do {
-            try await service.undo(run.id)
-            await watch(run.id)
+            try await what(service)
         } catch {
             await load()
             self.error = error.localizedDescription
@@ -195,6 +230,8 @@ final class OrganizeReview: ObservableObject {
             }
             run = now.run ?? ended ?? (now.last?.state == "undone" ? nil : now.last)
             plans = offered
+            earlier = now.run == nil ? now.runs.filter { $0.id != run?.id } : []
+            libraries = now.libraries
             error = nil
             if let going = now.run, showing { follow(going.id) }
         } catch {
@@ -204,7 +241,7 @@ final class OrganizeReview: ObservableObject {
 
     private func watch(_ id: String) async {
         error = nil
-        plans = []
+        (plans, earlier) = ([], [])
         if let service = Self.service, let now = try? await service.run(id) { run = now }
         if showing { follow(id) }
     }
@@ -242,9 +279,11 @@ enum OrganizeText {
         n == 0 ? "Leave Them All" : "Organize \(n.formatted()) \(n == 1 ? "Film" : "Films")"
     }
 
-    static func library(_ plan: OrganizePlan) -> String {
-        let parts = plan.root.split(separator: "/").map(String.init)
-        guard parts.first == "queue", parts.count > 2 else { return plan.root }
+    static func library(_ plan: OrganizePlan) -> String { library(plan.root) }
+
+    private static func library(_ root: String) -> String {
+        let parts = root.split(separator: "/").map(String.init)
+        guard parts.first == "queue", parts.count > 2 else { return root }
         return "\(parts.dropFirst(2).joined(separator: " \u{203A} ")) on \(parts[1])"
     }
 
@@ -262,7 +301,30 @@ enum OrganizeText {
 
     static func mark(_ entry: OrganizeEntry) -> String? { entry.master ? "Visionary master" : nil }
 
-    static func state(_ r: OrganizeRun) -> String {
+    /// With nothing on offer and no run to show.
+    static func nothing(_ libraries: [OrganizeOverview.Library]) -> String {
+        guard !libraries.isEmpty else { return "The NAS has not looked at the Movies libraries yet." }
+        let held = libraries.reduce(0) { $0 + $1.held }
+        guard held > 0 else { return "Every film has a folder of its own." }
+        return "Nothing to organize now. \(films(held)) \(held == 1 ? "has no folder of its own and is left where it is" : "have no folder of their own and are left where they are")."
+    }
+
+    static func earlier(_ r: OrganizeRun) -> String {
+        "\(library(r.root)), \(films(r.filmsMoved)), "
+            + Date(timeIntervalSince1970: r.startedAt).formatted(date: .abbreviated, time: .shortened)
+    }
+
+    static func askUndo(_ r: OrganizeRun) -> String {
+        switch r.filmsMoved {
+        case 0: return "Put this run\u{2019}s films back where they were?"
+        case 1: return "Put the film of this run back where it was?"
+        default: return "Put the \(films(r.filmsMoved)) of this run back where they were?"
+        }
+    }
+
+    static func state(_ r: OrganizeRun) -> String { now(r) + (r.going && r.stopping ? " It stops after this batch." : "") }
+
+    private static func now(_ r: OrganizeRun) -> String {
         let of = "\(r.filmsMoved.formatted()) of \(r.total.formatted())"
         switch r.state {
         case "queued": return "Starting"
@@ -307,7 +369,8 @@ struct OrganizeReviewPrompt: ViewModifier {
 struct OrganizeSheet: View {
     @ObservedObject var review: OrganizeReview
     @State private var opened: Set<String> = []
-    @State private var askUndo = false
+    @State private var askUndo: OrganizeRun?
+    @State private var askKeep: OrganizeRun?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -334,12 +397,29 @@ struct OrganizeSheet: View {
             } else if review.loading || (review.run == nil && review.following) {
                 HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }.frame(height: 80)
             } else if review.run == nil && review.error == nil {
-                Text("Every film has a folder of its own.").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(OrganizeText.nothing(review.libraries))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            if !review.earlier.isEmpty { earlier }
         }
         .padding(18)
         .frame(width: 580)
+        .confirmationDialog(askUndo.map(OrganizeText.askUndo) ?? "", isPresented: shown($askUndo), presenting: askUndo) { run in
+            Button("Put Them Back") { Task { await review.undo(run) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Keep these films where they are?", isPresented: shown($askKeep), presenting: askKeep) { run in
+            Button("Keep Them There") { Task { await review.keep(run) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Plex empties its trash again. What it lost for these films, such as whether you watched them, can\u{2019}t come back after that.")
+        }
         .onDisappear { review.close() }
+    }
+
+    private func shown(_ run: Binding<OrganizeRun?>) -> Binding<Bool> {
+        Binding(get: { run.wrappedValue != nil }, set: { if !$0 { run.wrappedValue = nil } })
     }
 
     // MARK: The run
@@ -357,12 +437,19 @@ struct OrganizeSheet: View {
                     .foregroundStyle(run.state == "halted" ? Theme.orange : .primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                if run.canUndo {
-                    Button("Undo\u{2026}") { askUndo = true }.disabled(review.working)
+                if run.canStop {
+                    Button("Stop") { Task { await review.stop() } }.disabled(review.working)
+                        .help("Finishes the batch that is moving, then stops")
                 }
+                answers(run)
             }
             if run.going {
                 Text("The NAS carries on if you close this.").font(.system(size: 10.5)).foregroundStyle(.tertiary)
+            }
+            if run.unsettled {
+                Text("Until you undo this run or keep it as it is, Plex\u{2019}s trash is not emptied and no other run starts.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !left.isEmpty {
                 Text("Left where they are").font(.system(size: 11, weight: .semibold))
@@ -378,11 +465,28 @@ struct OrganizeSheet: View {
                 .frame(height: min(CGFloat(left.count) * 18, 108))
             }
         }
-        .confirmationDialog("Put the \(OrganizeText.films(run.filmsMoved)) of this run back where they were?",
-                            isPresented: $askUndo) {
-            Button("Put Them Back") { Task { await review.undo() } }
-            Button("Cancel", role: .cancel) {}
+    }
+
+    @ViewBuilder private func answers(_ run: OrganizeRun) -> some View {
+        if run.unsettled { Button("Keep\u{2026}") { askKeep = run }.disabled(review.working) }
+        if run.canUndo { Button("Undo\u{2026}") { askUndo = run }.disabled(review.working) }
+    }
+
+    @ViewBuilder private var earlier: some View {
+        Text("Earlier runs").font(.system(size: 11, weight: .semibold))
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(review.earlier, id: \.id) { run in
+                    HStack {
+                        Text(OrganizeText.earlier(run)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 8)
+                        answers(run)
+                    }
+                    .controlSize(.small)
+                }
+            }
         }
+        .frame(height: min(CGFloat(review.earlier.count) * 26, 104))
     }
 
     // MARK: What is offered

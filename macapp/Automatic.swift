@@ -150,9 +150,9 @@ struct AutoAttention: Codable, Hashable, Identifiable {
 /// The folder organizer's notes, which are banners above every Automatic view.
 extension AutoAttention {
     var isOrganizer: Bool { key.hasPrefix("organize-") }
-    /// Something to approve, or a run that stopped and can be undone: Files' sheet shows it.
-    var opensOrganizer: Bool { key == "organize-review" || isOrganizerStop }
-    var isOrganizerStop: Bool { key == "organize-halted" }
+    /// Something to approve, or a run that stopped or left something and can be undone: Files' sheet shows it.
+    var opensOrganizer: Bool { ["organize-review", "organize-undo-left"].contains(key) || isOrganizerStop }
+    var isOrganizerStop: Bool { ["organize-halted", "organize-plex"].contains(key) }
 }
 
 struct AutoActivityFeed: Codable {
@@ -787,6 +787,14 @@ struct AutoClient: Sendable {
 
     func organizeUndo(_ run: String) async throws {
         _ = try await request("POST", "v1/organize/undo", body: ["run": run])
+    }
+
+    func organizeStop(_ run: String) async throws -> Data {
+        try await request("POST", "v1/organize/stop", body: ["run": run])
+    }
+
+    func organizeKeep(_ run: String) async throws {
+        _ = try await request("POST", "v1/organize/keep", body: ["run": run])
     }
 
     func unmatched() async throws -> AutoUnmatched {

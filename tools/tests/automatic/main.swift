@@ -299,8 +299,11 @@ do {
                "organize-undo-left", "copy-1", "nfo-held", "reorganize-x"]
         .map { AutoAttention(key: $0, title: "t", detail: "d") }
     check("organizer notes are banners", all.filter(\.isOrganizer).map(\.key) == Array(all.prefix(6)).map(\.key))
-    check("review and a stopped run open the sheet",
-          all.filter(\.opensOrganizer).map(\.key) == ["organize-review", "organize-halted"])
+    check("review, a stopped run and an Undo that left something open the sheet",
+          all.filter(\.opensOrganizer).map(\.key)
+              == ["organize-review", "organize-halted", "organize-plex", "organize-undo-left"])
+    check("a stopped run's note is a red one, whatever stopped it",
+          all.filter(\.isOrganizerStop).map(\.key) == ["organize-halted", "organize-plex"])
 }
 
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")

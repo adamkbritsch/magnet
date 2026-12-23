@@ -70,7 +70,9 @@ final class FileTagsFeed {
                 return try Wire.decoder.decode(Started.self, from: reply).run
             },
             run: { try Wire.decoder.decode(OrganizeRun.self, from: await Self.client().organizeRunJSON($0)) },
-            undo: { try await Self.client().organizeUndo($0) })
+            undo: { try await Self.client().organizeUndo($0) },
+            stop: { try Wire.decoder.decode(OrganizeRun.self, from: await Self.client().organizeStop($0)) },
+            keep: { try await Self.client().organizeKeep($0) })
     }
 
     /// Looks at the NAS every 20 seconds while Files is on screen.

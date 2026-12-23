@@ -234,6 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           keyEquivalent: "").target = self
         filesMenu.addItem(withTitle: "Transfer Queue", action: #selector(filesQueue), keyEquivalent: "").target = self
         filesMenu.addItem(withTitle: "Reset Layout", action: #selector(filesResetLayout), keyEquivalent: "").target = self
+        filesMenu.addItem(.separator())
+        filesMenu.addItem(withTitle: "Organize Films\u{2026}", action: #selector(filesOrganize), keyEquivalent: "").target = self
         filesItem.submenu = filesMenu
         mainMenu.addItem(filesItem)
 
@@ -281,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func filesDestTree() { post(.shuttleToggleDestTree) }
     @objc private func filesQueue() { post(.shuttleToggleQueue) }
     @objc private func filesResetLayout() { post(.shuttleResetLayout) }
+    @objc private func filesOrganize() { Task { await OrganizeReview.shared.open() } }
     private func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
 }
 
@@ -306,6 +309,8 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(filesSourceTree), #selector(filesDestTree), #selector(filesQueue),
              #selector(filesResetLayout):
             return AppSettings.shared.shuttleShown
+        case #selector(filesOrganize):
+            return OrganizeReview.service != nil && (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil
         default:
             return true
         }
