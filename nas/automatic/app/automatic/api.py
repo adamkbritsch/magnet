@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 from . import match as matching
+from .decider.service import Conflict
 from . import qbstate, rules
 from .qbit import AuthRejected, UpstreamError
 from .nfo.levers import Doubts, Refused
@@ -148,6 +149,7 @@ class API:
         self.seasons = seasons    # Seasons, or None: Sonarr's own folder is kept
         self.nfo = None          # nfo.watch.NfoHooks: each import queued for its .nfo; None = off
         self.tags = None         # decider.tag.Tags: the titles that must stay on the NAS; None = no play log
+        self.decider = None      # decider.service.Decider: the /v1/decider routes; None = off (they answer 404)
         self.nfo_api = None      # nfo.service.Nfo: the /v1/nfo routes; None = off (they answer 404)
         self._transfer_lock = threading.Lock()
         self._episodes = {}       # episode id -> (when, episode record), for naming seedbox rows
@@ -1344,6 +1346,22 @@ def make_handler(api):
                         return self._json(200, {"tags": api.tags.listed()})
                     if path == "/v1/tags/end" and method == "POST":
                         return self._json(200, {"ended": api.tags.end(str(body["guid"]), str(body["reason"]))})
+                if path == "/v1/decider" or path.startswith("/v1/decider/"):
+                    d = api.decider
+                    if d is None:
+                        return self._json(404, {"error": "no such endpoint"})
+                    if path == "/v1/decider" and method == "GET":
+                        return self._json(200, d.status())
+                    if path == "/v1/decider/connection" and method == "PUT":
+                        return self._json(200, d.connect(body))
+                    if path == "/v1/decider/test" and method == "POST":
+                        return self._json(202, d.start_test())
+                    if path == "/v1/decider/runs" and method == "GET":
+                        return self._json(200, d.runs(q.get("job"), float(q.get("since") or 0), int(q.get("limit") or 50)))
+                    if path.startswith("/v1/decider/runs/") and method == "GET":
+                        run = api.store.decider_run(int(path.rsplit("/", 1)[1]))
+                        return self._json(200, run) if run else self._json(404, {"error": "no such run"})
+                    return self._json(404, {"error": "no such endpoint"})
                 if method == "POST" and path == "/v1/attention":
                     return self._json(200, api.post_attention(body))
                 if method == "GET" and path == "/v1/library":
@@ -1476,6 +1494,8 @@ def make_handler(api):
                 return self._json(404, {"error": "no such endpoint"})
             except (ValueError, KeyError) as e:
                 return self._json(400, {"error": str(e)})
+            except Conflict as e:
+                return self._json(409, {"error": str(e)})
             except AuthRejected as e:
                 return self._json(403, {"error": str(e)})
             except (SonarrError, UpstreamError) as e:

@@ -163,16 +163,35 @@ def start_organize(ctx, api):
     return api.organize
 
 
+def owner_clock():
+    """(the owner's clock, its time zone's name); UTC and "" when OWNER_TZ names none."""
+    from .decider.clock import OwnerClock
+    zone = os.environ.get("OWNER_TZ", "").strip()
+    try:
+        return OwnerClock(zone), zone
+    except ValueError as e:
+        log(f"OWNER_TZ: {e}; days are counted in UTC")
+        return OwnerClock(), ""
+
+
+def make_decider(store, data, plex):
+    """The owner's AI, if one is connected. plex: its client, or None."""
+    from .decider.ask import Asker
+    from .decider.connect import KeyFile
+    from .decider.service import Decider
+    clock, zone = owner_clock()
+    keys = KeyFile(data)
+    libraries = [name.strip() for name in os.environ.get("DECIDER_LIBRARIES", "").split("|") if name.strip()]
+    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=libraries, log=log,
+                   rows=os.environ.get("DECIDER_ROWS", "").strip().lower() == "on",
+                   sections=lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
+
+
 def make_tags(store, nfo, plex):
     """The shows their owner is watching stay on the NAS. nfo: the .nfo files' context, or None: then the tags are
     in the database alone."""
-    from .decider.clock import OwnerClock
     from .decider.tag import ShowFolders, Tags
-    try:
-        clock = OwnerClock(os.environ.get("OWNER_TZ", "").strip())
-    except ValueError as e:
-        log(f"tags: OWNER_TZ: {e}; days are counted in UTC")
-        clock = OwnerClock()
+    clock, _ = owner_clock()
     owner = os.environ.get("OWNER_ACCOUNT", "").strip() or "1"      # Plex gives the server's owner account 1
     if not nfo:
         return Tags(store, owner, clock=clock, log=log)
@@ -286,8 +305,9 @@ def main():
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
     px = plex_access()
+    item = Plex(*px, timeout=20) if px else None
+    api.decider = make_decider(store, data, item)
     if px:
-        item = Plex(*px, timeout=20)
         api.tags = make_tags(store, nfo, item)
         plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick,
                         details=lambda key: item.get(f"/library/metadata/{key}")["Metadata"][0])

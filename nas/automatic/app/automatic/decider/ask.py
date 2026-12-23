@@ -50,8 +50,6 @@ class Asker:
         why = ""
         try:
             for _ in range(TRIES):
-                if conn.tokens_month and self.used() >= conn.tokens_month:
-                    raise styles.Fault("stop", f"its limit of {conn.tokens_month:,} tokens a month is reached")
                 left = TIME_LIMIT_S if until is None else min(TIME_LIMIT_S, until - self.clock.clock())
                 if left < LEAST_S:
                     self.log(f"decider: {job} {part}: no time left to ask")
@@ -74,7 +72,9 @@ class Asker:
         return None
 
     def once(self, conn, job, part, system, page, form, check, versions, timeout):
-        """One request, recorded and counted. Raises the Fault."""
+        """One request, recorded and counted. Raises the Fault; also when the owner's limit is reached, before anything is sent."""
+        if conn.tokens_month and self.used() >= conn.tokens_month:
+            raise styles.Fault("stop", f"its limit of {conn.tokens_month:,} tokens a month is reached")
         key = self.keys.read(conn.address)
 
         def clean(text):

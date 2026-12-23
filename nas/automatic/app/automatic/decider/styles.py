@@ -134,9 +134,9 @@ def _open(conn, timeout):
     http_ = (http.client.HTTPSConnection if secure else http.client.HTTPConnection)(parts.hostname, parts.port, timeout=timeout)
     http_.connect()
     http_.auto_open = 0                 # never a second connection that nobody checked
-    if not secure and not home_ip(http_.sock.getpeername()[0]):
+    if (conn.home or not secure) and not home_ip(http_.sock.getpeername()[0]):
         http_.close()
-        raise Fault("stop", "without https it has to be inside the home network")
+        raise Fault("stop", "the address isn't inside the home network any more" if secure else "without https it has to be inside the home network")
     http_.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     for name in ("TCP_KEEPIDLE", "TCP_KEEPINTVL"):
         if hasattr(socket, name):

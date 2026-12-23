@@ -1,0 +1,382 @@
+"""Connecting an AI, its test, and what a screen can ask (a made-up AI, the real handler on a free port)."""
+import http.server
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import types
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from unittest import mock
+
+from automatic.__main__ import make_decider
+from automatic.api import API, make_handler
+from automatic.decider import service
+from automatic.decider.ask import Asker
+from automatic.decider.clock import OwnerClock
+from automatic.decider.connect import KeyFile, load
+from automatic.decider.service import COMPANY, Decider
+from automatic.store import Store
+from fake_ai import FakeAI
+
+GOOD = json.dumps({"first": [3, 1, 2], "note": "Three that fit."})
+AWAY = {"style": "claude", "address": "https://ai.example.com", "model": "made-up-1", "tokens_month": 3_000_000}
+
+
+class Service(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.store, self.keys = Store(os.path.join(self.tmp, "automatic.db")), KeyFile(self.tmp)
+        self.now = datetime(2027, 4, 20, 10, 30, tzinfo=timezone.utc).timestamp()
+        self.ai = FakeAI("openai", good=GOOD)
+        self.addCleanup(self.ai.close)
+        lookup = mock.patch.object(service, "at_home", lambda address: address.startswith("http://127.0.0.1:"))     # no real name lookup
+        lookup.start()
+        self.addCleanup(lookup.stop)
+        self.plex = {"Films": "2", "Shows": "4"}
+        self.lines = []
+        self.make()
+        gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""), known={})
+        self.api = API(gate, None, self.store, "tok", ("/downloads/", "/seedbox/downloads/"), log=lambda m: None)
+        self.api.decider = self.decider
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.api))
+        threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def make(self, zone="Europe/Berlin", libraries=("Films", "Shows"), on=True):
+        clock = OwnerClock(zone, lambda: self.now)
+        self.decider = Decider(self.store, self.keys, Asker(self.store, self.keys, clock, self.lines.append), clock, zone=zone,
+                               rows=on, libraries=libraries, sections=self.sections, log=self.lines.append)
+
+    def sections(self):
+        if self.plex is None:
+            raise OSError("nobody there")
+        return self.plex
+
+    def call(self, method, path, body=None, token="tok"):
+        r = urllib.request.Request(self.url + path, data=None if body is None else json.dumps(body).encode(), method=method,
+                                   headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def put(self, body):
+        return self.call("PUT", "/v1/decider/connection", body)
+
+    def connect(self, **kw):
+        status, got = self.put({"style": self.ai.style, "address": self.ai.url, "model": "made-up-1", **kw})
+        self.assertEqual(status, 200, got)
+        return got
+
+    def run_test(self):
+        """Runs the connection's test to its end, and gives what the status then says of it."""
+        self.assertEqual(self.call("POST", "/v1/decider/test")[0], 202)
+        for _ in range(500):
+            got = self.call("GET", "/v1/decider")[1]["connection"]["test"]
+            if not got["running"]:
+                return got
+            time.sleep(0.01)
+        self.fail("the test never ended")
+
+    def outcome(self):
+        self.connect()
+        got, conn = self.run_test(), load(self.store)
+        return got["passed"], conn.shape, conn.temperature, conn.limit
+
+    def bodies(self):
+        return [body for _, _, body in self.ai.seen]
+
+
+class Connecting(Service):
+    def test_a_company_needs_a_yes_a_limit_and_https(self):
+        self.assertEqual(self.put(AWAY), (409, {"error": COMPANY}))
+        self.assertEqual(self.put({**AWAY, "agreed": "yes"})[0], 409)
+        self.assertEqual(self.put({**AWAY, "agreed": True, "tokens_month": 0})[0], 400)
+        self.assertEqual(self.put({**AWAY, "agreed": True, "address": "http://ai.example.com"})[0], 400)
+        self.assertIsNone(load(self.store))
+        status, got = self.put({**AWAY, "agreed": True})
+        self.assertEqual((status, got["connection"]["home"], got["tokens"]), (200, False, {"month": "2027-04", "used": 0, "limit": 3_000_000}))
+
+    def test_what_a_company_gets_is_said_word_for_word(self):
+        self.assertEqual(COMPANY, "This AI belongs to a company. Every page goes to it: what you watched, the titles on the lists, and your own "
+                                  "lines about your taste. A free service may keep them or train on them. Unless it is free, every run costs you "
+                                  "money. The monthly limit stops it.")
+
+    def test_one_at_home_needs_none_of_that(self):
+        got = self.connect()["connection"]
+        self.assertEqual(got, {"style": "openai", "address": self.ai.url, "model": "made-up-1", "home": True, "key": False, "test": None})
+        self.assertEqual(load(self.store).max_tokens, 6000)
+
+    def test_what_is_no_connection_is_refused(self):
+        good = {"style": "openai", "address": self.ai.url, "model": "made-up-1"}
+        for change in ({"style": "gemini"}, {"address": "ftp://x"}, {"address": 5}, {"address": None}, {"model": " "}, {"model": None},
+                       {"model": "a\nb"}, {"max_tokens": 10}, {"max_tokens": "6000"}, {"max_tokens": True}, {"tokens_month": -1}, {"tokens_month": 1.5}):
+            self.assertEqual(self.put({**good, **change})[0], 400, change)
+        for body in ([], "x", {}):
+            self.assertEqual(self.put(body)[0], 400, body)
+        self.assertIsNone(load(self.store))
+
+    def test_a_new_connection_has_a_new_id_even_when_it_says_the_same(self):
+        self.connect()
+        first = load(self.store).id
+        self.connect()
+        self.assertNotEqual(load(self.store).id, first)
+
+    def test_the_status_says_there_is_a_key_and_never_which(self):
+        self.connect()
+        self.keys.save(self.ai.url, "sk-made-up")
+        self.run_test()
+        status, got = self.call("GET", "/v1/decider")
+        self.assertEqual((status, got["connection"]["key"]), (200, True))
+        for path in ("/v1/decider", "/v1/decider/runs", "/v1/decider/runs/1"):
+            self.assertNotIn("sk-made-up", json.dumps(self.call("GET", path)[1]), path)
+        self.keys.save("https://ai.example.com", "sk-another")
+        self.assertFalse(self.call("GET", "/v1/decider")[1]["connection"]["key"], "that key is for another address")
+
+    def test_the_token_is_asked_for(self):
+        for method, path in (("GET", "/v1/decider"), ("GET", "/v1/decider/runs"), ("PUT", "/v1/decider/connection"), ("POST", "/v1/decider/test")):
+            self.assertEqual(self.call(method, path, None if method == "GET" else {}, token="nope")[0], 401)
+
+    def test_everything_else_works_with_no_ai(self):
+        self.assertEqual(self.call("GET", "/v1/tags")[0], 404, "as without a play log")
+        self.assertEqual(self.call("GET", "/v1/events")[0], 200)
+        self.assertEqual(self.call("GET", "/v1/decider"), (200, {
+            "rows": {"on": True, "why_not": "no AI is connected", "last": None}, "connection": None,
+            "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin"}))
+        self.api.decider = None
+        self.assertEqual(self.call("GET", "/v1/decider")[0], 404)
+        self.assertEqual(self.call("GET", "/v1/events")[0], 200)
+
+
+class Testing(Service):
+    def test_a_good_one(self):
+        self.connect()
+        got = self.run_test()
+        self.assertEqual((got["passed"], list(got["steps"])), (True, ["key", "form", "long"]))
+        self.assertEqual([(s["ok"], s["why"]) for s in got["steps"].values()], [(True, "")] * 3)
+        self.assertEqual(got["month"], 150 * 8 * 30)
+        self.assertEqual(load(self.store).tested, self.now)
+        short, form, long = [b["messages"][1]["content"] for b in self.bodies()]
+        self.assertLess(len(short), 200)
+        self.assertEqual(form.count(" min | "), 40)
+        self.assertTrue(long.endswith(form) and len(long) > 3 * len(form))
+        self.assertEqual(self.call("GET", "/v1/decider")[1]["tokens"]["used"], 450)
+        self.assertEqual({r["job"] for r in self.store.decider_runs()}, {"test"})
+
+    def test_a_server_that_takes_no_shape_still_passes(self):
+        self.ai.refuses = {"json_schema"}
+        self.assertEqual(self.outcome(), (True, "json_object", True, "max_tokens"))
+
+    def test_a_server_that_knows_only_the_new_limit_and_no_temperature(self):
+        self.ai.refuses = {"max_tokens", "temperature"}
+        self.assertEqual(self.outcome(), (True, "json_schema", False, "max_completion_tokens"))
+
+    def test_a_server_that_was_only_busy_keeps_the_full_setting(self):
+        self.ai.answers = ["good", 400, 400]
+        self.assertEqual(self.outcome(), (True, "json_schema", True, "max_tokens"))
+
+    def test_a_server_that_refuses_everything(self):
+        self.ai.answers = [400] * 99
+        self.connect()
+        got = self.run_test()
+        self.assertFalse(got["passed"])
+        self.assertEqual([(s["ok"], s["why"]) for s in got["steps"].values()],
+                         [(True, ""), (False, "it can't run now, or doesn't take this request"), (False, "not asked")])
+        self.assertEqual(len(self.ai.seen), 1 + 8)
+
+    def test_claudes_style_has_one_way_to_ask(self):
+        self.ai.close()
+        self.ai = FakeAI("claude", good=GOOD)
+        self.addCleanup(self.ai.close)
+        self.assertTrue(self.outcome()[0])
+        self.assertNotIn("temperature", json.dumps(self.bodies()))
+        self.ai.seen.clear()
+        self.ai.answers = ["good", 400]
+        self.connect()
+        self.assertFalse(self.run_test()["passed"])
+        self.assertEqual(len(self.ai.seen), 2)
+
+    def test_a_wrong_key_stops_at_the_first_question(self):
+        self.ai.answers = [401]
+        self.connect()
+        got = self.run_test()
+        self.assertEqual([(s["ok"], s["why"]) for s in got["steps"].values()], [(False, "the key was refused"), (False, "not asked"), (False, "not asked")])
+        self.assertEqual((len(self.ai.seen), self.store.get("attention.posted")), (1, None))
+
+    def test_a_long_thinker_gets_more_room_and_keeps_it(self):
+        self.ai.answers = ["good", "cut off"]
+        self.connect()
+        self.assertTrue(self.run_test()["passed"])
+        self.assertEqual([b["max_tokens"] for b in self.bodies()], [6000, 6000, 16000, 16000])
+        self.assertEqual(load(self.store).max_tokens, 16000)
+        self.ai.answers = ["good", "cut off", "cut off"]
+        self.connect()
+        self.assertEqual(self.run_test()["steps"]["form"]["why"], "cut off")
+
+    def test_an_answer_that_is_not_the_form_fails(self):
+        for bad, why in (("Here you go: " + GOOD, "not JSON"), ("[1]", "wrong shape"), ('{"first": [1]}', "wrong shape"),
+                         ('{"first": [1], "note": 5}', "wrong shape"), ('{"first": ["1"], "note": ""}', "wrong shape"),
+                         ('{"first": [true], "note": ""}', "wrong shape"), ('{"first": [41], "note": ""}', "an id that isn't on the list"),
+                         ('{"first": [1, 1], "note": ""}', "an id twice"), ("blank", "blank")):
+            self.ai.answers = ["good", bad]
+            self.connect()
+            self.assertEqual(self.run_test()["steps"]["form"]["why"], why, bad)
+
+    def test_the_long_page_only_has_to_fit_the_form(self):
+        self.ai.answers = ["good", "good", '{"first": [99], "note": ""}']
+        self.connect()
+        self.assertTrue(self.run_test()["passed"])
+        self.ai.answers = ["good", "good", "Sorry, that is a long page."]
+        self.connect()
+        self.assertEqual(self.run_test()["steps"]["long"]["why"], "not JSON")
+
+    def test_one_at_a_time_and_none_without_a_connection(self):
+        self.assertEqual(self.call("POST", "/v1/decider/test"), (409, {"error": "no AI is connected"}))
+        self.connect()
+        self.ai.answers = [("drip", 0.05)]
+        self.assertEqual(self.call("POST", "/v1/decider/test")[0], 202)
+        self.assertEqual(self.call("POST", "/v1/decider/test"), (409, {"error": "a test is running"}))
+        self.assertTrue(self.call("GET", "/v1/decider")[1]["connection"]["test"]["running"])
+
+    def test_the_owners_limit_holds_for_a_test_too(self):
+        self.connect(tokens_month=100)
+        self.store.put("decider.tokens", {"2027-04": [80, 20]})
+        self.assertEqual(self.run_test()["steps"]["key"]["why"], "its limit of 100 tokens a month is reached")
+        self.assertEqual(self.ai.seen, [])
+
+    def test_a_connection_that_changed_meanwhile_keeps_its_own_words(self):
+        self.connect()
+        ask = self.decider.asker.once
+
+        def once(conn, job, part, *a, **k):
+            if part == "form":
+                self.connect(model="made-up-2")
+            return ask(conn, job, part, *a, **k)
+        with mock.patch.object(self.decider.asker, "once", once):
+            self.assertEqual(self.call("POST", "/v1/decider/test")[0], 202)
+            for _ in range(500):
+                if len(self.ai.seen) >= 3 and not self.decider.testing:
+                    break
+                time.sleep(0.01)
+        conn = load(self.store)
+        self.assertEqual((conn.model, conn.tested), ("made-up-2", None))
+        self.assertIsNone(self.call("GET", "/v1/decider")[1]["connection"]["test"])
+
+    def test_a_test_that_breaks_ends_and_says_so(self):
+        self.connect()
+        with mock.patch.object(self.decider.asker, "once", side_effect=RuntimeError("sk-made-up")):
+            got = self.run_test()
+        self.assertFalse(got["passed"])
+        self.assertEqual(got["steps"]["key"]["why"], "the test broke off")
+        self.assertNotIn("sk-made-up", "".join(self.lines))
+        self.assertTrue(self.run_test()["passed"], "the next one runs")
+
+
+class Ready(Service):
+    def test_rows_stay_off_until_the_test_of_this_connection_and_key_has_passed(self):
+        self.assertEqual(self.decider.ready(), "no AI is connected")
+        self.connect()
+        self.assertEqual(self.decider.ready(), "its test hasn't passed")
+        self.ai.answers = [401]
+        self.run_test()
+        self.assertEqual(self.decider.ready(), "its test hasn't passed")
+        self.run_test()
+        self.assertEqual(self.decider.ready(), "")
+        self.connect(model="made-up-2")
+        self.assertEqual(self.decider.ready(), "its test hasn't passed")
+        self.run_test()
+        self.keys.save(self.ai.url, "sk-made-up")
+        self.assertEqual(self.decider.ready(), "the key changed since its test")
+        self.run_test()
+        self.assertEqual(self.decider.ready(), "")
+        self.ai.answers = [402]
+        self.run_test()
+        self.assertEqual(self.decider.ready(), "its test hasn't passed", "the last test counts")
+
+    def test_a_restart_keeps_the_test(self):
+        self.connect()
+        self.run_test()
+        self.make()
+        self.assertEqual(self.decider.ready(), "")
+
+    def test_rows_stay_off_without_a_time_zone_or_with_a_library_plex_does_not_know(self):
+        self.connect()
+        self.run_test()
+        self.make(zone="")
+        self.assertEqual(self.decider.ready(), "no time zone is set")
+        self.make(libraries=())
+        self.assertEqual(self.decider.ready(), "no library is named")
+        self.make(libraries=("Films", "Old Shows"))
+        self.assertEqual(self.decider.ready(), "Plex has no library called Old Shows")
+        self.make()
+        self.plex = None
+        self.assertEqual(self.decider.ready(), "Plex doesn't answer")
+
+    def test_the_status_has_the_reason_the_switch_and_the_last_night(self):
+        self.make(on=False)
+        self.api.decider = self.decider
+        self.store.put("decider.rows", {"last": "2027-04-19", "result": {"films": "ordered"}, "fronts": {"2027-04-19": {}}})
+        self.assertEqual(self.call("GET", "/v1/decider")[1]["rows"],
+                         {"on": False, "why_not": "no AI is connected", "last": {"night": "2027-04-19", "result": {"films": "ordered"}}})
+
+
+class Runs(Service):
+    def test_the_list_and_one_whole(self):
+        self.connect()
+        self.run_test()
+        status, got = self.call("GET", "/v1/decider/runs?limit=2")
+        self.assertEqual((status, [r["part"] for r in got["runs"]]), (200, ["long", "form"]))
+        self.assertEqual(self.call("GET", "/v1/decider/runs?job=rows")[1], {"runs": []})
+        self.assertEqual(self.call("GET", f"/v1/decider/runs?since={self.now + 1}")[1], {"runs": []})
+        self.assertEqual(self.call("GET", "/v1/decider/runs?limit=-1")[1]["runs"][0]["part"], "long")
+        whole = self.call("GET", f"/v1/decider/runs/{got['runs'][1]['id']}")[1]
+        self.assertEqual((whole["answer"], json.loads(whole["form"])["required"]), (GOOD, ["first", "note"]))
+        self.assertIn("The Long Bowsprit", whole["page"])
+
+    def test_what_is_not_there(self):
+        self.assertEqual(self.call("GET", "/v1/decider/runs/99")[0], 404)
+        self.assertEqual(self.call("GET", "/v1/decider/runs/first")[0], 400)
+        self.assertEqual(self.call("GET", "/v1/decider/runs?since=yesterday")[0], 400)
+        self.assertEqual(self.call("GET", "/v1/decider/nothing")[0], 404)
+
+
+class Wiring(unittest.TestCase):
+    def made(self, **env):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log"):
+            for name in ("DECIDER_ROWS", "DECIDER_LIBRARIES", "OWNER_TZ"):
+                if name not in env:
+                    os.environ.pop(name, None)
+            plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
+            return make_decider(Store(os.path.join(tmp, "automatic.db")), tmp, plex)
+
+    def test_nothing_set_is_off(self):
+        d = self.made()
+        self.assertEqual((d.rows, d.zone, d.libraries, d.clock.month()), (False, "", (), datetime.now(timezone.utc).strftime("%Y-%m")))
+
+    def test_the_settings(self):
+        d = self.made(DECIDER_ROWS="on", DECIDER_LIBRARIES="Films | Shows|", OWNER_TZ="Europe/Berlin")
+        self.assertEqual((d.rows, d.zone, d.libraries, d.sections()), (True, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
+
+    def test_a_zone_that_is_none_is_no_zone(self):
+        self.assertEqual(self.made(OWNER_TZ="Mars/Base").zone, "")
+
+
+class ThePage(unittest.TestCase):
+    def test_the_made_up_titles_are_forty_and_have_every_column(self):
+        rows, columns = service.TRIAL["tonight"], service.TRIAL["columns"]
+        self.assertEqual((len(rows), len(set(rows)), columns[0]), (40, 40, "id"))
+        self.assertEqual({r.count(" | ") for r in (row + " " for row in rows)}, {len(columns) - 2})
+
+
+if __name__ == "__main__":
+    unittest.main()

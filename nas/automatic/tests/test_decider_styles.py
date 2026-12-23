@@ -1,9 +1,11 @@
 """One question in each style, and what each error means (a made-up AI, no network)."""
 import contextlib
+import http.client
 import json
 import socket
 import time
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from automatic.decider import styles
@@ -199,6 +201,16 @@ class Sending(unittest.TestCase):
         self.assertEqual(self.ai.seen, [])
         with self.peer("192.168.1.5"):
             self.assertEqual(self.ask()[0].why, "")
+
+    def test_one_that_left_the_home_gets_nothing_over_https_either(self):
+        # Nobody agreed to a company for it.
+        def ask(home):
+            return send(replace(conn("openai", self.ai.url.replace("http:", "https:")), home=home), KEY, "guides", "page", FORM, 10)[0]
+        with mock.patch("http.client.HTTPSConnection", http.client.HTTPConnection), self.peer("8.8.8.8"):
+            with self.assertRaises(Fault) as e:
+                ask(home=True)
+            self.assertEqual((e.exception.kind, e.exception.why, self.ai.seen), ("stop", "the address isn't inside the home network any more", []))
+            self.assertEqual(ask(home=False).why, "", "one outside the home, agreed to")
 
     def test_a_proxy_in_the_settings_is_not_used(self):
         with mock.patch.dict("os.environ", {"http_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"}):
