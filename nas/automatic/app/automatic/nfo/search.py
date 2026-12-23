@@ -1063,11 +1063,17 @@ def _left_open(judged, c, kind) -> str:
     return ""
 
 
-def left_open(store, target, unit):
+def left_open(ctx, target, unit):
     """What the last search for a unit (a film: its file; a whole show: WHOLE) left for the AI: {"at", "asked": {query:
     how many came back}, "open": [[name, hash, size, people sharing, why], ...]}, the most shared first; None before
-    any. A new search replaces it; the Mac's answers and a film's shorter titles add to it."""
-    return store.get(f"{OPEN_PREFIX}{target}|{unit}")
+    any. A new search replaces it; the Mac's answers and a film's shorter titles add to it. What is a link of the title
+    by now, or was one (the owner may have removed it), is left out."""
+    got = ctx.store.get(f"{OPEN_PREFIX}{target}|{unit}")
+    doc = ctx.read(target) if got else None
+    if doc is None:
+        return got
+    known = {ln.infohash.lower() for ln in [*doc.links, *doc.history]}
+    return dict(got, open=[row for row in got["open"] if row[1] not in known])
 
 
 def _job_line(job_id, items, tally) -> str:
@@ -1149,7 +1155,7 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
         files = (check.link_files(ctx.store, ln.infohash) or {}).get("files")
         how, states, unsure, r = None, None, any(own_files(doc, ln.covers, files)), parse_release(ln.name or "")
         unsure = unsure or is_chosen(doc, ln)
-        for u, kind, file in check._primary_units(doc, [ln]):
+        for u, kind, file in check.units_with_links(doc, [ln]):
             if how or (kind != "movie" and not (_covers(ln, u) and _names_unit(ln.name, u) is not False)):
                 continue
             got = _unit(doc, u, kind, file, target=target, store=ctx.store, listed=listed)
@@ -1598,15 +1604,59 @@ def _live(ctx, now, acc):
             ctx.store.put(LIVE_RESULTS_KEY, (ctx.store.get(LIVE_RESULTS_KEY, []) or []) + failed)
 
 
+def _flying(jobs) -> frozenset:
+    """The rows every job still out asks for, as tuples."""
+    return frozenset(tuple(w) for j in jobs.values() if not j.get("saved") for ws in (j.get("queries") or {}).values() for w in ws)
+
+
+def _by_hand(target, doc, unit, left):
+    """The items of a title the owner wants more links for, each due whatever it has: its copies; a show whole, by
+    season and by the episodes no link covers. One that is missing on the NAS only when it is the one he names."""
+    from .levers import about
+    out = []
+    for it in _items(target, doc):
+        where = it["_where"][1]
+        if (left is not None and it["id"] not in left) or it.get("missing") and where != unit \
+                or it["covered"] and where != unit or unit and not (where == unit or unit != "all" and it["kind"] == "episode" and about(where, unit)):
+            continue
+        out.append(dict(it, search=None, score=None, alive_links=0, covered=False, missing=False))
+    return out
+
+
+def _send_asked(ctx, jobs, now) -> None:
+    """What the owner asked for by hand, ahead of everything: one title a job, and one such job at a time."""
+    from . import check, levers
+    if any(jid.startswith(levers.NOW) and not j.get("saved") for jid, j in jobs.items()):
+        return
+    for ask in levers.asked(ctx, "find"):
+        try:
+            doc = ctx.read(ask["target"])
+        except Exception as e:
+            ctx.log(f"nfo: the search asked for {ask['target']} is dropped: {e}")
+            doc = None
+        flying = _flying(jobs)
+        items = {it["id"]: it for it in (_by_hand(ask["target"], doc, ask["unit"], ask.get("left")) if doc is not None else [])
+                 if tuple(it["_where"]) not in flying}
+        targets = [dict(t, where=items[t["id"]]["_where"]) for t in backfill_targets(list(items.values()), now, len(items))]
+        asked = _send(ctx, jobs, by_name(targets), now, levers.NOW + "srch")
+        levers.answered(ctx, "find", ask, [t["id"] for t in targets if not all(query_for(x) in asked for x in by_name([t]))])
+        if asked:
+            return
+
+
 def _send_next(ctx, jobs, now) -> bool:
     """One more search job to the worker, of targets no job still out asks for. False when there is nothing to ask."""
-    from . import check
-    flying = {tuple(w) for j in jobs.values() if not j.get("saved") for ws in (j.get("queries") or {}).values() for w in ws}
+    flying = _flying(jobs)
     targets = _short_targets(ctx, now, flying)
-    targets = by_name(targets + _targets(ctx, now, flying))
-    built = search_jobs(targets, lambda: check.new_job_id("srch"))
+    return bool(_send(ctx, jobs, by_name(targets + _targets(ctx, now, flying)), now, "srch"))
+
+
+def _send(ctx, jobs, targets, now, prefix) -> set:
+    """The first job these targets make, sent and on record: the queries it asks."""
+    from . import check
+    built = search_jobs(targets, lambda: check.new_job_id(prefix))
     if not built:
-        return False
+        return set()
     job = built[0]
     asked = {it["query"] for it in job["items"]}
     queries = {}
@@ -1622,7 +1672,7 @@ def _send_next(ctx, jobs, now) -> bool:
         if t.get("short") in waiting and query_for(t) in asked:
             waiting[t["short"]]["asked"].append(query_for(t))
     ctx.store.put(SHORT_KEY, waiting)
-    return True
+    return asked
 
 
 def tick(ctx) -> float:
@@ -1647,6 +1697,7 @@ def tick(ctx) -> float:
     _flush(ctx, acc, now)
     if check.drop_stale_and_watch(ctx, SEARCH_JOBS_KEY, jobs, now):
         ctx.store.put(SEARCH_JOBS_KEY, jobs)
+    _send_asked(ctx, jobs, now)
     # Filled up when a job is back, or none is out: with jobs out and none back, the library was just read for them.
     if back or all(j.get("saved") for j in jobs.values()):
         while sum(1 for j in jobs.values() if not j.get("saved")) < SEARCH_JOBS_OUT and _send_next(ctx, jobs, now):
@@ -1655,6 +1706,5 @@ def tick(ctx) -> float:
 
 
 def run(ctx, sleep=None, tick_fn=None) -> None:
-    from . import check
-    import time
-    check.run(ctx, sleep=sleep or time.sleep, tick=tick_fn or tick)
+    from . import check, levers
+    check.run(ctx, sleep=sleep or levers.sleeper("find"), tick=tick_fn or tick)

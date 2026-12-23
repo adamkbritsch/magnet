@@ -1387,7 +1387,7 @@ class NfoWriter:
             else:
                 self._remove_link(do, ln.infohash, ln.removed)
         off = {h.infohash for h in do.doc.history if h.removed}
-        if getattr(entry, "chosen", "") in off:
+        if isinstance(entry, Version) and entry.chosen in off:
             entry.chosen = ""
         for ln in carried:
             if self._link(do.doc, ln.infohash) is None and ln.infohash not in off:

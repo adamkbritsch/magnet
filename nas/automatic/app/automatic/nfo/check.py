@@ -895,9 +895,10 @@ def finish_saved(ctx, key, jobs) -> None:
     ctx.store.put(key, jobs)
 
 
-def run(ctx, sleep=time.sleep, tick=None) -> None:
+def run(ctx, sleep=None, tick=None) -> None:
     """Forever: tick, then sleep as long as it says. An exception is logged and the runner waits TICK_S."""
-    tick = tick or globals()["tick"]
+    from .levers import sleeper
+    tick, sleep = tick or globals()["tick"], sleep or sleeper("check")
     while True:
         try:
             wait = tick(ctx)
@@ -1205,7 +1206,7 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
             out.add("language")
     cand = parse_release(ln.name or "")
     ours = rest = refused = False
-    for unit, kind, file in _primary_units(doc, [ln]):
+    for unit, kind, file in units_with_links(doc, [ln]):
         if kind != "movie" and not search._covers(ln, unit):
             continue
         got = search._unit(doc, unit, kind, file, listed=listed, target=target, store=store)
@@ -1236,7 +1237,7 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
             if a in out]
 
 
-def _primary_units(doc, live):
+def units_with_links(doc, live):
     """(unit, kind, file) for each movie version, each season, and each episode a live link names."""
     if isinstance(doc, MovieDoc):
         return [("", "movie", v.file) for v in doc.versions]
@@ -1246,6 +1247,27 @@ def _primary_units(doc, live):
     return units + [(e, "episode", None) for e in sorted(eps)]
 
 
+def in_order(doc, unit, kind, file, live, listed=None):
+    """(the live links of one unit in the order they'd be used, the hashes of those that match the copy we have, whether
+    there is a copy to judge by). The one the owner chose comes first, then W1's `rank` against the copy, then for a
+    show whatever else covers the unit."""
+    from . import search
+    from .match import rank
+    got, order, judged = search._unit(doc, unit, kind, file, listed=listed), [], False
+    if got is not None:
+        nas, size, existing, stand_in = got[0], got[1], got[2], got[5]
+        held = {e["infohash"]: e for e in existing if e["alive"] or e["unchecked"]}
+        by = {ln.infohash.lower(): ln for ln in live}
+        order = [by[c.infohash] for c in rank(nas, size, [e["candidate"] for e in held.values()], stand_in, floor=False,
+                                              season=got[6]) if c.infohash in by]
+        judged = not stand_in
+    fits = {ln.infohash.lower() for ln in order}
+    if kind != "movie":
+        order += [ln for ln in live if ln not in order and search._covers(ln, unit)]
+    mine = chosen_for(doc, unit, file or "")
+    return ([mine] if mine else []) + [ln for ln in order if ln is not mine], fits, judged
+
+
 def primary_links(doc, listed=None) -> list:
     """Per movie version or covered TV unit, the link the owner chose, or the live (alive or unchecked) one W1's
     `rank` puts first against the NAS copy; with no NAS copy to rank against (an offloaded unit), the first one the .nfo
@@ -1253,27 +1275,16 @@ def primary_links(doc, listed=None) -> list:
     After them, each live link no rule matches for a copy we have (a telesync copy's own torrent): it counts only
     if it holds our very file, and only its file list says so (the hub, 12-23)."""
     from . import search
-    from .match import rank
     live = [ln for ln in getattr(doc, "links", []) if ln.status in _LIVE and ln.infohash]
     out, seen, fits, judged = [], set(), set(), []
-    for unit, kind, file in _primary_units(doc, live):
-        best = None
-        got = search._unit(doc, unit, kind, file, listed=listed)
-        if got is not None:
-            nas, size, existing, stand_in = got[0], got[1], got[2], got[5]
-            held = {e["infohash"]: e for e in existing if e["alive"] or e["unchecked"]}
-            ranked = rank(nas, size, [e["candidate"] for e in held.values()], stand_in, floor=False, season=got[6])
-            fits |= {c.infohash for c in ranked}
-            if not stand_in:
-                judged.append(unit)
-            if ranked:
-                best = next((ln for ln in live if ln.infohash.lower() == ranked[0].infohash), None)
-        if best is None and kind != "movie":
-            best = next((ln for ln in live if search._covers(ln, unit)), None)
-        best = chosen_for(doc, unit, file or "") or best
-        if best is not None and best.infohash.lower() not in seen:
-            seen.add(best.infohash.lower())
-            out.append(best)
+    for unit, kind, file in units_with_links(doc, live):
+        order, fit, by_copy = in_order(doc, unit, kind, file, live, listed)
+        fits |= fit
+        if by_copy:
+            judged.append(unit)
+        if order and order[0].infohash.lower() not in seen:
+            seen.add(order[0].infohash.lower())
+            out.append(order[0])
     return out + [ln for ln in live if ln.infohash.lower() not in seen | fits and any(search._covers(ln, u) for u in judged)]
 
 
@@ -1481,7 +1492,8 @@ def tick(ctx, checker=None) -> float:
     if ctx.streaming():
         return STREAM_WAIT_S
     last = _when(ctx.store.get(FULL_KEY, "") or "")
-    if checker is not None and checker.running() and last is not None \
+    from .levers import asked
+    if checker is not None and checker.running() and last is not None and not asked(ctx, "check") \
             and now - last < datetime.timedelta(seconds=CHECK_FAST_S):
         if not _look(ctx, checker, now):
             return CHECK_FAST_S
@@ -1504,6 +1516,7 @@ def tick(ctx, checker=None) -> float:
     detail.collect(ctx, now)
     if getattr(checker, "head", None) is not None:
         checker.head.tidy(now)
+    _send_asked(ctx, checker, jobs, now)
     _first_record(ctx, checker)
     detail.submit(ctx, now)
     looked = _look(ctx, checker, now)
@@ -1529,16 +1542,40 @@ def tick(ctx, checker=None) -> float:
             st["last_check"] = recent[h]          # checked, though the index doesn't show it yet
         if due(st, now):
             due_rows.append(dict(r, infohash=h, trackers=trackers_of(r.get("uri"))))
-    built = scrape_jobs(due_rows, lambda: new_job_id("chk"))
-    if built:
-        job = built[0]
-        hashes = {it["infohash"] for it in job["items"]}
-        put_job(ctx, job)
-        jobs[job["id"]] = {"at": _iso(now), "links": [[r["target"], r["link_id"], r["infohash"], units_of(r.get("covers"))]
-                                                      for r in due_rows if r["infohash"] in hashes]}
-        ctx.store.put(JOBS_KEY, jobs)
+    if _send_scrape(ctx, jobs, due_rows, now, "chk"):
         ctx.store.put(LAST_SUBMIT_KEY, _iso(now))
     return pace
+
+
+def _send_scrape(ctx, jobs, rows, now, prefix) -> bool:
+    """The first scrape job of these index rows, sent and on record."""
+    rows = [dict(r, infohash=r["infohash"].lower(), trackers=trackers_of(r.get("uri"))) for r in rows]
+    built = scrape_jobs(rows, lambda: new_job_id(prefix))
+    if not built:
+        return False
+    job = built[0]
+    hashes = {it["infohash"] for it in job["items"]}
+    put_job(ctx, job)
+    jobs[job["id"]] = {"at": _iso(now), "links": [[r["target"], r["link_id"], r["infohash"], units_of(r.get("covers"))]
+                                                  for r in rows if r["infohash"] in hashes]}
+    ctx.store.put(JOBS_KEY, jobs)
+    return True
+
+
+def _send_asked(ctx, checker, jobs, now) -> None:
+    """The links the owner wants checked now, each title a job of its own whatever the hourly pace; those whose files
+    nobody has read go to the front of the file-list checks."""
+    from . import levers
+    for ask in levers.asked(ctx, "check"):
+        rows = levers.to_check(ctx, ask["target"], ask["unit"])
+        _send_scrape(ctx, jobs, rows, now, levers.NOW + "chk")
+        for r in rows if checker is not None else ():
+            if link_files(ctx.store, r["infohash"]) is None:
+                try:
+                    checker.queue(r["infohash"].lower(), r.get("uri") or "", units_of(r.get("covers")), _expected_size(r), first=True)
+                except ValueError as e:
+                    ctx.log(f"nfo: the metadata check of {r['infohash']} was not queued: {e}")
+        levers.answered(ctx, "check", ask)
 
 
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)

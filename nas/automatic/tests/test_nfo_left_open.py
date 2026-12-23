@@ -20,7 +20,7 @@ class Films(SearchFixture):
         return {n: why for n, _, _, _, why in self.record()["open"]}
 
     def record(self):
-        return search.left_open(self.ctx.store, MOVIE, self.ctx.docs[MOVIE].versions[0].file)
+        return search.left_open(self.ctx, MOVIE, self.ctx.docs[MOVIE].versions[0].file)
 
     def test_what_the_rules_settle_is_not_kept(self):
         self.assertEqual(self.left(web_name("AAA"), "Example.Film.2017.720p.WEB-DL.x264-AAA", "Example.Film.2017.1080p.HDCAM.x264-AAA",
@@ -66,7 +66,7 @@ class Films(SearchFixture):
         self.assertTrue(self.left(f"Example.Film.Trilogy.{END}-AAA"))
         self.assertEqual(self.left(web_name("AAA")), {})
         self.assertEqual(self.record()["asked"], {QUERY: 1})
-        self.assertIsNone(search.left_open(self.ctx.store, MOVIE, "another.mkv"))
+        self.assertIsNone(search.left_open(self.ctx, MOVIE, "another.mkv"))
 
     def test_one_dropped_before_never_comes_back(self):
         gone = Link(id="L9", kind="movie", infohash=hx(1), uri=uri(1), name="x", status="abandoned", reason="wrong", found=Found(how="search"))
@@ -93,7 +93,7 @@ class Films(SearchFixture):
             for jid, job in list(self.ctx.store.get(search.SEARCH_JOBS_KEY).items()):
                 self.put_result(jid, [r for q in job["queries"] for r in self.site_rows(found.get(q, []), query=q)])
             search.tick(self.ctx)
-        got = search.left_open(self.ctx.store, MOVIE, file)
+        got = search.left_open(self.ctx, MOVIE, file)
         self.assertEqual({row[1]: row[4] for row in got["open"]}, {hx(1): "year", hx(2): "identity"})
         self.assertEqual(sorted(got["asked"].values()), [0, 1, 1])
 
@@ -101,7 +101,7 @@ class Films(SearchFixture):
 class Shows(ShowFixture):
     def left(self, unit, kind, *names, doc=None):
         self.found(unit, kind, *[res(i, n) for i, n in enumerate(names, 1)], doc=doc)
-        return {n: why for n, _, _, _, why in search.left_open(self.ctx.store, SHOW, unit)["open"]}
+        return {n: why for n, _, _, _, why in search.left_open(self.ctx, SHOW, unit)["open"]}
 
     def test_a_name_with_no_season_and_odd_packages_are_kept(self):
         bare, box, volume = f"Example.Show.{END}-AAA", f"Example.Show.Box.Set.{END}-AAA", f"Example.Show.Volume.1.{END}-AAA"
@@ -120,12 +120,12 @@ class Shows(ShowFixture):
     def test_an_episodes_search_keeps_its_own(self):
         bare = f"Example.Show.{END}-AAA"
         self.found("S01E01", "episode", res(1, bare, size=2 * 10 ** 9), res(2, name("S01E02"), size=2 * 10 ** 9))
-        self.assertEqual([row[0] for row in search.left_open(self.ctx.store, SHOW, "S01E01")["open"]], [bare])
+        self.assertEqual([row[0] for row in search.left_open(self.ctx, SHOW, "S01E01")["open"]], [bare])
 
     def test_both_questions_count_as_one_search(self):
         search.tick(self.ctx)
         self.answer({COMPLETE: [res(1, f"Example.Show.Box.Set.{END}-AAA")], RANGE: [res(1, f"Example.Show.Box.Set.{END}-AAA"), res(2, name("S02"))]})
-        got = search.left_open(self.ctx.store, SHOW, "all")
+        got = search.left_open(self.ctx, SHOW, "all")
         self.assertEqual((got["asked"], len(got["open"])), ({COMPLETE: 1, RANGE: 2}, 1))
 
 

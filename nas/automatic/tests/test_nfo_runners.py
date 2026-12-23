@@ -32,8 +32,8 @@ def uri(n, *trackers):
     return "magnet:?xt=urn:btih:" + hx(n) + "".join("&tr=" + t for t in trackers)
 
 
-def row(target, link_id, n, checked="", status="alive", covers="", since="", until="", u=None):
-    return {"target": target, "link_id": link_id, "kind": "movie", "covers": covers, "infohash": hx(n),
+def row(target, link_id, n, checked="", status="alive", covers="", since="", until="", u=None, kind="movie"):
+    return {"target": target, "link_id": link_id, "kind": kind, "covers": covers, "infohash": hx(n),
             "uri": u if u is not None else uri(n), "name": "Example.Film.2017.1080p.WEB-DL.x264.DDP5.1-GRP",
             "size": 2000, "status": status, "odds": None, "checked": checked, "since": since,
             "recheck_until": until}
