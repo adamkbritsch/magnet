@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 
 from . import arrange, queue
 from .classify import film_state
-from .constants import CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
+from .constants import (AUTOMATIC, CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, OWNER, VIDEO_EXTS, is_extra_video, is_extras_dir,
+                        is_hidden)
 from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
                        parse_states)
 from .lists import counts
@@ -25,6 +26,7 @@ from .magnets import public_magnet
 from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render, link_from_xml, link_xml)
+from .queue import NAME
 from .release import SEASONS, parse_release
 from .scoring import rate
 from .step1 import describe, stream_hdr
@@ -280,6 +282,7 @@ class _Open:
         self.touched = False
         self.split = ()             # Plex keeps the item in these folders, some of them not this one
         self.unlike = ""            # Plex's name for the item, when its folder is called something else
+        self.names = {}             # {file: (the name it should have, who asked, why it keeps its own)}
 
     @property
     def nfo(self):
@@ -322,6 +325,8 @@ class NfoWriter:
         self.created_log = created_log
         self.streaming = streaming      # someone is watching on Plex: the backlog's writes wait
         self.clock, self.batch_folders, self.plex_calls, self.rename = clock, batch_folders, plex_calls, rename
+        # rename(folder, file, the name it should have, who asked, why it keeps its own): nfo.rename.Renamer.offer,
+        # called once the .nfo is written. None: no file gets another name.
         self.paths = paths              # relay path -> the container's path; None: they are the same
         self.series = series or (lambda target, doc: None)  # (a show's folder, its document) -> Sonarr's series record
         self.moving = moving or (lambda paths: "")          # why a move has a hand in one of these folders, or ""
@@ -608,8 +613,6 @@ class NfoWriter:
                     o.doc = doc
             derive(o.doc, files_of=self._files_of)
             why = rate(o.doc, self.store, o.target)
-            if self.rename:
-                self.rename(o.target, o.doc)
             old = o.doc.written
             if render(o.doc) != o.on_disk:
                 o.doc.written = _iso_local(now)
@@ -638,6 +641,11 @@ class NfoWriter:
         self.store.nfo_ids_set(o.target, _ids(o.doc))
         if whole and self.lists and o.kind == "show":
             self._with_lists(o.target, "saved", o.doc, bool(wrote))
+        for file, asked in o.names.items():
+            try:
+                self.rename(o.target, file, *asked)
+            except Exception as e:                  # its .nfo is written, and that is what the rows were for
+                self.log(f"nfo: no name could be asked for {o.target}/{file}: {type(e).__name__}: {e}")
         return wrote
 
     def _with_lists(self, target, call, *args):
@@ -985,9 +993,21 @@ class NfoWriter:
                 folder_title, year = _show_name(folder)
                 if not (_same_name(folder_title, streams.title) and _near(year, streams.year)):
                     o.unlike = f"{streams.title} ({streams.year})"
+            self._name(o, row, rel, d)
         o.touched = True
         if infohash:
             self._original_link(o, infohash, body, entry, now)
+
+    def _name(self, o, row, rel, d):
+        """Has a film's file renamed once its .nfo is written: a new one, unless its name is right or Plex took it for
+        another film; any the owner asked for, with the reason when it keeps its name."""
+        if not self.rename:
+            return
+        if row["body"].get("reason") == NAME:
+            o.names[rel] = (d.planned_name, OWNER, d.keep_name)
+        elif ((row["kind"] == "arrival" or row["body"].get("arrived")) and d.planned_name and d.planned_name != rel
+              and not o.unlike):
+            o.names[rel] = (d.planned_name, AUTOMATIC, None)
 
     def _identify(self, o, streams):
         """A show's title, year and ids: Plex's match, then Sonarr's series, then its folder's name."""
@@ -1254,7 +1274,9 @@ class NfoWriter:
             return
         self._name_only_moved(src, dest)
         if dest_t and dest_t[0] == o.target and _dir(src) == _dir(dest):
-            self._rename_in_place(o, _rel(o.target, src), _rel(o.target, dest))
+            self._rename_in_place(o, _rel(o.target, src), _rel(o.target, dest), b.get("named"))
+            if b.get("named"):
+                self.store.nfo_repath(src, dest, skip=row["id"])
         elif dest_t and src_t and dest_t[0] == src_t[0]:
             self._move_within(self._doc(src_t[0]), _rel(src_t[0], src), _rel(src_t[0], dest))
         else:
@@ -1294,6 +1316,8 @@ class NfoWriter:
             self._absorbed.update(p["id"] for p in pending)
             return
         body = {"file": dest, "via": "moved"}
+        if any(p["kind"] == "arrival" for p in pending) and _base(src) == _base(dest):
+            body["arrived"] = True              # with another name, that is the one its owner gave it
         for p in pending:
             for k in ("infohash", "magnet", "release", "via"):
                 if p["body"].get(k):
@@ -1301,10 +1325,14 @@ class NfoWriter:
         self._describe_into(self._doc(dest_t[0]), {**row, "body": body}, dest, now)
         self._absorbed.update(p["id"] for p in pending)
 
-    def _rename_in_place(self, o, old_rel, new_rel):
-        """The owner renamed the file: every field the new name carries is the new truth."""
+    def _rename_in_place(self, o, old_rel, new_rel, named=False):
+        """The owner renamed the file: every field the new name carries is the new truth. named: the name was made
+        from the entry, which says more than a name can."""
         entry = next((e for e in _all_entries(o.doc) if e.file == old_rel), None)
         if entry is None:
+            return
+        if named:
+            entry.file, o.touched = new_rel, True
             return
         r = parse_release(_base(new_rel))
         named = Quality.from_release(r, source_from="name")

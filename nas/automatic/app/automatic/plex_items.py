@@ -187,22 +187,25 @@ def differences(before, after):
     return out
 
 
-def compare_moved(items, section, kind, before, where, beside, looked):
-    """(now, wrong) for items moved since they were read as `before`: now is {its key then: its key now}, None
-    while files are missing or mixed up; wrong is [(the item's record, what is not as it was, in a sentence)], with
-    None for the record where it is about them all. where(file): its place now. beside(record): whether subtitles
-    lie beside it, which Plex must be told to look for, once (`looked` remembers). A picture that changed is no matter
-    of this: Pictures puts it back."""
-    index = items.walk(section, kind)
-    now, missing, wrong, ours = {}, 0, [], {b["rk"] for b in before}
+def compare_moved(items, section, kind, before, where, beside, looked, editions=None):
+    """(now, wrong) for items whose files got another place or name since they were read as `before`: now is {its key
+    then: its key now}, None while files are missing or mixed up; wrong is [(the item's record, what is not as it was,
+    in a sentence)], with None for the record where it is about them all. where(file): its place now. beside(record):
+    whether subtitles lie beside it, which Plex must be told to look for, once (`looked` remembers). editions:
+    {file: the edition its new name gives it}: such a file leaves its item for one of that edition. A picture that
+    changed is no matter of this: Pictures puts it back."""
+    index, editions = items.walk(section, kind), editions or {}
+    now, missing, wrong, ours, left = {}, 0, [], {b["rk"] for b in before}, []
     for b in before:
         now[b["rk"]] = b["rk"]
-        for p in b["parts"]:
+        there = [p for p in b["parts"] if p["there"]]
+        leave = [p for p in there if editions.get(p["file"], b["edition"]) != b["edition"]]
+        for p in there:
             rks = {rk for rk, _ in index.get(where(p["file"]), ())}
-            if not p["there"]:
-                continue
             if not rks:
                 missing += 1
+            elif p in leave and len(leave) < len(there):
+                left.append((b, p, rks))
             elif b["type"] == "movie" and len(rks) == 1:
                 now[b["rk"]] = min(rks)             # Plex can recreate a film; what it is must still match
             elif b["rk"] not in rks or rks - ours:
@@ -211,6 +214,8 @@ def compare_moved(items, section, kind, before, where, beside, looked):
         return None, wrong + [(None, f"{missing} of its files are not listed")]
     if len(set(now.values())) < len(now):
         wrong.append((None, "two of its items became one"))
+    wrong += [(b, f"{b['title']}: a version did not become an edition of its own") for b, p, rks in left
+              if len(rks) > 1 or rks & set(now.values())]
     if wrong:
         return None, wrong
     for b in before:
@@ -223,17 +228,27 @@ def compare_moved(items, section, kind, before, where, beside, looked):
         if a is None:
             wrong.append((b, f"{b['title']} is gone"))
             continue
-        wrong += [(b, f"{b['title']}: {d}") for d in differences(b, a)]
+        there = [p for p in b["parts"] if p["there"] and not any(p is q for _, q, _ in left)]
+        same = {editions.get(p["file"], b["edition"]) for p in there}
+        was = {**b, "edition": same.pop()} if len(same) == 1 else b
+        wrong += [(b, f"{b['title']}: {d}") for d in differences(was, a)]
         parts = {p["file"]: p for p in a["parts"]}
-        for p in b["parts"]:
-            q = parts.get(where(p["file"]))
-            if not p["there"]:
-                continue
-            if q is None or not q["there"]:
-                wrong.append((b, f"{b['title']}: a file of it cannot be opened"))
-            elif lost_subtitles(p["subs"], q["subs"]):
-                wrong.append((b, f"{b['title']}: a subtitle was lost"))
+        for p in there:
+            wrong += [(b, f"{b['title']}: {d}") for d in _part_lost(p, parts.get(where(p["file"])))]
+    for b, p, rks in left:
+        a = next(iter(items.items(sorted(rks))), None)
+        if a is None or (a["guid"], a["edition"]) != (b["guid"], editions[p["file"]]):
+            wrong.append((b, f"{b['title']}: its {editions[p['file']]} edition became something else"))
+        else:
+            wrong += [(b, f"{b['title']}: {d}") for d in
+                      _part_lost(p, next((q for q in a["parts"] if q["file"] == where(p["file"])), None))]
     return now, wrong
+
+
+def _part_lost(before, after):
+    if after is None or not after["there"]:
+        return ["a file of it cannot be opened"]
+    return ["a subtitle was lost"] if lost_subtitles(before["subs"], after["subs"]) else []
 
 
 def lost_subtitles(before, after):

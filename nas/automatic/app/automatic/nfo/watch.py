@@ -179,6 +179,17 @@ class NfoHooks:
         return self._moved(src, dest, True, at=at)
 
     @_guarded(int)
+    def files_named(self, folder, names, at):
+        """The library move gave files in a film's folder the names made from their entries, when asked at `at`."""
+        n = 0
+        for old, new in names.items():
+            row = queue.moved(folder, f"{folder}/{old}", f"{folder}/{new}", False, mtime=int(at), named=True)
+            if self.store.nfo_enqueue(*row):
+                self.store.nfo_ahead(*row[:3])   # else a row before it looks for the old name
+                n += 1
+        return n
+
+    @_guarded(int)
     def moved(self, src, dest, is_dir, replaced=False):
         """Files moved or renamed this (a Mac note). Returns how many rows were queued."""
         return self._moved(src, dest, is_dir, replaced)
@@ -211,6 +222,14 @@ class NfoHooks:
         if where is None:
             return 0
         return int(bool(self.store.nfo_enqueue(*queue.expect(where[0], src, dest_dir, dest_name, infohash))))
+
+    def name(self, relay_path, stamp):
+        """The owner wants this film's files, or this one, named as their .nfo describes them. Returns how many wait."""
+        found = [f for f, _, _ in self.videos(str(relay_path or "").rstrip("/"))]
+        rows = [queue.name(_parent(f), f, stamp) for f in found if self.roots().target(f) == (_parent(f), "movie")]
+        if not rows:
+            raise ValueError("path must be a film's folder in the library, or a video in it")
+        return sum(int(bool(self.store.nfo_enqueue(*row))) for row in rows)
 
     @_guarded(int)
     def process(self, relay_path, reason):

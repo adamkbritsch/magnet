@@ -401,6 +401,115 @@ class Writer(WriterFixture):
         self.qb.torrents[H1] = {"hash": H1, "name": "Example.Show.S01E01.1080p.WEB-DL.x264.AAC2.0-GRP",
                                 "magnet_uri": f"magnet:?xt=urn:btih:{H1}", "size": 1000}
 
+    # A new film's name (nfo/rename.py decides what happens with it).
+    SCENE = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-GRP.mkv"
+
+    def offers(self):
+        out = []
+        self.w.rename = lambda *a: out.append(a)
+        return out
+
+    def test_a_new_film_is_offered_its_name_once_its_nfo_is_written(self):
+        folder, seen = f"{MOVIES}/Quiet Bay (2015)", []
+        self.lib.answers[self.SCENE] = streams()
+        self.arrive(f"{folder}/{self.SCENE}", infohash=H1)
+        self.w.rename = lambda *a: seen.append((a, os.path.exists(self.nfo(folder))))
+        self.w.tick()
+        self.assertEqual(seen, [((folder, self.SCENE, HD_FILE, "rename", None), True)])
+
+    def test_a_name_that_is_right_is_not_offered(self):
+        out = self.offers()
+        self.lib.answers[HD_FILE] = streams()
+        self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}")
+        self.w.tick()
+        self.assertEqual(out, [])
+
+    def test_a_recheck_never_renames(self):
+        folder, out = f"{MOVIES}/Quiet Bay (2015)", self.offers()
+        self.lib.answers[self.SCENE] = streams()
+        path = self.put(f"{folder}/{self.SCENE}")
+        for n, reason in enumerate(("sweep", "watcher", "backfill", "manual")):
+            self.store.nfo_enqueue(*queue.process(folder, path, reason, 10, n))
+        self.store.nfo_enqueue(*queue.again(folder, path, 10, 9))
+        self.store.nfo_enqueue(*queue.reread(folder, f"{folder}/movie.nfo"))
+        self.w.tick()
+        self.assertEqual(len(read_doc(self.nfo(folder)).versions), 1)
+        self.assertEqual(out, [])
+
+    def test_masters_extras_episodes_and_what_plex_does_not_know_are_never_offered(self):
+        out = self.offers()
+        for name in ("Quiet Bay (2015) [2160p UHD BluRay HEVC 10bit] HDR10 DV upscaled.mkv", "Quiet Bay (2015) - Part 1.mkv"):
+            self.lib.answers[name] = streams()
+            self.arrive(f"{MOVIES}/Quiet Bay (2015)/{name}")
+        self.arrive(f"{MOVIES}/Example Film (2001)/Example.Film.2001.1080p.WEB-DL.x264-GRP.mkv")
+        episode = "Third.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv"
+        self.lib.answers[episode] = streams(plex_title="One")
+        self.arrive(f"{TV}/Third Show (2010)/Season 1/{episode}")
+        for _ in range(len(READY_WAITS_MIN) + 2):
+            self.w.tick()
+            self.now += 86400
+        self.assertEqual(out, [])
+
+    def test_a_film_plex_calls_something_else_keeps_its_name(self):
+        out = self.offers()
+        self.lib.answers[self.SCENE] = streams(plex_title="Loud Bay")
+        self.arrive(f"{MOVIES}/Quiet Bay (2015)/{self.SCENE}")
+        self.w.tick()
+        self.assertEqual(out, [])
+
+    def test_a_loose_film_that_got_its_folder_is_offered_and_one_the_owner_named_is_not(self):
+        out = self.offers()
+        for old, new in ((f"{MOVIES}/{self.SCENE}", f"{MOVIES}/Quiet Bay (2015)/{self.SCENE}"),
+                         (f"{MOVIES}/Example Film (2001)/a.mkv", f"{MOVIES}/Example Film (2001)/My own cut.mkv")):
+            self.put(new)
+            target = new.rsplit("/", 1)[0]
+            self.lib.answers[_base_name(new)] = streams(plex_title=target.rsplit("/", 1)[1][:-7], year=int(target[-5:-1]))
+            self.store.nfo_enqueue(*queue.arrival(target, old, "", "", "", "sorter", size=10))
+            self.store.nfo_enqueue(*queue.moved(target, old, new, False))
+            self.w.tick()
+        self.assertEqual([o[1] for o in out], [self.SCENE])
+
+    def test_the_owners_own_question_is_always_answered(self):
+        folder, out = f"{MOVIES}/Quiet Bay (2015)", self.offers()
+        for name, plex in ((self.SCENE, streams()), ("Quiet Bay (2015) - Part 1.mkv", streams())):
+            self.lib.answers[name] = plex
+            self.store.nfo_enqueue(*queue.name(folder, self.put(f"{folder}/{name}"), 5))
+        self.w.tick()
+        self.assertEqual(sorted(out), sorted([(folder, self.SCENE, HD_FILE, "owner", None),
+                                              (folder, "Quiet Bay (2015) - Part 1.mkv", None, "owner", "stack")]))
+
+    def test_a_name_that_cannot_be_asked_for_costs_nothing_else(self):
+        folder = f"{MOVIES}/Quiet Bay (2015)"
+        self.lib.answers[self.SCENE] = streams()
+        self.arrive(f"{folder}/{self.SCENE}")
+
+        def fails(*a):
+            raise RuntimeError("no mover")
+        self.w.rename = fails
+        self.assertEqual(self.w.tick(), 1)
+        self.assertEqual([r["state"] for r in self.rows().values()], ["written"])
+
+    def test_a_name_made_from_the_entry_changes_the_file_alone(self):
+        folder = f"{MOVIES}/Quiet Bay (2015)"
+        self.lib.answers[self.SCENE] = streams(fps="25")
+        self.arrive(f"{folder}/{self.SCENE}", infohash=H1, release="Quiet.Bay.2015.1080p.BluRay.x264.DTS-GRP")
+        self.w.tick()
+        before = read_doc(self.nfo(folder)).versions[0]
+        again = queue.process(folder, f"{folder}/{self.SCENE}", "sweep", 10, 1)
+        self.store.nfo_enqueue(*again)
+        new = "Quiet Bay (2015) [720p WEB-DL].mkv"          # its words say something else: they are not read
+        os.rename(self.paths.to_host(f"{folder}/{self.SCENE}"), self.paths.to_host(f"{folder}/{new}"))
+        hooks = NfoHooks(self.store, lambda: Roots([MOVIES], [TV]), self.paths, print)
+        self.assertEqual(hooks.files_named(folder, {self.SCENE: new}, 7), 1)
+        self.w.batch_folders = 1
+        self.w.tick()
+        after = read_doc(self.nfo(folder)).versions[0]
+        self.assertEqual(after.file, new)
+        after.file = before.file
+        self.assertEqual(after, before)
+        waits = [r for r in self.rows().values() if r["kind"] == "process"]
+        self.assertEqual([json.loads(r["body"])["path"] for r in waits], [f"{folder}/{new}"])
+
     def test_a_file_described_again_keeps_the_release_it_came_from(self):
         folder, name = f"{MOVIES}/Quiet Bay (2015)", "Quiet.Bay.2015.1080p.BluRay.x264.DTS-GRP"
         scene = name + ".mkv"

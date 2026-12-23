@@ -3,10 +3,12 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import types
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 
@@ -39,6 +41,7 @@ class FakePlex:
         self.watching = lambda: None    # called at the first scan after a rename
         self.pictures = {}              # {ref: its bytes}; one not in here is its own ref's letters
         self.deaf = False               # True: it answers a picture's change and changes nothing
+        self.seen = {}                  # {file: its inode}: a file that got another name is known by it
 
     # -- building ----------------------------------------------------------------
     def add(self, rk, kind, title, files=(), **more):
@@ -48,7 +51,14 @@ class FakePlex:
                                                        "arts": f"metadata://art/{rk}"},
                                "offered": {}, "extras": [], "index": None, "parent": None, "show": None,
                                "edition": "", "subs": {}, **more}
+        self.look()
         return self.items[str(rk)]
+
+    def look(self):
+        for it in self.items.values():
+            for f in it["files"]:
+                if os.path.exists(self.disk(f)):
+                    self.seen[f] = os.stat(self.disk(f)).st_ino
 
     def disk(self, plex_path):
         return self.paths.to_disk(self.paths.from_plex(plex_path))
@@ -59,24 +69,32 @@ class FakePlex:
         self.watching()
         if self.scans:
             here = self.disk(path)
-            found = {}
+            found, by_inode = {}, {}
             for d, _, names in os.walk(here):
                 for n in names:
                     if n.endswith(VIDEO) and "Featurettes" not in d:
                         found[n] = path + os.path.join(d, n)[len(here):]
+                        by_inode[os.stat(os.path.join(d, n)).st_ino] = found[n]
             listed = {f for i in self.items.values() for f in i["files"]}    # a path belongs to one item
             for it in list(self.items.values()):
                 for f in list(it["files"]):
-                    new = found.get(f.rsplit("/", 1)[1])
+                    new = found.get(f.rsplit("/", 1)[1]) or by_inode.get(self.seen.get(f))
                     if not new or new in listed:
                         continue
-                    if self.new_film_items and it["type"] == "movie":
+                    edition = re.search(r"\{edition-([^}]+)\}", new)
+                    edition = edition.group(1) if edition else ""
+                    if it["type"] == "movie" and new.rsplit("/", 1)[1] != f.rsplit("/", 1)[1] and edition != it["edition"]:
+                        self.next_rk += 1       # another edition is an item of its own, and Plex knows nothing about it
+                        self.add(self.next_rk, "movie", it["title"], [new], guid=it["guid"], edition=edition,
+                                 subs={new: it["subs"].get(f, [])})
+                    elif self.new_film_items and it["type"] == "movie":
                         self.next_rk += 1
                         self.items[str(self.next_rk)] = {**json.loads(json.dumps(it)), "rk": str(self.next_rk),
                                                          "files": [new], "images": {**it["images"], "arts": ""}}
                     else:
                         it["files"].append(new)
                         it["subs"][new] = it["subs"].get(f, [])
+            self.look()
             if self.auto:
                 self.empty()
         if self.on_scan:
@@ -278,7 +296,7 @@ class Base(unittest.TestCase):
                                  streaming=lambda: self.watching, copying=lambda paths: self.copying,
                                  holds_dir=self.holds, journal_dir=self.journal, log=lambda m: None,
                                  clock=lambda: self.now, sleep=sleep, visionary=self.visionary(),
-                                 record=lambda old, new: self.recorded.append((old, new)))
+                                 record=lambda old, new, kind: self.recorded.append((old, new)))
         return self.mover
 
     def visionary(self):
@@ -1503,6 +1521,228 @@ class Renames(Base):
         self.assertNotEqual(self.mover.enqueue(self.src, "test", to="automated"), first)
 
 
+class Names(Base):
+    """A film's file gets another name in its folder, by the same steps."""
+    OLD, NEW = "Example.Film.2001.1080p.WEB-DL.x264-GRP", "Example Film (2001) [1080p WEB-DL x264 AAC 2.0]-GRP"
+    CUT = "Example Film (2001) {edition-Fan Cut} [1080p WEB-DL x264 AAC 2.0]-GRP"
+
+    def setUp(self):
+        super().setUp()
+        self.store.put("nfo.rename", True)
+        self.src = f"{Q}/Movies/{FILM}"
+        for n in (".mkv", ".en.srt", ".nfo", "-poster.jpg"):
+            self.put(f"Movies/{FILM}/{self.OLD}{n}")
+        self.put(f"Movies/{FILM}/movie.nfo")
+        self.film = self.plex.add(30, "movie", "Example Film", [self.in_plex(self.OLD)], labels=["Keep"], views=1,
+                                  subs={self.in_plex(self.OLD): [("eng", "srt", True)]})
+
+    def in_plex(self, stem):
+        return f"/media/movies/{FILM}/{stem}.mkv"
+
+    def files(self):
+        return sorted(os.listdir(os.path.join(self.disk, "Movies", FILM)))
+
+    def ask(self, names=None, by="rename"):
+        return self.mover.enqueue_names(self.src, names or {f"{self.OLD}.mkv": f"{self.NEW}.mkv"}, by)["id"]
+
+    def rename(self, names=None, by="rename"):
+        jid = self.ask(names, by)
+        self.mover.tick()
+        return self.mover.view(jid)
+
+    def named(self, stem):
+        return sorted([f"{stem}.mkv", f"{stem}.en.srt", f"{stem}.nfo", f"{stem}-poster.jpg", "movie.nfo"])
+
+    def assertKept(self):
+        self.assertEqual(self.files(), self.named(self.OLD))
+        self.assertEqual(self.recorded, [])
+        self.assertEqual(self.store.nfo_due(self.now + 1e9, 10), [])
+        self.assertClean()
+
+    def test_a_film_gets_its_name_and_what_is_named_after_it_follows(self):
+        got = self.rename()
+        self.assertEqual((got["state"], got["error"], got["note"]), ("moved", None, None))
+        self.assertEqual(self.files(), self.named(self.NEW))
+        self.assertEqual(self.plex.items["30"]["files"][-1], self.in_plex(self.NEW))
+        self.assertEqual(sorted(self.recorded), sorted((f"{self.src}/{self.OLD}{n}", f"{self.src}/{self.NEW}{n}")
+                                                       for n in (".mkv", ".en.srt", ".nfo", "-poster.jpg")))
+        self.assertClean()
+        self.assertEqual(self.attention(), [])
+
+    def test_only_its_folder_is_scanned(self):
+        self.rename()
+        self.assertEqual({c[1] for c in self.plex.calls if c[0] == "scan"}, {f"/media/movies/{FILM}"})
+        self.assertEqual(self.sonarr.calls, [])
+
+    def test_its_entry_changes_in_the_name_alone_and_before_the_rows_that_wait(self):
+        self.mover.hooks.process(f"{self.src}/{self.OLD}.mkv", "sweep")
+        self.rename()
+        rows = self.store.nfo_due(self.now + 1e9, 10)
+        self.assertEqual([(r["kind"], r["target"]) for r in rows], [("moved", self.src), ("process", self.src)])
+        self.assertEqual({k: rows[0]["body"].get(k) for k in ("src", "dest", "is_dir", "named")},
+                         {"src": f"{self.src}/{self.OLD}.mkv", "dest": f"{self.src}/{self.NEW}.mkv", "is_dir": False,
+                          "named": True})
+
+    def test_a_name_that_is_there_already_is_never_taken(self):
+        self.put(f"Movies/{FILM}/{self.NEW}.en.srt", b"another")
+        got = self.rename()
+        self.assertEqual(got["state"], "refused")
+        self.assertIn("is already there", got["error"])
+        self.assertIn(f"{self.OLD}.mkv", self.files())
+        self.assertEqual(self.recorded, [])
+        self.assertEqual(self.attention(), [])
+
+    def test_a_folder_with_a_two_track_idx_keeps_its_names(self):
+        self.put(f"Movies/{FILM}/{self.OLD}.idx", b"id: en, index: 0\nid: fr, index: 1\n")
+        self.assertEqual(self.rename()["state"], "refused")
+
+    def test_what_cannot_be_a_name_for_the_file_is_refused(self):
+        for new in ("a/b.mkv", ".hidden.mkv", "Example Film (2001).mp4", "", "x" * 252 + ".mkv", f"{self.OLD}.mkv"):
+            self.assertEqual(self.rename({f"{self.OLD}.mkv": new})["state"], "refused", new)
+        self.assertEqual(self.rename({"not there.mkv": "x.mkv"})["state"], "refused")
+        self.assertKept()
+
+    def test_only_a_films_own_folder(self):
+        for folder in (f"{Q}/tv-automated/{SHOW}", f"{Q}/Movies", f"{Q}/Elsewhere"):
+            jid = self.mover.enqueue_names(folder, {"a.mkv": "b.mkv"}, "rename")["id"]
+            self.assertEqual(self.mover.view(jid)["state"], "refused", folder)
+
+    def test_what_was_lost_puts_every_name_back_and_stops_the_rest(self):
+        def lose(plex, path):
+            self.film["labels"] = [] if f"{self.NEW}.mkv" in self.files() else ["Keep"]
+        self.plex.on_scan = lose
+        got = self.rename()
+        self.assertEqual(got["state"], "rolled_back", got)
+        self.assertIn("labels", got["error"])
+        self.assertKept()
+        self.assertIn("labels", self.store.get("nfo.rename.halted")["reason"])
+        self.assertEqual([a["key"] for a in self.attention()], ["nfo-rename-halted"])
+
+    def test_one_that_waits_is_dropped_when_renaming_is_switched_off(self):
+        self.watching = True
+        jid = self.ask()
+        self.store.put("nfo.rename", False)
+        self.watching = False
+        self.assertEqual(self.go_on(jid)["state"], "refused")
+        self.assertKept()
+
+    def test_after_a_stop_only_the_owners_own_go_on(self):
+        self.store.put("nfo.rename.halted", {"reason": "one went wrong", "at": 1})
+        self.assertEqual(self.rename()["state"], "refused")
+        self.assertKept()
+        self.assertEqual(self.rename(by="owner")["state"], "moved")
+
+    def test_a_version_that_becomes_an_edition_leaves_its_item_for_one_of_its_own(self):
+        self.put(f"Movies/{FILM}/Other.mkv")
+        self.film["files"].append(self.in_plex("Other"))
+        self.plex.look()
+        got = self.rename({f"{self.OLD}.mkv": f"{self.CUT}.mkv"})
+        self.assertEqual(got["state"], "moved", got)
+        cut = next(i for i in self.plex.items.values() if i["edition"] == "Fan Cut")
+        self.assertEqual((cut["files"], cut["guid"]), ([self.in_plex(self.CUT)], self.film["guid"]))
+        self.assertIn(self.in_plex("Other"), self.plex.items["30"]["files"])
+
+    def test_a_film_whose_only_file_becomes_an_edition(self):
+        self.film.update(labels=[], views=0)
+        got = self.rename({f"{self.OLD}.mkv": f"{self.CUT}.mkv"})
+        self.assertEqual(got["state"], "moved", got)
+
+    def test_an_edition_that_lands_in_another_film_is_undone(self):
+        self.put(f"Movies/{FILM}/Other.mkv")
+        self.film["files"].append(self.in_plex("Other"))
+        self.plex.look()
+
+        def other(plex, path):
+            for i in plex.items.values():
+                if i["edition"] == "Fan Cut":
+                    i["guid"] = "plex://movie/another"
+        self.plex.on_scan = other
+        self.assertEqual(self.rename({f"{self.OLD}.mkv": f"{self.CUT}.mkv"})["state"], "rolled_back")
+        self.assertIn(f"{self.OLD}.mkv", self.files())
+
+    def test_an_edition_the_film_has_already_is_not_made_again(self):
+        self.put(f"Movies/{FILM}/Other {{edition-Fan Cut}}.mkv")
+        self.plex.add(31, "movie", "Example Film", [self.in_plex("Other {edition-Fan Cut}")], edition="Fan Cut",
+                      guid=self.film["guid"])
+        got = self.rename({f"{self.OLD}.mkv": f"{self.CUT}.mkv"})
+        self.assertEqual((got["state"], self.store.get("nfo.rename.halted")), ("refused", None), got)
+        self.assertIn(f"{self.OLD}.mkv", self.files())
+
+    def test_a_restart_between_two_names_finishes_them(self):
+        real, n = os.rename, []
+
+        def stop(a, b):
+            if len(n) == 2:
+                raise KeyboardInterrupt
+            n.append(a)
+            real(a, b)
+        jid = self.ask()
+        with unittest.mock.patch("os.rename", stop), self.assertRaises(KeyboardInterrupt):
+            self.mover.tick()
+        self.assertEqual(len(set(self.files()) & set(self.named(self.NEW))), 3)      # movie.nfo and two of the four
+        self.make()
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+        self.assertEqual(self.files(), self.named(self.NEW))
+        self.assertEqual(len(self.recorded), 4)
+
+    def test_a_file_that_cannot_be_renamed_puts_the_others_back(self):
+        real = os.rename
+
+        def no(a, b):
+            if a.endswith("-poster.jpg"):
+                raise PermissionError(13, "Permission denied")
+            real(a, b)
+        with unittest.mock.patch("os.rename", no):
+            got = self.rename()
+        self.assertEqual(got["state"], "rolled_back", got)
+        self.assertIn("Permission denied", self.store.get("nfo.rename.halted")["reason"])
+        self.assertKept()
+
+    def test_names_that_cannot_be_put_back_at_once_are_tried_again(self):
+        real, calls = os.rename, []
+
+        def no(a, b):
+            if "library-move" not in a:             # its own journal
+                calls.append(a)
+                if len(calls) > 1:
+                    raise OSError(30, "Read-only file system")
+            real(a, b)
+        with unittest.mock.patch("os.rename", no):
+            got = self.rename()
+        self.assertEqual((got["state"], len(calls)), ("running", 3), got)
+        self.assertEqual(self.go_on(got["id"])["state"], "rolled_back")
+        self.assertKept()
+
+    def test_a_subtitle_that_comes_meanwhile_is_waited_for(self):
+        jid, real = self.ask(), self.mover._rename
+
+        def late(job):
+            self.put(f"Movies/{FILM}/{self.OLD}.fr.srt")
+            self.mover._rename = real
+            real(job)
+        self.mover._rename = late
+        self.mover.tick()
+        self.assertEqual(self.mover.view(jid)["state"], "queued")
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+        self.assertIn(f"{self.NEW}.fr.srt", self.files())
+
+    def test_it_waits_for_a_stream_and_for_visionary(self):
+        self.watching = True
+        jid = self.ask()
+        self.mover.tick()
+        self.assertEqual(self.mover.view(jid)["note"], "someone is watching on Plex")
+        self.watching, self.page = False, free(movies={"selected": {"items": [{"name": f"{self.OLD}.mkv"}]}})
+        self.mover.tick()
+        self.assertIn("in work", self.mover.view(jid)["note"])
+        self.page = free()
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+
+    def test_the_same_question_twice_is_one(self):
+        self.watching = True
+        self.assertEqual(self.ask(), self.ask())
+        self.assertNotEqual(self.ask(), self.ask({f"{self.OLD}.mkv": "Another.mkv"}))
+
+
 class Recorded(Base):
     """Every change that stays gets one line in the permanent record."""
     def test_a_move_that_stays_is_recorded_before_it_is_reported(self):
@@ -1519,11 +1759,11 @@ class Recorded(Base):
     def test_a_record_that_cannot_be_written_is_tried_again(self):
         real, fails = self.mover.record, [1, 1]
 
-        def record(old, new):
+        def record(old, new, kind):
             if fails:
                 fails.pop()
                 raise OSError("no space")
-            real(old, new)
+            real(old, new, kind)
         self.mover.record = record
         jid = self.mover.enqueue(self.src, "test")["id"]
         self.mover.tick()
@@ -1532,7 +1772,7 @@ class Recorded(Base):
         self.assertEqual(self.recorded, [(self.src, self.dest)])
 
     def test_one_that_never_can_be_written_is_reported_and_the_move_still_ends(self):
-        def record(old, new):
+        def record(old, new, kind):
             raise OSError("not the record")
         self.mover.record = record
         jid = self.mover.enqueue(self.src, "test")["id"]

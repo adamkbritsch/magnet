@@ -15,6 +15,7 @@ from .episodes import same_show
 from .magnets import public_magnet
 from .match import match
 from .release import parse_release
+from .rename import GUARD_KEY, HALTED_KEY, RENAME_KEY, STOPPED_KEY
 from .watch import NfoHooks
 from .writer import _all_entries, _link_units, _show_name, attention_clear, attention_post
 
@@ -79,20 +80,34 @@ class Nfo:
         self.ctx, self.env_rename, self.checks = ctx, bool(env_rename), bool(checks)
         self.hooks = hooks or NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
         self.series_imdb = series_imdb     # (show folder, its document) -> "tt..." from Sonarr's series record, or None
+        self.renamer = None                # rename.Renamer, or None: no file can be given another name here
 
     # -- settings ------------------------------------------------------------------------
     def settings(self):
-        stored = self.ctx.store.get("nfo.rename")
-        return {"rename": self.env_rename if stored is None else bool(stored)}
+        stored, halted = self.ctx.store.get(RENAME_KEY), self.ctx.store.get(HALTED_KEY)
+        return {"rename": self.env_rename if stored is None else bool(stored), **({"halted": halted} if halted else {})}
 
     def set_settings(self, body):
         rename = (body or {}).get("rename")
         if not isinstance(rename, bool):
             raise ValueError("rename must be true or false")
-        self.ctx.store.put("nfo.rename", rename)
-        if rename and self.ctx.store.get("nfo.rename.halted") is not None:
-            self.ctx.store.put("nfo.rename.halted", None)      # switched on again: the halt is over
+        self.ctx.store.put(RENAME_KEY, rename)
+        if rename and self.ctx.store.get(HALTED_KEY) is not None:
+            self.ctx.store.put(HALTED_KEY, None)               # switched on again: the halt is over
+            for key in (STOPPED_KEY, GUARD_KEY):
+                self.ctx.attention_clear(key)
         return self.settings()
+
+    def rename(self, body):
+        """By hand, whether or not new films get their names: this film's files are named as their .nfo describes them,
+        or with "undo" its last rename is undone. The library move does it, with all its checks."""
+        path = str((body or {}).get("path") or "")
+        if body.get("undo") is True:
+            return self.renamer.undo(path)
+        return {"queued": self.hooks.name(path, int(self.ctx.clock()))}
+
+    def renames(self):
+        return {**self.settings(), "jobs": self.renamer.mover.names()}
 
     # -- the links that gate an action (W4 reads them first) ------------------------------
     def set_first(self, targets):

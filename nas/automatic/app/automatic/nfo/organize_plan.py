@@ -7,15 +7,14 @@ folder listings, file times and the small .idx files are all it reads."""
 import hashlib
 import os
 import time
-import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 
 from ..sorter import FILM_FOLDER, _is_automated_folder, film_folder
 from .classify import classify, film_groups, film_key, is_film_video
-from .constants import NOT_SIDECAR_PREFIXES, NOT_SIDECAR_SUFFIXES, SETTLE_S, SIDECAR_SEPS, is_extras_dir
+from .constants import SETTLE_S, is_extras_dir
 from .release import is_visionary_master, parse_release
-from .subtitles import idx_tracks
+from .subtitles import _fold, idx_tracks, sidecars
 
 
 @dataclass(frozen=True)
@@ -93,28 +92,9 @@ def folder_name(film, file_name):
     return name if FILM_FOLDER.match(name) and not name.startswith(".") else None, title, year, by
 
 
-def _fold(name):
-    return unicodedata.normalize("NFC", name).casefold()
-
-
 def _shown(path):
     """A path as text for a person, whatever bytes its name has."""
     return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-
-
-def sidecars(videos, others):
-    """{video: [the other files named after it]}: after the longest video name each begins with."""
-    stems, out = {}, {}
-    for v in videos:
-        stems.setdefault(_fold(os.path.splitext(v)[0]), v)
-    for n in others:
-        if n.startswith(NOT_SIDECAR_PREFIXES) or n.lower().endswith(NOT_SIDECAR_SUFFIXES):
-            continue
-        name = _fold(n)
-        stem = next((name[:i] for i in range(len(name) - 1, 0, -1) if name[i] in SIDECAR_SEPS and name[:i] in stems), None)
-        if stem:
-            out.setdefault(stems[stem], []).append(n)
-    return out
 
 
 def find_libraries(volumes, plex_locations, tv_roots, exists=os.path.isdir):

@@ -36,11 +36,12 @@ def arrival(target, file, infohash, magnet, release, via, replaced=False, size=0
         replaced=replaced, size=size, mtime=mtime)
 
 
-def moved(target, src, dest, is_dir, replaced=False, size=0, mtime=0, loose=False):
+def moved(target, src, dest, is_dir, replaced=False, size=0, mtime=0, loose=False, named=False):
+    # named: the new name was made from the entry itself, which so keeps everything else.
     # Keyed by both ends, so moving a file back to where it was is a new row.
     key = file_key(f"{_rel(target, src)}>{_rel(target, dest)}", size, mtime)
-    return target, "moved", key, _body(loose, src=src, dest=dest, is_dir=is_dir, replaced=replaced, size=size,
-                                       mtime=mtime)
+    body = _body(loose, src=src, dest=dest, is_dir=is_dir, replaced=replaced, size=size, mtime=mtime)
+    return target, "moved", key, {**body, "named": True} if named else body
 
 
 def removed(target, path, size=0, mtime=0, loose=False):
@@ -65,6 +66,15 @@ def again(target, path, size=0, mtime=0, loose=False):
     """A file already written, described once more under this version of the description."""
     return target, "process", f"v{DESCRIBED}:" + file_key(_rel(target, path), size, mtime), \
         _body(loose, path=path, reason="again", size=size, mtime=mtime)
+
+
+NAME = "name"
+
+
+def name(target, path, stamp):
+    """The owner wants this film's file named as its .nfo describes it. Asked again (another stamp), it is a new row."""
+    key = f"name@{stamp}:" + file_key(_rel(target, path), 0, 0)
+    return target, "process", key, _body(False, path=path, reason=NAME)
 
 
 def refresh(target, path, size=0, mtime=0):

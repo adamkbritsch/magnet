@@ -13,6 +13,7 @@ REVIVE_SEEDERS = 2            # seeders an abandoned link needs ...
 REVIVE_CHECKS = 2             # ... on this many checks in a row to come back
 ALIVE_MIN_SEEDERS = 2         # seeders that make a link alive on their own
 RENAME_GUARD_MAX = 50         # renames per run at most
+AUTOMATIC, OWNER = "rename", "owner"    # who asked for a file's new name: the service for a new film, or the owner
 CHECK_CATEGORY = "magnet-check"   # the seedbox category the metadata check uses
 WORKER_ROOT = "/seedbox/downloads/.magnet-worker"   # the seedbox worker's job and result files
 

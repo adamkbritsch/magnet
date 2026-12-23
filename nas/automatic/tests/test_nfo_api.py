@@ -16,6 +16,7 @@ from automatic.nfo import queue
 from automatic.nfo.magnets import public_magnet
 from automatic.nfo.doc import MovieDoc, ShowDoc
 from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.rename import Renamer, off
 from automatic.api import API, make_handler
 from automatic.nfo.doc import MadeFrom, read_doc
 from automatic.nfo.check import META_FIRST_KEY
@@ -66,6 +67,7 @@ class Context(unittest.TestCase):
         self.assertNotIn("nfo-worker-stale", self.store.get("attention.posted") or {})
 
 
+EXAMPLE = MOVIES + "/Example Film (2001)"
 MASTER = "Example Movie (2001) [2160p BluRay AI-Enhanced x265 10bit HDR10 DTS 5.1].mkv"
 SOURCE = "Example.Movie.2001.1080p.BluRay.x264.DTS.5.1-GRP"
 
@@ -142,6 +144,57 @@ class Endpoints(unittest.TestCase):
         self.assertIsNone(self.store.get("nfo.rename.halted"), "switching it on clears a halt")
         self.assertEqual(Nfo(self.ctx, env_rename=False).settings(), {"rename": True}, "kept in the store")
         self.assertEqual(self.call("PUT", "/v1/nfo/settings", {"rename": False}), (200, {"rename": False}))
+
+    def test_settings_say_why_renaming_stopped_and_switching_it_on_clears_that(self):
+        self.store.put("nfo.rename.halted", {"reason": "one lost its labels", "at": 5})
+        for key in ("nfo-rename-halted", "nfo-rename-guard"):
+            self.ctx.attention(key, "Stopped", "one lost its labels")
+        self.assertEqual(self.nfo.settings(), {"rename": False, "halted": {"reason": "one lost its labels", "at": 5}})
+        self.assertEqual(self.nfo.set_settings({"rename": True}), {"rename": True})
+        self.assertEqual(self.store.get("attention.posted") or {}, {})
+
+    # -- a film's names by hand -----------------------------------------------------------
+    def renaming(self):
+        asked = []
+        mover = types.SimpleNamespace(
+            names=lambda folder=None: [{"id": 4, "state": "moved", "src": EXAMPLE, "name": {"a.mkv": "b.mkv"}, "by": "rename",
+                                        "note": None, "error": None, "at": 5}] if folder in (None, EXAMPLE) else [],
+            enqueue_names=lambda *a: asked.append(a) or {"id": 5})
+        self.nfo.renamer = Renamer(self.store, self.paths, mover, log=lambda m: None)
+        return asked
+
+    def test_without_the_library_move_no_file_can_be_renamed(self):
+        for method, body in (("GET", None), ("POST", {"path": EXAMPLE})):
+            self.assertEqual(self.call(method, "/v1/nfo/rename", body)[0], 404)
+
+    def test_the_owner_asks_for_one_films_names(self):
+        self.renaming()
+        for f in ("Example.Film.2001.1080p.WEB-DL.x264-GRP.mkv", "Example.Film.2001.720p.WEB-DL.x264-GRP.mkv",
+                  "Trailers/one.mkv"):
+            self.file(f"{EXAMPLE}/{f}")
+        self.assertEqual(self.call("POST", "/v1/nfo/rename", {"path": EXAMPLE + "/"}), (202, {"queued": 2}))
+        bodies = [json.loads(r["body"]) for r in self.store._rows("SELECT body FROM nfo_queue ORDER BY id")]
+        self.assertEqual({b["reason"] for b in bodies}, {"name"})
+        self.assertEqual(self.call("POST", "/v1/nfo/rename", {"path": bodies[0]["path"]})[1], {"queued": 0},
+                         "it waits already")
+        self.ctx.clock = lambda: 1_800_000_060.0
+        self.assertEqual(self.call("POST", "/v1/nfo/rename", {"path": bodies[0]["path"]})[1], {"queued": 1})
+
+    def test_only_films_can_be_asked_for(self):
+        self.renaming()
+        episode = self.file(f"{TV}/Third Show (2010)/Season 1/Third.Show.S01E01.mkv")
+        loose = self.file(f"{MOVIES}/Loose.Film.2001.mkv")
+        for path in (episode, loose, MOVIES, f"{MOVIES}/Not There (2001)", "/elsewhere/x.mkv", "", None):
+            self.assertEqual(self.call("POST", "/v1/nfo/rename", {"path": path})[0], 400, path)
+        self.assertEqual(self.rows(), [])
+
+    def test_the_owner_undoes_a_films_last_rename_and_sees_them_all(self):
+        asked = self.renaming()
+        self.assertEqual(self.call("POST", "/v1/nfo/rename", {"path": EXAMPLE, "undo": True}), (202, {"id": 5}))
+        self.assertEqual(asked, [(EXAMPLE, {"b.mkv": "a.mkv"}, "owner")])
+        self.assertEqual(self.call("POST", "/v1/nfo/rename", {"path": EXAMPLE + " 2", "undo": True})[0], 400)
+        status, got = self.call("GET", "/v1/nfo/rename")
+        self.assertEqual((status, got["rename"], [j["id"] for j in got["jobs"]]), (200, False, [4]))
 
     def test_settings_put_rejects_a_non_bool(self):
         for body in ({"rename": "yes"}, {"rename": 1}, {}):
@@ -530,12 +583,14 @@ class Startup(unittest.TestCase):
         mover = self.api.library_move
         self.assertEqual((mover.visionary.urls, mover.visionary.key_file, mover.visionary.follows),
                          (["http://mac:1"], "/keys/visionary-look", True))
-        mover.record(TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)")
+        mover.record(TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)", "folder")
+        mover.record(EXAMPLE + "/a.mkv", EXAMPLE + "/b.mkv", "file")
         for path in (os.path.join(self.data, "renames.jsonl"), shared):
             with open(path) as f:
-                line = json.loads(f.read())
-            self.assertEqual((line["old"], line["new"], line["by"], line["kind"]),
-                             (TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)", "organizer", "folder"))
+                lines = [json.loads(x) for x in f]
+            self.assertEqual([(x["old"], x["new"], x["by"], x["kind"]) for x in lines],
+                             [(TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)", "organizer", "folder"),
+                              (EXAMPLE + "/a.mkv", EXAMPLE + "/b.mkv", "rename", "file")])
         self._started({**on, "VISIONARY_URL": "", "RENAMES_COPY": ""}, plex=("http://127.0.0.1:9", "token"))
         self.assertFalse(self.api.library_move.visionary.status()["on"] or self.api.library_move.visionary.follows)
 
@@ -555,6 +610,18 @@ class Startup(unittest.TestCase):
             gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""), known={})
             api = API(gate, None, Store(os.path.join(tmp, "s.db")), "tok", ("/a/", "/b/"), sorter=sorter)
         self.assertEqual(sorter.streaming, api.streaming)
+
+    def test_new_names_come_from_the_library_move_and_need_it(self):
+        px = ("http://127.0.0.1:9", "token")
+        _, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "", "NFO_RENAME": "1"}, px)
+        writer = started[0][1].__self__
+        self.assertEqual((writer.rename, self.api.nfo_api.renamer), (None, None))
+        ctx, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "NFO_RENAME": "1"}, px)
+        writer, renamer = started[0][1].__self__, self.api.nfo_api.renamer
+        self.assertEqual((writer.rename, renamer.mover), (renamer.offer, self.api.library_move))
+        self.assertEqual(off(ctx.store), "", "the mover goes by the starting value too")
+        ctx, _ = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "NFO_RENAME": "0"}, px)
+        self.assertIn("switched off", off(ctx.store))
 
     def test_start_nfo_starts_the_checker_only_with_its_switch(self):
         """The searches and the link checks, each in its own thread."""

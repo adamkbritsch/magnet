@@ -79,6 +79,7 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
     from .nfo.lists import Lists
     from .nfo.paths import Paths, Roots
     from .nfo.plexinfo import PlexLibrary
+    from .nfo.rename import RENAME_KEY, Renamer
     from .nfo.service import Nfo, NfoContext, sonarr_imdb, sonarr_series
     from .nfo.watch import NfoHooks, watch_run
     from .nfo.writer import NfoWriter
@@ -107,18 +108,9 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         return in_flight(sorter.relay, api.mover)(folders) or next(filter(None, (o.busy(folders) for o in others if o)), "")
     if sonarr_slow:
         ctx.lists = Lists(ctx, sonarr_slow, TVMaze())
-    writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming, lists=ctx.lists,
-                       created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"),
-                       series=sonarr_series(sonarr, paths), moving=moving)
-    threading.Thread(target=writer.run, name="nfo", daemon=True).start()
-    threading.Thread(target=watch_run, args=(ctx,), name="nfo-watch", daemon=True, kwargs={
-        "finder": sorter.torrent_for, "archive_dir": os.path.join(env("DATA_DIR", "/data"), "nfo-archive")}).start()
-    if ctx.lists:
-        threading.Thread(target=ctx.lists.run, name="nfo-lists", daemon=True).start()
-    if nfo_check_enabled():
-        from .nfo import check, search
-        threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
-        threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
+    if rename and store.get(RENAME_KEY) is None:
+        store.put(RENAME_KEY, True)
+    renamer = None
     if library_move_enabled() and px:
         from .library_move import LibraryMove, in_flight
         from .nfo.renames import record_rename
@@ -133,9 +125,25 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
             tidying=seasons.busy if seasons else lambda: (), log=log,
             visionary=Visionary(store, os.environ.get("VISIONARY_URL", ""), os.environ.get("VISIONARY_KEY", ""),
                                 follows=bool(shared), log=log),
-            record=lambda old, new: record_rename(data, old, new, "organizer", "folder", copy=shared),
+            record=lambda old, new, kind: record_rename(data, old, new, "rename" if kind == "file" else "organizer",
+                                                        kind, copy=shared),
             holds_dir=os.environ.get("AUTOEMPTY_HOLDS_DIR") or os.path.join(data, "autoempty-holds"),
             journal_dir=os.path.join(data, "library-moves"))
+        # New films get their names through it too.
+        api.nfo_api.renamer = renamer = Renamer(store, paths, api.library_move, log)
+    writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming, lists=ctx.lists,
+                       created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"),
+                       series=sonarr_series(sonarr, paths), moving=moving, rename=renamer.offer if renamer else None)
+    threading.Thread(target=writer.run, name="nfo", daemon=True).start()
+    threading.Thread(target=watch_run, args=(ctx,), name="nfo-watch", daemon=True, kwargs={
+        "finder": sorter.torrent_for, "archive_dir": os.path.join(env("DATA_DIR", "/data"), "nfo-archive")}).start()
+    if ctx.lists:
+        threading.Thread(target=ctx.lists.run, name="nfo-lists", daemon=True).start()
+    if nfo_check_enabled():
+        from .nfo import check, search
+        threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
+        threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
+    if renamer:
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
     return ctx
 
