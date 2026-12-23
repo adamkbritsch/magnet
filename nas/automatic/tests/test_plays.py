@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import unittest
 
@@ -18,7 +19,7 @@ def session(key, rating_key, file="/data/disk2/TV-Shows/Example Show/Season 01/e
             "User": {"title": "viewer-one"}}
 
 
-class Plays(unittest.TestCase):
+class Log(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -38,6 +39,8 @@ class Plays(unittest.TestCase):
     def playing(self, *sessions):
         self.answer = {"MediaContainer": {"Metadata": list(sessions)}}
 
+
+class Plays(Log):
     def test_a_new_play_is_recorded_once_across_polls(self):
         plays = self.log()
         self.playing(session("12", "501"))
@@ -88,13 +91,153 @@ class Plays(unittest.TestCase):
         self.assertEqual(plays.tick(), 0, "the hiccup did not forget the play in progress")
         self.assertEqual(len(self.store.plays()), 1)
 
-    def test_play_rows_are_never_pruned(self):
+    def test_play_rows_are_never_pruned_and_only_their_progress_changes(self):
         for root, _, files in os.walk(APP):
             for f in files:
                 if f.endswith(".py"):
                     with open(os.path.join(root, f)) as fh:
                         text = fh.read()
-                    self.assertIsNone(re.search(r"(DELETE\s+FROM|DROP\s+TABLE|UPDATE)\s+plays\b", text, re.I), f)
+                    self.assertIsNone(re.search(r"(DELETE\s+FROM|DROP\s+TABLE)\s+plays\b", text, re.I), f)
+                    for m in re.finditer(r"UPDATE\s+plays\s+SET\s+(.*?)\s+WHERE\s+(\S+)", text, re.I | re.S):
+                        self.assertEqual(m.groups(), ("reached_s=?, watched_s=?, last=?", 'id=?",'), f)
+
+
+EPISODE = {"type": "episode", "ratingKey": "501", "guid": "plex://episode/e1", "grandparentGuid": "plex://show/s1",
+           "grandparentRatingKey": "500", "grandparentTitle": "Example Show", "title": "Four", "parentIndex": 1, "index": 4,
+           "duration": 1_440_000, "librarySectionID": 4, "Media": [{"Part": [{"file": "/data/disk2/TV-Shows/Example Show/e04.mkv"}]}]}
+FILM = {"type": "movie", "ratingKey": "77", "guid": "plex://movie/m1", "title": "Quiet Orbit", "year": 2019,
+        "duration": 6_240_000, "librarySectionID": "2", "Genre": [{"tag": "Science Fiction"}, {"tag": "Drama"}]}
+
+
+class Progress(Log):
+    """How far a play got."""
+
+    def look(self, state, offset_ms, log=None, item=EPISODE, session="12", account="1"):
+        """One look, a minute after the one before."""
+        self.now[0] += 60
+        self.playing({**item, "sessionKey": session, "viewOffset": offset_ms, "Player": {"state": state},
+                      "User": {"id": account, "title": "viewer-one"}})
+        return (log or self.one).tick()
+
+    def setUp(self):
+        super().setUp()
+        self.one = self.log()
+
+    def after(self, *looks, **kw):
+        for state, offset in looks:
+            self.look(state, offset, **kw)
+        return self.store.plays()[-1]
+
+    def test_how_far_a_play_got(self):
+        row = self.after(("playing", 0), ("playing", 60_000), ("playing", 120_000))
+        self.assertEqual((row["watched_s"], row["reached_s"], row["duration_s"]), (120, 120, 1440))
+        self.assertEqual((row["guid"], row["episode_guid"], row["season"], row["episode"]),
+                         ("plex://show/s1", "plex://episode/e1", 1, 4))
+        self.assertEqual((row["kind"], row["section"], row["account_id"], row["source"]), ("episode", "4", "1", "log"))
+        self.assertEqual((row["at"], row["last"]), (self.now[0] - 120, self.now[0]))
+        self.assertEqual(len(self.store.plays()), 1)
+
+    def test_a_film(self):
+        row = self.after(("playing", 600_000), item=FILM)
+        self.assertEqual((row["kind"], row["guid"], row["episode_guid"], row["season"], row["episode"], row["section"]),
+                         ("movie", "plex://movie/m1", "", None, None, "2"))
+        self.assertEqual((row["watched_s"], row["reached_s"], row["duration_s"]), (0, 600, 6240))
+
+    def test_paused_time_is_not_watched_time(self):
+        row = self.after(("playing", 0), *[("paused", 30_000)] * 60, ("playing", 30_000), ("playing", 90_000))
+        self.assertEqual((row["watched_s"], row["reached_s"]), (60, 90))
+
+    def test_a_jump_back_keeps_the_furthest_point(self):
+        row = self.after(("playing", 900_000), ("playing", 30_000))
+        self.assertEqual((row["watched_s"], row["reached_s"]), (60, 900))
+
+    def test_a_restart_in_the_middle_of_a_film_goes_on_with_the_same_row(self):
+        self.look("playing", 0), self.look("playing", 60_000)
+        self.now[0] += 400                       # the service was away; a new PlayLog on the same store
+        self.look("playing", 460_000, log=self.log())
+        self.assertEqual([(r["watched_s"], r["reached_s"]) for r in self.store.plays()], [(150, 460)])
+
+    def test_a_gap_while_plex_did_not_answer_counts_ninety_seconds(self):
+        self.look("playing", 0)
+        self.answer = OSError("timed out")
+        for _ in range(5):
+            self.now[0] += 60
+            self.one.tick()
+        self.assertEqual(self.after(("playing", 360_000))["watched_s"], 90)
+
+    def test_two_sessions_do_not_mix(self):
+        for _ in range(2):
+            self.now[0] += 60
+            self.playing({**EPISODE, "sessionKey": "12", "viewOffset": 0, "Player": {"state": "playing"}},
+                         {**FILM, "sessionKey": "13", "viewOffset": 5000, "Player": {"state": "paused"}})
+            self.one.tick()
+        self.assertEqual([(r["session"], r["watched_s"], r["reached_s"]) for r in self.store.plays()], [("12", 60, 0), ("13", 0, 5)])
+
+    def test_an_item_without_any_of_it(self):
+        row = self.after(("playing", None), ("playing", "x"), item={"type": "track", "ratingKey": "9"})
+        self.assertEqual((row["kind"], row["guid"], row["duration_s"], row["reached_s"], row["watched_s"]), ("other", "", None, None, 60))
+
+    def test_a_play_under_way_when_the_update_comes_is_not_recorded_twice(self):
+        old = self.store.play_add(self.now[0] - 600, session="12", rating_key="501", file="", product="", platform="", device="", account="")
+        self.store.put("plays.seen", [["12", "501"]])
+        self.look("playing", 660_000), self.look("playing", 720_000)
+        self.assertEqual([(r["id"], r["watched_s"], r["reached_s"]) for r in self.store.plays()], [(old, 60, 720)])
+
+    def test_when_this_log_first_ran_is_kept(self):
+        self.look("playing", 0)
+        first = self.now[0]
+        self.look("playing", 0, log=self.log())
+        self.assertEqual(self.store.get("plays.detail_since"), first)
+
+    def test_an_old_database_gains_the_columns_and_keeps_its_rows(self):
+        path = os.path.join(self.tmp, "old.db")
+        db = sqlite3.connect(path)
+        db.executescript("""CREATE TABLE plays (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, session TEXT, rating_key TEXT,
+            file TEXT, product TEXT, platform TEXT, device TEXT, account TEXT);
+            INSERT INTO plays (at, session, rating_key) VALUES (1, '1', '2'), (2, '3', '4');""")
+        db.close()
+        for _ in range(2):
+            rows = Store(path).plays()
+            self.assertEqual([(r["at"], r["session"], r["source"], r["guid"], r["watched_s"], r["last"]) for r in rows],
+                             [(1, "1", "log", "", 0, None), (2, "3", "log", "", 0, None)])
+
+    def test_titles_are_read_when_nobody_is_watching(self):
+        asked = []
+        items = {"500": {"guid": "plex://show/s1", "type": "show", "title": "Example Show", "year": 2016, "duration": 2_700_000,
+                         "Genre": [{"tag": "Comedy"}, {"tag": "Crime"}]},
+                 "77": FILM}
+
+        def details(key):
+            asked.append(key)
+            return items[key]
+        log = self.log(details=details)
+        self.look("playing", 0, log=log), self.look("playing", 0, log=log, item=FILM)
+        self.assertEqual(asked, [], "somebody is watching")
+        self.playing()
+        log.tick(), log.tick()
+        self.assertEqual(sorted(asked), ["500", "77"], "each once")
+        got = self.store.titles()
+        self.assertEqual({k: (v["kind"], v["title"], v["year"], v["genres"], v["minutes"]) for k, v in got.items()},
+                         {"plex://show/s1": ("show", "Example Show", 2016, ["Comedy", "Crime"], 45),
+                          "plex://movie/m1": ("movie", "Quiet Orbit", 2019, ["Science Fiction", "Drama"], 104)})
+        self.look("playing", 0, log=log, session="14")
+        self.playing()
+        log.tick()
+        self.assertEqual(len(asked), 2, "known by now")
+
+    def test_a_title_plex_cannot_give_is_dropped_after_a_few_tries(self):
+        asked = []
+
+        def details(key):
+            asked.append(key)
+            raise OSError("404")
+        log = self.log(details=details)
+        self.look("playing", 0, log=log)
+        self.playing()
+        for _ in range(9):
+            self.now[0] += 60
+            log.tick()
+        self.assertEqual((len(asked), self.store.titles()), (3, {}))
 
 
 if __name__ == "__main__":

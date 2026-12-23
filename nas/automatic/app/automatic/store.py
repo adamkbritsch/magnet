@@ -51,13 +51,18 @@ CREATE TABLE IF NOT EXISTS nfo_queue (
     created REAL NOT NULL, updated REAL NOT NULL,
     UNIQUE (target, kind, hash)
 );
-CREATE TABLE IF NOT EXISTS plays (       -- every play Plex reported; never pruned
+CREATE TABLE IF NOT EXISTS plays (       -- every play Plex reported; never pruned (more in PLAY_COLUMNS)
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,                    -- when this poll first saw it
     session TEXT NOT NULL DEFAULT '', rating_key TEXT NOT NULL DEFAULT '',
     file TEXT NOT NULL DEFAULT '',       -- the Part file being played
     product TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT '',
     account TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS titles (      -- the films and shows that were played, by Plex's guid: they outlive the files
+    guid TEXT PRIMARY KEY, kind TEXT NOT NULL,       -- movie | show
+    title TEXT NOT NULL DEFAULT '', year INTEGER, genres TEXT NOT NULL DEFAULT '[]', minutes INTEGER,
+    seen REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS nfo_items (
     path TEXT PRIMARY KEY,           -- the .nfo file, relay path
@@ -104,6 +109,17 @@ CREATE TABLE IF NOT EXISTS nfo_checks (    -- the check log: every result, never
 NFO_ITEM_COLUMNS = {"missing": "TEXT NOT NULL DEFAULT ''"}      # a show's missing episodes, as JSON (nfo/lists.counts)
 
 
+PLAY_COLUMNS = {                         # what a play became; a row from before them has none of it
+    "source": "TEXT NOT NULL DEFAULT 'log'", "account_id": "TEXT NOT NULL DEFAULT ''",
+    "section": "TEXT NOT NULL DEFAULT ''",           # Plex's library number
+    "kind": "TEXT NOT NULL DEFAULT ''",              # movie | episode | other
+    "guid": "TEXT NOT NULL DEFAULT ''",              # the film's, or the show's
+    "episode_guid": "TEXT NOT NULL DEFAULT ''", "season": "INTEGER", "episode": "INTEGER",
+    "duration_s": "REAL", "reached_s": "REAL",       # how long it is; the furthest point reached
+    "watched_s": "REAL NOT NULL DEFAULT 0", "last": "REAL",
+}
+
+
 class Store:
     def __init__(self, path):
         self._db = sqlite3.connect(path, check_same_thread=False)
@@ -113,6 +129,7 @@ class Store:
             self._db.executescript(SCHEMA)
             self._db.execute("PRAGMA journal_mode=WAL")
             self._columns("nfo_items", NFO_ITEM_COLUMNS)
+            self._columns("plays", PLAY_COLUMNS)
 
     def _columns(self, table, columns):
         """Adds the columns an older database lacks. An older service still works on it: its INSERTs name theirs."""
@@ -454,12 +471,24 @@ class Store:
 
     # -- the check log: every result, never pruned -----------------------------------------
     # -- the play log (never pruned) -----------------------------------------------------
-    def play_add(self, at, session, rating_key, file, product, platform, device, account):
-        self._exec("INSERT INTO plays (at, session, rating_key, file, product, platform, device, account) "
-                   "VALUES (?,?,?,?,?,?,?,?)", (at, session, rating_key, file, product, platform, device, account))
+    def play_add(self, at, **fields):
+        """The new row's id. fields: columns of plays."""
+        names = ", ".join(["at", *fields])
+        return self._exec(f"INSERT INTO plays ({names}) VALUES ({', '.join('?' * (len(fields) + 1))})", (at, *fields.values()))
+
+    def play_update(self, play, reached_s, watched_s, last):
+        self._exec("UPDATE plays SET reached_s=?, watched_s=?, last=? WHERE id=?", (reached_s, watched_s, last, play))
 
     def plays(self, since=0):
         return self._rows("SELECT * FROM plays WHERE at>=? ORDER BY id", (since,))
+
+    def title_put(self, guid, kind, title, year, genres, minutes):
+        self._exec("INSERT OR REPLACE INTO titles (guid, kind, title, year, genres, minutes, seen) VALUES (?,?,?,?,?,?,?)",
+                   (guid, kind, title, year, json.dumps(list(genres)), minutes, time.time()))
+
+    def titles(self):
+        """{guid: row}, genres as a list."""
+        return {r["guid"]: {**r, "genres": json.loads(r["genres"])} for r in self._rows("SELECT * FROM titles")}
 
     def nfo_check_log(self, target, link_id, infohash, units, check):
         self._exec("INSERT INTO nfo_checks (recorded, target, link_id, infohash, units, at, seeders, leechers, "

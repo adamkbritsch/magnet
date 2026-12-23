@@ -270,7 +270,9 @@ def main():
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
     px = plex_access()
     if px:
-        threading.Thread(target=PlayLog(store, plex_sessions(*px), log=log).run, name="plays", daemon=True).start()
+        item = Plex(*px, timeout=20)
+        plays = PlayLog(store, plex_sessions(*px), log=log, details=lambda key: item.get(f"/library/metadata/{key}")["Metadata"][0])
+        threading.Thread(target=plays.run, name="plays", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
     api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))
     threading.Thread(target=gate_srv.serve_forever, name="gate", daemon=True).start()
