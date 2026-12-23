@@ -1,10 +1,11 @@
 """Where a file's .nfo lives, path mapping, and reading Plex (made-up paths and titles only)."""
+import http.client
 import unittest
 import urllib.error
 from unittest import mock
 
 from automatic.nfo.paths import Paths, Roots
-from automatic.nfo.plexinfo import PlexLibrary
+from automatic.nfo.plexinfo import PatientPlex, PlexDown, PlexLibrary, base_guid
 from automatic.seasons import LibraryMap
 
 RELAY = {"/queue/Disk2": "/vol/Disk2"}
@@ -307,6 +308,101 @@ class Library(unittest.TestCase):
         self.assertIsNone(lib.find("/queue/Other/x.mkv", "movie"))
         lib.refresh("/queue/Other/x.mkv")
         self.assertEqual(self.plex.refreshed, [])
+
+
+class Films(unittest.TestCase):
+    """What the organizer reads: every film of a section, and which film a file is."""
+    lib = Library.lib
+
+    def film(self, rk, *files, guid="plex://movie/abc", **more):
+        return dict(item(rk, *[media(f"/data/disk2/Movies/{f}") for f in files], **more), guid=guid)
+
+    def walks(self):
+        return sum(1 for c in self.plex.calls if "/all?" in c and "sort=" not in c)
+
+    def test_films_walks_the_section_once_with_guids(self):
+        first = [self.film(str(i), f"{i}.mkv", guid=f"plex://movie/{i}") for i in range(500)]
+        lib = self.lib({index_page("1", "movie", 0): {"Metadata": first},
+                        index_page("1", "movie", 1): {"Metadata": [self.film("900", "a.mkv", "b.mkv", edition="IMAX")]}})
+        films = lib.films("1")
+        self.assertEqual(len(films), 502)
+        one = films["/data/disk2/Movies/b.mkv"]
+        self.assertEqual((one.rating_key, one.guid, one.title, one.year, one.edition, one.matched),
+                         ("900", "plex://movie/abc", "Quiet Bay", 2015, "IMAX", True))
+        self.assertEqual(self.walks(), 2)
+        self.assertTrue(lib.listed(f"{MOVIES}/a.mkv", "movie"))
+        self.assertEqual(lib.film_for(f"{MOVIES}/a.mkv"), one)
+        self.assertEqual(self.walks(), 2, "one walk serves both")
+        self.assertIsNotNone(lib.film_for(f"{MOVIES}/a.mkv", fresh=True))
+        self.assertEqual(self.walks(), 4)
+
+    def test_base_guid_cuts_the_edition(self):
+        self.assertEqual(base_guid("plex://movie/abc/edition/imax"), "plex://movie/abc")
+        self.assertEqual(base_guid("plex://movie/abc"), "plex://movie/abc")
+
+    def test_unmatched_items_have_no_film_key(self):
+        lib = self.lib({index_page("1", "movie", 0): {"Metadata": [
+            self.film("1", "a.mkv", guid="local://77"), self.film("2", "b.mkv", guid="com.plexapp.agents.none://x"),
+            self.film("3", "c.mkv", guid="plex://movie/abc/edition/imax")]}})
+        self.assertEqual([lib.film_key_for(f"{MOVIES}/{n}.mkv") for n in "abcd"], [None, None, "plex://movie/abc", None])
+        self.assertEqual([lib.film_for(f"{MOVIES}/{n}.mkv").matched for n in "abc"], [False, False, True])
+        self.assertIsNone(lib.film_key_for("/queue/Elsewhere/x.mkv"))
+
+    def test_movie_locations_are_relay_paths(self):
+        lib = self.lib({"/library/sections": {"Directory": [
+            {"key": "1", "type": "movie", "Location": [{"path": "/data/disk2/Movies/"}, {"path": "/elsewhere/Films"}]},
+            {"key": "2", "type": "show", "Location": [{"path": "/data/disk2/TV-Shows"}]}]}})
+        self.assertEqual(lib.movie_locations(), [MOVIES], "no TV, and nothing the relay does not serve")
+
+
+class Patience(unittest.TestCase):
+    """The client for work nobody waits for."""
+
+    def setUp(self):
+        self.now, self.slept, self.fail, self.calls = 0.0, [], [], []
+
+    def get(self, path):
+        self.calls.append((self.now, path))
+        if self.fail:
+            raise self.fail.pop(0)
+        return {"ok": path}
+
+    put = get
+
+    def refresh(self, section, path):
+        return self.get(f"{section} {path}")
+
+    def patient(self):
+        def sleep(s):
+            self.slept.append(s)
+            self.now += s
+        return PatientPlex(self, sleep=sleep, clock=lambda: self.now)
+
+    def test_plex_reads_retry_three_times_then_raise_plex_down(self):
+        self.fail = [OSError("away")] * 4
+        with self.assertRaises(PlexDown):
+            self.patient().get("/x")
+        self.assertEqual([s for s in self.slept if s >= 5], [5, 15, 45])
+        self.assertEqual(len(self.calls), 4)
+
+    def test_an_answer_after_a_failure_is_the_answer(self):
+        self.fail = [ValueError("half a page"), http.client.RemoteDisconnected()]
+        self.assertEqual(self.patient().get("/x"), {"ok": "/x"})
+        self.fail = [OSError("away")]
+        self.patient().refresh("1", "/data")
+        self.fail = [OSError("away")]
+        self.patient().put("/y")
+
+    def test_an_item_plex_does_not_have_is_no_outage(self):
+        self.fail = [urllib.error.HTTPError("u", 404, "Not Found", {}, None)]
+        self.assertEqual(self.patient().get("/library/metadata/1"), {})
+        self.assertEqual(self.slept, [])
+
+    def test_at_most_four_calls_a_second(self):
+        plex = self.patient()
+        for i in range(9):
+            plex.get(f"/{i}")
+        self.assertGreaterEqual(self.calls[-1][0] - self.calls[0][0], 2.0)
 
 
 if __name__ == "__main__":

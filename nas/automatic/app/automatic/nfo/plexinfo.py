@@ -1,7 +1,9 @@
 """What Plex knows about one file: its item, ids and streams.
 
 Plex calls use the client's own timeout (the nfo thread builds its client with timeout=10).
-Errors from Plex propagate: the writer treats them like "not ready yet" and tries again later."""
+Errors from Plex propagate: the writer treats them like "not ready yet" and tries again later. Work that can
+wait goes through PatientPlex instead."""
+import http.client
 import time
 import urllib.error
 from dataclasses import dataclass
@@ -11,6 +13,60 @@ MAX_PAGES = 4
 INDEX_PAGE = 500              # the full walk's page size
 INDEX_TTL_S = 3600            # how long a section's full index is reused
 LIST_TYPE = {"movie": 1, "show": 4}
+RETRY_WAITS_S = (5, 15, 45)   # PatientPlex: before each new try of a failed call
+CALLS_PER_S = 4               # and its pace
+UNMATCHED = ("local://", "com.plexapp.agents.none://")
+
+
+class PlexDown(OSError):
+    """Plex did not answer, tried again and again."""
+
+
+class PatientPlex:
+    """The Plex client for long work nobody waits for: slow, and patient with a Plex that is restarting."""
+
+    def __init__(self, plex, sleep=time.sleep, clock=time.monotonic):
+        self.plex, self.sleep, self.clock = plex, sleep, clock
+        self._next = float("-inf")
+
+    def _call(self, fn, *args):
+        for wait in (*RETRY_WAITS_S, None):
+            early = self._next - self.clock()
+            if early > 0:
+                self.sleep(early)
+            self._next = self.clock() + 1 / CALLS_PER_S
+            try:
+                return fn(*args)
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                if isinstance(e, urllib.error.HTTPError) and e.code == 404:
+                    return {}                   # it has no such item
+                if wait is None:
+                    raise PlexDown(f"Plex is not answering: {e}") from e
+                self.sleep(wait)
+
+    def get(self, path):
+        return self._call(self.plex.get, path)
+
+    def put(self, path):
+        self._call(self.plex.put, path)
+
+    def refresh(self, section, path):
+        self._call(self.plex.refresh, section, path)
+
+
+@dataclass(frozen=True)
+class PlexFilm:
+    rating_key: str
+    guid: str
+    title: str
+    year: int | None
+    edition: str
+    matched: bool                 # Plex knows which film it is
+
+
+def base_guid(guid):
+    """A film's guid without its edition: every edition of a film has the same one."""
+    return guid.split("/edition/", 1)[0]
 
 
 def _text(v):
@@ -108,6 +164,12 @@ def _parts(meta):
             yield m, p
 
 
+def _film(meta):
+    guid = meta.get("guid") or ""
+    return PlexFilm(str(meta.get("ratingKey")), guid, meta.get("title") or "", meta.get("year"),
+                    meta.get("editionTitle") or "", bool(guid) and not guid.startswith(UNMATCHED))
+
+
 class PlexLibrary:
     def __init__(self, plex, paths, clock=time.time):
         self.plex = plex
@@ -116,20 +178,30 @@ class PlexLibrary:
         self._sections = (float("-inf"), [])
         self._index = {}              # (section, kind) -> (built at, {Plex part file: ratingKey})
         self._episodes = {}           # section -> {Plex part file: ((season, number, title, aired), ...)}, with its index
+        self._films = {}              # section -> {Plex part file: PlexFilm}, from the same walk
         self._shows = {}              # show ratingKey -> (read at, its metadata)
 
-    def section_for(self, plex_path):
-        """The section whose folders hold this Plex path. The section list is cached an hour."""
-        if not plex_path:
-            return None
+    def _all_sections(self):
+        """[(key, type, [its folders])], cached an hour."""
         when, sections = self._sections
         if self.clock() - when > 3600 or not sections:
             data = self.plex.get("/library/sections") or {}
-            sections = [(d.get("key"), [loc.get("path", "").rstrip("/") for loc in d.get("Location") or []])
+            sections = [(d.get("key"), d.get("type"), [loc.get("path", "").rstrip("/") for loc in d.get("Location") or []])
                         for d in data.get("Directory") or []]
             self._sections = (self.clock(), sections)
-        return next((k for k, locs in sections
+        return sections
+
+    def section_for(self, plex_path):
+        """The section whose folders hold this Plex path."""
+        if not plex_path:
+            return None
+        return next((k for k, _, locs in self._all_sections()
                      if any(p and (plex_path == p or plex_path.startswith(p + "/")) for p in locs)), None)
+
+    def movie_locations(self):
+        """The folders of every Movies library, as relay paths; one the relay does not serve is left out."""
+        found = [self.paths.from_plex(p) for _, kind, locs in self._all_sections() if kind == "movie" for p in locs if p]
+        return [f for f in found if f]
 
     def refresh(self, relay_path):
         """Ask Plex to scan only this path."""
@@ -205,12 +277,13 @@ class PlexLibrary:
         when, index = self._index.get((section, kind), (float("-inf"), None))
         if index is not None and self.clock() - when <= INDEX_TTL_S:
             return index
-        index, episodes, start = {}, {}, 0
+        index, episodes, films, start = {}, {}, {}, 0
         while True:
             data = self.plex.get(f"/library/sections/{section}/all?type={LIST_TYPE[kind]}"
                                  f"&X-Plex-Container-Start={start}&X-Plex-Container-Size={INDEX_PAGE}") or {}
             items = data.get("Metadata") or []
             for meta in items:
+                film = _film(meta) if kind == "movie" else None
                 for _, p in _parts(meta):
                     if p.get("file"):
                         index[p["file"]] = meta.get("ratingKey")
@@ -218,13 +291,34 @@ class PlexLibrary:
                             episodes[p["file"]] = episodes.get(p["file"], ()) + (
                                 (meta.get("parentIndex"), meta.get("index"), meta.get("title") or "",
                                  meta.get("originallyAvailableAt") or ""),)
+                        if film:
+                            films[p["file"]] = film
             if len(items) < INDEX_PAGE:
                 break
             start += INDEX_PAGE
         if kind == "show":
             self._episodes[section] = episodes
         self._index[(section, kind)] = (self.clock(), index)
+        if kind == "movie":
+            self._films[section] = films
         return index
+
+    def films(self, section, fresh=False):
+        """{Plex part file: PlexFilm} of a Movies section, at most an hour old, or read now."""
+        if fresh:
+            self._index.pop((section, "movie"), None)
+        self._full_index(section, "movie")
+        return self._films[section]
+
+    def film_for(self, relay_file, fresh=False):
+        plex_path = self.paths.to_plex(relay_file)
+        section = self.section_for(plex_path)
+        return self.films(section, fresh).get(plex_path) if section else None
+
+    def film_key_for(self, relay_file):
+        """What two files of one film share in Plex, or None for a file Plex has not matched to a film."""
+        film = self.film_for(relay_file)
+        return base_guid(film.guid) if film and film.matched else None
 
     def _relay_dir(self, plex_dir):
         return self.paths.from_plex(plex_dir.rstrip("/")) or plex_dir.rstrip("/")

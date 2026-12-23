@@ -27,7 +27,7 @@ from .nfo.release import is_visionary_master, parse_release
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
 from .pictures import Pictures
-from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, differences, lost_subtitles
+from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
 from .sonarr import SonarrError
 from .sorter import RelayError, _is_automated_folder
 
@@ -466,49 +466,11 @@ class LibraryMove:
     def _problems(self, job, journal, home, looked):
         """What is not yet, or no longer, as the journal has it, with the folder's files expected in `home`."""
         old, new = self.paths.to_plex(job["src"]), self.paths.to_plex(home)
-        index = self.items.walk(job["section"], self._leaf(job))
-        before, now, missing, out = journal["plex"]["items"], {}, 0, []
-        ours = {b["rk"] for b in before}
-        for b in before:
-            now[b["rk"]] = b["rk"]
-            for p in b["parts"]:
-                rks = {rk for rk, _ in index.get(_swap(p["file"], old, new), ())}
-                if not p["there"]:
-                    continue
-                if not rks:
-                    missing += 1
-                elif b["type"] == "movie" and len(rks) == 1:
-                    now[b["rk"]] = min(rks)         # Plex can recreate a film; what it is must still match
-                elif b["rk"] not in rks or rks - ours:
-                    out.append(f"{b['title']} became a second item")
-        if missing:
-            return out + [f"{missing} of its files are not listed"]
-        if len(set(now.values())) < len(now):
-            out.append("two of its items became one")
-        if out:
-            return out
-        for b in before:
-            if b["rk"] not in looked and self._has_sidecar(journal, b, old):
-                self.items.look_again(now[b["rk"]])
-                looked.add(b["rk"])
-        after = {i["rk"]: i for i in self.items.items(list(now.values()))}
-        for b in before:
-            a = after.get(now[b["rk"]])
-            if a is None:
-                out.append(f"{b['title']} is gone")
-                continue
-            out += [f"{b['title']}: {d}" for d in differences(b, a)]
-            parts = {p["file"]: p for p in a["parts"]}
-            for p in b["parts"]:
-                q = parts.get(_swap(p["file"], old, new))
-                if not p["there"]:
-                    continue
-                if q is None or not q["there"]:
-                    out.append(f"{b['title']}: a file of it cannot be opened")
-                elif lost_subtitles(p["subs"], q["subs"]):
-                    out.append(f"{b['title']}: a subtitle was lost")
-        job["now"] = now
-        return out
+        now, wrong = compare_moved(self.items, job["section"], self._leaf(job), journal["plex"]["items"],
+                                   lambda f: _swap(f, old, new), lambda b: self._has_sidecar(journal, b, old), looked)
+        if now is not None:
+            job["now"] = now
+        return [what for _, what in wrong]
 
     @staticmethod
     def _has_sidecar(journal, item, old):

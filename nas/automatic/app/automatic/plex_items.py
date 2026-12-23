@@ -1,5 +1,5 @@
-"""What the library move needs from Plex: every item of one folder as it is, and what differs later;
-and the hold on Plex's "empty trash automatically after every scan", shared with other tools that move files."""
+"""What a move of library files needs from Plex: every item of them as it is, and what differs later; and the
+hold on Plex's "empty trash automatically after every scan", shared with other tools that move files."""
 import datetime
 import json
 import os
@@ -185,6 +185,60 @@ def differences(before, after):
     elif before["offset"] and not after["offset"] and after["views"] == before["views"]:
         out.append("its resume point was lost")
     return out
+
+
+def compare_moved(items, section, kind, before, where, beside, looked, image=None):
+    """(now, wrong) for items moved since they were read as `before`: now is {its key then: its key now}, None
+    while files are missing or mixed up; wrong is [(the item's record, what is not as it was, in a sentence)], with
+    None for the record where it is about them all. where(file): its place now. beside(record): whether subtitles
+    lie beside it, which Plex must be told to look for, once (`looked` remembers). image(before, after, list, ref),
+    where a changed image matters: what is wrong with it, or ""."""
+    index = items.walk(section, kind)
+    now, missing, wrong, ours = {}, 0, [], {b["rk"] for b in before}
+    for b in before:
+        now[b["rk"]] = b["rk"]
+        for p in b["parts"]:
+            rks = {rk for rk, _ in index.get(where(p["file"]), ())}
+            if not p["there"]:
+                continue
+            if not rks:
+                missing += 1
+            elif b["type"] == "movie" and len(rks) == 1:
+                now[b["rk"]] = min(rks)             # Plex can recreate a film; what it is must still match
+            elif b["rk"] not in rks or rks - ours:
+                wrong.append((b, f"{b['title']} became a second item"))
+    if missing:
+        return None, wrong + [(None, f"{missing} of its files are not listed")]
+    if len(set(now.values())) < len(now):
+        wrong.append((None, "two of its items became one"))
+    if wrong:
+        return None, wrong
+    for b in before:
+        if b["rk"] not in looked and beside(b):
+            items.look_again(now[b["rk"]])
+            looked.add(b["rk"])
+    after = {i["rk"]: i for i in items.items(list(now.values()))}
+    for b in before:
+        a = after.get(now[b["rk"]])
+        if a is None:
+            wrong.append((b, f"{b['title']} is gone"))
+            continue
+        wrong += [(b, f"{b['title']}: {d}") for d in differences(b, a)]
+        parts = {p["file"]: p for p in a["parts"]}
+        for p in b["parts"]:
+            q = parts.get(where(p["file"]))
+            if not p["there"]:
+                continue
+            if q is None or not q["there"]:
+                wrong.append((b, f"{b['title']}: a file of it cannot be opened"))
+            elif lost_subtitles(p["subs"], q["subs"]):
+                wrong.append((b, f"{b['title']}: a subtitle was lost"))
+        for name, ref in b["images"].items():
+            if image and ref and a["images"].get(name) != ref:
+                why = image(b, a, name, ref)
+                if why:
+                    wrong.append((b, f"{b['title']}: {why}"))
+    return now, wrong
 
 
 def lost_subtitles(before, after):
