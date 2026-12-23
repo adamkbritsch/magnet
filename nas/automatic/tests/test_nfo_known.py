@@ -3,7 +3,7 @@ release name to the film, the season or the episode it belongs to. Made-up names
 import unittest
 
 from automatic.nfo import search
-from automatic.nfo.doc import (Episode, Link, MadeFrom, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version)
+from automatic.nfo.doc import (Episode, Link, MadeFrom, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version, derive)
 from automatic.nfo.release import parse_release
 from test_nfo_runners import FakeCtx, ago, hx
 from test_nfo_search import FakeSonarr
@@ -90,6 +90,12 @@ class Films(Fixture):
         self.film("Example.Film.2017.HDR.2160p.WEB.h265-GRP HDR10 DV upscaled.mkv")
         self.assertEqual(self.place("Example Film 2017 HDR 2160p WEB H265-GRP"), ([(FILM, "known-record", "movie", "", "stand-in")], ""))
         self.refused("Example Film 2009 HDR 2160p WEB H265-GRP", "year")
+        name = "Example.Film.2017.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        d = self.ctx.docs[FILM]
+        d.links = [Link(id="L1", kind="movie", name=name, infohash=hx(1), match="stand-in", quality=Quality.from_release(parse_release(name), source_from="name")),
+                   Link(id="L2", kind="movie", name="Other.Film.2017.1080p.WEB-DL.DDP5.1.H.264-GRP", infohash=hx(2), match="stand-in")]
+        derive(d)
+        self.assertEqual(d.versions[0].covered_by, "L1", "and the link covers it")
 
     def test_one_already_there_or_dropped_is_left_alone(self):
         name = "Example.Film.2017.1080p.WEB-DL.DDP5.1.H.264-ABC"

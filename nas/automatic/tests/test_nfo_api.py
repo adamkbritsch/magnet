@@ -316,6 +316,27 @@ class Endpoints(unittest.TestCase):
         self.assertEqual((ep.infohash, ep.found.how, ep.covers), ("d" * 40, "original-download", "S01E01"))
         self.assertEqual(self.doc(show).seasons[0].episodes[0].covered_by, ep.id)
 
+    def test_a_dropped_link_stays_dropped_whatever_its_old_path_says(self):
+        film = self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        name, there = "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-ABC", f"{MOVIES}/Quiet Bay (2015)"
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": [self.row("c", name, film)]})[1]["attached"], 1)
+        self.writer.tick()
+        self.store.nfo_enqueue(*queue.abandon(there, "c" * 40, "no-seeders", 1_800_000_000.0, ""))
+        self.writer.tick()
+        self.assertEqual([k.infohash for k in self.doc(there).history], ["c" * 40])
+        worse = self.row("d", "Quiet.Bay.2015.720p.BluRay.x264.DTS.5.1-ABC", film)
+        other = self.row("c", name.replace("Quiet.Bay", "Stille.Bucht"), film)      # only its path leads here
+        rows, before = [self.row("c", name, film), worse, other], self.rows()
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"dry_run": rows}),
+                         (200, {"attached": 0, "unmatched": 3, "original": 0,
+                                "why": {"dropped before": 1, "resolution": 1, "no match": 1}}))
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": rows}), (200, {"attached": 0, "unmatched": 3}))
+        self.assertEqual(self.rows(), before, "nothing is queued")
+
+    def test_a_dry_run_says_when_a_masters_file_is_not_there(self):
+        row = self.row("f", SOURCE, "No Such Master.mkv", made_from={"release": SOURCE, "by": "visionary"})
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"dry_run": [row]})[1]["why"], {"file not found": 1})
+
     def test_known_refuses_a_body_that_is_neither(self):
         for body in ({}, {"rows": "x"}, {"dry_run": True}):
             self.assertEqual(self.call("POST", "/v1/nfo/known", body)[0], 400)

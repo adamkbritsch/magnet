@@ -246,7 +246,7 @@ def own_release(name, file):
     f, r = parse_release(file), parse_release(name or "")
     if r.pack == "season-pack":
         key, term = EP_KEY.search(ours) or DAILY.search(ours), SEASONS.search(theirs)
-        same = (key and r.resolution and f.season == r.season and re.search(r'-\s?[\w.]+$', theirs)
+        same = (key and term and r.resolution and f.season == r.season and re.search(r'-\s?[\w.]+$', theirs)
                 and _folded(ours[:key.start()]) == _folded(theirs[:term.start()])
                 and _folded(ours[key.end():]).endswith(_folded(theirs[term.end():])))
         return "name" if same else ""

@@ -510,10 +510,12 @@ def _when(iso):
         return float("-inf")
 
 
-def _master_source(entry, key):
+def _master_source(doc, entry, key):
     """What the name of a master with an unknown source says of it, or None when the file is no such master."""
     from .search import _master_release, _unknown_master
-    return _master_release(entry.file, "show" if key else "movie") if _unknown_master(entry) else None
+    if not _unknown_master(entry):
+        return None
+    return _master_release(entry.file, "show") if key else _master_release(entry.file, "movie", doc)
 
 
 def derive(doc, match_fn=match):
@@ -535,7 +537,7 @@ def derive(doc, match_fn=match):
         else:
             mine = entry.quality.to_release(edition=edition)
         # A stand-in is judged as the search judged it: against what the master's name says of its source.
-        original = _master_source(entry, key) if any(ln.match == "stand-in" for ln in live) else None
+        original = _master_source(doc, entry, key) if any(ln.match == "stand-in" for ln in live) else None
 
         def fits(ln, theirs):
             if ln.match == "stand-in":

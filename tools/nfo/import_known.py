@@ -16,6 +16,7 @@ from collections import Counter
 
 COLUMNS = ("infohash", "name", "sources", "first_seen", "nas_path", "trackers", "magnet")
 CHUNK = 200
+POST_TIMEOUT_S = 300        # the service reads every .nfo once per call, and asks Sonarr about each new show title
 _HEX = re.compile(r"[0-9a-f]{40}")
 
 
@@ -41,7 +42,7 @@ def payload(rows: list[dict]) -> list[dict]:
 def _mcp_post(body):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "mcp"))
     from magnet_mcp import _call
-    return _call("automatic", "POST", "v1/nfo/known", body=body)
+    return _call("automatic", "POST", "v1/nfo/known", body=body, timeout=POST_TIMEOUT_S)
 
 
 def send(rows: list[dict], post, chunk: int = CHUNK, dry: bool = False) -> int:

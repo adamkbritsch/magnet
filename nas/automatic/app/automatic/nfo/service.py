@@ -142,7 +142,8 @@ class Nfo:
     def known(self, body):
         """{"rows": [...]} attaches each record to the files it is for; {"dry_run": [...]} says what that would do and
         queues nothing (a key of its own: a service that doesn't know it refuses it, and imports nothing). A record
-        is found by its release name (search.known_links), else by its nas_path."""
+        is found by its release name (search.known_links); by its nas_path only when no title in the library is its
+        own, so a link that was refused or dropped stays so."""
         from .search import known_links
         body = body or {}
         dry = "dry_run" in body
@@ -153,7 +154,8 @@ class Nfo:
         masters = index = None
         whys = {}
         for r in rows:
-            got, why = None, "not a record"
+            got = None
+            why = "file not found" if isinstance(r, dict) and r.get("made_from") else "not a record"
             if isinstance(r, dict) and r.get("infohash") and not r.get("made_from"):
                 index = self._by_title() if index is None else index
                 links, why = known_links(self.ctx, r, index)
@@ -165,7 +167,7 @@ class Nfo:
                     continue
             made = r.get("made_from") if isinstance(r, dict) and isinstance(r.get("made_from"), dict) else None
             # A made_from row may have no torrent (P9): it sets the master's made_from and adds no link.
-            if isinstance(r, dict) and r.get("name") and (r.get("infohash") or made) and r.get("nas_path"):
+            if (made or why == "not in the library") and r.get("name") and r.get("nas_path"):
                 if made and "/" not in str(r["nas_path"]):
                     # A master's file name alone: found in the index, never guessed.
                     masters = self._by_basename() if masters is None else masters
@@ -173,11 +175,12 @@ class Nfo:
                     got = hits[0] if len(hits) == 1 else None
                 else:
                     got = self._entry(str(r["nas_path"]))
-            if got is None or not self._attach(r, *got, dry=dry):
-                unmatched += 1
-                whys[why] = whys.get(why, 0) + 1
-            else:
+            if got is not None and self._attach(r, *got, dry=dry):
                 attached += 1
+                continue
+            unmatched += 1
+            why = "no match" if got is not None else why
+            whys[why] = whys.get(why, 0) + 1
         out = {"attached": attached, "unmatched": unmatched}
         return dict(out, original=original, why=whys) if dry else out
 

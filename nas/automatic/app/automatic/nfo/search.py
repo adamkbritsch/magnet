@@ -568,10 +568,12 @@ def _unknown_master(x) -> bool:
     return is_visionary_master(getattr(x, "file", "") or "")
 
 
-def _master_release(file, kind):
-    """What a master's name says about its original, read the way W1 reads it (step1.describe)."""
+def _master_release(file, kind, doc=None):
+    """What a master's name says about its original, read the way W1 reads it (step1.describe). doc: the film's, for
+    a plain file name ("Example.Film.2017...") gives neither title nor year there."""
     from .step1 import describe
-    return describe((file or "").rsplit("/", 1)[-1], "", None, "movie" if kind == "movie" else "show").release
+    r = describe((file or "").rsplit("/", 1)[-1], "", None, "movie" if kind == "movie" else "show").release
+    return replace(r, title=r.title or doc.title, year=r.year or doc.year) if doc is not None else r
 
 
 def _measured(nas, entry):
@@ -784,8 +786,7 @@ def _unit_of(doc, unit, kind, file, listed=None):
             return None
         stand_in = _unknown_master(v)
         if stand_in:
-            nas, size = _master_release(v.file, "movie"), None
-            nas = replace(nas, title=nas.title or doc.title, year=nas.year or doc.year)     # a plain name gives neither
+            nas, size = _master_release(v.file, "movie", doc), None
         else:
             made = v.made_from.release if v.made_from and v.made_from.release else ""
             nas = parse_release(_base(made or v.release or v.file))
