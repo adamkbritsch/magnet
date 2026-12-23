@@ -55,7 +55,7 @@ class Listed(Levers):
         self.assertEqual(list(by), ["L1", "L2", "L3", "L4", "L5"], "an old one nobody removed is no choice")
         self.assertEqual(by["L2"], {"id": "L2", "infohash": hx(2), "name": BLURAY.format("TOP"), "size": 10 ** 10, "seeders": 90,
                                     "checked": ago(days=1), "covers": "", "status": "alive", "match": "exact", "how": "search",
-                                    "used": False, "chosen": "", "removed": ""})
+                                    "used": False, "chosen": "", "removed": "", "list": "", "place": 0, "fake": ""})
         self.assertEqual((by["L3"]["used"], by["L3"]["seeders"], by["L4"]["seeders"], by["L4"]["checked"]), (True, 0, None, ""))
         self.assertEqual((by["L5"]["removed"], by["L5"]["status"]), (AT, "abandoned"))
 
@@ -353,8 +353,7 @@ FILM = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-NEW"
 GB = 10 ** 9
 
 
-class PastedLink(Levers):
-    """A magnet he gives is read inside before anything changes."""
+class Looking(Levers):
     def setUp(self):
         super().setUp()
         self.ctx.docs[MOVIE], self.ctx.docs[SHOW] = film(film_link("L1", 1, BLURAY.format("A"))), W.three()
@@ -375,6 +374,9 @@ class PastedLink(Levers):
     def pack(self, *eps, season=1, name=None):
         return dict(name=name or W.name(f"S{season:02d}"), files=[(f"Example.Show.S{season:02d}E{n:02d}.1080p.WEB-DL.x264-AAA.mkv", 2 * GB) for n in eps])
 
+
+class PastedLink(Looking):
+    """A magnet he gives is read inside before anything changes."""
     def test_it_is_read_first_and_the_nfo_stays_as_it_is(self):
         self.assertEqual(levers.look(self.ctx, MOVIE, "", uri(7, "http://t.example.invalid/announce?passkey=secret")), {"infohash": hx(7), "waits": ""})
         self.assertEqual(levers.seen(self.ctx, hx(7))["state"], "waiting")
@@ -517,7 +519,7 @@ class PastedLink(Levers):
         self.assertEqual(list(self.ctx.store.get(levers.LOOK_KEY)), [hx(8)])
 
 
-class Routes(unittest.TestCase):
+class Http(unittest.TestCase):
     """The same levers over HTTP, with the real store and a real .nfo."""
     call = test_nfo_api.Endpoints.call
 
@@ -534,6 +536,8 @@ class Routes(unittest.TestCase):
     def queued(self):
         return [(r["kind"], r["hash"].rsplit(":", 1)[-1].split("@")[0]) for r in self.store.nfo_due(2e9, 100)]
 
+
+class Routes(Http):
     def test_the_list(self):
         code, got = self.call("GET", f"/v1/nfo/links?target={quote(self.target)}")
         self.assertEqual((code, [r["id"] for r in got["links"]], got["units"][0]["order"]), (200, ["L1", "L2", "L3"], ["L1", "L2"]))
@@ -566,7 +570,7 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.queued(), [])
         self.nfo.checks = True
         code, got = self.call("POST", "/v1/nfo/links/remove", body)
-        self.assertEqual((code, got), (200, {"ok": True, "again": [], "stays": "nothing on the NAS came from it"}))
+        self.assertEqual((code, got), (200, {"ok": True, "again": [], "stays": "Nothing on the NAS came from it."}))
         self.assertEqual(self.call("GET", f"/v1/nfo/links?target={quote(self.target)}")[1]["again"], [])
 
     def test_what_is_wrong_is_said_with_a_400(self):

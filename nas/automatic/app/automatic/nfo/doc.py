@@ -183,6 +183,7 @@ class Link:
     header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration, runtime (A39)
     rules: int | None = None        # match.RULES when a search last judged it
     chosen: str = ""                # what the owner chose it for: movie, all, S01, S01E02 (", "-separated)
+    place: int = 0                  # its place (1 is first) in the order he gave the list it is in (units.list_of); 0: Magnet's order
     removed: str = ""               # when the owner took it off; then in the history, and only he puts it back
 
 
@@ -280,7 +281,7 @@ def _link(parent, ln, in_history):
         attrs.append(("header", ln.header))
     if ln.rules is not None:
         attrs.append(("rules", ln.rules))
-    attrs += [(a, getattr(ln, a)) for a in ("chosen", "removed") if getattr(ln, a)]
+    attrs += [(a, getattr(ln, a)) for a in ("chosen", "place", "removed") if getattr(ln, a)]
     e = _el(parent, "link", attrs)
     _el(e, "uri", text=ln.uri)
     _el(e, "infohash", text=ln.infohash)
@@ -433,7 +434,7 @@ def _read_link(e):
                 checks=checks, reason=e.get("reason", ""), since=e.get("since", ""),
                 recheck_until=e.get("recheck_until", ""), states=e.get("states", ""), ids=e.get("ids", ""),
                 header=e.get("header", ""), rules=_int(e.get("rules")), chosen=e.get("chosen", ""),
-                removed=e.get("removed", ""))
+                place=_int(e.get("place")) or 0, removed=e.get("removed", ""))
 
 
 def _read_episode(e):

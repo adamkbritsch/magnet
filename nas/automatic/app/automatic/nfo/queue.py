@@ -94,6 +94,14 @@ def mark(target, at, cuts=None, wanted=None):
 
 
 # ---- the owner's own word on a link --------------------------------------------------------
+OWNER_KINDS = ("mark", "remove_link", "put_back", "choose", "links")     # what the owner decided: it waits for a first file
+
+
+def links(target, at, edit):
+    """His whole edited list (arrange.edit): {"remove", "put_back", "add": [link], "order": {list: [infohash]}, "sort": [list]}."""
+    return target, "links", at, dict(edit, at=at)
+
+
 def remove_link(target, infohash, at):
     """He took it off: kept in the .nfo with the date, and used or found again only once he puts it back."""
     return target, "remove_link", f"{infohash}@{at}", {"infohash": infohash, "at": at}
@@ -123,9 +131,10 @@ def check(target, infohash, check, status, odds):
                                                         "status": status, "odds": odds}
 
 
-def abandon(target, infohash, reason, since, recheck_until):
+def abandon(target, infohash, reason, since, recheck_until, fake=False):
+    """fake: its files say that it is no release at all, so it goes even where the owner chose it."""
     return target, "abandon", f"{infohash}@{since}", {"infohash": infohash, "reason": reason, "since": since,
-                                                       "recheck_until": recheck_until}
+                                                       "recheck_until": recheck_until, **({"fake": True} if fake else {})}
 
 
 def evidence(target, infohash, payload):

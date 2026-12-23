@@ -351,7 +351,7 @@ class Shows(W.ShowFixture):
         self.assertEqual(check.primary_links(doc)[0].id, "L1")
 
     def rate(self, links, read=(), **how):
-        store = SimpleNamespace(get=lambda k, d=None: {"files": [["x/readme.txt", 5]]} if any(hx(n) in k for n in read) else d)
+        store = SimpleNamespace(get=lambda k, d=None: {"files": [["x/a.mkv", 5]]} if any(hx(n) in k for n in read) else d)
         doc = W.show([W.ep(1, 1), W.ep(1, 2)], links=links)
         derive(doc)
         scoring.rate(doc, store, **how)

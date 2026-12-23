@@ -124,7 +124,7 @@ class Film(Redo):
         self.read(2)
         levers.remove(self.ctx, MOVIE, hx(1))
         self.assertEqual(levers.links(self.ctx, MOVIE)["again"], [])
-        self.assertEqual(self.take_off(2), {"again": [], "stays": "nothing on the NAS came from it"})
+        self.assertEqual(self.take_off(2), {"again": [], "stays": "Nothing on the NAS came from it."})
         self.tick(3)
         self.assertEqual(self.done, [])
 
@@ -180,7 +180,7 @@ class Film(Redo):
         self.take_off()
         self.tick(3, hours=1)
         self.assertEqual((self.done, self.job()["state"]), ([], "unsure"))
-        self.assertIn("English audio", self.job()["why"])
+        self.assertEqual(self.job()["why"], "Nobody could confirm its English audio. Use it first to take it anyway.")
         self.assertEqual(self.job()["infohash"], hx(2))
         self.ctx.docs[MOVIE].links[0].chosen = "movie"
         self.tick()
@@ -200,7 +200,7 @@ class Film(Redo):
             self.nfo(film_link("L1", 1, BLURAY.format("FIRST"), found=Found(how="original-download")), film_link("L2", 2, NEW[:-4]), files=(master,))
             got = self.take_off()
             self.assertEqual(got["again"], [])
-            self.assertIn("made here", got["stays"])
+            self.assertRegex(got["stays"], r"^This one was (upscaled|made) here, and no link has that version, so it stays\.$")
 
     def test_the_very_same_file_from_elsewhere_is_no_other_copy(self):
         self.read(2, (NEW, 10 ** 10))
@@ -217,7 +217,7 @@ class Film(Redo):
         self.nfo(film_link("L1", 1, BLURAY.format("FIRST"), found=Found(how="original-download")), files=(HD_FILE, UHD_FILE))
         got = self.take_off()
         self.assertEqual(got["again"], [])
-        self.assertIn("which copy", got["stays"])
+        self.assertEqual(got["stays"], "There are several copies here, and nothing says which one came from this link, so they stay.")
 
     def test_put_back_calls_it_off_until_the_other_one_downloads(self):
         self.take_off()
@@ -333,7 +333,7 @@ class Film(Redo):
                 self.sorter_says(status)
                 self.tick()
                 self.assertEqual(self.job()["state"], "stopped")
-                self.assertIn("both are there", self.job()["why"])
+                self.assertEqual(self.job()["why"], "The new copy didn't check out, so both are here.")
 
     def test_a_file_that_went_ends_it(self):
         self.read(2)
@@ -354,7 +354,7 @@ class InUse(Redo):
     def test_of_two_downloads_the_later_one_is_in_use(self):
         self.nfo(self.came(1, "2026-12-01T10:00:00-07:00"), self.came(2, "2026-12-05T10:00:00-07:00"), film_link("L3", 3, NEW[:-4]))
         self.assertEqual(self.used(), ["L2"])
-        self.assertEqual(self.take_off(1), {"again": [], "stays": "nothing on the NAS came from it"})
+        self.assertEqual(self.take_off(1), {"again": [], "stays": "Nothing on the NAS came from it."})
         self.assertEqual(self.take_off(2)["again"], [HD_FILE])
 
     def test_the_one_that_holds_our_very_file_is_whatever_the_dates_say(self):
@@ -436,7 +436,7 @@ class Show(Redo):
         self.episode(W.link("L2", 2, "S01", "season-pack", group="BBB"), covers="S01", kind="season-pack")
         got = self.take_off(target=SHOW)
         self.assertEqual(got["again"], [])
-        self.assertIn("files stay", got["stays"])
+        self.assertEqual(got["stays"], "It holds more than one episode, so the files here stay.")
 
 
 if __name__ == "__main__":

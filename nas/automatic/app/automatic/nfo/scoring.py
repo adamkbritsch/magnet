@@ -52,11 +52,12 @@ def _weight(doc, ln, unit, kind, file, store, target):
 
 def _choice(doc, unit, file, store):
     """{id: how far it counts} of the link the owner chose for a unit: no rule judges it, only its files are read."""
-    from .check import link_files
+    from .check import fake, link_files
     ln = chosen_for(doc, unit, file)
     if ln is None or awaits_check(ln):
         return {}
-    return {ln.id: 1.0 if link_files(store, ln.infohash) is not None else 0.5}
+    read = link_files(store, ln.infohash)
+    return {} if fake((read or {}).get("files")) else {ln.id: 0.5 if read is None else 1.0}
 
 
 def _odds(ln):
@@ -99,7 +100,7 @@ def rate(doc, store, target="", choices=True):
     list ("" when it is not). Nothing looked for yet: no numbers, for that is unknown, not zero. choices False: the
     links the owner chose count only as far as they match, which is what a delete asks for (12-23)."""
     from . import search
-    from .check import link_files
+    from .check import fake, link_files
     live = {ln.id: ln for ln in doc.links if ln.status != "abandoned"}
     seed = f"{doc.title} ({doc.year})"      # the same after a move or a rename
 
@@ -152,7 +153,7 @@ def rate(doc, store, target="", choices=True):
         weights |= {i: max(w, weights.get(i, 0)) for i, w in his.items()}
         for i in [i for i, w in weights.items() if w < 1]:
             files = (link_files(store, live[i].infohash) or {}).get("files")
-            own = [f"{e.key}|{e.file}" for e in counted if e.key in held.get(i, ()) and our_file(e.size, files)]
+            own = [] if fake(files) else [f"{e.key}|{e.file}" for e in counted if e.key in held.get(i, ()) and our_file(e.size, files)]
             for u in own:
                 mine[u].append(i + SURE)
             if own:

@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import fields
 from datetime import datetime, timezone
 
-from . import queue
+from . import arrange, queue
 from .classify import film_state
 from .constants import CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
@@ -29,7 +29,7 @@ from .release import SEASONS, parse_release
 from .scoring import rate
 from .step1 import describe, stream_hdr
 from .types import Check
-from .units import awaits_check, chosen_units, covers, episode_key, is_chosen
+from .units import awaits_check, chosen_units, covers, episode_key, is_chosen, list_of
 
 # Minutes before each new look at a file Plex has not analysed; after the last, the name alone.
 READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)
@@ -46,7 +46,6 @@ SKIP_KEY = "nfo.skip"           # folders the writer leaves alone for now (the h
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
 WRITER_AT = "nfo.writer_at"      # when the writer last finished a tick
-OWNER_KINDS = ("mark", "remove_link", "put_back", "choose")     # what the owner decided: it waits for a first file
 PLEX_KINDS = ("arrival", "process")
 SPLIT_SINCE_KEY = "nfo.split_since"     # {target: when its hold began}
 SPLIT_HOLD_S = 24 * 3600
@@ -401,7 +400,7 @@ class NfoWriter:
             return 0
         except _Missing:
             for r in rest:                      # a move may still say where it went
-                if r["kind"] in OWNER_KINDS:
+                if r["kind"] in queue.OWNER_KINDS:
                     d = self._mark_early(r, now)
                     self.store.nfo_mark([r["id"]], d.state, due=d.due, bump=d.bump)
                 elif r["tries"] < len(READY_WAITS_MIN):
@@ -815,18 +814,22 @@ class NfoWriter:
                 o.touched = bool(self._with_lists(o.target, "pin_hand_edits", o.doc)) or o.touched
         elif kind == "episodes":
             return                              # _save applies the show's list to every write
-        elif kind in OWNER_KINDS and o.on_disk is None and not _all_entries(o.doc):
+        elif kind in queue.OWNER_KINDS and o.on_disk is None and not _all_entries(o.doc):
             raise self._mark_early(row, now)
         elif kind == "mark":
             for a in ("cuts", "wanted"):
                 if a in b and o.kind == "show":
                     setattr(o.doc, a, b[a])
         elif kind == "remove_link":
-            self._remove_link(o, b["infohash"].lower(), b["at"])
+            o.touched = arrange.take_off(o.doc, b["infohash"].lower(), b["at"]) or o.touched
         elif kind == "put_back":
             old = self._old_link(o.doc, b["infohash"])
             if old is not None and old.removed:
-                self._bring_back(o, old)
+                arrange.bring_back(o.doc, old)
+                o.touched = True
+        elif kind == "links":
+            arrange.edit(o.doc, b, b["at"], lambda link: self._add_link(o, {"link": link}))
+            o.touched = True
         elif kind == "choose":
             self._choose(o, b)
         elif kind == "link":
@@ -862,7 +865,7 @@ class NfoWriter:
             self._evidence(o, b)
         elif kind == "abandon":
             ln = self._link(o.doc, b["infohash"])
-            if ln is not None and is_chosen(o.doc, ln) and b.get("reason") != "dead-a-month":
+            if ln is not None and is_chosen(o.doc, ln) and b.get("reason") != "dead-a-month" and not b.get("fake"):
                 return                          # no rule takes the owner's own choice off
             if ln is not None:
                 o.doc.links.remove(ln)
@@ -1034,32 +1037,6 @@ class NfoWriter:
     def _old_link(doc, infohash):
         return next((h for h in doc.history if h.infohash == infohash.lower()), None)
 
-    @staticmethod
-    def _bring_back(o, old):
-        """A link of the history among the live ones again, to be checked before it counts."""
-        o.doc.history.remove(old)
-        old.status, old.odds = "unchecked", None
-        old.reason = old.since = old.recheck_until = old.removed = ""
-        o.doc.links.append(old)
-        o.touched = True
-
-    def _remove_link(self, o, infohash, at):
-        """The owner took a link off: it stays in the history with the date, so nothing that finds it again brings
-        it back, and it is chosen for nothing any more."""
-        ln = self._link(o.doc, infohash)
-        old = ln or self._old_link(o.doc, infohash)
-        if old is None or old.removed:
-            return
-        if ln is not None:
-            o.doc.links.remove(ln)
-            o.doc.history.append(ln)
-        old.status, old.reason, old.since, old.recheck_until = "abandoned", "removed", at, ""
-        old.removed, old.chosen = at, ""
-        for v in getattr(o.doc, "versions", []):
-            if v.chosen == infohash:
-                v.chosen = ""
-        o.touched = True
-
     def _choose(self, o, b):
         """The link the owner wants first for one unit; it moves there from the link that had it."""
         doc, infohash, file = o.doc, (b.get("infohash") or "").lower(), b.get("file") or ""
@@ -1067,7 +1044,8 @@ class NfoWriter:
         if old is not None and old.removed:
             return                              # put back comes first
         if old is not None and self._link(doc, infohash) is None:
-            self._bring_back(o, old)
+            arrange.bring_back(doc, old)
+            o.touched = True
         elif infohash and b.get("link"):
             self._add_link(o, {"unit": b.get("unit", ""), "link": b["link"]})
         ln = self._link(doc, infohash) if infohash else None
@@ -1098,7 +1076,7 @@ class NfoWriter:
             if is_show and ln.covers_from != "file-list":
                 kind, covers, grows = _link_units(ln.name, True, unit)
                 if grows and unit:
-                    ln.covers = _grow(ln.covers, unit if kind == "episode" else unit[:3])
+                    arrange.cover(doc, ln, _grow(ln.covers, unit if kind == "episode" else unit[:3]))
             o.touched = True
             return
         qb = self._qb(infohash) or {}
@@ -1164,7 +1142,8 @@ class NfoWriter:
             self.store.event("nfo_evidence_dropped", infohash, f"{o.target}: no link {infohash} for its finding")
             return
         if b.get("covers") and ln.found.how != "original-download":     # that one says which files here came from it
-            ln.covers, ln.covers_from = b["covers"], "file-list"
+            arrange.cover(o.doc, ln, b["covers"])
+            ln.covers_from = "file-list"
         states = parse_states(ln.states)
         name = str(b.get("name") or "").strip()
         if name and len(name) > len(ln.name or "") and _same_film(name, ln.name):
@@ -1322,9 +1301,9 @@ class NfoWriter:
             return
         mine = set(entry.covered_by.split())
         others = {i for e in _all_entries(so.doc) if e is not entry for i in e.covered_by.split()}
-        if not getattr(entry, "key", ""):       # a film's chosen link goes with it, match or not
+        if not getattr(entry, "key", ""):       # a film's chosen link goes with it, and those of his order, match or not
             chosen = getattr(entry, "chosen", "")
-            own = {ln.id for ln in so.doc.links if chosen and ln.infohash == chosen or "movie" in chosen_units(ln)}
+            own = {ln.id for ln in so.doc.links if chosen and ln.infohash == chosen or ln.place or "movie" in chosen_units(ln)}
             mine |= own
             others |= own if len(getattr(so.doc, "versions", [])) > 1 else set()
         carried = [copy.deepcopy(ln) for ln in so.doc.links if ln.id in mine]
@@ -1358,12 +1337,14 @@ class NfoWriter:
                 ln.id = _next_id(do.doc)
                 do.doc.history.append(ln)
             else:
-                self._remove_link(do, ln.infohash, ln.removed)
+                arrange.take_off(do.doc, ln.infohash, ln.removed)
         off = {h.infohash for h in do.doc.history if h.removed}
         if isinstance(entry, Version) and entry.chosen in off:
             entry.chosen = ""
+        last = arrange.last_places(do.doc)
         for ln in carried:
             if self._link(do.doc, ln.infohash) is None and ln.infohash not in off:
                 ln.id = _next_id(do.doc)
+                ln.place += last.get(list_of(do.doc, ln), 0) if ln.place else 0
                 do.doc.links.append(ln)
         do.touched = True

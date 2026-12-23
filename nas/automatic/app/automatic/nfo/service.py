@@ -282,15 +282,17 @@ class Nfo:
         return levers.links(self.ctx, self._folder(target))
 
     def links_do(self, what, body):
-        """find, check, look, remove, put-back or choice; None for anything else."""
+        """find, check, look, remove, put-back, choice or list (all at once); None for anything else."""
         target, infohash, unit = body.get("target"), body.get("infohash"), str(body.get("unit") or "")
         file, ctx = str(body.get("file") or ""), self.ctx
-        if what not in ("find", "check", "look", "remove", "put-back", "choice"):
+        if what not in ("find", "check", "look", "remove", "put-back", "choice", "list"):
             return None
         target = self._folder(target)
         got = self.ctx.roots().target(f"{target}/{NFO_MOVIE}")
         if not got or got[0] != target:         # the writer takes no other folder
             raise levers.Refused("that title is not in the library folders (offloaded?): its links can't be changed yet")
+        if what == "list":
+            return levers.edit(ctx, target, body, checks=self.checks)
         again = what == "remove" and body.get("again") is True
         if what in ("find", "check", "look") or again:
             if not self.checks:

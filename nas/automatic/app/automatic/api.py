@@ -1311,7 +1311,7 @@ def make_handler(api):
                     if path == "/v1/nfo/links/look" and method == "GET":
                         return self._json(200, n.links_seen(q.get("infohash")))
                     what = path[len("/v1/nfo/links/"):] if path.startswith("/v1/nfo/links/") else ""
-                    if what and method == ("PUT" if what == "choice" else "POST"):
+                    if what and method == ("PUT" if what in ("choice", "list") else "POST"):
                         try:
                             got = n.links_do(what, body or {})
                         except Doubts as e:         # his to decide: the same call with "anyway": true

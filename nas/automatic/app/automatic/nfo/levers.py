@@ -2,18 +2,19 @@
 changes nothing; the marks go to the writer as rows, and it alone writes the .nfo. And what he asks for now: more
 links, or a check of those there are. That goes to the front of the queue, never around a guard. A link he pastes is
 looked into first (look, seen): what it holds, before anything changes (use)."""
+import copy
 import datetime
 import os
 import threading
 from dataclasses import asdict
 
-from . import check, queue, search
-from .doc import MovieDoc, Quality
+from . import arrange, check, queue, search
+from .doc import Found, Link, MovieDoc, Quality
 from .magnets import public_magnet
 from .match import RULES, match_detail
 from .release import parse_release
-from .search import WHOLE, WHOLE_KINDS, _listed
-from .units import KEY, SEASONS, chosen_for, covers as holds_key, holds, usable
+from .search import WHOLE, _listed
+from .units import KEY, SEASONS, WHOLE_KINDS, covers as holds_key, his, holds, list_of, usable
 
 SAME_SECOND = 5         # clicks of one kind on one link within a second, each its own row
 ASK_KEYS = {"find": "nfo.ask.find", "check": "nfo.ask.check"}   # [{"target", "unit"[, "left": the items still to ask]}, ...]
@@ -22,6 +23,7 @@ CHECKED_LATELY_S = 3600     # a link checked this recently is not asked again
 LOOK_KEY = "nfo.look"       # {infohash he pasted: {"target", "unit", "file", "uri", "at", "sent"[, "seeders", "checked", "failed"]}}
 LOOK_KEEP_S = 86400
 _ASK_LOCK = threading.Lock()    # the HTTP thread asks, the search and check threads answer
+_EDIT_LOCK = threading.Lock()   # one edited list at a time
 _WAKE = {kind: threading.Event() for kind in ASK_KEYS}
 
 
@@ -33,24 +35,67 @@ def _doc(ctx, target):
 
 
 # ---- the list ----------------------------------------------------------------------------
-def row(doc, ln, used):
+def row(doc, ln, used, files=None):
+    """files: its file list, where it was read: a fake says so, for his own choice counts nothing then."""
     last = ln.checks[0] if ln.checks else None
-    files = [v.file for v in getattr(doc, "versions", ()) if v.chosen and v.chosen == ln.infohash]
+    copies = [v.file for v in getattr(doc, "versions", ()) if v.chosen and v.chosen == ln.infohash]
     return {"id": ln.id, "infohash": ln.infohash, "name": ln.name, "size": ln.size, "seeders": last and last.seeders,
             "checked": last.at if last else "", "covers": ln.covers, "status": ln.status, "match": ln.match, "how": ln.found.how,
-            "used": ln.id in used, "chosen": ", ".join(files) or ln.chosen, "removed": ln.removed}
+            "used": ln.id in used, "chosen": ", ".join(copies) or ln.chosen, "removed": ln.removed, "list": list_of(doc, ln),
+            "place": ln.place, "fake": check.fake(files)}
 
 
 def _whole(doc, live):
     """The links that hold the whole show, in the order they'd be used."""
-    mine = chosen_for(doc, "all")
+    mine = his(doc, WHOLE)
     found = sorted((ln for ln in live if ln.kind in WHOLE_KINDS), key=lambda ln: -(ln.checks[0].seeders if ln.checks else -1))
-    return ([mine] if mine else []) + [ln for ln in found if ln is not mine]
+    return mine + [ln for ln in found if all(ln is not m for m in mine)]
+
+
+def _files(ctx, ln):
+    return (check.link_files(ctx.store, ln.infohash) or {}).get("files")
+
+
+def _works(ctx, ln) -> bool:
+    return usable(ln) and not check.fake(_files(ctx, ln))
+
+
+def _shown(doc) -> list:
+    """The links he sees: the live ones, and of the history those he removed or has in his order."""
+    return [*doc.links, *(h for h in doc.history if h.removed or h.place)]
+
+
+def _lists(doc, listed) -> dict:
+    """{list: its links, removed ones left out, in the order they'd be used}: what he picked, his order with the dead
+    ones in their places, then Magnet's order, and last those that would not be used."""
+    out, live = {}, [ln for ln in doc.links if usable(ln)]
+    shown = _shown(doc)
+    for name in sorted({list_of(doc, ln) for ln in shown}, key=lambda n: (n != WHOLE, n)):
+        mine = [ln for ln in shown if list_of(doc, ln) == name and not ln.removed]
+        placed = sorted((ln for ln in mine if ln.place), key=lambda ln: ln.place)
+        if isinstance(doc, MovieDoc):
+            used = [ln for v in doc.versions for ln in check.in_order(doc, "", "movie", v.file, live, listed)[0]]
+        elif name == WHOLE:
+            used = _whole(doc, live)
+        else:
+            kind = "season" if SEASONS.match(name) else "episode" if KEY.match(name) else ""
+            used = check.in_order(doc, name, kind, None, live, listed)[0] if kind else []
+        picked = [ln for ln in used if (name or "movie") in ln.chosen.split(", ")]
+        rest = [ln for ln in used if not ln.place]
+        out[name] = [ln for ln in {id(ln): ln for ln in picked + placed + rest + mine}.values() if any(ln is m for m in mine)]
+    return out
+
+
+def _saving(ctx, target) -> bool:
+    """Has the writer still something of his to do for this title?"""
+    return ctx.store.nfo_waiting(target, queue.OWNER_KINDS)
 
 
 def links(ctx, target) -> dict:
     """Every link the .nfo has for a title, the removed ones too, and for each copy of a film, or the whole show, each
-    season and each episode with a link of its own, the ids in the order they'd be used."""
+    season and each episode with a link of its own, the ids in the order they'd be used. "lists" is the same as he edits
+    it: each link in one list; "works" False with "by" you: none of his does, so Magnet's order is used. "seen" goes back
+    with his edit; "saving": his last one isn't in the .nfo yet."""
     from . import redo
     doc = _doc(ctx, target)
     live, listed = [ln for ln in doc.links if usable(ln)], _listed(ctx, target)
@@ -59,7 +104,11 @@ def links(ctx, target) -> dict:
     whole = [] if isinstance(doc, MovieDoc) else [ln.id for ln in _whole(doc, live)]
     used = {ln.id for ln in redo.in_use(ctx, doc).values()}
     return {"target": target, "kind": "movie" if isinstance(doc, MovieDoc) else "show", "title": doc.title, "year": doc.year,
-            "links": [row(doc, ln, used) for ln in [*doc.links, *(h for h in doc.history if h.removed)]],
+            "links": [row(doc, ln, used, _files(ctx, ln)) for ln in _shown(doc)],
+            "lists": [{"list": name, "by": "you" if (own := [ln for ln in mine if ln.place]) else "magnet",
+                       "works": any(_works(ctx, ln) for ln in own or mine), "order": [ln.id for ln in mine],
+                       "removed": [ln.id for ln in _shown(doc) if ln.removed and list_of(doc, ln) == name]}
+                      for name, mine in _lists(doc, listed).items()], "seen": arrange.seen(doc), "saving": _saving(ctx, target),
             "units": ([{"unit": "all", "file": "", "order": whole}] if whole else []) + units, "again": redo.of(ctx, target)}
 
 
@@ -285,8 +334,11 @@ def look_failed(ctx, infohash, verdict) -> None:
 
 
 def look(ctx, target, unit, uri, file="") -> dict:
-    """Read what a pasted link holds, for a title and a unit of it; seen() has the answer. The .nfo stays as it is."""
-    _check_unit(_doc(ctx, target), unit, file)
+    """Read what a pasted link holds, for a title and a unit of it; seen() has the answer. The .nfo stays as it is. A show
+    without a unit: what is in it says what it is for."""
+    doc = _doc(ctx, target)
+    if unit or isinstance(doc, MovieDoc):
+        _check_unit(doc, unit, file)
     text = str(uri or "").strip()
     h = search._hex_hash(search._btih(text) if text.startswith("magnet:") else text)
     if h is None:
@@ -340,22 +392,35 @@ def _judge(ctx, target, doc, unit, file, name, size, files) -> tuple:
 
 
 def _inside(ctx, target, unit, file, h, got) -> dict:
-    """What a torrent whose file list was read holds, for a unit of a title."""
+    """What a torrent whose file list was read holds, for a unit of a title: "list" is the one it belongs to, "also" what
+    else is in it. A show without a unit: it is weighed for that list, and for the seasons it has something of."""
     doc, name, files = _doc(ctx, target), str(got.get("name") or ""), got["files"]
     videos = [(n, s or 0) for n, s in files if check._episode_file(n)]
-    r, film = parse_release(name), isinstance(doc, MovieDoc)
+    r, film, fake = parse_release(name), isinstance(doc, MovieDoc), check.fake(files)
     size = max((s for _, s in videos), default=0) if film else sum(s for _, s in videos)
-    how, why = _judge(ctx, target, doc, unit, file, name, size or None, files)
-    doubts = [SAYS.get(why, f"It doesn't match your copy ({why}).")] if why else []
     held, source = ("", "name") if film else _covers(doc, name, files, unit)
-    wanted = [] if film else _wanted(doc, unit)
+    home = list_of(doc, Link(kind=_kind(doc, unit, held), covers=held)) if held else ""
+    parts = [p.strip() for p in held.split(",") if p.strip()]
+    if film:
+        also = [n.rsplit("/", 1)[-1] for n, _ in sorted(videos, key=lambda v: -v[1])[1:]]
+    else:
+        also = [p for p in parts if home != WHOLE and p != home and not p.startswith(home + "E")] if SEASONS.match(home) else []
+    wanted = [] if film or not held else _wanted(doc, unit or home)
+    if not film and not unit:
+        if not held:
+            fake = fake or "nothing in it says which episodes of this show it holds"
+        elif home == WHOLE:
+            wanted = [k for k in wanted if any(holds(p, k[:3]) or p.startswith(k[:3] + "E") for p in parts)]
+        unit = home
+    how, why = _judge(ctx, target, doc, unit, file, name, size or None, files) if film or unit else ("", "")
+    doubts = [SAYS.get(why, f"It doesn't match your copy ({why}).")] if why else []
     missing = [k for k in wanted if not holds_key(held, k)]
     if missing:
         what = "this show" if unit == WHOLE else unit
         doubts.append(f"It has nothing of {what}." if len(missing) == len(wanted) else f"It lacks {', '.join(missing)}.")
     return {"name": name, "title": r.title or "", "year": r.year, "size": sum(s or 0 for _, s in files), "videos": len(videos),
             "quality": {k: v for k, v in asdict(Quality.from_release(r)).items() if v}, "holds": held, "holds_from": source,
-            "missing": missing, "match": how, "fake": check.fake(files), "doubts": doubts}
+            "list": home, "also": also, "missing": missing, "match": how, "fake": fake, "doubts": doubts}
 
 
 def seen(ctx, infohash) -> dict:
@@ -394,15 +459,133 @@ def use(ctx, target, unit, infohash, file="", anyway=False) -> None:
     _check_unit(doc, unit, file)
     if any(ln.infohash == h for ln in [*doc.links, *doc.history]):
         return choose(ctx, target, unit, h, file=file)
+    link, view = _pasted(ctx, target, doc, unit, h, file)
+    if view["doubts"] and not anyway:
+        raise Doubts(view["doubts"])
+    _send(ctx, lambda when: queue.choose(target, unit, h, when, file=file, link=link))
+
+
+def _pasted(ctx, target, doc, unit, h, file="") -> tuple:
+    """(a link he pasted as the .nfo has it, what it holds). It was looked at first, and a fake is refused."""
     at, got = _looks(ctx).get(h), check.link_files(ctx.store, h)
     if at is None or not got or not got.get("files"):
         raise ValueError("look at that link first: nobody has read what is in it")
     view = _inside(ctx, target, unit, file, h, got)
     if view["fake"]:
         raise Refused(view["fake"])
-    if view["doubts"] and not anyway:
-        raise Doubts(view["doubts"])
-    link = {"infohash": h, "name": view["name"], "uri": at["uri"], "size": view["size"], "kind": _kind(doc, unit, view["holds"]),
+    return {"infohash": h, "name": view["name"], "uri": at["uri"], "size": view["size"], "kind": _kind(doc, unit or view["list"], view["holds"]),
             "covers": view["holds"], "covers_from": view["holds_from"], "match": view["match"], "status": "unchecked", "rules": RULES,
-            "found": {"how": "by-hand", "site": "", "via": "", "at": check._iso(check.now_of(ctx)), "page": ""}}
-    _send(ctx, lambda when: queue.choose(target, unit, h, when, file=file, link=link))
+            "found": {"how": "by-hand", "site": "", "via": "", "at": check._iso(check.now_of(ctx)), "page": ""}}, view
+
+
+# ---- his whole edited list ---------------------------------------------------------------
+def _hashes(body, key) -> list:
+    """The links one part of his edit names, each once."""
+    got = body.get(key) or []
+    if not isinstance(got, list) or not all(isinstance(h, str) and h for h in got):
+        raise ValueError(f"{key} must be a list of links")
+    got = [h.strip().lower() for h in got]
+    if len(set(got)) != len(got):
+        raise ValueError("one link is in there twice")
+    return got
+
+
+def _wanted_edit(ctx, target, doc, body) -> tuple:
+    """(what the writer gets, [{"infohash", "list", "holds"}] of the pasted links with something else in them too). All of
+    it is checked before anything is done."""
+    orders, sort = body.get("order") or {}, body.get("sort") or []
+    if not isinstance(orders, dict) or not isinstance(sort, list) or not all(isinstance(n, str) for n in [*orders, *sort]):
+        raise ValueError("order must be {list: [links]}, and sort a list of lists")
+    orders = {name: _hashes(orders, name) for name in orders}
+    gone, back, paste = (_hashes(body, key) for key in ("remove", "put_back", "add"))
+    have = {ln.infohash: ln for ln in doc.links + doc.history if ln.infohash}
+    if any(h not in have and h not in paste for h in [*gone, *back, *(h for hs in orders.values() for h in hs)]):
+        raise Refused("a link is gone since you opened the list: load it again")
+    for h in gone:
+        if have[h].removed:
+            raise ValueError("that link is removed already")
+    for h in back:
+        if not have[h].removed:
+            raise ValueError("that link is not removed")
+    if set(gone) & {*back, *paste} or set(orders) & set(sort):
+        raise ValueError("it can only be one or the other")
+    home, new, top, also = {h: list_of(doc, ln) for h, ln in have.items()}, [], {}, []
+    for h in paste:
+        if h in have:
+            if fake := check.fake(_files(ctx, have[h])):
+                raise Refused(fake)
+            if have[h].removed:
+                back = [*back, *([h] if h not in back else [])]
+            elif have[h] in doc.history:
+                new.append({"infohash": h})
+        else:
+            link, view = _pasted(ctx, target, doc, "", h)
+            home[h] = view["list"]
+            new.append(link)
+            also += [{"infohash": h, "list": view["list"], "holds": view["also"]}] if view["also"] else []
+        top.setdefault(home[h], []).append(h)
+    for name, hs in orders.items():
+        for h in hs:
+            if home[h] != name:
+                raise ValueError("a link in that order belongs to another list")
+            if h in gone or have.get(h) is not None and have[h].removed and h not in back:
+                raise ValueError("a link in that order is removed: put it back first")
+
+    def his_now(name):
+        placed = sorted((ln for ln in have.values() if ln.place and home[ln.infohash] == name), key=lambda ln: ln.place)
+        return orders.get(name) or [ln.infohash for ln in placed if ln.infohash not in gone]
+    for name, hs in top.items():                # pasted: on top, unless he dragged it somewhere else afterwards
+        if name not in sort:
+            now = his_now(name)
+            orders[name] = [h for h in hs if h not in now] + now
+    for h in back:                              # put back: at the end, where the order is his
+        if home[h] not in sort and h not in (now := his_now(home[h])) and now:
+            orders[home[h]] = [*now, h]
+    return {"order": orders, "sort": sort, "remove": gone, "put_back": back, "add": new}, also
+
+
+def edit(ctx, target, body, checks=True) -> dict:
+    """Done: his whole edited list at once, all of it or nothing. body: {"seen": what links() said, "order": {list:
+    [infohash]} for the lists he changed, "sort": the lists Magnet orders again, "remove", "put_back", "add": links he
+    pasted and looked at, "replace": the new first link also replaces what is on the NAS, "try": only say what it would
+    do}. The answer, the same with try: {"order": as it will be, "downloads": [{"unit", "file", "infohash": the link that
+    comes next, "" with none}], "stays": [{"list", "why"}], "empty": the lists left without a working link, "also"}."""
+    from . import redo
+    for key in ("try", "replace"):
+        if not isinstance(body.get(key, False), bool):
+            raise ValueError(f"{key} must be true or false")
+    if not isinstance(body.get("seen"), str):
+        raise ValueError("load the list first, and send back its \"seen\"")
+    with _EDIT_LOCK:
+        doc = _doc(ctx, target)
+        if _saving(ctx, target):
+            raise Refused("your last change is still being saved: try again in a moment")
+        if body["seen"] != arrange.seen(doc):
+            raise Refused("the list changed since you opened it: load it again")
+        want, also = _wanted_edit(ctx, target, doc, body)
+        after = copy.deepcopy(doc)
+        arrange.edit(after, want, check._iso(check.now_of(ctx)), lambda d: after.links.append(Link(
+            id=f"new-{d['infohash']}", kind=d["kind"], covers=d["covers"], status="unchecked", infohash=d["infohash"], name=d["name"],
+            size=d["size"], match=d["match"], quality=Quality.from_release(parse_release(d["name"])), found=Found(how="by-hand"))))
+        by = {ln.infohash: ln for ln in doc.links + doc.history + after.links}
+        files, stays = redo.plan(ctx, target, doc, after, [by[h] for h in want["remove"]], list(want["order"]) if body.get("replace") else [])
+        if files and not checks:
+            raise Refused("link checks are switched off")
+        lists = _lists(after, None if isinstance(doc, MovieDoc) else _listed(ctx, target))
+        touched = list(dict.fromkeys([*want["order"], *want["sort"], *(list_of(doc, by[h]) for h in want["remove"] + want["put_back"])]))
+        out = {"ok": True, "order": {name: [ln.infohash for ln in lists.get(name, [])] for name in touched},
+               "downloads": [{"unit": f["unit"], "file": f["file"], "infohash": f["next"]} for f in files], "stays": stays,
+               "empty": [name for name in touched if not any(_works(ctx, ln) for ln in lists.get(name, []))],
+               "also": also}
+        begin = [{k: v for k, v in f.items() if k != "next"} for f in files]
+        undo = redo.start(ctx, target, begin, back=want["put_back"], dry=body.get("try") is True)
+        if body.get("try"):
+            return out
+        try:
+            _send(ctx, lambda at: queue.links(target, at, want))
+        except Exception:
+            undo()                              # nothing was saved, so nothing is fetched
+            raise
+    if files:
+        _WAKE["check"].set()
+    return out

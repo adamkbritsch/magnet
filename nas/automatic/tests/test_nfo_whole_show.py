@@ -335,6 +335,8 @@ class Reading(ShowFixture):
         self.assertEqual(self.read(pack, held + [["Setup.exe", 5]])[1], ["wrong"])
         self.assertEqual(self.read(pack, held + [["a.7z", 10 ** 6]])[1], ["wrong"], "the archive is the bigger part")
         self.assertEqual(self.read(pack, held + [["subs.zip", 5]])[1], [])
+        self.read(pack, held + [["Setup.exe", 5]])
+        self.assertEqual([r[3].get("fake") for r in self.ctx.kinds("abandon")][-1:], [True], "even one the owner chose goes")
 
     def test_an_episodes_link_stays_what_it_says(self):
         self.assertEqual(self.read(link("L1", 1, "S01E01", "episode"), self.files("S01E01")), ([], []))
@@ -371,6 +373,12 @@ class Counting(unittest.TestCase):
             for how in ("search", "original-download"):     # a fake is refused on its way back, even where our file came from it
                 doc.links[0].found.how = how
                 self.assertEqual(self.rate(doc, read)[0] > 0, counts, (more, how))
+
+    def test_a_fake_with_our_very_file_in_it_gives_nothing_back_either(self):
+        doc = show([ep(1, 1)], links=[link("L1", 1, "S01", "season-pack", odds=0.9, name=name("S01", quality="480p.DVDRip.x264"))])
+        ours = [["Example.Show.S01E01.mkv", 2 * 10 ** 9]]
+        for more, counts in (([], True), ([["Setup.exe", 5]], False)):
+            self.assertEqual(self.rate(doc, {check.META_FILES_PREFIX + hx(1): {"files": ours + more}})[0] > 0, counts, more)
 
     def test_half_a_season_pack_is_judged_against_its_season(self):
         """Its size is a season's, not an episode's: a poor one must not pass for a good episode."""

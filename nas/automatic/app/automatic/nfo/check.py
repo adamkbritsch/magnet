@@ -26,7 +26,7 @@ from .match import _SAMPLE, CUT_ATTRS, RUNTIME_SPREAD, SAME_FILE_MIN, our_file
 from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .probe import HEAD_BYTES
 from .types import Check
-from .units import chosen_for
+from .units import his
 
 WORKER_LOG = f"{WORKER_ROOT}/worker.log"
 WORKER_LOG_LIMIT = 1 << 20          # the worker keeps its last 256 KiB
@@ -1197,7 +1197,7 @@ def _save_metadata(ctx, done, now) -> None:
             verdict = "wrong"
         ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)
         if ab is not None:
-            ctx.enqueue(nfoqueue.abandon(r["target"], h, ab[0], _iso(now), ab[1]))
+            ctx.enqueue(nfoqueue.abandon(r["target"], h, ab[0], _iso(now), ab[1], fake=ab[0] == "wrong" and bool(fake(files))))
     if done.get("left"):
         ctx.attention(f"nfo-check-left-{h[:8]}", "A link check left a torrent in qBittorrent",
                       f"The metadata check of {h} left its torrent in qBittorrent: it was moved out of "
@@ -1282,8 +1282,8 @@ def units_with_links(doc, live):
 
 def in_order(doc, unit, kind, file, live, listed=None):
     """(the live links of one unit in the order they'd be used, the hashes of those that match the copy we have, whether
-    there is a copy to judge by). The one the owner chose comes first, then W1's `rank` against the copy, then for a
-    show whatever else covers the unit."""
+    there is a copy to judge by). The ones the owner chose or put in order come first, then W1's `rank` against the copy,
+    then for a show whatever else covers the unit."""
     from . import search
     from .match import rank
     got, order, judged = search._unit(doc, unit, kind, file, listed=listed), [], False
@@ -1297,8 +1297,8 @@ def in_order(doc, unit, kind, file, live, listed=None):
     fits = {ln.infohash.lower() for ln in order}
     if kind != "movie":
         order += [ln for ln in live if ln not in order and search._covers(ln, unit)]
-    mine = chosen_for(doc, unit, file or "")
-    return ([mine] if mine else []) + [ln for ln in order if ln is not mine], fits, judged
+    mine = his(doc, unit, file or "")
+    return mine + [ln for ln in order if all(ln is not m for m in mine)], fits, judged
 
 
 def primary_links(doc, listed=None) -> list:

@@ -23,7 +23,7 @@ from .match import (HEALTHY_SEEDERS, KIND_ORDER as MATCH_ORDER, RULES, SeasonFlo
 from .names import country_off, only_extras, other_name, own_release, seasons_said, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
-from .units import covers as unit_held, episode_key, is_chosen
+from .units import WHOLE_KINDS, covers as unit_held, episode_key, is_chosen
 from .writer import _fill_unknown, _link_units
 
 SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")
@@ -33,7 +33,6 @@ LOW_SCORE_RESEARCH_DAYS = 7     # a target scoring below LOW_SCORE is searched a
 DEFAULT_TRACKERS = PUBLIC_TRACKERS
 KIND_ORDER = {"movie": 0, "show": 1, "season": 2, "episode": 3}
 WHOLE = "all"                   # the unit of a search for a whole show, before those for its seasons
-WHOLE_KINDS = ("multi-season", "complete-series")       # links with places of their own, beside each season's
 PACK_KINDS = WHOLE_KINDS + ("season-pack",)
 _PUNCT = re.compile(r"[:'\"!?,.()\[\]{}]")
 _HEX = re.compile(r"[0-9a-f]{40}")

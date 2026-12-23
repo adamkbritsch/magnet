@@ -8,6 +8,7 @@ import re
 KEY = re.compile(r'^S(\d{1,2})E(\d{2,3})(?:-E(\d{2,3}))?$')
 DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 SEASONS = re.compile(r'^S(\d{1,2})(?:-S(\d{1,2}))?$')
+WHOLE_KINDS = ("multi-season", "complete-series")       # links for a whole show, beside each season's
 
 
 def episode_key(season, episodes, air_date):
@@ -45,25 +46,45 @@ def chosen_units(link):
     return [u.strip() for u in link.chosen.split(",") if u.strip()]
 
 
-def chosen_for(doc, unit, file=""):
-    """The usable link the owner chose for a unit, the narrowest choice first: one copy (file) before the film, an
-    episode before its season before the whole show, those only where the link holds it. unit: the .nfo's episode key,
-    S01, all, or "" for a film."""
+def list_of(doc, link):
+    """The one list of a title's links this one is in: "" for a film's, "all" for the whole show or several seasons, a
+    season, or an episode's key. A season with a loose episode of another one is the season's."""
+    if hasattr(doc, "versions"):
+        return ""
+    parts = [p.strip() for p in (link.covers or "").split(",") if p.strip()]
+    seasons = {n for m in map(SEASONS.match, parts) if m for n in range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1)}
+    if link.kind not in WHOLE_KINDS and not seasons:
+        if len(parts) == 1:
+            return parts[0]
+        seasons = {int(m.group(1)) if m else None for m in map(KEY.match, parts)}
+    return "all" if link.kind in WHOLE_KINDS or len(seasons) != 1 or None in seasons else f"S{min(seasons):02d}"
+
+
+def his(doc, unit, file=""):
+    """The usable links the owner wants for a unit, the first one first; no rule judges them, and Magnet's own order comes
+    after them. The narrowest comes first: one copy (file) before the film, an episode before its season before the whole
+    show, those only where the link holds it; in each, what he picked by itself before the order he gave that list. unit:
+    the .nfo's episode key, S01, all, or "" for a film."""
     links = [ln for ln in doc.links if usable(ln)]
+    placed = sorted((ln for ln in links if ln.place), key=lambda ln: ln.place)
     if not unit:
         own = next((v.chosen for v in doc.versions if file and v.file == file), "")
-        return next((ln for ln in links if own and ln.infohash == own),
-                    next((ln for ln in links if "movie" in chosen_units(ln)), None))
-    for step in dict.fromkeys((unit, unit[:3] if KEY.match(unit) else unit, "all")):
-        for ln in links:
-            if step in chosen_units(ln) and (step == unit or holds(ln.covers, unit)):
-                return ln
-    return None
+        out = [ln for ln in links if own and ln.infohash == own] + [ln for ln in links if "movie" in chosen_units(ln)] + placed
+    else:
+        out = [ln for step in dict.fromkeys((unit, unit[:3] if KEY.match(unit) else unit, "all"))
+               for ln in [ln for ln in links if step in chosen_units(ln)] + [ln for ln in placed if list_of(doc, ln) == step]
+               if step == unit or holds(ln.covers, unit)]
+    return list({id(ln): ln for ln in out}.values())
+
+
+def chosen_for(doc, unit, file=""):
+    """The link that counts as his choice for a unit, or None."""
+    return next(iter(his(doc, unit, file)), None)
 
 
 def is_chosen(doc, link):
-    """Is it the owner's choice for anything, dead or alive?"""
-    return bool(link.chosen) or any(v.chosen and v.chosen == link.infohash for v in getattr(doc, "versions", []))
+    """Is it the owner's choice for anything, or in his order, dead or alive?"""
+    return bool(link.chosen or link.place) or any(v.chosen and v.chosen == link.infohash for v in getattr(doc, "versions", []))
 
 
 def holds(spec, unit):

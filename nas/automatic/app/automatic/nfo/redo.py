@@ -15,13 +15,16 @@ from .match import our_file
 from .names import upscaled
 from .release import parse_release
 from .search import _listed
-from .units import KEY, chosen_for, covers, usable
+from .queue import OWNER_KINDS
+from .units import KEY, chosen_for, covers, his, list_of, usable
 
 REDO_KEY = "nfo.redo"       # {"target|file": {"target", "unit", "file", "was", "at", "state", "why", "infohash", "since", "no"}}
 TICK_S = 60                 # how often a file under way is looked at
 READ_WAIT_S = 7200          # how long a link may take to be read, or counted, before the next one is tried
 ADD_WAIT_S = 600            # a torrent qBittorrent doesn't show by then never got there
 UNDER_WAY = ("adding", "downloading")
+NOTHING = "Nothing on the NAS came from it."
+SEVERAL = "It holds more than one episode, so the files here stay."
 _LOCK = threading.Lock()    # the HTTP thread begins and calls off, the check thread does the work
 WORDS = {"language": "English audio", "fps": "frame rate", "identity": "title", "hdr": "HDR", "dv": "Dolby Vision", "atmos": "Atmos"}
 
@@ -43,6 +46,11 @@ def of(ctx, target) -> list:
 def _made_here(entry) -> bool:
     """An upscale or a master: no link has that version, only what it was made from."""
     return search._master(entry) or upscaled(parse_release(entry.file.rsplit("/", 1)[-1]))
+
+
+def _stays(entry) -> str:
+    made = "upscaled" if upscaled(parse_release(entry.file.rsplit("/", 1)[-1])) else "made"
+    return f"This one was {made} here, and no link has that version, so it stays."
 
 
 def in_use(ctx, doc) -> dict:
@@ -72,31 +80,81 @@ def _came_from(ctx, doc, ln) -> tuple:
     if len(mine) == 1 and (isinstance(doc, MovieDoc) or KEY.match(ln.covers)):
         return mine, ""
     if mine:
-        return [], "it holds more than one episode: the files stay"
+        return [], SEVERAL
     if ln.found.how != "original-download":
-        return [], "nothing on the NAS came from it"
+        return [], NOTHING
     there = [v for v in doc.versions if v.on_nas] if isinstance(doc, MovieDoc) else [
         e for s in doc.seasons for e in s.episodes if e.on_nas and covers(ln.covers, e.key)]
     if there and all(map(_made_here, there)):
-        return [], "that file was made here from it: it stays"
+        return [], _stays(there[0])
     if isinstance(doc, MovieDoc) and len(there) > 1 and not any(ln.id in v.covered_by.split() for v in there):
-        return [], "it isn't clear which copy came from it: the files stay"
-    return [], "nothing on the NAS came from it"
+        return [], "There are several copies here, and nothing says which one came from this link, so they stay."
+    return [], NOTHING
 
 
 def begin(ctx, target, doc, ln) -> dict:
     """He takes this link off and wants its file again from the next one: {"again": [file], "stays": why not}."""
     found, stays = _came_from(ctx, doc, ln)
+    start(ctx, target, [{"unit": unit, "file": file, "was": ln.infohash} for unit, file in found])
+    return {"again": [file for _, file in found], "stays": stays}
+
+
+def start(ctx, target, files, back=None, dry=False):
+    """Has these files replaced ({"unit", "file", "was": the link it came from[, "above": True when only his own links
+    above that one may take its place]}). back: with a whole edited list, the links he puts back, whose files stay, as
+    do those an earlier edit wanted replaced. Nothing changes when a download is under way already, nor with dry.
+    Returns what undoes it."""
     at = check._iso(check.now_of(ctx))
     with _LOCK:
         jobs = _all(ctx.store)
-        for unit, file in found:
-            if (jobs.get(f"{target}|{file}") or {}).get("state") in UNDER_WAY:
-                raise ValueError("another link is downloading for that file already")
-            jobs[f"{target}|{file}"] = {"target": target, "unit": unit, "file": file, "was": ln.infohash, "at": at, "state": "looking",
-                                        "why": "", "infohash": "", "since": {}, "no": []}
-        ctx.store.put(REDO_KEY, jobs)
-    return {"again": [file for _, file in found], "stays": stays}
+        off = {k: j for k, j in jobs.items() if back is not None and j["target"] == target and
+               (j["was"] in back or j.get("above") and j["state"] not in UNDER_WAY)}
+        new = {f"{target}|{f['file']}": {**f, "target": target, "at": at, "state": "looking", "why": "", "infohash": "", "since": {},
+                                         "no": []} for f in files}
+        if any(j["state"] in UNDER_WAY for j in off.values()):
+            raise ValueError("another link is downloading for that file already: delete that torrent first")
+        if any((jobs.get(k) or {}).get("state") in UNDER_WAY for k in new):
+            raise ValueError("another link is downloading for that file already")
+        if not dry and (off or new):
+            ctx.store.put(REDO_KEY, {**{k: j for k, j in jobs.items() if k not in off}, **new})
+
+    def undo():
+        with _LOCK:
+            ctx.store.put(REDO_KEY, {**{k: j for k, j in _all(ctx.store).items() if k not in new}, **off})
+    return undo
+
+
+def plan(ctx, target, doc, after, gone, lists) -> tuple:
+    """What his edited list sets going on the NAS: ([a file for start(), with the link that would come next],
+    [{"list", "why"} of what stays]). doc, after: the title before and after the edit; gone: the links he takes off;
+    lists: those whose new first link is also to replace what is here."""
+    files, stays, used = [], [], in_use(ctx, doc)
+    for ln in gone:
+        found, why = _came_from(ctx, doc, ln)
+        files += [{"unit": unit, "file": file, "was": ln.infohash} for unit, file in found]
+        if why and why != NOTHING:
+            stays.append({"list": list_of(doc, ln), "why": why})
+    for name in lists:
+        if name and not KEY.match(name):
+            stays.append({"list": name, "why": SEVERAL})
+            continue
+        there = [e for e in (doc.versions if not name else [e for s in doc.seasons for e in s.episodes if e.key == name]) if e.on_nas]
+        if len(there) > 1:
+            stays.append({"list": name, "why": "There are several copies here, so they all stay."})
+            continue
+        for e in there:
+            first, was = chosen_for(after, name, e.file), used.get((name, e.file))
+            if _made_here(e):
+                stays.append({"list": name, "why": _stays(e)})
+            elif first is not None and (was is None or was.infohash != first.infohash) and all(f["file"] != e.file for f in files):
+                files.append({"unit": name, "file": e.file, "was": was.infohash if was else "", "above": True})
+    listed = None if isinstance(doc, MovieDoc) else _listed(ctx, target)
+    for f in files:
+        order, _ = _may(after, f, listed)
+        seen = ((ln, (check.link_files(ctx.store, ln.infohash) or {}).get("files")) for ln in order)
+        size = next(e.size for e in _entries(doc) if e.file == f["file"])
+        f["next"] = next((ln.infohash for ln, held in seen if not check.fake(held) and not our_file(size, held)), "")
+    return files, stays
 
 
 def waits_for(store, target, infohash) -> bool:
@@ -160,8 +218,8 @@ def _step(ctx, key, job) -> bool:
     entry = _entry(doc, job)
     if entry is None:
         return True                             # the file went
-    if any(ln.infohash == job["was"] for ln in doc.links):
-        return False                            # the writer hasn't taken the link off yet
+    if ctx.store.nfo_waiting(job["target"], OWNER_KINDS) if job.get("above") else any(ln.infohash == job["was"] for ln in doc.links):
+        return False                            # the writer hasn't saved his order, or taken the link off, yet
     ln, state, why = _next(ctx, doc, entry, job)
     category = _category(ctx, doc) if state == "adding" else ""     # before the link counts as used
     job.update(state=state, why=why, infohash=ln.infohash if ln is not None else "")
@@ -179,28 +237,42 @@ def _step(ctx, key, job) -> bool:
 def _entry(doc, job):
     if doc is None:
         return None
-    entries = doc.versions if isinstance(doc, MovieDoc) else [e for s in doc.seasons for e in s.episodes]
-    return next((e for e in entries if e.file == job["file"] and e.on_nas), None)
+    return next((e for e in _entries(doc) if e.file == job["file"] and e.on_nas), None)
+
+
+def _entries(doc) -> list:
+    return doc.versions if isinstance(doc, MovieDoc) else [e for s in doc.seasons for e in s.episodes]
+
+
+def _may(doc, job, listed) -> tuple:
+    """(the links that may take the file's place, best first, the hashes of those the owner put there himself)."""
+    film = isinstance(doc, MovieDoc)
+    mine = [ln.infohash for ln in his(doc, job["unit"], job["file"] if film else "")]
+    order, fits, _ = check.in_order(doc, job["unit"], "movie" if film else "episode", job["file"] if film else None,
+                                    [ln for ln in doc.links if usable(ln)], listed)
+    if job.get("above"):
+        fits, mine = (), mine[:mine.index(job["was"])] if job["was"] in mine else mine
+    return [ln for ln in order if ln.infohash in mine or ln.infohash in fits], mine
 
 
 def _next(ctx, doc, entry, job) -> tuple:
     """(the link to use, "adding", ""), or (the link it waits for, the state, why)."""
-    film, live = isinstance(doc, MovieDoc), [ln for ln in doc.links if usable(ln)]
-    listed = None if film else _listed(ctx, job["target"])
-    order, fits, _ = check.in_order(doc, job["unit"], "movie" if film else "episode", job["file"] if film else None, live, listed)
-    mine = chosen_for(doc, job["unit"], job["file"] if film else "")
+    listed = None if isinstance(doc, MovieDoc) else _listed(ctx, job["target"])
+    order, mine = _may(doc, job, listed)
     unsure = None
     for ln in order:
-        if ln.infohash in job["no"] or ln is not mine and ln.infohash not in fits:
+        if ln.infohash in job["no"]:
             continue
-        verdict, why = _weigh(ctx, doc, entry, ln, job, ln is mine, listed)
+        verdict, why = _weigh(ctx, doc, entry, ln, job, ln.infohash in mine, listed)
         if verdict == "yes":
             return ln, "adding", ""
         if verdict == "wait":
             return ln, "looking", why
         if verdict == "unsure" and unsure is None:
             unsure = ln, "unsure", why
-    return unsure or (None, "searching", "no other link can take its place yet")
+    if job.get("above"):
+        return None, "stopped", "None of the links above the one in use works, so the file stays."
+    return unsure or (None, "searching", "No other link can take its place yet.")
 
 
 def _weigh(ctx, doc, entry, ln, job, chosen, listed) -> tuple:
@@ -210,17 +282,17 @@ def _weigh(ctx, doc, entry, ln, job, chosen, listed) -> tuple:
     waits = _within(now, job["since"].setdefault(ln.infohash, check._iso(now)), READ_WAIT_S)
     row = _row(ctx, ln.infohash)
     if row is not None:
-        return ("wait", "it is being read") if row.get("category") == check.CHECK_CATEGORY else ("no", "")
+        return ("wait", "It is being read.") if row.get("category") == check.CHECK_CATEGORY else ("no", "")
     got = check.link_files(ctx.store, ln.infohash) or {}
     files = got.get("files")
     if not files:
-        return ("wait", "what is in it is being read") if waits else ("no", "")
+        return ("wait", "What is in it is being read.") if waits else ("no", "")
     if check.fake(files) or our_file(entry.size, files) or not _one_file(ctx, job, files):
         return "no", ""
     if chosen:
         return "yes", ""
     if ln.status != "alive":
-        return ("wait", "the people sharing it are being counted") if waits else ("no", "")
+        return ("wait", "The people sharing it are being counted.") if waits else ("no", "")
     from .evidence import learned_rules
     unknown = check.link_unknowns(doc, ln, learned_rules(ctx.store), gating=True, listed=listed, files=files,
                                   target=job["target"], store=ctx.store)
@@ -229,8 +301,8 @@ def _weigh(ctx, doc, entry, ln, job, chosen, listed) -> tuple:
     if "match" in unknown:
         return "no", ""
     if waits and "probe" not in got:
-        return "wait", "what is in it is being read"
-    return "unsure", "nobody could confirm its " + ", ".join(WORDS.get(a) or a for a in unknown) + ": use it first to take it anyway"
+        return "wait", "What is in it is being read."
+    return "unsure", f"Nobody could confirm its {', '.join(WORDS.get(a) or a for a in unknown)}. Use it first to take it anyway."
 
 
 def _one_file(ctx, job, files) -> bool:
@@ -287,11 +359,11 @@ def _landed(ctx, job) -> bool:
     if status in ("done", "removed"):
         if not os.path.exists(ctx.paths.to_disk(f"{job['target']}/{job['file']}")):
             return True
-        job.update(state="stopped", why="the new copy didn't check out: both are there")
+        job.update(state="stopped", why="The new copy didn't check out, so both are here.")
     elif status != "copying" and _row(ctx, job["infohash"]) is None:
         return True                             # he deleted the torrent: the file stays
     elif status == "refused" or status == "failed" and said.get("tries", 0) >= 3:
-        job.update(state="stopped", why=why or "its copy failed")
+        job.update(state="stopped", why=why or "Its copy failed.")
     else:
         job["why"] = why if status in ("waiting", "held", "failed") else ""
     return False

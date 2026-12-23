@@ -42,6 +42,7 @@ def row(target, link_id, n, checked="", status="alive", covers="", since="", unt
 class FakeStore:
     def __init__(self):
         self.kv, self.links, self.items, self.log, self.history = {}, [], [], [], {}
+        self.waiting = set()                              # titles whose .nfo has a row of the owner's still to do
 
     def get(self, key, default=None):
         v = self.kv.get(key, default)
@@ -53,6 +54,9 @@ class FakeStore:
     def nfo_links(self, kind=None, target=None):
         return [dict(r) for r in self.links if (kind is None or r["kind"] == kind)
                 and (target is None or r["target"] == target)]
+
+    def nfo_waiting(self, target, kinds):
+        return target in self.waiting
 
     def nfo_items(self, kind=None):
         return [dict(r) for r in self.items if kind is None or r["kind"] == kind]

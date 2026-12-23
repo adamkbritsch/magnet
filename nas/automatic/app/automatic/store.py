@@ -277,6 +277,12 @@ class Store:
             self._db.commit()
             return True
 
+    def nfo_waiting(self, target, kinds):
+        """Is a row of one of these kinds still to do for this folder?"""
+        marks = ",".join("?" * len(kinds))
+        return bool(self._rows(f"SELECT 1 FROM nfo_queue WHERE target=? AND state IN ('queued','waiting') AND kind IN ({marks}) LIMIT 1",
+                               (target, *kinds)))
+
     def nfo_pending_for(self, path):
         """The arrival / process rows still waiting for this file (a move takes their magnet over)."""
         rows = self._rows("SELECT * FROM nfo_queue WHERE state IN ('queued','waiting') AND kind IN "
