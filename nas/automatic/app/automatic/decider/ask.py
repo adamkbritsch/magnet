@@ -31,37 +31,41 @@ class Answer(NamedTuple):
 class Asker:
     def __init__(self, store, keys, clock, log, send=styles.send):
         self.store, self.keys, self.clock, self.log, self.send = store, keys, clock, log, send
-        self.night_over = False
+        self.night_over, self.why = False, ""      # why: the last question had no answer
 
     def new_night(self):
-        self.night_over = False
+        self.night_over, self.why = False, ""
         self.store.decider_trim((self.clock.now() - timedelta(days=TEXTS_KEPT_DAYS)).timestamp())
 
     def used(self):
         """This month's tokens."""
         return sum((self.store.get(TOKENS) or {}).get(self.clock.month(), (0, 0)))
 
-    def ask(self, job, part, system, page, form, check, versions, until=None):
-        """The checked answer, or None when this question is skipped. check(text) -> (kept | None, [why, ...]);
-        until: the epoch after which an answer is of no use."""
+    def ask(self, job, part, system, page, form, check, versions, until=None, least=LEAST_S):
+        """The checked answer, or None when this question is skipped, with the reason in self.why. check(text) -> (kept | None,
+        [why, ...]); until: the epoch after which an answer is of no use; least: the seconds before it in which nothing is asked."""
         conn = load(self.store)
-        if conn is None or self.night_over:
+        if self.night_over:
+            return None                 # its why stands
+        self.why = why = "" if conn else "no AI is connected"
+        if conn is None:
             return None
-        why = ""
         try:
             for _ in range(TRIES):
                 left = TIME_LIMIT_S if until is None else min(TIME_LIMIT_S, until - self.clock.clock())
-                if left < LEAST_S:
+                if left < least:
+                    self.why = "no time left"
                     self.log(f"decider: {job} {part}: no time left to ask")
                     return None
                 got = self.once(conn, job, part, system, page, form, check, versions, left)
                 if got.kept is not None:
                     attention_clear(self.store, NOTICE)
                     return got.kept
-                why = got.why
+                self.why = why = got.why
             self.log(f"decider: {job} {part}: no usable answer, skipped")
         except styles.Fault as fault:
-            self.night_over, why = True, fault.why
+            self.night_over, self.why = True, fault.why
+            why = fault.why
             self.log(f"decider: {job} {part}: {why}; nothing more is asked tonight")
             if fault.kind == "stop":
                 self._notice(f"{why[0].upper()}{why[1:]}. Until that is put right, everything runs without it.")

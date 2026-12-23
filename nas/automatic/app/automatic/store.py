@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS decider_runs (    -- every request to the AI; after a
     page TEXT, form TEXT, answer TEXT                -- answer NULL: a fault, nothing came back
 );
 CREATE TABLE IF NOT EXISTS decider_texts (hash TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS decider_orders (  -- what a night's row was, beside what the plain rule would have shown
+    night TEXT NOT NULL, row TEXT NOT NULL,          -- films | shows
+    why TEXT NOT NULL DEFAULT '',                    -- why there was no order; '' = there was
+    plain TEXT NOT NULL, ordered TEXT,               -- the front of each: [[id, title, year], ...] and [id, ...]
+    PRIMARY KEY (night, row)
+);
 CREATE TABLE IF NOT EXISTS nfo_items (
     path TEXT PRIMARY KEY,           -- the .nfo file, relay path
     kind TEXT NOT NULL,              -- movie | show
@@ -544,6 +550,14 @@ class Store:
         return [(r["night"], bool(r["good"] and not r["fault"])) for r in self._rows(
             "SELECT n.night, n.good, r.answer IS NULL fault FROM (SELECT night, SUM(why='') good, MAX(id) last FROM decider_runs "
             "WHERE job<>? GROUP BY night ORDER BY night DESC LIMIT ?) n JOIN decider_runs r ON r.id=n.last ORDER BY n.night DESC", (but, limit))]
+
+    def decider_order_put(self, night, row, why, plain, ordered):
+        self._exec("INSERT OR REPLACE INTO decider_orders VALUES (?,?,?,?,?)", (night, row, why, json.dumps(plain), json.dumps(ordered)))
+
+    def decider_orders(self, since):
+        """From that night on, the oldest first."""
+        return [{**r, "plain": json.loads(r["plain"]), "ordered": json.loads(r["ordered"])} for r in self._rows(
+            "SELECT * FROM decider_orders WHERE night>=? ORDER BY night, row", (since,))]
 
     def decider_trim(self, before):
         with self._lock:

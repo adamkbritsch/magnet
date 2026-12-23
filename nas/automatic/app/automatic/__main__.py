@@ -6,6 +6,7 @@ import re
 import sys
 import threading
 import time
+from datetime import date
 
 from .api import API, make_handler as api_handler
 from .gate import Gate, make_handler as gate_handler
@@ -174,6 +175,10 @@ def owner_clock():
         return OwnerClock(), ""
 
 
+def owner_account():
+    return os.environ.get("OWNER_ACCOUNT", "").strip() or "1"       # Plex gives the server's owner account 1
+
+
 def make_decider(store, data, plex):
     """The owner's AI, if one is connected. plex: its client, or None."""
     from .decider.ask import Asker
@@ -183,8 +188,27 @@ def make_decider(store, data, plex):
     keys = KeyFile(data)
     libraries = [name.strip() for name in os.environ.get("DECIDER_LIBRARIES", "").split("|") if name.strip()]
     return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=libraries, log=log, private=os.path.join(data, "decider"),
+                   owner=owner_account(),
                    rows=os.environ.get("DECIDER_ROWS", "").strip().lower() == "on",
                    sections=lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
+
+
+def make_rows(decider):
+    """The nightly job for the two rows, or None: it is off, or it has no folder to meet the rows' script in."""
+    from .decider.clock import today_line
+    from .decider.rows import RowsJob
+    if not decider.rows:
+        return None
+    folder, days = (os.environ.get(name, "").strip() for name in ("ROWS_DIR", "DECIDER_DAYS"))
+    if not folder:
+        log("DECIDER_ROWS is on, but ROWS_DIR names no folder; the rows keep their plain order")
+        return None
+    try:
+        today_line(date(2024, 1, 1), days or "Easter=easter")
+    except (ValueError, IndexError) as e:
+        log(f"DECIDER_DAYS can't be read ({e}); the usual days are used")
+        days = ""
+    return RowsJob(decider.store, decider.asker, decider.clock, folder, decider.viewer, decider.ready, log, private=decider.private, days=days)
 
 
 def make_tags(store, nfo, plex):
@@ -192,7 +216,7 @@ def make_tags(store, nfo, plex):
     in the database alone."""
     from .decider.tag import ShowFolders, Tags
     clock, _ = owner_clock()
-    owner = os.environ.get("OWNER_ACCOUNT", "").strip() or "1"      # Plex gives the server's owner account 1
+    owner = owner_account()
     if not nfo:
         return Tags(store, owner, clock=clock, log=log)
     folders = ShowFolders(plex.get, nfo.paths, nfo.roots, lambda ids: store.nfo_ids_elsewhere(ids, ""))
@@ -307,6 +331,9 @@ def main():
     px = plex_access()
     item = Plex(*px, timeout=20) if px else None
     api.decider = make_decider(store, data, item)
+    rows = make_rows(api.decider)
+    if rows:
+        threading.Thread(target=rows.run, name="rows", daemon=True).start()
     if px:
         api.tags = make_tags(store, nfo, item)
         plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick,

@@ -11,8 +11,9 @@ from dataclasses import asdict, replace
 from .ask import TEST_JOB, TIME_LIMIT_S, TOKENS
 from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
-from .page import columns, form_for, rows_page, system_text
+from .page import columns, form_for, own_words, rows_page, system_text
 from .styles import Fault
+from .taste import counted, lately, mine
 
 COMPANY = ("This AI belongs to a company. Every page goes to it: what you watched, the titles on the lists, and your own lines about your "
            "taste. A free service may keep them or train on them. Unless it is free, every run costs you money. The monthly limit stops it.")
@@ -21,6 +22,7 @@ STEPS = ("key", "form", "long")
 MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that thinks before it answers
 REQUESTS_A_NIGHT, NIGHTS = 8, 30                # what the month's figure counts with
 NOT_TAKEN = (400, 422)
+YEAR_S = 365 * 86400
 SHAPES = [{"shape": shape, "temperature": temperature, "limit": limit} for shape in ("json_schema", "json_object")
           for temperature in (True, False) for limit in ("max_tokens", "max_completion_tokens")]
 
@@ -54,11 +56,13 @@ def _whole(value, least, most, what):
 
 
 class Decider:
-    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, sections, private, log):
-        """private: the folder with the owner's own words and examples; zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: Plex library
-        names; sections() -> {name: Plex's number}, and it may raise."""
+    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, sections, private, log, owner="1"):
+        """zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: Plex library names;
+        sections() -> {name: Plex's number}, and it may raise; private: the folder with the owner's own words and examples;
+        owner: the Plex account whose plays are the viewer's."""
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
         self.zone, self.rows, self.libraries, self.sections, self.private = zone, rows, tuple(libraries), sections, private
+        self.owner = owner
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
 
@@ -85,6 +89,13 @@ class Decider:
         except Exception:               # whatever Plex's client raises: the job can't run without it
             return "Plex doesn't answer"
         return next((f"Plex has no library called {name}" for name in self.libraries if name not in known), "")
+
+    def viewer(self):
+        """(the owner's own lines, what the play log says, the last two weeks) for a page. It raises when Plex doesn't answer."""
+        now, known = self.clock.clock(), self.sections()
+        plays = mine(self.store, self.owner, {known[name] for name in self.libraries if name in known}, now - YEAR_S)
+        titles = self.store.titles()
+        return own_words(self.private), counted(plays, titles, now), lately(plays, titles, now)
 
     def status(self):
         conn, rows, month = load(self.store), self.store.get("decider.rows"), self.clock.month()

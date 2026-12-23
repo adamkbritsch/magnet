@@ -338,6 +338,18 @@ class Ready(Service):
                          {"on": False, "why_not": "no AI is connected", "last": {"night": "2027-04-19", "result": {"films": "ordered"}}})
 
 
+class TheViewer(Service):
+    def test_the_viewer_is_the_owner_in_the_named_libraries(self):
+        self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, ["Drama"], 100)
+        self.store.title_put("plex://b", "movie", "Holiday at the lake", 2019, [], 10)
+        for guid, section, account in (("plex://a", "2", "1"), ("plex://b", "15", "1"), ("plex://b", "2", "7")):
+            self.store.play_add(self.now - 86400, kind="movie", guid=guid, section=section, account_id=account, duration_s=6000, reached_s=6000, watched_s=6000)
+        with open(os.path.join(self.tmp, "words.md"), "w") as f:
+            f.write("- more ships\n")
+        words, counted, lately = self.decider.viewer()
+        self.assertEqual((words, counted, [t["title"] for t in lately]), (["more ships"], [], ["Quiet Orbit"]))
+
+
 class Runs(Service):
     def test_the_list_and_one_whole(self):
         self.connect()
