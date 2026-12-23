@@ -20,7 +20,7 @@ class Posters:
     def __init__(self, plex, folder, log=print):
         """plex: seasons.Plex. folder: where the pictures are kept."""
         self.plex, self.folder, self.log = plex, folder, log
-        self._of = {}                   # {(kind, id, edition): (key, when Plex added it)}
+        self._of = {}                   # {(kind, id, edition): (key, when Plex added it, what was played)}
         self._keys = {}                 # {key: Plex's path of the picture}
         self._silent = False
 
@@ -38,8 +38,11 @@ class Posters:
                     key = f"{m[1]}-{m[2]}" if m else ""
                     if key:
                         keys[key] = item["thumb"]
+                    film = section["type"] == "movie"
+                    played = {"times": item.get("viewCount", 0) if film else None, "seen": None if film else item.get("viewedLeafCount", 0),
+                              "of": None if film else item.get("leafCount"), "last": item.get("lastViewedAt")}
                     for i in [item.get("guid"), *(g["id"] for g in item.get("Guid") or [])]:
-                        of.setdefault((section["type"], i, item.get("editionTitle") or ""), (key, item.get("addedAt")))
+                        of.setdefault((section["type"], i, item.get("editionTitle") or ""), (key, item.get("addedAt"), played))
         except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
             if not self._silent:
                 self.log(f"posters: Plex gave no list ({type(e).__name__}); the known ones stay")
@@ -48,10 +51,18 @@ class Posters:
         self._of, self._keys, self._silent = of, keys, False
         self._tidy(keys)
 
-    def of(self, kind, ids, edition=""):
-        """(its picture's key or "", when Plex added it or None). Plex may not know an edition by its name."""
+    def _find(self, kind, ids, edition):
+        """What Plex says of a title. It may not know an edition by its name."""
         known = self._of
-        return next((known[k] for e in dict.fromkeys((edition, "")) for i in ids if (k := (kind, i, e)) in known), ("", None))
+        return next((known[k] for e in dict.fromkeys((edition, "")) for i in ids if (k := (kind, i, e)) in known), ("", None, None))
+
+    def of(self, kind, ids, edition=""):
+        """(its picture's key or "", when Plex added it or None)"""
+        return self._find(kind, ids, edition)[:2]
+
+    def played(self, kind, ids, edition=""):
+        """How often a film was played, or how many of a show's episodes, and when last. None while Plex hasn't said."""
+        return self._find(kind, ids, edition)[2]
 
     def run(self):
         while True:

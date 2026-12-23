@@ -423,7 +423,7 @@ def main():
         posters = Posters(Plex(*px, timeout=20), os.path.join(data, "posters"), log) if px else None
         if posters:
             threading.Thread(target=posters.run, name="posters", daemon=True).start()
-        api.titles = Titles(nfo, posters)
+        api.titles = Titles(nfo, posters, lambda: api.library_move)
         threading.Thread(target=api.titles.warm, name="titles", daemon=True).start()
     start_catalogue(store, api, data)
     if seasons:

@@ -201,6 +201,18 @@ class LibraryMove:
         self._wake.set()
         return {"id": jid}
 
+    def why_not(self, path, to):
+        """Why this folder can't go there now, or "". Only asks: nothing is queued."""
+        src = str(path).rstrip("/")
+        try:
+            _, dest = destination(self.roots(), src, to)
+            self._still_possible({"src": src, "dest": dest, "to": to})
+        except Refused as e:
+            return str(e)
+        except OSError:
+            return "its folder can't be read now"
+        return self.busy([src, dest])
+
     def busy(self, paths):
         """Why a move not yet ended has a hand in one of these, or "" (the .nfo writer and the organizer ask)."""
         with self._lock:

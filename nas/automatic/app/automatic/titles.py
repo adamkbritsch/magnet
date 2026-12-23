@@ -1,12 +1,16 @@
 """Every title that is on the NAS, once, for Magnet's screens. Read-only: what a screen says is worked out here, so the Mac shows it as it
 is. The .nfo files say what a title is; one is read again only after the writer has changed it."""
+import datetime as dt
+import json
 import os
 import re
 import threading
+from collections import Counter
 from dataclasses import dataclass
 
 from .nfo.doc import MovieDoc, NfoUnreadable
 from .nfo.redo import _made_here
+from .nfo.units import key_parts
 from .sorter import _is_automated_folder
 
 STAYING, VISITING = "staying", "visiting"       # in the owner's own folder, or in an automated one
@@ -39,6 +43,37 @@ def _summary(doc, folder):
                    any(e.made_from and e.made_from.by == "visionary" or _made_here(e) for e in here))
 
 
+def _words(q):
+    """A format as the owner says it: "4K Dolby Vision, WEB-DL"."""
+    if not q:
+        return ""
+    picture = " ".join(filter(None, ("4K" if q.resolution == "2160p" else q.resolution,
+                                     "Dolby Vision" if q.dv == "true" else "" if q.hdr == "none" else q.hdr)))
+    return ", ".join(filter(None, (picture, "Blu-ray" if "BluRay" in q.source or "REMUX" in q.source else q.source)))
+
+
+def _most(files):
+    """The format most of these files' bytes have, in words."""
+    by = Counter()
+    for e in files:
+        by[_words(e.quality)] += e.size or 0
+    return by.most_common(1)[0][0] if by else ""
+
+
+def _files(entries):
+    """One entry for each file that is here: two episodes can share one."""
+    return list({e.file: e for e in entries if e.on_nas}.values())
+
+
+def _numbers(key):
+    """The episodes an entry stands for: one, a range, or a day."""
+    try:
+        season, episodes, day = key_parts(key)
+    except ValueError:
+        return {key} if key else set()
+    return {day} if day else {(season, n) for n in episodes}
+
+
 def _home(folder):
     return VISITING if _is_automated_folder(folder.rsplit("/", 1)[0]) else STAYING
 
@@ -48,9 +83,9 @@ def _volume(folder):
 
 
 class Titles:
-    def __init__(self, ctx, posters=None):
-        """ctx: the .nfo files' context. posters: posters.Posters, or None without Plex."""
-        self.ctx, self.store, self.posters = ctx, ctx.store, posters
+    def __init__(self, ctx, posters=None, mover=lambda: None):
+        """ctx: the .nfo files' context. posters: posters.Posters, or None without Plex. mover: gives the LibraryMove, or None."""
+        self.ctx, self.store, self.posters, self.mover = ctx, ctx.store, posters, mover
         self._read, self._lock = {}, threading.Lock()       # {folder: ((mtime, size), Summary)}
 
     def warm(self):
@@ -103,6 +138,63 @@ class Titles:
         return {"id": folders[0], "folders": folders, "kind": first["kind"], "title": s.title, "year": s.year, "edition": s.edition,
                 "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None,
                 "made": any(x.made for _, x in group), "poster": poster, "since": since}
+
+    # -- one title -------------------------------------------------------------------------
+    def page(self, folder):
+        """Its row and what only its page shows, or None when the NAS has no title in that folder."""
+        group = next((g for g in self._together() if any(item["path"] == folder for item, _ in g)), None)
+        if group is None:
+            return None
+        row, docs = self._row(group), []
+        for path in row["folders"]:
+            try:
+                docs.append(self.ctx.read(path))
+            except (NfoUnreadable, OSError):                # the page has less to say
+                pass
+        films = [v for d in docs if isinstance(d, MovieDoc) for v in d.versions if v.on_nas]
+        seasons = [s for d in docs if not isinstance(d, MovieDoc) for s in d.seasons]
+        files = films + [e for d in docs if not isinstance(d, MovieDoc) for e in _files(e for s in d.seasons for e in s.episodes)]
+        ids = [i for _, s in group for i in s.ids]
+        return {**row, "format": _most(files), "versions": [{"file": v.file, "size": v.size, "format": _words(v.quality)} for v in films],
+                "seasons": self._seasons(docs) if seasons else [], "next": self._next(row, seasons),
+                "played": self.posters.played(row["kind"], ids, row["edition"]) if self.posters else None, "move": self._move(row)}
+
+    @staticmethod
+    def _seasons(docs):
+        """Each season over all the title's folders. An episode in two of them is one episode, and both files take room."""
+        by = {}
+        for doc in docs:
+            for s in doc.seasons:
+                here, known, files = by.setdefault(s.number, (set(), set(), []))
+                for e in s.episodes:
+                    if e.on_nas or e.missing != "unconfirmed":
+                        known |= _numbers(e.key)
+                    if e.on_nas:
+                        here |= _numbers(e.key)
+                files += _files(s.episodes)
+        return [{"number": n, "here": len(here), "of": len(known), "size": sum(e.size or 0 for e in files), "format": _most(files)}
+                for n, (here, known, files) in sorted(by.items())]
+
+    def _next(self, row, seasons):
+        """The next episode to air that isn't here, from the show's kept list, or None. Yesterday's still counts: the owner's day can be
+        behind this clock's."""
+        here = set().union(*(_numbers(e.key) for s in seasons for e in s.episodes if e.on_nas))
+        since = (dt.datetime.fromtimestamp(self.ctx.clock(), dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
+        coming = []
+        for folder in row["folders"]:
+            kept = self.store.nfo_list(folder)
+            for e in json.loads(kept["body"])["episodes"] if kept and kept["body"] else []:
+                if e["kind"] == "regular" and e["aired"] >= since and not _numbers(e["key"]) & here:
+                    coming.append((e["aired"], e["key"], e["title"]))
+        return dict(zip(("aired", "key", "title"), min(coming))) if coming else None
+
+    def _move(self, row):
+        """Where the title can go, and why it can't now ("" when it can). None without the mover."""
+        mover = self.mover()
+        if not mover:
+            return None
+        to = "library" if row["home"] == VISITING else "automated"
+        return {"to": to, "why": "it lies in more than one folder" if len(row["folders"]) > 1 else mover.why_not(row["id"], to)}
 
     # -- the room --------------------------------------------------------------------------
     def disk(self, path):

@@ -228,4 +228,4 @@ class Route(Served):
         self.assertEqual(self.get("/v1/titles", token="no")[0], 401)
 
     def test_without_nfo_files_there_is_no_such_list(self):
-        self.assertEqual([self.get(path)[0] for path in ("/v1/titles", "/v1/room", "/v1/poster/15-17")], [404] * 3)
+        self.assertEqual([self.get(path)[0] for path in ("/v1/titles", "/v1/room", "/v1/poster/15-17", "/v1/title?id=x")], [404] * 4)

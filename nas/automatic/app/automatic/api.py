@@ -1421,6 +1421,9 @@ def make_handler(api):
                     return self._json(200, api.post_attention(body))
                 if method == "GET" and path == "/v1/titles" and api.titles:
                     return self._changed({"titles": api.titles.rows()})
+                if method == "GET" and path == "/v1/title" and api.titles:
+                    page = api.titles.page(q.get("id", ""))
+                    return self._changed(page) if page else self._json(404, {"error": "the NAS has no such title"})
                 if method == "GET" and path.startswith("/v1/poster/") and api.titles and api.titles.posters:
                     return self._picture(path[len("/v1/poster/"):], q.get("w", ""))
                 if method == "GET" and path == "/v1/room" and api.titles:
