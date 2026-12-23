@@ -271,7 +271,7 @@ class Plays(Base):
         self.play(11, 20, account="7"), self.play(11, 25, account="8"), self.play(11, 21, account="7"), self.play(11, 400, account="9")
         facts = self.gather()
         t = next(iter(facts.titles.values()))
-        self.assertEqual((t.others, t.times, len(t.finished), round((NOW - t.last) / DAY), t.own_last), (2, 0, 4, 20, None))
+        self.assertEqual((t.others, t.times, len(t.finished), round((NOW - t.last) / DAY), t.own_last, t.others_last), (2, 0, 4, 20, None, t.last))
         self.assertNotIn("viewer-", repr(facts))
 
     def test_somebody_else_who_stopped_in_the_middle_counts(self):

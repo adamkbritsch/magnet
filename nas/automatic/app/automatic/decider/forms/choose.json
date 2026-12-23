@@ -3,8 +3,8 @@
  "additionalProperties": false,
  "required": [
   "what_matters",
-  "let_go",
   "keep_longer",
+  "let_go",
   "ask_about",
   "bring_in",
   "note"
@@ -13,57 +13,6 @@
   "what_matters": {
    "type": "string",
    "maxLength": 400
-  },
-  "let_go": {
-   "type": "array",
-   "minItems": 0,
-   "maxItems": 20,
-   "items": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "title",
-     "id",
-     "why",
-     "codes"
-    ],
-    "properties": {
-     "title": {
-      "type": "string",
-      "maxLength": 120
-     },
-     "id": {
-      "type": "integer",
-      "enum": [
-       "@may_go",
-       "@protected"
-      ]
-     },
-     "why": {
-      "type": "string",
-      "maxLength": 120
-     },
-     "codes": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 3,
-      "items": {
-       "type": "string",
-       "enum": [
-        "own_words",
-        "never_played",
-        "finished",
-        "dropped",
-        "weaker_of_two",
-        "low_keep",
-        "out_of_season",
-        "easy_to_get_back",
-        "frees_much"
-       ]
-      }
-     }
-    }
-   }
   },
   "keep_longer": {
    "type": "array",
@@ -117,6 +66,57 @@
         "own_words",
         "time_of_year",
         "played_again"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "let_go": {
+   "type": "array",
+   "minItems": 0,
+   "maxItems": 20,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "title",
+     "id",
+     "why",
+     "codes"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "id": {
+      "type": "integer",
+      "enum": [
+       "@may_go",
+       "@protected"
+      ]
+     },
+     "why": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "codes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+       "type": "string",
+       "enum": [
+        "own_words",
+        "never_played",
+        "finished",
+        "dropped",
+        "weaker_of_two",
+        "low_keep",
+        "out_of_season",
+        "easy_to_get_back",
+        "frees_much"
        ]
       }
      }

@@ -43,7 +43,7 @@ Answer with one JSON object in this shape, and nothing around it:
 
 {"what_matters": "...", "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "note": ""}
 
-- `let_go`: ids from "May go", the easiest to miss first. Up to 20.
+- `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - `let_go` may also hold ids from "Protected": as few as the room needs.
 - Any of them may be empty: [].
 - Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.

@@ -58,6 +58,7 @@ class Title:
     reached: float | None = None        # a film the owner stopped: how far they got, 0 to 1
     partway: float | None = None        # when somebody last stopped before its end
     others: int = 0             # other people who played it in the last year
+    others_last: float | None = None    # when one of them last did
 
     @property
     def volume(self):
@@ -237,6 +238,7 @@ class Gatherer:
                 "again": any(n > 1 for n in twice.values()) or times > (seen if show else 1),
                 "last": max((t for t in (*lasts.values(), viewed) if t), default=None), "own_last": own_last,
                 "reached": reached, "partway": max(stopped, default=None),
+                "others_last": max((t for who, t in lasts.items() if who != self.owner), default=None),
                 "others": len({p["account_id"] for p in plays if p["account_id"] not in ("", self.owner) and p["at"] > at - 365 * DAY})}
 
     def _own(self, titles):

@@ -68,8 +68,10 @@ and 6 decades), then at most 40 titles: title, year, kind, genres, played. No id
 - `# Searches of the last 4 weeks`: one line each: `like The Copper Tide`, `makers of The Copper Tide`,
   `horror, 1970s, film` or `The Copper Tide (2019)`.
 - The genre `holiday` is the service's to translate: the nearest holiday in "Coming up" that is at least a week away, by
-  the film database's keywords.
-- Without any id on the page, `how` offers only "genre" and "title".
+  the holiday that Wikidata names for a film. A title it says nothing about is no holiday title.
+- Without any id on the page, `how` offers only "genre".
+- `titles` in the form are titles the AI knows itself, at most 6. A title counts when IMDb's list has it with that year or the year
+  beside it, of that kind, and it isn't on the page. It then goes through the same rules as everything the searches find.
 
 ## Choose
 
@@ -192,22 +194,23 @@ Look and Choose drop a single pick, with a line in the log, and keep the rest:
   punctuation);
 - it is there twice (the first one stays), or beyond the limit;
 - it has no line of why;
-- it is in `let_go` and in `keep_longer`: the title stays, so `let_go` loses it.
+- it is in `keep_longer` and in `let_go`: the title stays, so `let_go` loses it.
 
 Small repairs that change nothing: a line of why over 120 characters is cut at the end of a word, and a code that isn't
 on the list is left out.
 
 Look drops a search when `from` is missing for "like" or "makers", when the genre is missing for "genre", when it
-repeats one from the last 4 weeks, when two start from the same title (the first one stays), and the seventh "title". A genre
+repeats one from the last 4 weeks, and when two start from the same title (the first one stays). A genre
 of which the viewer finished fewer than one in three (3 or more started) needs the code own_words. When no search is for a
 show, Magnet adds one itself: `like` the first show under "Finished lately", else under "Loved before".
 
-Choose: titles found by the viewer's own words go to the front of `bring_in`. A set goes whole or not at all. Picks beyond the
-room that is needed don't count.
+Choose: titles found by the viewer's own words go to the front of `bring_in`. A set goes whole or not at all. What leaves is cut
+to the room that is needed, see "Choose is asked three times".
 
-Rows is stricter about ids and easier about words. An unknown id, a title that doesn't fit its id, or an id used twice
-refuses the whole answer. A blank line of why costs nothing, because only the order counts. When `first` holds more than
-ten, the rest moves to the front of `next`. Titles that aren't named follow in the plain order.
+Rows: a line with an unknown id, or a title that isn't that line's, is dropped like a pick, and an id used twice counts where it
+stands first. A blank line of why costs nothing, because only the order counts. With fewer than five good lines in `first` (or
+fewer than the list has) the answer is refused. When `first` holds more than ten, the rest moves to the front of `next`; when it
+holds fewer, the first of `next` move up, without a line of why. Titles that aren't named follow in the plain order.
 
 ## Choose is asked three times
 
@@ -215,6 +218,9 @@ ten, the rest moves to the front of `next`. Titles that aren't named follow in t
   then the average place.
 - `weeks`: the middle one of three, the smaller one of two.
 - The line of why comes from the answer where the pick stood highest.
-- The service then goes down each list until the week's places, the week's 500 GB or the room are used up.
+- `let_go` is then cut to what is needed, from the top: a title leaves when its shelf still lacks some of its `must leave`, and,
+  in the first question, when it fits in what is left of the week's 500 GB (one title bigger than that may leave alone). The
+  others are left out, and the viewer never sees them.
+- `bring_in` is followed until the week's places or the room are used up.
 - When the picks free too little, the second question follows (see "Rules, and what they give way to"). It is asked three times
   as well, and a pick counts when two have it.

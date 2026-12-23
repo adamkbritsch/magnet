@@ -1,12 +1,19 @@
 """Why a title stays. The one place for it: the lists on the page, the weekly list, "Ask about" and the last look before an offload
-all ask why(). What isn't known is a reason too."""
+all ask why(). What isn't known is a reason too.
+
+Some reasons are a plain no. The others are the rules of forms/PAGES.md, and each gives way to something more important: A, B, C or D
+of its table. Their words are for the AI's page, where "you" is the AI and the owner is "the viewer"."""
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+
+from .clock import when
+from .page import GIVES, age, genres
 
 DAY = 86400
-PLAYED, ADDED, ARRIVED, BROUGHT_BACK, PARTWAY = 90, 90, 28, 180, 183       # days, the last one included
-CHECKS, TWO_YEARS = 8, 2
-KEEPING, PROTECTED = "keeping", "protected"
+MONTH, PLAYED, PARTWAY, UNSEEN, YEAR = 30, 90, 183, 183, 365               # days, the last one included
+ARRIVED, SEASON, HOLIDAY = 27, 92, 42
+CHECKS, TWO_YEARS, COMFORT = 8, 2, 3
+KEEPING, WATCHING, LONGER, PROTECTED = "keeping", "watching", "longer", "protected"
 
 
 @dataclass(frozen=True)
@@ -19,8 +26,9 @@ class Around:
     back: dict = field(default_factory=dict)        # when the owner brought it back
     visionary: frozenset | set | None = frozenset()         # the folders it works on or has queued; None: its list was never read
     roles: dict = field(default_factory=dict)       # {collection: the role the owner gave it}
-    airing: frozenset | set = frozenset()           # shows with a season that is coming out
-    coming: tuple = ()                              # the names of the holidays ahead
+    seasons: dict = field(default_factory=dict)     # season_ahead() of each show that has one
+    holidays: dict = field(default_factory=dict)    # {name: its next date}, the nearest first
+    kinds: dict = field(default_factory=dict)       # {main genre: how many titles there are, the owner's own folders included}
     zone: object = timezone.utc                     # the owner's
 
 
@@ -30,16 +38,45 @@ class Reason:
     text: str
     asks: bool = False          # the owner may be asked about it: it is only their own word that keeps it
 
+    @property
+    def gives(self):
+        """What it gives way to; "" for a plain no."""
+        return GIVES.get(self.code, "")
+
 
 def _ago(at, around):
-    days = max(0, int((around.at - at) // DAY))
-    return "today" if days == 0 else "1 day ago" if days == 1 else f"{days} days ago"
+    since = age(at, around.at)
+    return since if since == "today" else since + " ago"
 
 
 def _within(at, days, around):
     return at is not None and (around.at - at) // DAY <= days
 
 
+def _held(t, around):
+    return [(until, reason) for reason, until in t.tags if reason != KEEPING and (not until or until >= around.today.isoformat())]
+
+
+def season_ahead(episodes, today):
+    """(its number, its first day) of the season that is coming out, or else of the one that starts within three months; or None.
+    episodes: those of nfo's lists, the ones to come included."""
+    found = {}
+    for e in episodes:
+        if e.kind == "regular":
+            try:
+                found.setdefault(e.season, []).append(date.fromisoformat(e.aired[:10]))
+            except ValueError:
+                found.setdefault(e.season, []).append(None)             # it has no day yet
+    out = []
+    for number, days in found.items():
+        known = [d for d in days if d]
+        waits = SEASON if None in days and number == max(found) else 0
+        if known and min(known) <= today + timedelta(days=SEASON) and max(known) >= today - timedelta(days=waits):
+            out.append((min(known), number))
+    return min(out)[::-1] if out else None
+
+
+# ---- the plain no ----
 def kept(t, around):
     if any(reason == KEEPING for reason, _ in t.tags):
         return Reason("kept", "you are keeping it", asks=True)
@@ -55,40 +92,16 @@ def not_known(t, around):
 
 
 def tag(t, around):
-    held = [(until, reason) for reason, until in t.tags if reason != KEEPING and (not until or until >= around.today.isoformat())]
+    held = [one for one in _held(t, around) if one[1] != LONGER]
     if held:
         until, reason = max(held, key=lambda one: one[0] or "9999")
-        why_so = "you are watching it, so it stays" if reason == "watching" else "it stays longer"
         end = f" until {(day := date.fromisoformat(until)).day} {day:%B} {day.year}" if until else ""
-        return Reason("tag", why_so + end, asks=True)
+        return Reason("tag", ("you are watching it, so it stays" if reason == WATCHING else "it stays") + end, asks=True)
 
 
 def playing(t, around):
     if t.guid in around.playing:
         return Reason("playing", "somebody is watching it now")
-
-
-def partway(t, around):
-    if _within(t.partway, PARTWAY, around):
-        return Reason("partway", f"somebody stopped in the middle of it, {_ago(t.partway, around)}")
-
-
-def played(t, around):
-    if _within(t.last, PLAYED, around):
-        return Reason("played_90", f"it was played {_ago(t.last, around)}")
-
-
-def added(t, around):
-    came = around.arrivals.get(t.guid)
-    if came is not None:
-        return Reason("own_arrival_28", f"Magnet brought it {_ago(came, around)}") if _within(came, ARRIVED, around) else None
-    if _within(t.added, ADDED, around):
-        return Reason("added_90", f"it came {_ago(t.added, around)}")
-
-
-def brought_back(t, around):
-    if _within(around.back.get(t.guid), BROUGHT_BACK, around):
-        return Reason("brought_back_180", f"you brought it back {_ago(around.back[t.guid], around)}")
 
 
 def _made(t):
@@ -142,28 +155,88 @@ def protected(t, around):
         return Reason("protected", f'it is in "{name}", which you protect')
 
 
-def airing(t, around):
-    if t.guid in around.airing:
-        return Reason("airing", "its newest season is still coming out")
+# ---- the rules that give way ----
+def _his(t, around):
+    """When the owner put it here: added, or brought back."""
+    return max((at for at in (None if t.guid in around.arrivals else t.added, around.back.get(t.guid)) if at is not None), default=None)
+
+
+def month(t, around):
+    if _within(at := _his(t, around), MONTH, around):
+        return Reason("month", f"the viewer added it {_ago(at, around)}")
+
+
+def others_90(t, around):
+    if _within(t.others_last, PLAYED, around):
+        return Reason("others_90", "someone else in the house played it lately")
+
+
+def comfort(t, around):
+    times = t.times if t.kind == "movie" else t.times // t.episodes[1] if t.episodes and t.episodes[0] >= t.episodes[1] > 0 else 0
+    if times >= COMFORT and _within(t.own_last, YEAR, around):
+        return Reason("comfort", f"a comfort title: {times} times")
+
+
+def new_season(t, around):
+    if t.guid in around.seasons:
+        number, first = around.seasons[t.guid]
+        ahead = (first - around.today).days
+        return Reason("new_season", f"season {number} " + (f"starts {when(ahead)}" if ahead >= 0 else "is still coming out"))
 
 
 def season_of_year(t, around):
     names = [n.casefold() for n in (*t.collections, *t.genres)]
-    day = next((d for d in around.coming if any(d.casefold() in n for n in names)), None) or ("the holidays" if around.coming and "holiday" in names else None)
-    if day:
-        return Reason("season_of_year", f"it is for {day}")
+    for name, on in around.holidays.items():
+        kind = name if any(name.casefold() in n for n in names) else "holiday" if "holiday" in names else ""
+        if kind and (left := (on - around.today).days) <= HOLIDAY:
+            return Reason("season_of_year", f"a {kind} title, and {name} is {when(left)}")
     years = {}
     for at in t.finished:
-        when = datetime.fromtimestamp(at, around.zone)
-        years.setdefault(when.month, set()).add(when.year)
+        then = datetime.fromtimestamp(at, around.zone)
+        years.setdefault(then.month, set()).add(then.year)
     if any(len(years.get(month, ())) >= TWO_YEARS for month in (around.today.month, around.today.month % 12 + 1)):
-        return Reason("season_of_year", "it was played at this time of the year in more than one year")
+        return Reason("season_of_year", "played every year at this time")
 
 
-RULES = (kept, not_known, tag, playing, partway, played, added, brought_back, made_here, unchecked, no_link, unverified, fading, visionary,
-         protected, airing, season_of_year)
+def last_of_kind(t, around):
+    main = next(iter(genres(t.genres)), "")
+    if t.last is not None and around.kinds.get(main) == 1:
+        return Reason("last_of_kind", f"the last {main} here")
 
 
-def why(title, around):
-    """Every Reason it stays; none: it may leave when its room is needed."""
-    return [reason for rule in RULES if (reason := rule(title, around))]
+def own_183(t, around):
+    at = _his(t, around)
+    if not t.times and _within(at, UNSEEN, around) and not _within(at, MONTH, around):
+        return Reason("own_183", f"the viewer added it {_ago(at, around)} and hasn't seen it yet")
+
+
+def partway(t, around):
+    if _within(t.partway, PARTWAY, around):
+        return Reason("partway", f"someone stopped in the middle of it {_ago(t.partway, around)}")
+
+
+def own_arrival_28(t, around):
+    if t.last is None and _within(at := around.arrivals.get(t.guid), ARRIVED, around):
+        return Reason("own_arrival_28", f"you brought it in {_ago(at, around)}")
+
+
+def kept_longer(t, around):
+    held = [until for until, reason in _held(t, around) if reason == LONGER]
+    if held:
+        end = f", until {(day := date.fromisoformat(max(held))).day} {day:%B}" if all(held) else ""
+        return Reason("kept_longer", "you kept it longer" + end)
+
+
+def played_90(t, around):
+    if _within(t.own_last, PLAYED, around):
+        return Reason("played_90", f"the viewer played it {_ago(t.own_last, around)}")
+
+
+RULES = (kept, not_known, tag, playing, made_here, unchecked, no_link, unverified, fading, visionary, protected,
+         month, others_90, comfort, new_season, season_of_year, last_of_kind, own_183, partway, own_arrival_28, kept_longer, played_90)
+
+
+def why(title, around, waits=""):
+    """Every Reason it stays; none: it may leave. waits: what the room is for, "A" to "D", once the titles without a reason weren't
+    enough: the rules that give way to that are left out."""
+    return [reason for rule in RULES if (reason := rule(title, around)) and not (waits and waits in reason.gives)]

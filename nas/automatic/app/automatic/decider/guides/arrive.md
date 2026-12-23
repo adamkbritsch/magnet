@@ -19,12 +19,12 @@ The lists "New" and "Offloaded" hold what could come in this week. "Room" says h
 
 ## Old friend or new title
 
-An offloaded title the viewer once played beats a new one that fits equally well, because they chose it once already.
+When an offloaded title and a new one answer the same wish, put the offloaded one first: the viewer chose it once already.
 
 ## The right moment
 
 - When the viewer is partway through a set, its next part comes first of all.
-- A show comes in before its new season starts.
+- There is usually one place for a show. An offloaded show whose new season starts in the coming weeks takes it, ahead of every new show.
 - A title for a holiday comes three to four weeks ahead.
 
 ## Balance
@@ -35,4 +35,4 @@ An offloaded title the viewer once played beats a new one that fits equally well
 
 ## Against a rule
 
-This short list holds films that one rule keeps out, and `rule` names it. One of them may still come in, when something in its row outweighs that rule for this viewer. For example: they never finish that genre, but this one has the makers of two films they loved, and a high score from many people. `why` names both sides. Most weeks none of them earns it, and then you take none.
+This short list holds films that one rule keeps out, and `rule` names it. One of them may still come in, when something in its row outweighs that rule for this viewer. For example: they never finish that genre, but this one has the makers of two films they loved, and a high score from many people. `why` names both sides. A holiday title out of its season waits for the next one: only the viewer's own words outweigh that. Most weeks none of them earns it, and then you take none.

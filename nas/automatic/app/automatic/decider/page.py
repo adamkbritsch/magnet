@@ -99,8 +99,23 @@ ONLY_AT_TIMES = re.findall(r'"([^"]+)"', re.search(r"which\s+this\s+page\s+doesn
 # The sentence of the second question, for what waits: A to D.
 WAITS = {why: f"{words} " + " ".join(re.search(r'followed by "([^"]+)"', PAGES)[1].split())
          for why, words in re.findall(r'^  - ([A-D]): "(.+)"$', PAGES, re.M)}
+# {a rule's code: what it gives way to}: A to D as in WAITS. AGAINST: the codes that speak against a title that would come.
+_TABLES = [re.findall(r"^\| `(\w+)` \|.*\| ([^|]+) \|$", table, re.M) for table in PAGES.split("| Code | It speaks ")[1:]]
+GIVES = {code: "".join(re.findall(r"\b[A-D]\b", ways)) for rows in _TABLES for code, ways in rows}
+AGAINST = [code for code, _ in _TABLES[1]]
 WORDS = _the_form("look")["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
 TITLE = _the_form("rows")["properties"]["first"]["items"]["properties"]["title"]["maxLength"]     # a longer one couldn't be given back
+
+
+def age(at, now):
+    """How long ago, in the page's words: "today", "1 day", "5 weeks", "3 months", "4 years"; "never" without a time."""
+    if at is None:
+        return "never"
+    days = max(0, int((now - at) // 86400))
+    for most, length, word in ((1, 0, ""), (14, 1, "day"), (91, 7, "week"), (3 * 365, 365 / 12, "month"), (1e9, 365, "year")):
+        if days < most:
+            n = int(days // length) if length else 0
+            return f"{n} {word}{'' if n == 1 else 's'}" if n else "today"
 
 
 def columns(head):

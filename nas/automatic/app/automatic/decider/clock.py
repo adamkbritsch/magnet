@@ -61,21 +61,25 @@ def _day(rule, year):
     return date(year, int(month), int(day))
 
 
-def _when(days):
+def next_days(day: date, days: str = US_DAYS) -> dict:
+    """{a holiday: its next date, today included}, the nearest first. days: "Name=rule|Name=rule"."""
+    found = {}
+    for entry in days.split("|"):
+        name, _, rule = entry.partition("=")
+        found[name.strip()] = next(d for d in (_day(rule.strip(), year) for year in (day.year, day.year + 1)) if d >= day)
+    return dict(sorted(found.items(), key=lambda one: (one[1], one[0])))
+
+
+def when(days):
+    """How far ahead, in the page's words."""
     if days < 2:
         return ("today", "tomorrow")[days]
     return f"in {days} days" if days < 14 else f"in {days // 7} weeks"
 
 
 def today_line(day: date, days: str = US_DAYS) -> str:
-    """The page's line about today, as PAGES.md has it. days: "Name=rule|Name=rule"."""
-    coming = []
-    for entry in days.split("|"):
-        name, _, rule = entry.partition("=")
-        for year in (day.year, day.year + 1):
-            left = (_day(rule.strip(), year) - day).days
-            if 0 <= left <= AHEAD_DAYS:
-                coming.append((left, name.strip()))
+    """The page's line about today, as PAGES.md has it."""
+    coming = [(left, name) for name, on in next_days(day, days).items() if (left := (on - day).days) <= AHEAD_DAYS]
     season = ("Winter", "Spring", "Summer", "Autumn")[day.month % 12 // 3]
-    ahead = ", ".join(f"{name} {_when(left)}" for left, name in sorted(coming)) or "nothing special"
+    ahead = ", ".join(f"{name} {when(left)}" for left, name in coming) or "nothing special"
     return f"{day:%A}, {day.day} {day:%B} {day.year}. {season}. Coming up: {ahead}."
