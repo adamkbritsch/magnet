@@ -210,12 +210,16 @@ class Room(Library):
         self.add(f"{OWN_SHOWS}/{SHOW}", a_show())
         self.add(f"{FILMS}/Gullwing (2022)", a_film(title="Gullwing", year=2022, imdb="tt0000022", size=30 * GB))
         self.assertEqual(self.room(), [
-            {"path": "/queue/Disk2", "size": 1000 * GB, "free": 400 * GB, "goal": 90, "movies": 20 * GB, "shows": 8 * GB, "visiting": 30 * GB, "other": 542 * GB},
-            {"path": "/queue/Disk3", "size": 500 * GB, "free": 500 * GB, "goal": 90, "movies": 0, "shows": 0, "visiting": 0, "other": 0}])
+            {"path": "/queue/Disk2", "size": 1000 * GB, "free": 400 * GB, "goal": 90, "episodes": None, "movies": 20 * GB, "shows": 8 * GB, "visiting": 30 * GB, "other": 542 * GB},
+            {"path": "/queue/Disk3", "size": 500 * GB, "free": 500 * GB, "goal": 90, "episodes": None, "movies": 0, "shows": 0, "visiting": 0, "other": 0}])
 
     def test_a_volume_has_the_goal_the_owner_set(self):
         Goals(self.store, self.disks, print).set("/queue/Disk3", 80)
         self.assertEqual([v["goal"] for v in self.room()], [90, 80])
+
+    def test_a_volume_has_the_coming_episodes_as_they_were_last_counted(self):
+        Goals(self.store, self.disks, print).expect({"/queue/Disk3": 12 * GB})
+        self.assertEqual([v["episodes"] for v in self.room()], [0, 12 * GB], "counted, and none come to the first")
 
     def test_a_title_on_two_volumes_counts_on_each_for_what_lies_there(self):
         self.add(f"{SHOWS}/{SHOW}", a_show(seasons=(2,)))

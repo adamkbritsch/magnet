@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from .decider.goal import GOAL, GOALS
+from .decider.goal import EPISODES, GOAL, GOALS
 from .nfo.doc import MovieDoc, NfoUnreadable
 from .nfo.redo import _made_here
 from .nfo.units import key_parts
@@ -229,8 +229,9 @@ class Titles:
 
     def room(self):
         """What fills each volume, in bytes: the films and shows that stay, those that visit, and everything else; and the owner's goal for
-        it, in percent. One that can't be read is left out, and so is a second path to the same disk."""
-        filled, seen, out, goals = {}, set(), [], self.store.get(GOALS) or {}
+        it, in percent, and what the coming month's episodes will take, None until that was counted once. One that can't be read is left out, and
+        so is a second path to the same disk."""
+        filled, seen, out, goals, ahead = {}, set(), [], self.store.get(GOALS) or {}, self.store.get(EPISODES)
         known, reading = self._summaries()                  # what isn't read yet is among everything else
         for item, s in known:
             shelf = "visiting" if _home(item["path"]) == VISITING else SHELVES[item["kind"]]
@@ -245,6 +246,7 @@ class Titles:
                 continue
             seen.add(device)
             by = {k: filled.get(path, {}).get(k, 0) for k in ("movies", "shows", "visiting")}
-            out.append({"path": path, "size": size, "free": free, "goal": goals.get(path, GOAL), **by,
+            out.append({"path": path, "size": size, "free": free, "goal": goals.get(path, GOAL),
+                        "episodes": None if ahead is None else ahead.get(path, 0), **by,
                         "other": max(0, size - free - sum(by.values()))})
         return {"volumes": out, "reading": reading}
