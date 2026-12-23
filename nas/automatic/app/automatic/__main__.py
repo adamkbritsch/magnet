@@ -104,8 +104,9 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
     threading.Thread(target=watch_run, args=(ctx,), name="nfo-watch", daemon=True, kwargs={
         "finder": sorter.torrent_for, "archive_dir": os.path.join(env("DATA_DIR", "/data"), "nfo-archive")}).start()
     if nfo_check_enabled():
-        from .nfo import search
+        from .nfo import check, search
         threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
+        threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
     if library_move_enabled() and px:
         from .library_move import LibraryMove, in_flight
         from .nfo.renames import record_rename

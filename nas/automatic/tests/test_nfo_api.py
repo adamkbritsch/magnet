@@ -533,13 +533,27 @@ class Startup(unittest.TestCase):
         self.assertFalse(self.api.library_move.visionary.status()["on"] or self.api.library_move.visionary.follows)
 
     def test_start_nfo_starts_the_checker_only_with_its_switch(self):
-        from automatic.nfo import search
+        """The searches and the link checks, each in its own thread."""
+        from unittest import mock
+        from automatic.nfo import check, search
         _, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": ""})
         self.assertEqual([n for n, _, _ in started], ["nfo", "nfo-watch"])
         ctx, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": "true"})
-        self.assertEqual([n for n, _, _ in started], ["nfo", "nfo-watch", "nfo-check"])
+        self.assertEqual([n for n, _, _ in started], ["nfo", "nfo-watch", "nfo-check", "nfo-links"])
         self.assertIs(started[2][1], search.run)
         self.assertIs(started[2][2][0], ctx)
+        for name, target, args in started[2:]:
+            ran = []
+
+            class Stop(Exception):
+                pass
+
+            def stop(_):
+                raise Stop
+            with mock.patch.object(search, "tick", lambda c: ran.append(("search", c)) or 1), \
+                    mock.patch.object(check, "tick", lambda c: ran.append(("check", c)) or 1), self.assertRaises(Stop):
+                target(*args, sleep=stop)
+            self.assertEqual(ran, [({"nfo-check": "search", "nfo-links": "check"}[name], ctx)], name)
 
     def test_start_nfo_wires_every_hook_and_starts_both_threads(self):
         from unittest import mock
