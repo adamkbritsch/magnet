@@ -182,7 +182,7 @@ def make_decider(store, data, plex):
     clock, zone = owner_clock()
     keys = KeyFile(data)
     libraries = [name.strip() for name in os.environ.get("DECIDER_LIBRARIES", "").split("|") if name.strip()]
-    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=libraries, log=log,
+    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=libraries, log=log, private=os.path.join(data, "decider"),
                    rows=os.environ.get("DECIDER_ROWS", "").strip().lower() == "on",
                    sections=lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
 

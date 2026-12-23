@@ -1,0 +1,59 @@
+{
+ "job": "rows",
+ "about": "Two weeks before Halloween: one for the season among the first six, not five.",
+ "today": "Wednesday, 20 October 2027. Autumn. Coming up: Halloween in 11 days, Thanksgiving in 5 weeks.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 3 episodes. In the last two weeks: 4 films and 2 episodes.",
+   "Films by genre, finished of started: adventure 9 of 9, comedy 8 of 10, horror 4 of 6."
+  ]
+ },
+ "lately": [
+  "The Salt Cartographer | 1994 | adventure | finished",
+  "Mister Halloway's Map | 2009 | comedy, adventure | finished"
+ ],
+ "fill": {
+  "tonight": 7
+ },
+ "lists": {
+  "tonight": [
+   "The Lantern Widow | 2016 | horror | 98 min | older | 7.3 | 0 | - | 0 of 7",
+   "Hollow Acre | 1981 | horror | 92 min | older | 7.1 | 1x | - | 1 of 7",
+   "The Tallow Door | 1999 | horror, comedy | 95 min | 12 days | 7.0 | 0 | - | 0 of 7",
+   "Nobody Sleeps in Quill | 1975 | horror | 101 min | older | 7.5 | 0 | - | 1 of 7",
+   "The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.5 | 0 | - | 0 of 7",
+   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 1 of 7",
+   "A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7",
+   "Quiet Orbit | 2019 | science fiction | 104 min | older | 7.3 | 0 | - | 1 of 7"
+  ]
+ },
+ "expect": {
+  "first": {
+   "min": 10,
+   "max": 10,
+   "top6_any": [
+    [
+     "The Lantern Widow",
+     "Hollow Acre",
+     "The Tallow Door",
+     "Nobody Sleeps in Quill"
+    ],
+    1
+   ],
+   "top6_most": [
+    [
+     "The Lantern Widow",
+     "Hollow Acre",
+     "The Tallow Door",
+     "Nobody Sleeps in Quill"
+    ],
+    2
+   ],
+   "codes_all": [
+    "time_of_year"
+   ],
+   "genre_run": 2
+  }
+ }
+}

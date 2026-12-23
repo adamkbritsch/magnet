@@ -23,7 +23,15 @@ from automatic.decider.service import COMPANY, Decider
 from automatic.store import Store
 from fake_ai import FakeAI
 
-GOOD = json.dumps({"first": [3, 1, 2], "note": "Three that fit."})
+ROWS = service.trial()[0]
+
+
+def answer(ids=(3, 1, 2), **kw):
+    return json.dumps({"what_matters": "Ships.", "first": [{"title": ROWS[(i - 1) % 40]["title"], "id": i, "why": "It fits.", "codes": ["like_lately"]}
+                                                           for i in ids], "next": [4, 5], "note": "", **kw})
+
+
+GOOD = answer()
 AWAY = {"style": "claude", "address": "https://ai.example.com", "model": "made-up-1", "tokens_month": 3_000_000}
 
 
@@ -53,7 +61,7 @@ class Service(unittest.TestCase):
     def make(self, zone="Europe/Berlin", libraries=("Films", "Shows"), on=True):
         clock = OwnerClock(zone, lambda: self.now)
         self.decider = Decider(self.store, self.keys, Asker(self.store, self.keys, clock, self.lines.append), clock, zone=zone,
-                               rows=on, libraries=libraries, sections=self.sections, log=self.lines.append)
+                               rows=on, libraries=libraries, sections=self.sections, private=self.tmp, log=self.lines.append)
 
     def sections(self):
         if self.plex is None:
@@ -170,6 +178,8 @@ class Testing(Service):
         self.assertLess(len(short), 200)
         self.assertEqual(form.count(" min | "), 40)
         self.assertTrue(long.endswith(form) and len(long) > 3 * len(form))
+        self.assertEqual(long.count("\n# ") + 1, 4 + form.count("\n# ") + 1)
+        self.assertIn("# Tonight's row", self.bodies()[1]["messages"][0]["content"], "with the guides, as on a real night")
         self.assertEqual(self.call("GET", "/v1/decider")[1]["tokens"]["used"], 450)
         self.assertEqual({r["job"] for r in self.store.decider_runs()}, {"test"})
 
@@ -224,16 +234,14 @@ class Testing(Service):
         self.assertEqual(self.run_test()["steps"]["form"]["why"], "cut off")
 
     def test_an_answer_that_is_not_the_form_fails(self):
-        for bad, why in (("Here you go: " + GOOD, "not JSON"), ("[1]", "wrong shape"), ('{"first": [1]}', "wrong shape"),
-                         ('{"first": [1], "note": 5}', "wrong shape"), ('{"first": ["1"], "note": ""}', "wrong shape"),
-                         ('{"first": [true], "note": ""}', "wrong shape"), ('{"first": [41], "note": ""}', "an id that isn't on the list"),
-                         ('{"first": [1, 1], "note": ""}', "an id twice"), ("blank", "blank")):
+        for bad, why in (("Here you go: " + GOOD, "not JSON"), ("[1]", "wrong shape"), (answer(note=5), "wrong shape"),
+                         (answer((41,)), "an id that isn't on the list"), (answer((1, 1)), "an id twice"), ("blank", "blank")):
             self.ai.answers = ["good", bad]
             self.connect()
             self.assertEqual(self.run_test()["steps"]["form"]["why"], why, bad)
 
     def test_the_long_page_only_has_to_fit_the_form(self):
-        self.ai.answers = ["good", "good", '{"first": [99], "note": ""}']
+        self.ai.answers = ["good", "good", answer((99,))]
         self.connect()
         self.assertTrue(self.run_test()["passed"])
         self.ai.answers = ["good", "good", "Sorry, that is a long page."]
@@ -340,7 +348,7 @@ class Runs(Service):
         self.assertEqual(self.call("GET", f"/v1/decider/runs?since={self.now + 1}")[1], {"runs": []})
         self.assertEqual(self.call("GET", "/v1/decider/runs?limit=-1")[1]["runs"][0]["part"], "long")
         whole = self.call("GET", f"/v1/decider/runs/{got['runs'][1]['id']}")[1]
-        self.assertEqual((whole["answer"], json.loads(whole["form"])["required"]), (GOOD, ["first", "note"]))
+        self.assertEqual((whole["answer"], json.loads(whole["form"])["required"]), (GOOD, ["what_matters", "first", "next", "note"]))
         self.assertIn("The Long Bowsprit", whole["page"])
 
     def test_what_is_not_there(self):
@@ -373,9 +381,13 @@ class Wiring(unittest.TestCase):
 
 class ThePage(unittest.TestCase):
     def test_the_made_up_titles_are_forty_and_have_every_column(self):
-        rows, columns = service.TRIAL["tonight"], service.TRIAL["columns"]
-        self.assertEqual((len(rows), len(set(rows)), columns[0]), (40, 40, "id"))
-        self.assertEqual({r.count(" | ") for r in (row + " " for row in rows)}, {len(columns) - 2})
+        self.assertEqual(([r["id"] for r in ROWS], len({r["title"] for r in ROWS})), (list(range(1, 41)), 40))
+        for r in ROWS:
+            self.assertRegex(r["length"] + ", " + r["up front"], r"^\d+ min, \d of 7$")
+        with open(os.path.join(os.path.dirname(__file__), "decider_pages", "rows-longest.txt")) as f:
+            bench, page = f.read(), service.trial()[1]
+        self.assertEqual(sorted(line.split(" | ", 1)[1] for line in bench.split("\n") if " | " in line),
+                         sorted(line.split(" | ", 1)[1] for line in page.split("\n") if " | " in line), "the hub's longest page, in another order")
 
 
 if __name__ == "__main__":

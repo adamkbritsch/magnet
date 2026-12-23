@@ -1,0 +1,52 @@
+{
+ "job": "rows",
+ "about": "A new title that fits goes near the front; a stale one and an unseen part two stay out of the first ten.",
+ "today": "Tuesday, 20 April 2027. Spring. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, drama 2 of 8, horror 0 of 3."
+  ]
+ },
+ "lately": [
+  "Signal from Ostra | 2021 | science fiction | finished",
+  "Quiet Orbit | 2019 | science fiction | finished",
+  "Low Tide Detectives | 2014 | crime, comedy | watching"
+ ],
+ "fill": {
+  "tonight": 14
+ },
+ "lists": {
+  "tonight": [
+   "Night Shift at Pallas | 1983 | science fiction | 101 min | 3 days | 7.7 | 0 | - | 0 of 7",
+   "The Salt Cartographer | 1994 | adventure | 112 min | 6 days | 7.6 | 0 | - | 1 of 7",
+   "Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 1 of 7",
+   "Bright Engines | 2018 | action, science fiction | 109 min | older | 7.0 | 2x | - | 2 of 7",
+   "Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 1 of 7",
+   "A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7",
+   "The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 6 of 7",
+   "Ash Harbour II | 2016 | action | 121 min | older | 8.4 | 0 | 2 of 3, part 1 not seen | 0 of 7"
+  ]
+ },
+ "expect": {
+  "first": {
+   "min": 10,
+   "max": 10,
+   "must": [
+    "Night Shift at Pallas"
+   ],
+   "top6_any": [
+    [
+     "Night Shift at Pallas"
+    ],
+    1
+   ],
+   "never": [
+    "The Marble Swimmer",
+    "Ash Harbour II"
+   ],
+   "genre_run": 2
+  }
+ }
+}

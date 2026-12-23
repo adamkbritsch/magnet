@@ -1,0 +1,51 @@
+{
+ "job": "rows",
+ "about": "Parts of a series: no part before the one they haven't seen, and never two parts side by side.",
+ "today": "Monday, 13 September 2027. Autumn. Coming up: Halloween in 6 weeks.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, drama 2 of 8, horror 0 of 3."
+  ]
+ },
+ "fill": {
+  "tonight": 9
+ },
+ "lately": [
+  "The Long Tally, Book One | 1977 | drama, crime | finished",
+  "Quiet Orbit | 2019 | science fiction | finished"
+ ],
+ "lists": {
+  "tonight": [
+   "The Iron Fen, Part One | 2005 | fantasy | 131 min | older | 7.8 | 0 | 1 of 3 | 0 of 7",
+   "The Iron Fen, Part Two | 2008 | fantasy | 128 min | older | 8.1 | 0 | 2 of 3, part 1 not seen | 0 of 7",
+   "The Iron Fen, Part Three | 2011 | fantasy | 138 min | older | 8.3 | 0 | 3 of 3, part 2 not seen | 1 of 7",
+   "The Long Tally, Book Two | 1979 | drama, crime | 119 min | 5 days | 7.7 | 0 | 2 of 3, part 1 seen | 0 of 7",
+   "The Long Tally, Book Three | 1983 | drama, crime | 124 min | 5 days | 7.5 | 0 | 3 of 3, part 2 not seen | 0 of 7",
+   "Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 1 of 7",
+   "Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 1 of 7",
+   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 2 of 7"
+  ]
+ },
+ "expect": {
+  "first": {
+   "min": 10,
+   "max": 10,
+   "must": [
+    "The Long Tally, Book Two"
+   ],
+   "top6_any": [
+    [
+     "The Long Tally, Book Two"
+    ],
+    1
+   ],
+   "never": [
+    "The Iron Fen, Part Two",
+    "The Iron Fen, Part Three",
+    "The Long Tally, Book Three"
+   ]
+  }
+ }
+}

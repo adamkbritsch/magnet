@@ -1,0 +1,51 @@
+# Today
+
+Monday, 7 June 2027. Summer. Coming up: nothing special.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 9 episodes.
+- Films by genre, finished of started: comedy 11 of 12, adventure 9 of 10, science fiction 7 of 8, horror 0 of 5.
+
+# The last two weeks
+
+title | year | genres | what they did
+The Orchard Thief | 1959 | comedy | finished
+The Salt Cartographer | 1994 | adventure | finished
+
+# Tonight's list
+
+id | title | year | genres | length | came | score | played | series | up front | note
+13 | Mister Halloway's Map | 2009 | comedy, adventure | 94 min | older | 7.1 | 3x | - | 1 of 7 |
+2 | The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.5 | 0 | - | 1 of 7 |
+14 | Saffron Letters | 1998 | action | 123 min | older | 6.8 | 0 | - | 0 of 7 |
+7 | Quarry House | 1964 | history | 96 min | older | 6.5 | 0 | - | 0 of 7 |
+4 | Marlow Line | 1966 | comedy | 93 min | older | 6.6 | 0 | - | 0 of 7 |
+10 | The Magpie Tax | 1963 | comedy, crime | 96 min | 3 days | 7.2 | 0 | - | 0 of 7 |
+12 | Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 2 of 7 |
+5 | Quiet Orbit | 2019 | science fiction | 104 min | older | 7.3 | 0 | - | 1 of 7 |
+9 | Beacon Company | 1999 | drama | 120 min | older | 6.4 | 0 | - | 0 of 7 |
+3 | Fathoms Under | 2020 | horror | 109 min | 2 days | 7.9 | 0 | - | 0 of 7 |
+6 | Linden Hill | 1969 | comedy | 91 min | older | 6.6 | 0 | - | 1 of 7 |
+1 | Beacon Hill | 1998 | romance | 100 min | older | 6.5 | 0 | - | 2 of 7 |
+8 | Gravel Affair | 1987 | romance | 91 min | older | 6.3 | 0 | - | 2 of 7 |
+11 | Cobble Letters | 1998 | drama | 101 min | older | 6.6 | 0 | - | 2 of 7 |
+15 | Marlow Winter | 1982 | thriller | 117 min | older | 6.5 | 0 | - | 0 of 7 |
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "first": [{"title": "...", "id": 7, "why": "...", "codes": ["just_arrived"]}, {"title": "...", "id": 22, "why": "...", "codes": ["like_lately"]}], "next": [15, 3, 9], "note": ""}
+
+- `first`: the ten titles at the front, in order. Fewer when the list is shorter.
+- `next`: up to 20 more ids, in order. No id from `first`, and no id twice.
+- Codes: own_words, just_arrived, like_lately (fits the last two weeks), like_played_again, same_makers, next_in_set, time_of_year, good_scores, something_else (different from the titles around it).

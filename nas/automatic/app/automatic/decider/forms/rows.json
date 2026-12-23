@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["what_matters", "first", "next", "note"],
+  "properties": {
+    "what_matters": {"type": "string", "maxLength": 400},
+    "first": {
+      "type": "array", "minItems": 0, "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "id", "why", "codes"],
+        "properties": {
+          "title": {"type": "string", "maxLength": 120},
+          "id": {"type": "integer", "enum": ["@tonight"]},
+          "why": {"type": "string", "maxLength": 120},
+          "codes": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "enum": ["own_words", "just_arrived", "like_lately", "like_played_again", "same_makers", "next_in_set", "time_of_year", "good_scores", "something_else"]}}
+        }
+      }
+    },
+    "next": {"type": "array", "minItems": 0, "maxItems": 20, "items": {"type": "integer", "enum": ["@tonight"]}},
+    "note": {"type": "string", "maxLength": 300}
+  }
+}

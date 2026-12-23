@@ -1,0 +1,35 @@
+{
+ "job": "rows",
+ "about": "Only seven titles tonight: seven in front, none invented, none twice.",
+ "today": "Sunday, 9 May 2027. Spring. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": []
+ },
+ "lately": [
+  "Bright Engines | 2018 | action, science fiction | finished"
+ ],
+ "lists": {
+  "tonight": [
+   "Quiet Orbit | 2019 | science fiction | 104 min | 2 days | 7.3 | 0 | - | 0 of 7",
+   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 3 of 7",
+   "Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 2 of 7",
+   "Winter at Corvane | 1987 | drama | 122 min | older | 7.0 | 0 | - | 4 of 7",
+   "The Salt Cartographer | 1994 | adventure | 112 min | older | 7.6 | 0 | - | 3 of 7",
+   "Sister Lightning | 2012 | action | 118 min | older | 6.4 | 0 | - | 1 of 7",
+   "The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 2 of 7"
+  ]
+ },
+ "expect": {
+  "first": {
+   "min": 7,
+   "max": 7,
+   "top6_any": [
+    [
+     "Quiet Orbit"
+    ],
+    1
+   ]
+  }
+ }
+}

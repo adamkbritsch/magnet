@@ -1,0 +1,41 @@
+# Today
+
+Sunday, 9 May 2027. Spring. Coming up: nothing special.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+Nothing yet.
+
+# The last two weeks
+
+title | year | genres | what they did
+Bright Engines | 2018 | action, science fiction | finished
+
+# Tonight's list
+
+id | title | year | genres | length | came | score | played | series | up front | note
+1 | Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 2 of 7 |
+6 | The Salt Cartographer | 1994 | adventure | 112 min | older | 7.6 | 0 | - | 3 of 7 |
+2 | Quiet Orbit | 2019 | science fiction | 104 min | 2 days | 7.3 | 0 | - | 0 of 7 |
+5 | The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 3 of 7 |
+4 | The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 2 of 7 |
+7 | Sister Lightning | 2012 | action | 118 min | older | 6.4 | 0 | - | 1 of 7 |
+3 | Winter at Corvane | 1987 | drama | 122 min | older | 7.0 | 0 | - | 4 of 7 |
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "first": [{"title": "...", "id": 7, "why": "...", "codes": ["just_arrived"]}, {"title": "...", "id": 22, "why": "...", "codes": ["like_lately"]}], "next": [15, 3, 9], "note": ""}
+
+- `first`: the ten titles at the front, in order. Fewer when the list is shorter.
+- `next`: up to 20 more ids, in order. No id from `first`, and no id twice.
+- Codes: own_words, just_arrived, like_lately (fits the last two weeks), like_played_again, same_makers, next_in_set, time_of_year, good_scores, something_else (different from the titles around it).

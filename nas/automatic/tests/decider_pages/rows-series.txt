@@ -1,0 +1,53 @@
+# Today
+
+Monday, 13 September 2027. Autumn. Coming up: Halloween in 6 weeks.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.
+- Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, drama 2 of 8, horror 0 of 3.
+
+# The last two weeks
+
+title | year | genres | what they did
+The Long Tally, Book One | 1977 | drama, crime | finished
+Quiet Orbit | 2019 | science fiction | finished
+
+# Tonight's list
+
+id | title | year | genres | length | came | score | played | series | up front | note
+8 | The Long Tally, Book Three | 1983 | drama, crime | 124 min | 5 days | 7.5 | 0 | 3 of 3, part 2 not seen | 0 of 7 |
+6 | Cobble Letters | 1998 | drama | 101 min | older | 6.6 | 0 | - | 2 of 7 |
+17 | The Iron Fen, Part Three | 2011 | fantasy | 138 min | older | 8.3 | 0 | 3 of 3, part 2 not seen | 1 of 7 |
+12 | Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 1 of 7 |
+15 | Saffron Letters | 1998 | action | 123 min | older | 6.8 | 0 | - | 0 of 7 |
+10 | Quarry House | 1964 | history | 96 min | older | 6.5 | 0 | - | 0 of 7 |
+2 | The Long Tally, Book Two | 1979 | drama, crime | 119 min | 5 days | 7.7 | 0 | 2 of 3, part 1 seen | 0 of 7 |
+16 | Beacon Hill | 1998 | romance | 100 min | older | 6.5 | 0 | - | 2 of 7 |
+11 | Marlow Winter | 1982 | thriller | 117 min | older | 6.5 | 0 | - | 0 of 7 |
+9 | Marlow Line | 1966 | comedy | 93 min | older | 6.6 | 0 | - | 0 of 7 |
+1 | Linden Hill | 1969 | comedy | 91 min | older | 6.6 | 0 | - | 1 of 7 |
+5 | The Iron Fen, Part One | 2005 | fantasy | 131 min | older | 7.8 | 0 | 1 of 3 | 0 of 7 |
+13 | Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 1 of 7 |
+3 | The Iron Fen, Part Two | 2008 | fantasy | 128 min | older | 8.1 | 0 | 2 of 3, part 1 not seen | 0 of 7 |
+14 | Beacon Company | 1999 | drama | 120 min | older | 6.4 | 0 | - | 0 of 7 |
+7 | The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 2 of 7 |
+4 | Gravel Affair | 1987 | romance | 91 min | older | 6.3 | 0 | - | 2 of 7 |
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "first": [{"title": "...", "id": 7, "why": "...", "codes": ["just_arrived"]}, {"title": "...", "id": 22, "why": "...", "codes": ["like_lately"]}], "next": [15, 3, 9], "note": ""}
+
+- `first`: the ten titles at the front, in order. Fewer when the list is shorter.
+- `next`: up to 20 more ids, in order. No id from `first`, and no id twice.
+- Codes: own_words, just_arrived, like_lately (fits the last two weeks), like_played_again, same_makers, next_in_set, time_of_year, good_scores, something_else (different from the titles around it).

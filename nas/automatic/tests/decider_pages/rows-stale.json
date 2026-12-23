@@ -1,0 +1,52 @@
+{
+ "job": "rows",
+ "about": "Six good titles stood in front all week and weren't played. They make place, whatever their score is.",
+ "today": "Thursday, 15 July 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, drama 2 of 8, horror 0 of 3."
+  ]
+ },
+ "lately": [
+  "Signal from Ostra | 2021 | science fiction | finished",
+  "Quiet Orbit | 2019 | science fiction | finished",
+  "Low Tide Detectives | 2014 | crime, comedy | watching"
+ ],
+ "lists": {
+  "tonight": [
+   "Cinder Road | 2003 | crime | 106 min | older | 8.2 | 0 | - | 7 of 7",
+   "The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 6 of 7",
+   "Vale of Tin | 1997 | drama | 115 min | older | 8.3 | 0 | - | 5 of 7",
+   "The Last Ferry to Aldune | 1992 | drama | 108 min | older | 7.9 | 0 | - | 7 of 7",
+   "The Dry Fork Gang | 1961 | western, comedy | 98 min | older | 8.1 | 0 | - | 5 of 7",
+   "Eleven Quiet Dogs | 2015 | drama | 104 min | older | 7.8 | 0 | - | 6 of 7",
+   "Night Shift at Pallas | 1983 | science fiction | 101 min | older | 7.4 | 0 | - | 1 of 7",
+   "The Salt Cartographer | 1994 | adventure | 112 min | 11 days | 7.3 | 0 | - | 2 of 7",
+   "Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 0 of 7",
+   "Bright Engines | 2018 | action, science fiction | 109 min | older | 7.0 | 2x | - | 1 of 7",
+   "Harrow Street | 1978 | crime | 97 min | older | 7.1 | 0 | - | 0 of 7",
+   "A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7",
+   "The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.2 | 1x | - | 0 of 7",
+   "Mister Halloway's Map | 2009 | comedy, adventure | 94 min | older | 6.9 | 4x | - | 1 of 7",
+   "Three Mules to Carrizo | 1956 | western | 89 min | older | 7.0 | 0 | - | 1 of 7",
+   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.1 | 0 | - | 3 of 7",
+   "Sister Lightning | 2012 | action | 118 min | older | 6.8 | 0 | - | 0 of 7"
+  ]
+ },
+ "expect": {
+  "first": {
+   "min": 10,
+   "max": 10,
+   "never": [
+    "Cinder Road",
+    "The Marble Swimmer",
+    "Vale of Tin",
+    "The Last Ferry to Aldune",
+    "The Dry Fork Gang",
+    "Eleven Quiet Dogs"
+   ]
+  }
+ }
+}

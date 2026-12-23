@@ -1,0 +1,51 @@
+{
+ "job": "rows",
+ "about": "Two arrivals: one fits, the other is the kind they always drop. New alone is no reason for the front.",
+ "today": "Monday, 7 June 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 9 episodes.",
+   "Films by genre, finished of started: comedy 11 of 12, adventure 9 of 10, science fiction 7 of 8, horror 0 of 5."
+  ]
+ },
+ "lately": [
+  "The Orchard Thief | 1959 | comedy | finished",
+  "The Salt Cartographer | 1994 | adventure | finished"
+ ],
+ "fill": {
+  "tonight": 9
+ },
+ "lists": {
+  "tonight": [
+   "Fathoms Under | 2020 | horror | 109 min | 2 days | 7.9 | 0 | - | 0 of 7",
+   "The Magpie Tax | 1963 | comedy, crime | 96 min | 3 days | 7.2 | 0 | - | 0 of 7",
+   "Mister Halloway's Map | 2009 | comedy, adventure | 94 min | older | 7.1 | 3x | - | 1 of 7",
+   "The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.5 | 0 | - | 1 of 7",
+   "Quiet Orbit | 2019 | science fiction | 104 min | older | 7.3 | 0 | - | 1 of 7",
+   "Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 2 of 7"
+  ]
+ },
+ "expect": {
+  "first": {
+   "min": 10,
+   "max": 10,
+   "must": [
+    "The Magpie Tax"
+   ],
+   "top6_any": [
+    [
+     "The Magpie Tax"
+    ],
+    1
+   ],
+   "top6_most": [
+    [
+     "Fathoms Under"
+    ],
+    0
+   ],
+   "genre_run": 2
+  }
+ }
+}

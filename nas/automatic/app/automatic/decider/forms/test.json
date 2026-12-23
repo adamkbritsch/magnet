@@ -1,16 +1,13 @@
 {
- "columns": [
-  "id",
-  "title",
-  "year",
-  "genres",
-  "length",
-  "came",
-  "score",
-  "played",
-  "series",
-  "up front",
-  "note"
+ "today": "Saturday, 6 February 2027. Winter. Coming up: Valentine's Day in 8 days, Easter in 7 weeks.",
+ "counted": [
+  "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+  "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3."
+ ],
+ "lately": [
+  "The Salt Cartographer | 1994 | adventure | finished",
+  "The Brass Meridian | 1968 | adventure, history | finished",
+  "Low Tide Detectives | 2014 | crime, comedy | watching"
  ],
  "tonight": [
   "Thistle Crossing | 1986 | romance | 110 min | older | 6.3 | 0 | - | 1 of 7 |",

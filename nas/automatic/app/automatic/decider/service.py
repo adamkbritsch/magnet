@@ -9,7 +9,9 @@ import time
 from dataclasses import asdict, replace
 
 from .ask import TEST_JOB, TIME_LIMIT_S, TOKENS
+from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
+from .page import columns, form_for, rows_page, system_text
 from .styles import Fault
 
 COMPANY = ("This AI belongs to a company. Every page goes to it: what you watched, the titles on the lists, and your own lines about your "
@@ -24,46 +26,25 @@ SHAPES = [{"shape": shape, "temperature": temperature, "limit": limit} for shape
 
 with open(os.path.join(os.path.dirname(__file__), "forms", "test.json"), encoding="utf-8") as f:
     TRIAL = json.load(f)                        # made-up titles
-IDS = range(1, len(TRIAL["tonight"]) + 1)
 SHORT_FORM = {"type": "object", "additionalProperties": False, "required": ["ok"], "properties": {"ok": {"type": "boolean"}}}
-TRIAL_FORM = {"type": "object", "additionalProperties": False, "required": ["first", "note"], "properties": {
-    "first": {"type": "array", "minItems": 0, "maxItems": 10, "items": {"type": "integer", "enum": list(IDS)}}, "note": {"type": "string"}}}
 
 
 class Conflict(Exception):
     """The API's 409."""
 
 
-def _table(head, columns, rows):
-    return "\n".join([f"# {head}", "", " | ".join(columns), *rows, "", ""])
+def _cells(head, lines):
+    names = columns(head)
+    return [dict(zip(names, [cell.strip() for cell in line.split(" | ")] + [""] * len(names))) for line in lines]
 
 
-def trial_pages():
-    """(the page of 40 titles, the longest page there will be)."""
-    page = _table("Tonight's list", TRIAL["columns"], [f"{i} | {row}" for i, row in zip(IDS, TRIAL["tonight"])]) + (
-        '# Your form\n\nAnswer with one JSON object in this shape, and nothing around it:\n\n{"first": [7, 22, 15], "note": "..."}\n\n'
-        "- `first`: the ids of the ten best titles for tonight, in order. No id twice.\n- `note`: one short line about the list.\n")
-    return page, "".join(_table(a["head"], a["columns"], a["rows"]) for a in TRIAL["above"]) + page
-
-
-def fits_trial(text):
-    try:
-        got = json.loads(text)
-    except ValueError:
-        return None, ["not JSON"]
-    if not (isinstance(got, dict) and set(got) == {"first", "note"} and isinstance(got["first"], list) and isinstance(got["note"], str)
-            and all(type(i) is int for i in got["first"])):
-        return None, ["wrong shape"]
-    return got, []
-
-
-def check_trial(text):
-    got, why = fits_trial(text)
-    if got and not set(got["first"]) <= set(IDS):
-        return None, ["an id that isn't on the list"]
-    if got and len(set(got["first"])) < len(got["first"]):
-        return None, ["an id twice"]
-    return got, why
+def trial():
+    """(tonight's 40 rows, their page, the longest page there will be)."""
+    rows = _cells("Tonight's list", [f"{i} | {line.removesuffix(' |')}" for i, line in enumerate(TRIAL["tonight"], 1)])
+    rows = [{**row, "id": int(row["id"])} for row in rows]
+    page = rows_page(TRIAL["today"], ([], TRIAL["counted"]), _cells("The last two weeks", TRIAL["lately"]), rows)
+    above = ["\n".join([f"# {a['head']}", "", " | ".join(a["columns"]), *a["rows"]]) for a in TRIAL["above"]]
+    return rows, page, "\n\n".join([*above, page])
 
 
 def _whole(value, least, most, what):
@@ -73,11 +54,11 @@ def _whole(value, least, most, what):
 
 
 class Decider:
-    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, sections, log):
-        """zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: Plex library
+    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, sections, private, log):
+        """private: the folder with the owner's own words and examples; zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: Plex library
         names; sections() -> {name: Plex's number}, and it may raise."""
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
-        self.zone, self.rows, self.libraries, self.sections = zone, rows, tuple(libraries), sections
+        self.zone, self.rows, self.libraries, self.sections, self.private = zone, rows, tuple(libraries), sections, private
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
 
@@ -162,17 +143,25 @@ class Decider:
             steps[name] = {"ok": not why, "seconds": round(time.monotonic() - start, 1), "why": why}
             start = time.monotonic()
         try:
-            settled, page, long_page = conn, *trial_pages()
+            rows, page, long_page = trial()
+            settled, form, (system, versions) = conn, form_for("rows", rows), system_text("rows", self.private)
+
+            def ask(one):
+                return self._ask(one, "form", page, form, rows_check(rows), system, versions)
+
+            def only_fits(text):
+                answer, why = fits(text, form)
+                return answer, [why] if why else []
             for name in STEPS:
                 try:
                     if name == "key":
                         self._short_question(conn)
                         why = ""
                     elif name == "form":
-                        settled, got = self._settle(conn, page)
+                        settled, got = self._settle(conn, ask)
                         month, why = (got.reply.tokens_in + got.reply.tokens_out) * REQUESTS_A_NIGHT * NIGHTS, got.why
                     else:
-                        why = self._ask(settled, "long", long_page, TRIAL_FORM, fits_trial).why
+                        why = self._ask(settled, "long", long_page, form, only_fits, system, versions).why
                 except Fault as fault:
                     why = fault.why
                 end(name, why)
@@ -194,8 +183,8 @@ class Decider:
         finally:
             self.testing = ""
 
-    def _ask(self, conn, part, page, form, check):
-        return self.asker.once(conn, TEST_JOB, part, "You answer with one JSON object and nothing around it.", page, form, check, {}, TIME_LIMIT_S)
+    def _ask(self, conn, part, page, form, check, system="You answer with one JSON object and nothing around it.", versions=None):
+        return self.asker.once(conn, TEST_JOB, part, system, page, form, check, versions or {}, TIME_LIMIT_S)
 
     def _short_question(self, conn):
         """Raises the Fault of an address, key or model that is wrong. What the provider takes is the next step's question."""
@@ -205,30 +194,31 @@ class Decider:
             if fault.status not in NOT_TAKEN:
                 raise
 
-    def _settle(self, conn, page):
+    @staticmethod
+    def _settle(conn, ask):
         """(the connection as this provider takes it, its answer). The first way of asking that it doesn't refuse; but a refusal
         can also mean "not now", so before a weaker way is kept, the full one is asked once more."""
-        def ask(one):
+        def tried(one):
             try:
-                return self._ask(one, "form", page, TRIAL_FORM, check_trial)
+                return ask(one)
             except Fault as fault:
                 if fault.status not in NOT_TAKEN:
                     raise
                 return fault
         ways = [replace(conn, **shape) for shape in (SHAPES if conn.style == "openai" else SHAPES[:1])]
         for way in ways:
-            got = ask(way)
+            got = tried(way)
             if not isinstance(got, Fault):
                 break
         else:
             raise got
         if way != ways[0]:
-            again = ask(ways[0])
+            again = tried(ways[0])
             if not isinstance(again, Fault):
                 way, got = ways[0], again
         if got.reply.why == "cut off" and way.max_tokens < LONG_ANSWER:
             way = replace(way, max_tokens=LONG_ANSWER)
-            got = self._ask(way, "form", page, TRIAL_FORM, check_trial)
+            got = ask(way)
         return way, got
 
     # ---- what was asked ----
