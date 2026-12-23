@@ -49,6 +49,7 @@ class NfoHooks:
 
     def __init__(self, store, roots, paths, log):
         self.store, self.roots, self.paths, self.log = store, roots, paths, log
+        self._films = {}                        # {a film's folder: (its movie.nfo's mtime, the film)}
 
     # -- the pieces --------------------------------------------------------------------------
     def _host(self, relay):
@@ -104,6 +105,19 @@ class NfoHooks:
         # Seen before (the sorter, the relay and a Mac note all report one copy): one row,
         # which gains the magnet if this report is the one that knows it.
         return self.store.nfo_add_magnet(*row)
+
+    @_guarded(lambda: None)
+    def film(self, folder):
+        """(title, year) of the film whose folder this is, by its movie.nfo; None without one that can be read."""
+        path = os.path.join(self._host(folder) or "", NFO_MOVIE)
+        try:
+            at = os.stat(path).st_mtime_ns
+            if self._films.get(folder, (None,))[0] != at:
+                doc = read_doc(path)
+                self._films[folder] = at, ((doc.title, doc.year) if doc.title else None)
+            return self._films[folder][1]
+        except (FileNotFoundError, NfoUnreadable):
+            return None
 
     # -- the hooks ---------------------------------------------------------------------------
     @_guarded(int)

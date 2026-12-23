@@ -6,6 +6,9 @@ import unittest
 from automatic import sorter as so
 from automatic.seasons import LibraryMap
 from automatic.sonarr import SonarrError
+from automatic.nfo.doc import MovieDoc, render
+from automatic.nfo.paths import Paths as NfoPaths
+from automatic.nfo.watch import NfoHooks
 from automatic.store import Store
 
 GB = 1024 ** 3
@@ -246,6 +249,78 @@ class Sorting(unittest.TestCase):
                                                     "path": "/queue/Disk2/Movies/Bay Collection/Quiet Bay (2015)"}]}
         got = self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)
         self.assertEqual(got["folder"], "/queue/Disk2/Movies/Bay Collection/Quiet Bay (2015)")
+
+    # What a film's folder holds is what its movie.nfo says; its name decides where there is none.
+    def nfo(self, folder, title, year):
+        """Writes folder's movie.nfo (or, without a title, one that can't be read) where the hooks read it."""
+        self.s.nfo = self.s.nfo or NfoHooks(self.store, lambda: None, NfoPaths(
+            {f"/queue/{v}": d for v, d in self.here.items()}, {}), lambda m: None)
+        host = self.s.nfo.paths.to_disk(folder)
+        os.makedirs(host, exist_ok=True)
+        with open(os.path.join(host, "movie.nfo"), "wb") as f:
+            f.write(render(MovieDoc(title=title, year=year)) if title else b"<movie")
+
+    def test_a_film_folder_is_joined_by_its_nfo_even_when_its_name_differs(self):
+        self.entry("/queue/Media/Movies", "Another Film (2001)", True)
+        folder = self.entry("/queue/Disk3/Movies", "Quiet Bay Redux (2015)", True)
+        self.nfo("/queue/Media/Movies/Another Film (2001)", "Another Film", 2001)
+        self.nfo(folder, "Quiet Bay", 2015)
+        self.assertEqual(self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)["folder"], folder)
+        self.nfo(folder, "Quiet Bay", 2005)
+        os.utime(os.path.join(self.s.nfo.paths.to_disk(folder), "movie.nfo"), (5, 5))
+        self.assertEqual(self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)["folder"],
+                         "/queue/Disk2/Movies/Quiet Bay (2015)", "read again once it has changed")
+
+    def test_the_folder_of_the_films_own_name_comes_before_another_its_nfo_names(self):
+        other = self.entry("/queue/Media/Movies", "Quiet Bay Redux (2015)", True)
+        folder = self.entry("/queue/Disk3/Movies", "Quiet Bay (2015)", True)
+        self.nfo(other, "Quiet Bay", 2015)
+        self.nfo(folder, "Quiet Bay", 2015)
+        self.assertEqual(self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)["folder"], folder)
+
+    def test_without_an_nfo_the_folder_name_decides_as_before(self):
+        folder = self.entry("/queue/Disk3/Movies", "Quiet Bay (2015)", True)
+        for title in (None, ""):
+            self.assertEqual(self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)["folder"], folder)
+            self.nfo(folder, title, 2015)           # then one that can't be read
+
+    def test_a_folder_whose_nfo_is_another_film_is_never_joined_whatever_its_name(self):
+        folder = self.entry("/queue/Disk3/Movies", "Quiet Bay (2015)", True)
+        self.nfo(folder, "Loud Bay", 2016)
+        self.assertEqual(self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)["folder"],
+                         "/queue/Disk2/Movies/Quiet Bay (2015)")
+        with self.assertRaisesRegex(ValueError, "Loud Bay"):    # where a new folder would be that very one
+            self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM, volume="/queue/Disk3")
+
+    def test_a_download_never_joins_a_film_folder_under_an_automated_folder(self):
+        self.relay.dirs.add("/queue/Disk3/movies-automated")
+        folder = self.entry("/queue/Disk3/movies-automated", "Quiet Bay (2015)", True)
+        self.nfo(folder, "Quiet Bay", 2015)
+        self.assertEqual(self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM)["folder"],
+                         "/queue/Disk2/Movies/Quiet Bay (2015)")
+
+    def test_keep_both_refuses_a_folder_whose_nfo_is_another_film(self):
+        movies, h = "/queue/Media/Movies", "9" * 40
+        folder = self.entry(movies, "Old Film (2011)", True)
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)], category="Movies")
+        self.assertEqual(len(self.s.replace_candidates(h, "Movies")["candidates"]), 1)
+        self.s.replace_when_done(h, folder, "beside")
+        self.nfo(folder, "Older Film", 2011)
+        self.s.nfo.sorter_done = lambda *a, **k: None
+        self.s.tick()
+        self.assertEqual((self.store.get("sorter.torrents")[h]["status"], self.relay.jobs), ("refused", []))
+        self.assertEqual(self.s.replace_candidates(h, "Movies")["candidates"], [], "nor is it offered")
+
+    def test_keep_both_takes_a_folder_whose_film_goes_by_plexs_title(self):
+        movies, h = "/queue/Media/Movies", "9" * 40
+        folder = self.entry(movies, "Old Film (2011)", True)
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)], category="Movies")
+        self.store.put("sorter.matched", {h: {"category": "Movies", "ok": True, "plex": ["The Old Film", 2011]}})
+        self.nfo(folder, "The Old Film", 2011)
+        self.s.nfo.sorter_done = lambda *a, **k: None
+        self.s.replace_when_done(h, folder, "beside")
+        self.s.tick()
+        self.assertEqual(self.relay.jobs, [(1, "/seedbox/downloads/Old.Film.2011.2160p.WEB-GRP", folder)])
 
     def test_place_movies_makes_a_new_folder_on_the_roomiest_volume_or_the_one_given(self):
         got = self.place_movie("Sky-Hook (2011) [1080p WEB-DL x264 AAC 2.0]", self.FILM)

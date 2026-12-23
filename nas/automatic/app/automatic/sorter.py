@@ -760,7 +760,7 @@ class Sorter:
         if t is None:
             raise ValueError("qBittorrent does not have that torrent")
         try:
-            found = self._lookalikes(t.get("name") or "", cat)
+            found = self._lookalikes(t, cat)
         except RelayError as e:
             raise ValueError(str(e)) from None
         asking = self.store.get("sorter.asking", {})
@@ -791,9 +791,9 @@ class Sorter:
                 return []
             raise
 
-    def _lookalikes(self, name, cat, most=5):
-        """[{path, name, is_dir, files, bytes}] in `cat`'s folders that look like `name`."""
-        found = []
+    def _lookalikes(self, t, cat, most=5):
+        """[{path, name, is_dir, files, bytes}] in `cat`'s folders that look like the torrent `t`."""
+        found, name = [], t.get("name") or ""
         if cat["kind"] == TV:
             se = episode_of(name)
             show = self._find_show(name, cat) if se else None
@@ -820,6 +820,8 @@ class Sorter:
                         title, y = title_year(e["name"])
                         if not title or (year and y and year != y):
                             continue
+                        if cat["kind"] == MOVIES and e.get("is_dir") and not self._may_hold(e["path"], t, cat):
+                            continue
                         short, long = sorted((title.split(), want.split()), key=len)
                         if title == want or (cat["kind"] == CUSTOM and len(short) >= 2 and long[:len(short)] == short):
                             found.append(e)
@@ -831,6 +833,12 @@ class Sorter:
                         "bytes": int(st.get("bytes") or e.get("size") or 0),
                         "together": self._together(cat, e)})
         return out
+
+    def _may_hold(self, folder, t, cat):
+        """Whether a folder can hold this torrent's film: unless its movie.nfo names another, going by the torrent's
+        own name and by what Plex calls it."""
+        names = (t.get("name") or "", self._film_name(t, cat, []))
+        return self._film_in(folder) in (None, *map(title_year, names))
 
     @staticmethod
     def _together(cat, item):
@@ -853,6 +861,8 @@ class Sorter:
         plan = self.plan(t, cat, make=False)
         if isinstance(plan, str) or cat["kind"] == TV:
             return plan                 # TV: its own placement is the lookalike's season folder
+        if cat["kind"] == MOVIES and not self._may_hold(together, t, cat):
+            return f"refused: {self._another_film(together)}"
         size = sum(int(f.get("size") or 0) for f in self.qbit.files(t["hash"]) if f.get("priority", 1) != 0)
         if self._free(together) - size < self.floor:
             return (f"{together} would drop below {self.floor // 1000 ** 3} GB free "
@@ -1898,16 +1908,27 @@ class Sorter:
         root = root or self._roomiest(cat["folders"], size)
         if not root:
             return self._no_room(cat, size)
+        if self._film_in(f"{root}/{name}"):
+            return f"refused: {self._another_film(f'{root}/{name}')}"
         return (self.relay.mkdir(root, name) if make else f"{root}/{name}"), False
+
+    def _another_film(self, folder):
+        return f"{folder} holds another film, {film_folder(*self.nfo.film(folder))}, by its movie.nfo"
+
+    def _film_in(self, folder):
+        """title_year of the film a folder holds, by its movie.nfo; None where nothing says so."""
+        film = self.nfo.film(folder) if self.nfo else None
+        return title_year(film_folder(*film)) if film else None
 
     def _film_folder(self, cat, name):
         """The library's folder for the film `name` names, if it has one: a folder of that
         very name first, else a "Title (Year)" one of the same title and year ("Harbour
-        Unlit (1996)"). Collection folders (a folder that is no film's, holding film
+        Unlit (1996)"), else one whose movie.nfo names the film; never one whose movie.nfo
+        names another. Collection folders (a folder that is no film's, holding film
         folders) are looked inside, a few levels deep. A folder under a release name is not a
         film's folder: the library's renamers never look inside one."""
         want = title_year(name)
-        alike = None
+        alike, others = None, []
         todo = [(folder, 0) for folder in cat["folders"]]
         while todo:
             folder, depth = todo.pop(0)
@@ -1919,11 +1940,15 @@ class Sorter:
                             not is_extras_dir(e["name"]):
                         todo.append((e["path"], depth + 1))
                     continue
-                if e["name"] == name:
+                if e["name"] != name and title_year(e["name"]) != want:
+                    others.append(e["path"])
+                elif self._film_in(e["path"]) not in (None, want):
+                    continue
+                elif e["name"] == name:
                     return e["path"]
-                if alike is None and want[0] and title_year(e["name"]) == want:
-                    alike = e["path"]
-        return alike
+                elif want[0]:
+                    alike = alike or e["path"]
+        return alike or next((p for p in others if self._film_in(p) == want), None)
 
     def _plan_tv(self, t, cat, files, videos, src):
         name = t.get("name") or ""
