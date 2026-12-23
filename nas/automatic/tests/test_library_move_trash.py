@@ -421,12 +421,16 @@ class BackHome(TrashBase):
         self.assertFalse([c for c in self.plex.calls if "/match?" in c[1]])
 
     def test_a_film_plex_does_not_know(self):
-        self.plex.items["20"]["guid"], self.plex.takes_for = "local://20", {"Example Film": "local://77"}
-        got = self.away(self.film)
-        self.assertIsNone(self.back(got)["note"])
-        self.assertEqual(self.item("Example Film")["labels"], ["Kept"])
-        self.mover.forget(got["id"])
-        self.assertEqual(self.kept(), [])
+        for form in ("local://", "tv.plex.agents.none://"):         # the second in a library of other videos
+            with self.subTest(form):
+                self.setUp()
+                self.plex.items["20"]["guid"], self.plex.takes_for = f"{form}20", {"Example Film": f"{form}77"}
+                got = self.away(self.film)
+                self.assertIsNone(self.back(got)["note"])
+                self.assertEqual(self.item("Example Film")["labels"], ["Kept"])
+                self.assertFalse([c for c in self.plex.calls if "/match?" in c[1]])
+                self.mover.forget(got["id"])
+                self.assertEqual(self.kept(), [])
 
     def test_a_film_plex_knows_by_now_is_told_and_not_matched_away(self):
         self.plex.items["20"]["guid"], self.plex.takes_for = "local://20", {"Example Film": "plex://movie/5"}

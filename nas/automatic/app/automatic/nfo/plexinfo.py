@@ -8,6 +8,8 @@ import time
 import urllib.error
 from dataclasses import dataclass
 
+from ..plex_items import NONE, UNKNOWN
+
 PAGE = 50
 MAX_PAGES = 4
 INDEX_PAGE = 500              # the full walk's page size
@@ -15,7 +17,6 @@ INDEX_TTL_S = 3600            # how long a section's full index is reused
 LIST_TYPE = {"movie": 1, "show": 4}
 RETRY_WAITS_S = (5, 15, 45)   # PatientPlex: before each new try of a failed call
 CALLS_PER_S = 4               # and its pace
-UNMATCHED = ("local://", "com.plexapp.agents.none://")
 
 
 class PlexDown(OSError):
@@ -177,7 +178,7 @@ def _parts(meta):
 def _film(meta):
     guid = meta.get("guid") or ""
     return PlexFilm(str(meta.get("ratingKey")), guid, meta.get("title") or "", meta.get("year"),
-                    meta.get("editionTitle") or "", bool(guid) and not guid.startswith(UNMATCHED))
+                    meta.get("editionTitle") or "", bool(guid) and not guid.startswith(UNKNOWN))
 
 
 class PlexLibrary:
@@ -192,11 +193,12 @@ class PlexLibrary:
         self._shows = {}              # show ratingKey -> (read at, its metadata)
 
     def _all_sections(self):
-        """[(key, type, [its folders])], cached an hour."""
+        """[(key, type, [its folders], agent)], cached an hour."""
         when, sections = self._sections
         if self.clock() - when > 3600 or not sections:
             data = self.plex.get("/library/sections") or {}
-            sections = [(d.get("key"), d.get("type"), [loc.get("path", "").rstrip("/") for loc in d.get("Location") or []])
+            sections = [(d.get("key"), d.get("type"), [loc.get("path", "").rstrip("/") for loc in d.get("Location") or []],
+                         d.get("agent"))
                         for d in data.get("Directory") or []]
             self._sections = (self.clock(), sections)
         return sections
@@ -205,12 +207,14 @@ class PlexLibrary:
         """The section whose folders hold this Plex path."""
         if not plex_path:
             return None
-        return next((k for k, _, locs in self._all_sections()
+        return next((k for k, _, locs, _ in self._all_sections()
                      if any(p and (plex_path == p or plex_path.startswith(p + "/")) for p in locs)), None)
 
     def movie_locations(self):
-        """The folders of every Movies library, as relay paths; one the relay does not serve is left out."""
-        found = [self.paths.from_plex(p) for _, kind, locs in self._all_sections() if kind == "movie" for p in locs if p]
+        """The folders of every Movies library, as relay paths; one the relay does not serve is left out, and so is a
+        library of other videos, which Plex calls a movie library too."""
+        found = [self.paths.from_plex(p) for _, kind, locs, agent in self._all_sections()
+                 if kind == "movie" and agent not in NONE for p in locs if p]
         return [f for f in found if f]
 
     def refresh(self, relay_path):

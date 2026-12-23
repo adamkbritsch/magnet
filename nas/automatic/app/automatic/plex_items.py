@@ -16,7 +16,8 @@ LOCKS = {"posters": "thumb", "arts": "art"}                 # what a season and 
 FIELDS = {**IMAGES, "posters": "thumb"}                     # list -> the item's field: what it shows, what is locked
 EDITS = ("title", "titleSort", "originalTitle", "summary", "tagline", "studio", "contentRating",
          "originallyAvailableAt")                           # what somebody can write over, which then locks it
-UNKNOWN = "local://"        # then its own key: the guid of what Plex does not know
+NONE = ("tv.plex.agents.none", "com.plexapp.agents.none")   # the agent of a library of other videos, now and before
+UNKNOWN = ("local://", *(f"{a}://" for a in NONE))          # then mostly its own key: the guid of what Plex does not know
 SCANNING = ("library.update.section", "library.update.item.metadata")
 SUBTITLES = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi")
 

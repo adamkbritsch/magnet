@@ -343,9 +343,11 @@ class Films(unittest.TestCase):
     def test_unmatched_items_have_no_film_key(self):
         lib = self.lib({index_page("1", "movie", 0): {"Metadata": [
             self.film("1", "a.mkv", guid="local://77"), self.film("2", "b.mkv", guid="com.plexapp.agents.none://x"),
-            self.film("3", "c.mkv", guid="plex://movie/abc/edition/imax")]}})
-        self.assertEqual([lib.film_key_for(f"{MOVIES}/{n}.mkv") for n in "abcd"], [None, None, "plex://movie/abc", None])
-        self.assertEqual([lib.film_for(f"{MOVIES}/{n}.mkv").matched for n in "abc"], [False, False, True])
+            self.film("3", "c.mkv", guid="plex://movie/abc/edition/imax"),
+            self.film("4", "e.mkv", guid="tv.plex.agents.none://4")]}})
+        self.assertEqual([lib.film_key_for(f"{MOVIES}/{n}.mkv") for n in "abcde"],
+                         [None, None, "plex://movie/abc", None, None])
+        self.assertEqual([lib.film_for(f"{MOVIES}/{n}.mkv").matched for n in "abce"], [False, False, True, False])
         self.assertIsNone(lib.film_key_for("/queue/Elsewhere/x.mkv"))
 
     def test_movie_locations_are_relay_paths(self):
@@ -353,6 +355,16 @@ class Films(unittest.TestCase):
             {"key": "1", "type": "movie", "Location": [{"path": "/data/disk2/Movies/"}, {"path": "/elsewhere/Films"}]},
             {"key": "2", "type": "show", "Location": [{"path": "/data/disk2/TV-Shows"}]}]}})
         self.assertEqual(lib.movie_locations(), [MOVIES], "no TV, and nothing the relay does not serve")
+
+    def test_a_library_of_other_videos_is_no_movies_library(self):
+        """Plex calls it one, but looks nothing up in it."""
+        section = lambda key, name, agent: {"key": key, "type": "movie", "agent": agent,
+                                            "Location": [{"path": f"/data/disk2/{name}"}]}
+        lib = self.lib({"/library/sections": {"Directory": [
+            section("1", "Movies", "tv.plex.agents.movie"), section("2", "Old Movies", "com.plexapp.agents.imdb"),
+            section("3", "Other", "tv.plex.agents.none"), section("4", "Old Other", "com.plexapp.agents.none")]}})
+        self.assertEqual(lib.movie_locations(), [MOVIES, MOVIES.replace("Movies", "Old Movies")])
+        self.assertEqual(lib.section_for("/data/disk2/Other/a.mkv"), "3", "its videos are still found")
 
 
 class Patience(unittest.TestCase):

@@ -946,15 +946,18 @@ class FilmMoves(Base):
         self.assertTrue(self.there(self.src))
 
     def test_a_recreated_film_plex_does_not_know_is_the_same_film(self):
-        self.plex.new_film_items = True
-        self.plex.items["20"]["guid"] = "local://20"
+        for form in ("local://", "tv.plex.agents.none://"):         # the second in a library of other videos
+            with self.subTest(form):
+                self.setUp()
+                self.plex.new_film_items = True
+                self.plex.items["20"]["guid"] = f"{form}20"
 
-        def its_own_key(plex, path):
-            for k, i in plex.items.items():
-                if i["guid"].startswith("local://"):
-                    i["guid"] = f"local://{k}"
-        self.plex.on_scan = its_own_key
-        self.assertEqual(self.move()["state"], "moved")
+                def its_own_key(plex, path):
+                    for k, i in plex.items.items():
+                        if i["guid"].startswith(form):
+                            i["guid"] = f"{form}{k}"
+                self.plex.on_scan = its_own_key
+                self.assertEqual(self.move()["state"], "moved")
 
     def test_a_film_recreated_as_another_film_is_rolled_back(self):
         self.plex.new_film_items = True
