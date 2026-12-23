@@ -39,6 +39,7 @@ LOG_NAME = "worker.log"     # where the loop appends each run's output
 LOG_MAX = 1 << 20           # past 1 MiB ...
 LOG_KEEP = 256 << 10        # ... keep the last 256 KiB, from a line start
 JOB_GLOB = "jobs/*.json"
+FIRST = "now-"              # a job the owner asked for by hand: before every other
 HEAD_BYTES = 4 << 20        # a head job copies this much of a file's start: the relay's fetch limit
 HEAD_RESULTS_MAX = 256 << 20    # uncollected heads in results/: no new copy past this (Seedbox, 12-22)
 CHECK_DIR = "magnet-check"  # the NAS checker's torrents, each in its own magnet-check/<hash>, beside the root
@@ -938,6 +939,20 @@ def _trim_log(root):
         pass                    # no log yet, or not ours to trim: never a reason to skip the jobs
 
 
+def _next_job(root, taken):
+    """The next job's path, or None: the owner's own first, then the oldest. Looked up before each job, so one that
+    comes during a run is taken in it. taken: this run's, or one that can't be removed would run again and again."""
+    paths = [p for p in glob.glob(os.path.join(root, JOB_GLOB)) if p not in taken]
+
+    def order(p):
+        try:
+            at = os.path.getmtime(p)
+        except OSError:
+            at = 0.0            # gone since: opening it says so
+        return not os.path.basename(p).startswith(FIRST), at, p
+    return min(paths, key=order, default=None)
+
+
 def main(root, now=time.time):
     for sub in ("jobs", "results"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
@@ -952,12 +967,12 @@ def main(root, now=time.time):
         deadline = now() + RUN_BUDGET_S
         state = _load_state(root)
         run = _new_run()
-        paths = sorted(glob.glob(os.path.join(root, JOB_GLOB)),
-                       key=lambda p: (os.path.getmtime(p), p))
-        done, busy = 0, None
-        for path in paths:
-            if now() >= deadline:
+        done, busy, taken = 0, None, set()
+        while now() < deadline:
+            path = _next_job(root, taken)
+            if path is None:
                 break
+            taken.add(path)
             n = _tasks()
             if n is not None and n > TASKS_WAIT_ABOVE:
                 busy = n                # the box is near its cap: the job waits for a later run

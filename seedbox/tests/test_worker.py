@@ -79,19 +79,49 @@ class JobLoopTest(unittest.TestCase):
     def test_a_run_that_leaves_work_says_so_and_a_busy_box_gets_its_long_rest(self):
         # the loop rests 20 s on this code and 5 minutes on any other, so the loop itself never changes again
         self.assertEqual(magnet_worker.JOBS_WAIT, 75)
-        job = lambda n: write(self.root, f"jobs/j{n}.json", {"id": f"j{n}", "kind": "scrape", "items": []})
-        real = magnet_worker.run_job
-
-        def one_comes_meanwhile(*a):
-            job(2)
-            return real(*a)
-
-        job(1)
-        with mock.patch.object(magnet_worker, "run_job", one_comes_meanwhile):
-            self.assertEqual(magnet_worker.main(self.root), 75, "a job that came during the run waits")
+        self.jobs("j1", "j2")
+        with self.each_takes(magnet_worker.RUN_BUDGET_S + 1) as clock:
+            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), 75)
         with mock.patch.object(magnet_worker, "_tasks", return_value=126):
             self.assertEqual(magnet_worker.main(self.root), 0, "the box is busy: no hurry")
         self.assertEqual(magnet_worker.main(self.root), 0, "nothing left")
+
+    def jobs(self, *names):
+        for n, name in enumerate(names):
+            os.utime(write(self.root, f"jobs/{name}.json", {"id": name, "kind": "scrape", "items": []}), (1000 + n, 1000 + n))
+
+    @contextlib.contextmanager
+    def each_takes(self, seconds, then=lambda job: None):
+        clock, real = [5000.0], magnet_worker.run_job
+        self.ran = []
+
+        def run_job(job, *a):
+            res = real(job, *a)
+            clock[0] += seconds
+            self.ran.append(job["id"])
+            then(job)
+            return res
+
+        with mock.patch.object(magnet_worker, "run_job", run_job):
+            yield clock
+
+    def test_what_the_owner_asked_for_goes_first(self):
+        self.jobs("a-old", "b-old", "now-1", "now-2")
+        with self.each_takes(1) as clock:
+            magnet_worker.main(self.root, now=lambda: clock[0])
+        self.assertEqual(self.ran, ["now-1", "now-2", "a-old", "b-old"])
+
+    def test_a_job_that_comes_during_the_run_is_taken_in_the_same_run(self):
+        self.jobs("a", "b")
+        with self.each_takes(1, lambda job: self.jobs("now-1") if job["id"] == "a" else None) as clock:
+            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), 0)
+        self.assertEqual(self.ran, ["a", "now-1", "b"])
+
+    def test_a_job_that_cannot_be_removed_is_done_once_a_run(self):
+        self.jobs("a", "b")
+        with self.each_takes(1) as clock, mock.patch.object(magnet_worker.os, "remove"):
+            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), magnet_worker.JOBS_WAIT)
+        self.assertEqual(self.ran, ["a", "b"])
 
     def test_an_unreadable_task_count_does_not_block(self):
         write(self.root, "jobs/j1.json", {"id": "j1", "kind": "scrape", "items": []})
