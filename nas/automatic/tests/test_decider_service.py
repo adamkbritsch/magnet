@@ -19,6 +19,7 @@ from automatic.decider import service
 from automatic.decider.ask import NOTICE, Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import KeyFile, load
+from automatic.decider.goal import Goals
 from automatic.decider.service import COMPANY, Decider
 from automatic.nfo.writer import attention_post
 from automatic.plays import Libraries
@@ -471,6 +472,28 @@ class RowsNow(Service):
         got = self.call("GET", "/v1/decider")[1]["rows"]
         self.assertEqual((got["last"]["result"], got["by_hand"], got["running"]),
                          ({"films": "ordered"}, {"at": 5.0, "result": {"films": "no time left"}}, False))
+
+
+class TheGoals(Service):
+    def setUp(self):
+        super().setUp()
+        disk = types.SimpleNamespace(f_frsize=1, f_blocks=1000, f_bavail=50)
+        self.decider.goals = Goals(self.store, ["/queue/Disk1"], self.lines.append, stat=lambda path: disk, device=lambda path: 1)
+
+    def test_they_are_listed_and_set(self):
+        volume = {"shelf": "A", "path": "/queue/Disk1", "size": 1000, "free": 50, "full": 95.0, "goal": 90, "coming": 0, "episodes": 0,
+                  "room": 0, "must_leave": 50}
+        self.assertEqual(self.call("GET", "/v1/decider/goals"), (200, {"volumes": [volume]}))
+        self.assertEqual(self.call("PUT", "/v1/decider/goals", {"path": "/queue/Disk1", "goal": 95}),
+                         (200, {"volumes": [{**volume, "goal": 95, "must_leave": 0}]}))
+
+    def test_what_is_no_goal_is_refused(self):
+        for body in ({}, [], {"path": "/queue/Disk1"}, {"path": "/queue/Disk1", "goal": 99}, {"path": "/queue/Disk9", "goal": 80}):
+            self.assertEqual(self.call("PUT", "/v1/decider/goals", body)[0], 400, body)
+
+    def test_without_volumes_there_is_nothing_to_ask(self):
+        self.decider.goals = None
+        self.assertEqual(self.call("GET", "/v1/decider/goals")[0], 404)
 
 
 class Question(Service):

@@ -338,6 +338,9 @@ def main():
     px = plex_access()
     item = Plex(*px, timeout=20) if px else None
     api.decider = make_decider(store, data, item)
+    if api.mover:
+        from .decider.goal import Goals
+        api.decider.goals = Goals(store, api.mover.roots, log)
     rows = api.decider.job = make_rows(api.decider)
     if rows:
         threading.Thread(target=rows.run, name="rows", daemon=True).start()

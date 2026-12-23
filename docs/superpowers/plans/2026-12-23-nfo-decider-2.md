@@ -130,9 +130,9 @@ def test_a_job_without_a_switch_is_refused(self): ...        # question("anythin
 - Modify: `app/automatic/api.py`, `__main__.py`
 
 **Interfaces:**
-- Produces: `GOAL = 90`, `EXTRA_RUN = 95`; `Volume(shelf: str, path: str, size: int, free: int, goal: int)` with `full -> float` (percent), `room -> int` (bytes under the goal, never negative), `must_leave -> int` (bytes over it); `Goals(store, paths, stat=os.statvfs)` with `volumes(coming: dict[str, int] = {}) -> list[Volume]` and `set(path, percent)`.
+- Produces: `GOAL = 90`, `EXTRA_RUN = 95`; `Volume(shelf: str, path: str, size: int, free: int, goal: int, coming: int = 0, episodes: int = 0)` with `full -> float` (percent, as the disk is now), `room -> int` (bytes under the goal, never negative), `must_leave -> int` (bytes over it); `Goals(store, paths, stat=os.statvfs)` with `volumes(coming=None, episodes=None) -> list[Volume]`, both `{path: bytes}`, and `set(path, percent)`.
 - `coming`: bytes already on their way to a volume. They count as there.
-- `episodes_ahead(shows, today, days=30) -> dict[str, int]`: for each volume, the episodes announced for the coming days times the size of that show's episodes. `shows`: `[(path, [air dates], [sizes, newest first])]`, from W6's lists. It is added to `coming`, so it counts in `room`, `must_leave` and what a screen shows.
+- `episodes_ahead(shows, today, days=30) -> dict[str, int]`: for each volume, the episodes announced for the coming days times the size of that show's episodes. `shows`: `[(path, [air dates], [sizes, newest first])]`, from W6's lists. Both count as used in `room` and `must_leave`, and a screen can show each by itself.
 - New titles need `room`. A new episode of a show that is here never asks for it.
 
 - [ ] **Step 1: Write the failing tests**
@@ -146,9 +146,8 @@ def test_room_and_what_must_leave(self):
 def test_what_is_on_its_way_counts_as_there(self): ...       # free=200, coming 80 -> room 20
 def test_the_coming_months_episodes_count_as_there(self): ...  # 4 dates within 30 days, newest three files 10, 20, 30 -> 80
 def test_a_show_without_a_file_or_a_date_counts_nothing(self): ...
-def test_an_offloaded_or_skipped_show_counts_nothing(self): ...
 def test_the_shelves_are_named_in_a_fixed_order(self): ...   # A, B, C by path; a page never shows a path
-def test_a_goal_is_a_whole_number_from_50_to_98(self): ...   # 49, 99, "90", 90.5 -> ValueError; it is kept
+def test_a_goal_is_a_whole_number_from_50_to_95(self): ...   # 49, 96, "90", 90.5 -> ValueError; it is kept
 def test_a_volume_that_cannot_be_read_is_left_out_and_said(self): ...   # OSError -> not in the list, one log line, no size 0
 def test_two_paths_on_one_disk_are_one_volume(self): ...     # same st_dev: counted once
 ```
@@ -651,6 +650,7 @@ def test_a_season_here_that_sonarr_does_not_have_stops_it(self): ... # other num
 def test_the_files_are_as_they_were_after_it_was_added(self): ...    # names and sizes before and after; else taken out again, files kept
 def test_at_most_five_a_day_and_none_while_somebody_watches(self): ...
 def test_skip_stops_new_episodes_and_get_them_again_starts_them(self): ...
+def test_only_shows_that_get_new_episodes_count_ahead(self): ...     # goal.episodes_ahead gets no offloaded and no skipped one
 ```
 
 - [ ] **Step 2: Run**, see them fail, implement, run. Routes: `GET /v1/following` (each show, whether it gets new episodes, and why not), `PUT /v1/following` with `{"folder", "skip": true | false}`.
