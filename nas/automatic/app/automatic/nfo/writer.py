@@ -218,10 +218,11 @@ def _quality_from(d, plex_used, streams=None):
             q.fps = streams.frame_rate or ""
             q.scan = streams.scan_type if streams.scan_type in ("progressive", "interlaced") else ""
             q.audio_languages, q.subtitles = ", ".join(streams.audio_languages), ", ".join(streams.subtitles)
+            q.runtime = str(streams.runtime or "")
     return q
 
 
-OWN_ATTRS = ("source_from", "width", "fps", "states", "language", "audio_languages", "subtitles")    # the file's, not its name's
+OWN_ATTRS = ("source_from", "width", "fps", "states", "language", "audio_languages", "subtitles", "runtime")   # the file's, not its name's
 
 
 def _fill_unknown(q, known):

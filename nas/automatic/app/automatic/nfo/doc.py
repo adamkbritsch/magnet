@@ -17,7 +17,7 @@ from .units import covers
 HEADER = b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 QUALITY_ATTRS = ("resolution", "width", "source", "source_from", "hdr", "dv", "codec", "bitdepth", "fps", "scan",
                  "audio", "channels", "atmos", "group", "specials")
-SET_ATTRS = ("language", "audio_languages", "subtitles", "states")     # written only when set
+SET_ATTRS = ("language", "audio_languages", "subtitles", "runtime", "states")     # written only when set
 CHECK_ATTRS = ("at", "seeders", "leechers", "completed", "trackers", "confirmed", "method")
 
 
@@ -56,6 +56,7 @@ class Quality:
     language: str = ""              # a version: its default audio stream's (Plex); a link: its tracks' (evidence), default first; written only when set
     audio_languages: str = ""       # a version's or episode's: every audio track's (Plex), "en, en:commentary"
     subtitles: str = ""             # and every subtitle track's, "en:forced, fr"; "none" when it has none
+    runtime: str = ""               # and its length in whole seconds (Plex)
     states: str = ""                # ", "-separated attr:state (evidenced: Plex's streams proved it); written only when set
 
     @classmethod

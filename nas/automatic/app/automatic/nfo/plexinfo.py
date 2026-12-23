@@ -48,6 +48,7 @@ class PlexStreams:
     show_guids: tuple = ()
     audio_languages: tuple = ()        # every audio track's language, once each: "en", "en:commentary", "und"
     subtitles: tuple = ()              # every subtitle track's: "en", "en:forced", "en:external"; ("none",) when it has none
+    runtime: int | None = None         # the file's length in whole seconds, None while unknown
 
 
 _ISO2 = {"eng": "en", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita": "it", "spa": "es", "por": "pt",
@@ -61,6 +62,11 @@ def _whole(v):
         return int(v) if v not in (None, "") else None
     except (TypeError, ValueError):
         return None
+
+
+def _seconds(*lengths):
+    """The first length that says one (Plex gives milliseconds), in whole seconds."""
+    return next((round(ms / 1000) for ms in map(_whole, lengths) if ms and ms >= 1000), None)
 
 
 def _language(stream):
@@ -230,5 +236,6 @@ class PlexLibrary:
                 show_title=show.get("title") or "", show_year=show.get("year"),
                 show_guids=tuple(g.get("id", "") for g in show.get("Guid") or []),
                 audio_languages=_languages(streams, 2) if streams else (),
-                subtitles=_languages(streams, 3) if streams else ())
+                subtitles=_languages(streams, 3) if streams else (),
+                runtime=_seconds(part.get("duration"), media.get("duration")))
         return None

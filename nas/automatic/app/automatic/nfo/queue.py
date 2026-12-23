@@ -58,7 +58,7 @@ def process(target, path, reason, size=0, mtime=0, loose=False):
                                                                                size=size, mtime=mtime)
 
 
-DESCRIBED = 2       # raise it when a file's description gains something: again() then brings every file once more
+DESCRIBED = 3       # raise it when a file's description gains something: again() then brings every file once more
 
 
 def again(target, path, size=0, mtime=0, loose=False):

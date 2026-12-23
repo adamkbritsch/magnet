@@ -142,7 +142,7 @@ class Languages(Base):
                {"streamType": 3, "languageCode": "fre", "key": "/library/streams/9"},
                {"streamType": 3, "languageCode": "eng", "forced": True, "key": "/library/streams/8"}]
 
-    def plex(self, found):
+    def plex(self, found, part=None, media=None):
         class Plex:
             def get(self, path):
                 if path == "/library/sections":
@@ -151,7 +151,7 @@ class Languages(Base):
                     return {"Metadata": [{"title": "Example Show", "year": 2015, "Guid": [{"id": i} for i in IDS],
                                           "Location": [{"path": f"{TV}/Example Show (2015)"}]}]}
                 item = {"ratingKey": "7", "title": "Pilot", "grandparentRatingKey": "50",
-                        "Media": [{"Part": [{"file": f"{TV}/a.mkv", "Stream": found}]}]}
+                        "Media": [{**(media or {}), "Part": [{"file": f"{TV}/a.mkv", "Stream": found, **(part or {})}]}]}
                 return {"Metadata": [item]}
         same = type("P", (), {"to_plex": staticmethod(lambda p: p), "from_plex": staticmethod(lambda p: p)})()
         return PlexLibrary(Plex(), same).find(f"{TV}/a.mkv", "show")
@@ -163,15 +163,30 @@ class Languages(Base):
         self.assertEqual(got.subtitles, ("en:forced", "fr", "und", "it:forced", "fr:external", "en:forced:external"))
         self.assertEqual(self.plex([{"streamType": 1}, {"streamType": 2, "languageCode": "eng"}]).subtitles, ("none",))
 
+    def test_plex_gives_the_files_own_length_in_whole_seconds(self):
+        for part, media, want in (({"duration": 1261840}, {"duration": 2500000}, 1262), ({}, {"duration": 1261400}, 1261),
+                                  ({}, {}, None), ({"duration": 0}, {"duration": 0}, None), ({"duration": "x"}, {}, None)):
+            self.assertEqual(self.plex(self.STREAMS, part, media).runtime, want, (part, media))
+
+    def test_the_length_is_written_only_when_known(self):
+        t = f"{MOVIES}/Quiet Bay (2015)"
+        self.arrive(t, FILM, replace(streams(), runtime=5412))
+        self.assertEqual(self.doc(t, "movie.nfo").versions[0].quality.runtime, "5412")
+        other = f"{MOVIES}/Quiet Orbit (2016)"
+        self.arrive(other, "Quiet Orbit (2016) [1080p BluRay x264]-GRP.mkv", replace(streams(), title="Quiet Orbit", year=2016, guids=("imdb://tt0000002",)))
+        self.assertEqual(self.doc(other, "movie.nfo").versions[0].quality.runtime, "")
+        with open(os.path.join(self.paths.to_host(other), "movie.nfo")) as f:
+            self.assertNotIn("runtime", f.read())
+
     def test_they_are_written_per_file_and_never_onto_a_link(self):
         t = f"{MOVIES}/Quiet Bay (2015)"
-        self.arrive(t, FILM, replace(streams(), audio_languages=("ja", "en"), subtitles=("en:forced", "fr")))
+        self.arrive(t, FILM, replace(streams(), audio_languages=("ja", "en"), subtitles=("en:forced", "fr"), runtime=5412))
         q = self.doc(t, "movie.nfo").versions[0].quality
         self.assertEqual((q.audio_languages, q.subtitles), ("ja, en", "en:forced, fr"))
         self.store.nfo_enqueue(*queue.arrival(t, f"{t}/{FILM}", "1" * 40, "", "Quiet.Bay.2015-GRP", "sorter", size=11, mtime=2))
         self.w.tick()
         ln = self.doc(t, "movie.nfo").links[0]
-        self.assertEqual((ln.quality.audio_languages, ln.quality.subtitles), ("", ""))
+        self.assertEqual((ln.quality.audio_languages, ln.quality.subtitles, ln.quality.runtime), ("", "", ""))
 
 
 class TwoFolders(Base):
