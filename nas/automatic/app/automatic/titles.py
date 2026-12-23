@@ -170,11 +170,12 @@ class Titles:
         sizes = [x.size for _, x in group if x.size is not None]
         today = self.today().isoformat()
         keep = next((k for _, x in group for k in x.keeps if not k.until or k.until >= today), None)
-        poster, since = self.posters.of(first["kind"], [i for _, x in group for i in x.ids], s.edition) if self.posters else ("", None)
+        plex = self.posters and (first["kind"], [i for _, x in group for i in x.ids], s.edition)
+        poster, since = self.posters.of(*plex) if plex else ("", None)
         return {"id": folders[0], "folders": folders, "kind": first["kind"], "title": s.title, "year": s.year, "edition": s.edition,
                 "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None,
                 "made": any(x.made for _, x in group), "keep": keep and {"why": keep.reason, "until": keep.until},
-                "poster": poster, "since": since}
+                "poster": poster, "since": since, "last": ((plex and self.posters.played(*plex)) or {}).get("last")}
 
     # -- one title -------------------------------------------------------------------------
     def page(self, folder):

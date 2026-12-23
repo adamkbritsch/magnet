@@ -142,6 +142,20 @@ class Played(Page):
         self.assertEqual(self.page(show)["played"], {"times": None, "seen": 3, "of": 4, "last": 1780000000})
         self.assertNotIn("played", self.rows()[0], "the list stays small")
 
+    def test_the_list_says_only_when_it_was_last_played(self):
+        plex = Plex()
+        plex.items = {"2": [Plex.item(15, "imdb://tt0000015", viewCount=2, lastViewedAt=1790000000)],
+                      "4": [Plex.item(111, "tvdb://111", viewedLeafCount=0, leafCount=4)]}
+        posters = Posters(plex, os.path.join(self.tmp, "posters"), named(plex, "Films", "Shows"), log=lambda m: None)
+        self.titles = self.api.titles = Titles(self.ctx, posters)
+        self.titles.warm()
+        self.add(f"{FILMS}/{BAY}", a_film()), self.add(f"{SHOWS}/{SHOW}", a_show())
+        self.assertEqual([r["last"] for r in self.rows()], [None, None], "Plex wasn't asked yet")
+        posters.look()
+        self.assertEqual({r["kind"]: r["last"] for r in self.rows()}, {"movie": 1790000000, "show": None})
+        self.titles.posters = None
+        self.assertEqual([r["last"] for r in self.rows()], [None, None], "nobody to ask")
+
 
 class Levers(Page):
     """Why a title can't be moved now; "" when it can."""
