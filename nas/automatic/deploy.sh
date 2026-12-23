@@ -21,8 +21,8 @@ SSH=(ssh -o LogLevel=ERROR "$MAGNET_NAS_SSH")
 echo "==> Copying to $MAGNET_NAS_SSH:$MAGNET_NAS_DIR"
 # tar over ssh: some NAS firmwares restrict rsync to their shares.
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$HERE" --exclude __pycache__ \
-    -cf - app formats docker-compose.yml setup_sonarr.py rollback_sonarr.py \
-  | "${SSH[@]}" "mkdir -p '$MAGNET_NAS_DIR' && rm -rf '$MAGNET_NAS_DIR/app' && tar -C '$MAGNET_NAS_DIR' -xf -"
+    -cf - app remover formats docker-compose.yml setup_sonarr.py rollback_sonarr.py \
+  | "${SSH[@]}" "mkdir -p '$MAGNET_NAS_DIR' && rm -rf '$MAGNET_NAS_DIR/app' '$MAGNET_NAS_DIR/remover' && tar -C '$MAGNET_NAS_DIR' -xf -"
 
 # site.env + secrets -> .env, keeping secrets that already exist.
 "${SSH[@]}" "cd '$MAGNET_NAS_DIR' && umask 077 && python3 -c '
@@ -46,7 +46,7 @@ os.chmod(\".env\", 0o600)
 "${SSH[@]}" bash -s <<REMOTE
 set -euo pipefail
 cd '$MAGNET_NAS_DIR'
-mkdir -p keys && chmod 700 keys       # before Docker mounts it: it would make it as root
+mkdir -p keys remover-jobs remover-state && chmod 700 keys remover-jobs remover-state   # before Docker mounts them: it would make them as root
 DATA=\$(grep '^AUTOMATIC_DATA=' .env | cut -d= -f2-)
 PUIDV=\$(grep '^PUID=' .env | cut -d= -f2-); PGIDV=\$(grep '^PGID=' .env | cut -d= -f2-)
 if [[ ! -d "\$DATA" ]]; then
@@ -70,7 +70,7 @@ def mounts(name):
     except Exception:
         return []
 # The service's own folders inside its container: a library mount there would replace them.
-RESERVED = ("/app", "/data", "/keys", "/sonarr", "/prowlarr", "/plex")
+RESERVED = ("/app", "/data", "/keys", "/jobs", "/sonarr", "/prowlarr", "/plex")
 def clashes(d):
     return d in ("", "/") or any(d == r or d.startswith(r + "/") or r.startswith(d + "/") for r in RESERVED)
 roots = []
@@ -110,6 +110,9 @@ relay_map = ["/queue/" + m["Destination"].rstrip("/")[len("/srv/tree/queue/"):] 
 plex_map = [p["Source"].rstrip("/") + "=" + p["Destination"].rstrip("/") for p in plex
             if p["Source"] and p["Destination"].startswith("/media")]
 extra = {"RELAY_MAP": "|".join(relay_map), "PLEX_MAP": "|".join(plex_map)}
+trash = (env.get("TRASH") or "").lower() == "true"
+if trash:
+    extra["COMPOSE_PROFILES"] = "remover"
 if renv.get("RELAY_API_TOKEN") and renv.get("RELAY_API_BIND"):
     extra["RELAY_URL"] = "http://%s:%s" % (renv["RELAY_API_BIND"], renv.get("RELAY_API_PORT") or "8789")
     extra["RELAY_TOKEN"] = renv["RELAY_API_TOKEN"]
@@ -144,18 +147,37 @@ for name in ("ORGANIZE_LOCK", "NAS_LOCK_STATE"):
               + ("the service uses that path itself" if clashes(d) else "it is not there"))
     else:
         mounts_out.append((d, d))
-if mounts_out:
+# The trash folder of each volume: titles wait there, and it is all the remover sees. One that is a link would show it
+# another folder, so it isn't mounted. Made here, or Docker would make it as root.
+bins = []
+for pair in relay_map if trash else ():
+    here, host = pair.split("=", 1)
+    d = os.path.join(host, "magnet-trash")
+    try:
+        if not os.path.lexists(d):
+            os.mkdir(d)
+        if os.path.realpath(d) != os.path.join(os.path.realpath(host), "magnet-trash") or not os.path.isdir(d):
+            raise OSError(0, "it is a link or no folder")
+        bins.append((d, here + "/magnet-trash"))
+    except OSError as e:
+        print("    trash: not mounting " + here + "/magnet-trash -- " + e.strerror)
+print("    trash:", ("%d volumes" % len(bins)) if trash else "off")
+services = [(n, m) for n, m in (("automatic", mounts_out), ("remover", bins)) if m]
+if services:
     with open("docker-compose.override.yml", "w") as f:
         f.write("# Written by deploy.sh: the TV library at Sonarr's paths, for season folders,\n"
-                "# the NAS's volumes at the relay's paths, for moves between them, and shared locks.\n")
-        f.write("services:\n  automatic:\n    volumes:\n")
-        for h, s in mounts_out:
-            f.write("      - " + json.dumps(h + ":" + s) + "\n")
+                "# the NAS's volumes at the relay's paths, for moves between them, and shared locks;\n"
+                "# and the trash folders, for the remover.\nservices:\n")
+        for name, found in services:
+            f.write("  " + name + ":\n    volumes:\n")
+            for h, s in found:
+                f.write("      - " + json.dumps(h + ":" + s) + "\n")
 elif os.path.exists("docker-compose.override.yml"):
     os.remove("docker-compose.override.yml")
 print("    season folders:", ("%d library folders" % len(roots)) if on else "off")
 print("    moves between volumes:", ("%d volumes" % len(volumes)) if volumes else "off")
 PY
+grep -q '^COMPOSE_PROFILES=remover' .env || docker rm -f magnet-remover >/dev/null 2>&1 || true    # switched off
 docker compose up -d --force-recreate 2>&1 | tail -2
 sleep 3
 docker logs --tail 4 magnet-automatic 2>&1

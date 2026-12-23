@@ -22,6 +22,7 @@ services:
     volumes:
       - ./app:/app:ro
       - ./keys:/keys:ro                # keys other apps write for this one: the folder, so that a new file is seen
+      - ./remover-jobs:/jobs           # what the remover is asked to delete, and its answers
       - "${AUTOMATIC_DATA:?set AUTOMATIC_DATA in .env}:/data"
       - "${SONARR_CONFIG_FILE:?set SONARR_CONFIG_FILE in .env}:/sonarr/config.xml:ro"
       - "${PROWLARR_CONFIG_FILE:-/dev/null}:/prowlarr/config.xml:ro"
@@ -35,3 +36,23 @@ services:
       interval: 60s
       timeout: 10s
       retries: 3
+
+  # The only part that deletes a title for good (remover/remover.py): one whose time in the Trash is over. It has no
+  # network and no secrets, and of the library only each volume's trash folder, which deploy.sh finds for it. Started
+  # only with TRASH=true in site.env.
+  remover:
+    image: python:3.12-alpine
+    container_name: magnet-remover
+    profiles: ["remover"]
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    command: ["python", "-u", "/remover/remover.py"]
+    network_mode: none
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    volumes:
+      - ./remover:/remover:ro
+      - ./remover-jobs:/jobs
+      - ./remover-state:/state         # what it has begun and answered, which the service can't reach
