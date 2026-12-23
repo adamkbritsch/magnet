@@ -66,6 +66,12 @@ def library_move_enabled():
     return os.environ.get("LIBRARY_MOVE", "").strip().lower() == "true"
 
 
+def trash_enabled():
+    """A title its owner puts in the Trash is deleted for good after thirty days: TRASH=true. The mover takes it there
+    and back, so it needs LIBRARY_MOVE=true too."""
+    return os.environ.get("TRASH", "").strip().lower() == "true"
+
+
 def organize_enabled():
     """Offering every loose film a folder of its own, and moving what was approved: ORGANIZE=true."""
     return os.environ.get("ORGANIZE", "").strip().lower() == "true"
@@ -146,6 +152,14 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
     if renamer:
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
+        if trash_enabled() and hasattr(api.library_move, "forget"):     # a mover that knows the Trash
+            from .removals import Removals
+            from .trash import Trash
+            api.trash = Trash(store, paths, roots, api.library_move, Removals("/jobs", log=log),
+                              libraries=api.library_move.items.folders, streaming=api.streaming, log=log)
+            threading.Thread(target=api.trash.run, name="trash", daemon=True).start()
+    if trash_enabled() and not api.trash:
+        log("trash: off: it needs LIBRARY_MOVE=true, Plex, and a mover that can take a title there and back")
     return ctx
 
 

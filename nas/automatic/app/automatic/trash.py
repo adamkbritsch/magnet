@@ -1,0 +1,327 @@
+"""The Trash: a title its owner doesn't want any more leaves Plex, waits thirty days in its volume's magnet-trash folder, and
+is then deleted for good by the remover. Until then he can put it back or have it deleted now.
+
+Only the owner puts a title in: nothing here picks one, and no timer does. His yes covers what the question named, every
+copy of the title with its exact files, so it carries the question's own checksum; when anything has changed since, he is
+asked again. The library mover does the moving (streams first, its journal, its way back). What is deleted is the list from
+his yes. Whatever isn't as it was stops the thirty days for that title, and it waits for him.
+"""
+import hashlib
+import json
+import os
+import stat
+import threading
+import time
+
+from .library_move import Refused
+from .nfo.constants import NFO_MOVIE, NFO_SHOW
+from .nfo.paths import overlap
+from .nfo.release import is_visionary_master
+from .nfo.subtitles import idx_tracks
+from .nfo.writer import attention_clear, attention_post
+
+NAME = "magnet-trash"
+ITEMS_KEY, ID_KEY = "trash.items", "trash.id"
+DAYS, DAY = 30, 86400
+TOLD_S = 2 * DAY                # how long a move into it that didn't work is shown
+EVERY_S = 60
+OWN_UPSCALE = "This is your own upscale. Once it's deleted, it has to be made again."
+TWO_TRACKS = "One of its subtitle files holds more than one language. After Put Back, Plex may show only one of them."
+
+
+class Trash:
+    def __init__(self, store, paths, roots, mover, remove, *, libraries, streaming, log=print, clock=time.time):
+        """mover: library_move.LibraryMove. remove: removals.Removals. libraries: () -> the folders Plex's libraries read,
+        as Plex calls them."""
+        self.store, self.paths, self.roots, self.mover, self.remove = store, paths, roots, mover, remove
+        self.libraries, self.streaming, self.log, self.clock = libraries, streaming, log, clock
+        self._lock, self._wake = threading.RLock(), threading.Event()
+        self._items = list(store.get(ITEMS_KEY) or [])
+        self.removing = None                            # the folder the remover has now
+
+    # -- asking ----------------------------------------------------------------------------
+    def answer(self, method, body):
+        """(status, answer) for /v1/trash."""
+        if method == "GET":
+            return 200, self.view()
+        if method != "POST":
+            return 404, {"error": "no such endpoint"}
+        do = {"in": self.put_in, "back": self.put_back, "now": self.delete_now}.get(body.get("do"))
+        if not do:
+            return 400, {"error": '"do" is in, back or now'}
+        try:
+            with self._lock:
+                got = do(str(body.get("folder") or "").rstrip("/"), body.get("confirm"))
+        except Refused as e:
+            return 409, {"error": str(e)}
+        self._wake.set()
+        return 200 if got.get("state") == "ask" else 202, got
+
+    def view(self):
+        with self._lock:
+            items = [_seen(i) for i in self._items]
+        return {"days": DAYS, "off": self._shown_in_plex(sorted({_bin(r) for r in self._roots()})), "items": items}
+
+    def put_in(self, folder, confirm=None):
+        """Without his yes to exactly this: what he is asked. With it: the moves begin."""
+        kind = next((k for k in (self.roots().tv, self.roots().movies) if os.path.dirname(folder) in k), None)
+        name = os.path.basename(folder)
+        if not kind or name in ("", ".", ".."):
+            raise Refused("only a title's own folder in a Movies or TV library folder can go to the Trash")
+        copies = [folder] + [f"{r}/{name}" for r in kind if f"{r}/{name}" != folder
+                             and os.path.isdir(self._disk(f"{r}/{name}"))]
+        for c in copies:
+            if any(i["from"] == c and i["state"] in ("moving", "going back") for i in self._items):
+                raise Refused("it is on its way already")
+        if why := self._shown_in_plex([_bin(c) for c in copies]):
+            raise Refused(why)
+        lists = {c: self._list(c) for c in copies}
+        plan = _question("in", name, lists)
+        if confirm != plan["confirm"]:
+            files = [(c, f) for c in copies for f in lists[c]]
+            tracks = any(f["path"].lower().endswith(".idx") and idx_tracks(self._disk(f"{c}/{f['path']}")) > 1
+                         for c, f in files)
+            return {**plan, "warnings": [OWN_UPSCALE] * any(is_visionary_master(f["path"]) for _, f in files)
+                    + [TWO_TRACKS] * tracks}
+        self._items = [i for i in self._items if not (i["from"] in copies and i["state"] == "not moved")]
+        for n, c in enumerate(copies):
+            item = {"id": self._next_id(), "title": name, "from": c, "folder": None, "state": "moving", "list": lists[c],
+                    "move": None, "back": None, "at": self.clock(), "until": None, "why": ""}
+            try:
+                item["move"] = self.mover.enqueue(c, "the owner", to="trash", files=lists[c])["id"]
+            except Refused as e:
+                if not n:
+                    raise
+                item.update(state="not moved", why=str(e))
+            self._items.append(item)
+            self._save()
+            self._said(f"{c}: " + (item["why"] or f"on its way to the Trash, {len(lists[c])} files"))
+        return {"state": "moving", "title": name}
+
+    def put_back(self, folder, confirm=None):
+        item = self._in_it(folder)
+        item.update(back=self.mover.enqueue(folder, "the owner", to="back", journal=item["move"])["id"], state="going back",
+                    why="")
+        self._save()
+        self._said(f"{folder}: on its way back to {item['from']}")
+        return {"state": "going back", "title": item["title"]}
+
+    def delete_now(self, folder, confirm=None):
+        item = self._in_it(folder)
+        files = self._list(folder)
+        plan = _question("now", item["title"], {folder: files})
+        if confirm != plan["confirm"]:
+            return plan
+        item.update(list=files, state="deleting", why="")
+        self._save()
+        self._said(f"{folder}: to be deleted now")
+        return {"state": "deleting", "title": item["title"]}
+
+    def _in_it(self, folder):
+        item = next((i for i in self._items if folder and i["folder"] == folder), None)
+        if not item:
+            raise Refused("that is not in the Trash")
+        if item["state"] == "going back":
+            raise Refused("it is on its way back already")
+        if self.removing == folder:
+            raise Refused("it is being deleted now")
+        return item
+
+    # -- the worker ------------------------------------------------------------------------
+    def check(self):
+        """Said once at the start, where a deploy shows it."""
+        if self.view()["off"]:
+            self.log("trash: nothing can go into it: a Plex library reads the folder it is in, or Plex does not answer")
+
+    def run(self):
+        look = self.check
+        while True:
+            for do in filter(None, (look, self.tick)):
+                try:
+                    do()
+                except Exception as e:                  # the thread must outlive any one bad answer
+                    self.log(f"trash: {type(e).__name__}: {e}")
+            look = None
+            self._wake.wait(EVERY_S)
+            self._wake.clear()
+
+    def tick(self):
+        with self._lock:
+            for item in list(self._items):
+                if item["state"] in ("moving", "going back"):
+                    self._follow(item)
+                elif item["state"] == "not moved" and self.clock() - item["at"] > TOLD_S:
+                    self._drop(item)
+                elif item["state"] == "in" and self.clock() >= item["until"]:
+                    item["state"] = "deleting"
+            self._save()
+            due = [i for i in self._items if i["state"] == "deleting"]
+        for item in due:
+            self._delete(item)
+
+    def _follow(self, item):
+        """What became of its move."""
+        back = item["state"] == "going back"
+        job = self.mover.view(item["back"] if back else item["move"])
+        if job and job["state"] in ("queued", "running"):
+            item["why"] = job["note"] or ""
+            return
+        moved = bool(job and job["state"] == "moved")
+        why = (job or {}).get("error") or "nobody knows what became of its move"
+        if back and moved:
+            self._said(f"{item['folder']}: back in {item['from']}")
+            self._drop(item)
+        elif back:                                      # he wanted it back, so no timer takes it now
+            self._stop(item, f"it could not be put back: {why}")
+        elif not moved:
+            item.update(state="not moved", why=why, at=self.clock())
+            self._said(f"{item['from']}: it did not go to the Trash: {why}")
+        else:
+            self._arrived(item, job["dest"])
+
+    def _arrived(self, item, folder):
+        item.update(folder=folder, state="in", why="", at=self.clock(), until=self.clock() + DAYS * DAY)
+        try:
+            now = self._list(folder)
+        except Refused as e:
+            return self._stop(item, str(e))
+        # The .nfo was written to until it left; everything else is as he saw it.
+        same = [f for f in now if f["path"] not in (NFO_MOVIE, NFO_SHOW)]
+        his = [f for f in item["list"] if f["path"] not in (NFO_MOVIE, NFO_SHOW)]
+        if same != his:
+            other = sorted({f["path"] for f in same if f not in his} | {f["path"] for f in his if f not in same})
+            return self._stop(item, f"{other[0]} is not as it was when you put it in the Trash")
+        item["list"] = now
+        self._said(f"{folder}: in the Trash for {DAYS} days")
+
+    def _delete(self, item):
+        with self._lock:
+            if item["state"] != "deleting":             # put back meanwhile
+                return
+            folder = item["folder"]
+            if not os.path.isdir(self._disk(_bin(folder))):
+                item["why"] = "its volume is not there now"
+                return self._save()
+            try:
+                self.libraries()                        # streaming() says no when Plex can't be asked
+                watching = self.streaming()
+            except Exception as e:
+                item["why"] = f"Plex does not say whether somebody is watching: {e}"
+                return self._save()
+            if watching:
+                item["why"] = "it is deleted once nobody is watching on Plex"
+                return self._save()
+            self.removing = folder
+        self._said(f"{folder}: deleting {len(item['list'])} files, {_bytes(item['list'])} bytes, for good")
+        try:
+            got = self.remove(folder, [{**f, "path": f"{folder}/{f['path']}"} for f in item["list"]])
+        finally:
+            self.removing = None
+        with self._lock:
+            why = "; ".join(got["why"])
+            if got["state"] == "removed" or self._gone(folder):
+                self._said(f"{folder}: deleted for good")
+                self._drop(item)
+            elif got["state"] == "waiting":
+                item["why"] = why
+                self._save()
+            else:
+                self._stop(item, why)
+
+    def _gone(self, folder):
+        """Its volume is there, and it isn't."""
+        return os.path.isdir(self._disk(_bin(folder))) and not os.path.lexists(self._disk(folder))
+
+    def _stop(self, item, why):
+        """Nothing happens to it by itself any more: he looks at it and decides."""
+        item.update(state="stopped", why=why)
+        self._save()
+        self._said(f"{item['folder']}: stopped: {why}")
+        attention_post(self.store, f"trash-{item['id']}", f"{item['title']} stays in the Trash", why, self.clock)
+
+    def _drop(self, item):
+        self._items.remove(item)
+        self._save()
+        attention_clear(self.store, f"trash-{item['id']}")
+        if item["folder"]:                              # its journal was for the way back
+            self.mover.forget(item["move"])
+
+    # -- the rest --------------------------------------------------------------------------
+    def _roots(self):
+        roots = self.roots()
+        return [*roots.tv, *roots.movies]
+
+    def _disk(self, relay):
+        return self.paths.to_disk(relay) or ""
+
+    def _shown_in_plex(self, bins):
+        """Why a title in one of these trash folders would be in Plex all the same, or ""."""
+        try:
+            read = [p.rstrip("/") for p in self.libraries()]
+        except Exception as e:
+            return f"Plex does not say which folders it reads: {e}"
+        if any(overlap([self.paths.to_plex(b) or ""], read) for b in bins):
+            return "a Plex library reads the folder the Trash is in, so what is in the Trash would still be shown"
+        return ""
+
+    def _list(self, folder):
+        """[{"path" inside the folder, "size", "mtime"}] of every file, but what the NAS or a Mac left there. Refused when
+        there is something the remover would not delete."""
+        disk, out = self._disk(folder), []
+        if os.path.islink(disk) or not os.path.isdir(disk):
+            raise Refused("there is no such folder")
+
+        def failed(e):
+            raise Refused(f"it can't be read: {e.strerror}")
+        for d, dirs, names in os.walk(disk, onerror=failed):
+            links = [n for n in dirs if os.path.islink(os.path.join(d, n))]
+            dirs[:] = [n for n in dirs if not _junk(n)]
+            for n in sorted(names + links):
+                if _junk(n):
+                    continue
+                path = os.path.join(d, n)
+                st, inside = os.lstat(path), os.path.relpath(path, disk)
+                if not stat.S_ISREG(st.st_mode):
+                    raise Refused(f"{inside} is a link or no plain file")
+                out.append({"path": inside, "size": st.st_size, "mtime": st.st_mtime_ns})
+        if not out:
+            raise Refused("there is nothing in it")
+        return sorted(out, key=lambda f: f["path"])
+
+    def _next_id(self):
+        n = int(self.store.get(ID_KEY) or 1)
+        self.store.put(ID_KEY, n + 1)
+        return n
+
+    def _save(self):
+        self.store.put(ITEMS_KEY, self._items)
+
+    def _said(self, what):
+        self.log(f"trash: {what}")
+        self.store.event("trash", "", what)
+
+
+def _junk(name):
+    """What the remover sweeps away with the folder."""
+    return name.startswith("._") or name.lower() in (".ds_store", "@eadir")
+
+
+def _bin(path):
+    """The trash folder of a path's volume."""
+    return "/".join(path.split("/")[:3]) + f"/{NAME}"
+
+
+def _bytes(files):
+    return sum(f["size"] for f in files)
+
+
+def _question(do, title, lists):
+    """What he is asked. confirm: what his yes sends back, so that it is a yes to these files and to nothing else."""
+    return {"state": "ask", "title": title, "days": DAYS, "bytes": sum(map(_bytes, lists.values())), "warnings": [],
+            "folders": [{"folder": c, "files": len(fs), "bytes": _bytes(fs)} for c, fs in lists.items()],
+            "confirm": hashlib.sha256(json.dumps([do, lists], sort_keys=True).encode()).hexdigest()[:32]}
+
+
+def _seen(item):
+    return {**{k: item[k] for k in ("title", "from", "folder", "state", "at", "until", "why")},
+            "files": len(item["list"]), "bytes": _bytes(item["list"])}

@@ -1,0 +1,548 @@
+"""The Trash, with the real remover and a stand-in for the library mover, on made-up folders."""
+import http.server
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from types import SimpleNamespace
+from unittest import mock
+
+from automatic.api import API, make_handler
+from automatic.library_move import Refused
+from automatic.nfo.paths import Roots
+from automatic.plex_items import PlexItems
+from automatic.removals import Removals
+from automatic.store import Store
+from automatic.trash import DAYS, Trash
+from test_remover import AT, DAY, rm
+
+TV, AUTO, FILMS = "/queue/Disk2/TV-Shows", "/queue/Disk2/tv-automated", "/queue/Disk3/Movies"
+SHOW, FILM = f"{TV}/Quiet Harbor (2019)", f"{FILMS}/Quiet Bay (2015)"
+BIN = "/queue/Disk2/magnet-trash"
+MASTER = "Quiet Bay (2015) [2160p] HDR10 DV upscaled.mkv"
+
+
+class Mover:
+    """What the Trash asks of the library mover."""
+
+    def __init__(self, disk):
+        self.disk, self.jobs, self.asked, self.forgotten = disk, {}, [], []
+
+    def enqueue(self, path, by="", to="library", files=None, journal=None):
+        n = len(self.jobs) + 1
+        self.asked.append((path, to, journal))
+        dest = f"/{'/'.join(path.split('/')[1:3])}/magnet-trash/{os.path.basename(path)}" if to == "trash" \
+            else self.jobs[journal]["src"]
+        self.jobs[n] = {"id": n, "state": "queued", "step": "check", "src": path, "dest": dest, "note": None, "error": None}
+        return {"id": n}
+
+    def view(self, n):
+        return dict(self.jobs[n]) if n in self.jobs else None
+
+    def forget(self, n):
+        self.forgotten.append(n)
+
+    def ends(self, state="moved", error=None):
+        for j in self.jobs.values():
+            if j["state"] == "queued":
+                j.update(state=state, error=error)
+                if state == "moved":
+                    os.makedirs(os.path.dirname(self.disk(j["dest"])), exist_ok=True)
+                    os.rename(self.disk(j["src"]), self.disk(j["dest"]))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        for d in ("jobs", "state"):
+            os.mkdir(os.path.join(self.tmp, d))
+        self.now, self.watching, self.up, self.said = AT, False, True, []
+        self.plex = [TV, AUTO, FILMS]
+        self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.mover = Mover(self.disk)
+        self.remover = rm.Remover(*(os.path.join(self.tmp, d) for d in ("jobs", "state", "queue")),
+                                  clock=lambda: self.now, log=self.said.append)
+        for d in (TV, AUTO, FILMS):
+            os.makedirs(self.disk(d))
+        self.start()
+        self.put(f"{SHOW}/tvshow.nfo")
+        for e in (1, 2):
+            self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E0{e}.mkv", "x" * 100 * e)
+        self.put(f"{FILM}/movie.nfo")
+        self.put(f"{FILM}/Quiet Bay (2015).mkv", "film")
+
+    def start(self):
+        """The service as it comes up: only what is written down is known."""
+        remove = Removals(os.path.join(self.tmp, "jobs"), clock=lambda: self.now, sleep=self.sleep, log=self.said.append)
+        paths = SimpleNamespace(to_disk=self.disk, to_plex=lambda p: p.replace("/queue/", "/media/"))
+        self.trash = Trash(self.store, paths, lambda: Roots([FILMS], [TV, AUTO]), self.mover, remove,
+                           libraries=self.libraries, streaming=lambda: self.watching, log=self.said.append,
+                           clock=lambda: self.now)
+
+    def libraries(self):
+        """The folders Plex's libraries read, as Plex calls them."""
+        if isinstance(self.plex, Exception):
+            raise self.plex
+        return [p.replace("/queue", "/media") for p in self.plex]
+
+    def sleep(self, s):
+        self.now += s
+        if self.up:
+            self.remover.tick()
+
+    def disk(self, path):
+        return self.tmp + path
+
+    def put(self, path, text="x"):
+        os.makedirs(os.path.dirname(self.disk(path)), exist_ok=True)
+        with open(self.disk(path), "w") as f:
+            f.write(text)
+        return path
+
+    def ask(self, folder=SHOW, do="in", **more):
+        return self.trash.answer("POST", {"folder": folder, "do": do, **more})
+
+    def yes(self, folder=SHOW, do="in"):
+        code, plan = self.ask(folder, do)
+        self.assertEqual((code, plan["state"]), (200, "ask"), plan)
+        return self.ask(folder, do, confirm=plan["confirm"])
+
+    def items(self):
+        code, got = self.trash.answer("GET", {})
+        self.assertEqual(code, 200)
+        return got["items"]
+
+    def item(self):
+        got = self.items()
+        self.assertEqual(len(got), 1, got)
+        return got[0]
+
+    def there(self, path):
+        return os.path.exists(self.disk(path))
+
+    def in_the_trash(self, folder=SHOW):
+        self.assertEqual(self.yes(folder)[0], 202)
+        self.mover.ends()
+        self.trash.tick()
+        return next(i["folder"] for i in self.items() if i["from"] == folder)
+
+    def attention(self):
+        return " ".join(f"{a['title']} {a['detail']}" for a in (self.store.get("attention.posted") or {}).values())
+
+
+class PutIn(Base):
+    def test_it_asks_with_the_title_and_its_size_and_changes_nothing(self):
+        code, plan = self.ask()
+        self.assertEqual((code, plan["state"], plan["title"], plan["days"]), (200, "ask", "Quiet Harbor (2019)", 30))
+        self.assertEqual(plan["folders"], [{"folder": SHOW, "files": 3, "bytes": 301}])
+        self.assertEqual((plan["bytes"], plan["warnings"], self.mover.asked, self.items()), (301, [], [], []))
+
+    def test_his_yes_moves_it_and_the_list_is_from_that_moment(self):
+        self.put(f"{SHOW}/.plexmatch")
+        self.put(f"{SHOW}/Season 01/@eaDir/thumb.jpg")
+        self.put(f"{SHOW}/Season 01/.DS_Store")
+        self.assertEqual(self.yes()[0], 202)
+        self.assertEqual((self.item()["state"], self.mover.asked), ("moving", [(SHOW, "trash", None)]))
+        self.now += 7200                                # it waited for a stream
+        self.mover.ends()
+        self.trash.tick()
+        item = self.item()
+        self.assertEqual((item["state"], item["folder"], item["from"]), ("in", f"{BIN}/Quiet Harbor (2019)", SHOW))
+        self.assertEqual((item["until"] - item["at"], item["at"]), (DAYS * DAY, self.now))
+        self.assertEqual((item["files"], item["bytes"]), (4, 302))
+
+    def test_without_the_right_yes_it_only_asks_again(self):
+        _, plan = self.ask()
+        for wrong in (True, "yes", "", None, 1):
+            self.assertEqual(self.ask(confirm=wrong)[1]["state"], "ask", wrong)
+        self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E03.mkv")
+        code, again = self.ask(confirm=plan["confirm"])
+        self.assertEqual((code, again["state"], again["folders"][0]["files"]), (200, "ask", 4), "he has not seen this one")
+        self.assertEqual(self.mover.asked, [])
+
+    def test_a_yes_to_one_thing_is_no_yes_to_another(self):
+        folder = self.in_the_trash()
+        now = self.ask(folder, "now")[1]["confirm"]
+        self.assertEqual(self.ask(FILM, confirm=now)[1]["state"], "ask")
+        self.assertNotEqual(now, self.ask(FILM)[1]["confirm"])
+
+    def test_one_yes_covers_every_copy_it_named(self):
+        twin = f"{AUTO}/Quiet Harbor (2019)"
+        self.put(f"{twin}/Season 02/Quiet Harbor - S02E01.mkv", "x" * 50)
+        _, plan = self.ask()
+        self.assertEqual([f["folder"] for f in plan["folders"]], [SHOW, twin])
+        self.assertEqual(plan["bytes"], 351)
+        self.yes()
+        self.assertEqual([a[0] for a in self.mover.asked], [SHOW, twin])
+        self.assertEqual(len(self.items()), 2)
+
+    def test_only_a_title_in_a_library_folder_can_go(self):
+        self.put(f"{AUTO}/Kept Show (2001)/a.mkv")
+        os.makedirs(self.disk(f"{TV}/Empty (2000)/Season 01"))
+        for folder in (TV, f"{SHOW}/Season 01", "/queue/Disk2/Other/Thing", f"{TV}/../Other/Thing",
+                       "", f"{BIN}/Quiet Harbor (2019)", f"{TV}/.", f"{TV}/.."):
+            with self.subTest(folder):
+                code, got = self.ask(folder)
+                self.assertEqual(code, 409)
+                self.assertIn("only a title's own folder", got["error"])
+        self.assertIn("no such folder", self.ask(f"{TV}/Nobody (2000)")[1]["error"])
+        self.assertIn("nothing in it", self.ask(f"{TV}/Empty (2000)")[1]["error"])
+        self.assertEqual(self.ask(f"{SHOW}/")[0], 200, "a slash at the end is no other folder")
+
+    def test_a_link_is_not_for_the_trash(self):
+        os.symlink(self.disk(FILM), self.disk(f"{SHOW}/Season 02"))
+        code, got = self.ask()
+        self.assertEqual(code, 409)
+        self.assertIn("Season 02", got["error"])
+        os.symlink(self.disk(FILM), self.disk(f"{TV}/Linked (2001)"))
+        self.assertEqual(self.ask(f"{TV}/Linked (2001)")[0], 409)
+
+    def test_his_own_upscale_is_said(self):
+        self.assertEqual(self.ask(FILM)[1]["warnings"], [])
+        self.put(f"{FILM}/Quiet Bay (2015) [2160p Upscaled].mkv")       # somebody else's
+        self.assertEqual(self.ask(FILM)[1]["warnings"], [])
+        self.put(f"{FILM}/{MASTER}")
+        self.assertEqual(self.ask(FILM)[1]["warnings"],
+                         ["This is your own upscale. Once it's deleted, it has to be made again."])
+
+    def test_nothing_goes_in_where_plex_would_still_show_it(self):
+        for above in ("/queue/Disk2", BIN, f"{BIN}/Sub", "/queue"):
+            self.plex = [FILMS, above]
+            code, got = self.ask()
+            self.assertEqual(code, 409, above)
+            self.assertIn("Plex", got["error"])
+        self.assertIn("Plex", self.trash.answer("GET", {})[1]["off"])
+        self.assertEqual(self.ask(FILM)[0], 409, "that one is above every volume")
+        self.plex = [FILMS, "/queue/Disk2"]
+        self.assertEqual(self.ask(FILM)[0], 200, "the other volume's is fine")
+        self.plex = [TV, AUTO, FILMS]
+        _, plan = self.ask()
+        self.plex = ["/queue/Disk2"]
+        self.assertEqual(self.ask(confirm=plan["confirm"])[0], 409, "looked at again with his yes")
+        self.assertEqual(self.mover.asked, [])
+
+    def test_two_languages_in_one_subtitle_file_are_said(self):
+        self.put(f"{FILM}/Quiet Bay (2015).idx", "id: en, index: 0\nid: fr, index: 1\n")
+        self.assertIn("subtitle", " ".join(self.ask(FILM)[1]["warnings"]))
+        self.put(f"{FILM}/Quiet Bay (2015).idx", "id: en, index: 0\n")
+        self.assertEqual(self.ask(FILM)[1]["warnings"], [])
+
+    def test_a_folder_it_cannot_read_does_not_go(self):
+        inside = self.disk(f"{SHOW}/Season 01")
+        os.chmod(inside, 0)
+        self.addCleanup(os.chmod, inside, 0o755)
+        code, got = self.ask()
+        self.assertEqual(code, 409)
+        self.assertIn("can't be read", got["error"])
+
+    def test_when_plex_does_not_say_nothing_goes_in(self):
+        self.plex = OSError("away")
+        code, got = self.ask()
+        self.assertEqual(code, 409)
+        self.assertIn("Plex", got["error"])
+        self.assertEqual(self.trash.answer("GET", {})[0], 200, "what is in it is shown all the same")
+
+    def test_asking_twice_is_one_move(self):
+        self.yes()
+        code, got = self.ask()
+        self.assertEqual(code, 409)
+        self.assertIn("on its way", got["error"])
+        self.assertEqual(len(self.mover.asked), 1)
+
+    def test_a_move_that_did_not_work_is_told_and_leaves_it_alone(self):
+        self.yes()
+        self.mover.ends("refused", "a file came that he has not seen")
+        self.trash.tick()
+        item = self.item()
+        self.assertEqual((item["state"], item["why"]), ("not moved", "a file came that he has not seen"))
+        self.assertTrue(self.there(SHOW))
+        self.yes()
+        self.assertEqual(self.item()["state"], "moving", "asked again, the old note is gone")
+        self.mover.ends("refused", "no")
+        self.trash.tick()
+        self.now += 40 * DAY
+        self.trash.tick()
+        self.assertEqual((self.items(), self.there(SHOW)), ([], True))
+        self.assertEqual(self.ask()[0], 200, "he can ask again")
+
+    def test_a_mover_that_says_no_at_once(self):
+        def no(*a, **k):
+            raise Refused("not this one")
+        self.mover.enqueue = no
+        code, got = self.yes()
+        self.assertEqual((code, got["error"], self.items()), (409, "not this one", []))
+
+
+    def test_when_one_of_two_copies_is_refused_the_other_is_still_shown(self):
+        twin, enqueue = f"{AUTO}/Quiet Harbor (2019)", self.mover.enqueue
+        self.put(f"{twin}/Season 02/Quiet Harbor - S02E01.mkv")
+
+        def picky(path, *a, **k):
+            if path == twin:
+                raise Refused("not this one")
+            return enqueue(path, *a, **k)
+        self.mover.enqueue = picky
+        self.assertEqual(self.yes()[0], 202)
+        self.assertEqual([(i["from"], i["state"], i["why"]) for i in self.items()],
+                         [(SHOW, "moving", ""), (twin, "not moved", "not this one")])
+
+
+class Leaves(Base):
+    def test_a_volume_that_is_away_is_waited_for(self):
+        folder = self.in_the_trash()
+        self.now += DAYS * DAY + 60
+        os.rename(self.disk(BIN), self.disk("/away"))
+        self.trash.tick()
+        self.assertEqual((self.item()["state"], self.mover.forgotten), ("deleting", []))
+        self.assertIn("volume", self.item()["why"])
+        os.rename(self.disk("/away"), self.disk(BIN))
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.items()), (False, []))
+
+    def test_one_the_remover_finished_meanwhile_is_done(self):
+        folder, remove = self.in_the_trash(), self.trash.remove
+
+        def late(*a):                                   # an earlier job for it ended just before this one began
+            shutil.rmtree(self.disk(folder))
+            return remove(*a)
+        self.trash.remove = late
+        self.yes(folder, "now")
+        self.trash.tick()
+        self.assertEqual((self.items(), self.attention()), ([], ""))
+
+    def test_after_thirty_days_it_is_deleted_for_good(self):
+        folder = self.in_the_trash()
+        self.now += DAYS * DAY - 60
+        self.trash.tick()
+        self.assertTrue(self.there(folder))
+        self.now += 120
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.items()), (False, []))
+        self.assertEqual(self.mover.forgotten, [1], "its journal and pictures go too")
+        self.assertTrue(self.there(FILM))
+
+    def test_the_time_goes_on_over_a_restart(self):
+        folder = self.in_the_trash()
+        self.now += DAYS * DAY + 60
+        self.start()
+        self.trash.tick()
+        self.assertFalse(self.there(folder))
+
+    def test_nothing_is_deleted_while_somebody_watches(self):
+        folder = self.in_the_trash()
+        self.now += DAYS * DAY + 60
+        self.watching = True
+        self.trash.tick()
+        self.assertTrue(self.there(folder))
+        self.assertIn("watching", self.item()["why"])
+        self.watching = False
+        self.trash.tick()
+        self.assertFalse(self.there(folder))
+
+    def test_nothing_is_deleted_while_plex_does_not_answer(self):
+        # Nobody knows then whether somebody is watching, and streaming() says no.
+        folder, self.plex = self.in_the_trash(), OSError("away")
+        self.now += DAYS * DAY + 60
+        self.trash.tick()
+        self.assertTrue(self.there(folder))
+        self.assertIn("Plex", self.item()["why"])
+        self.plex = [TV]
+        self.trash.tick()
+        self.assertFalse(self.there(folder))
+
+    def test_delete_now_asks_again_first(self):
+        folder = self.in_the_trash()
+        code, plan = self.ask(folder, "now")
+        self.assertEqual((code, plan["state"], plan["title"], plan["bytes"]), (200, "ask", "Quiet Harbor (2019)", 301))
+        self.trash.tick()
+        self.assertTrue(self.there(folder))
+        self.assertEqual(self.yes(folder, "now")[0], 202)
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.items()), (False, []))
+
+    def test_something_that_changed_there_waits_for_him(self):
+        folder = self.in_the_trash()
+        self.put(f"{folder}/Season 01/new.mkv")
+        self.now += DAYS * DAY + 60
+        for _ in range(3):
+            self.trash.tick()
+        item = self.item()
+        self.assertEqual(item["state"], "stopped")
+        self.assertIn("new.mkv", item["why"])
+        self.assertIn("Quiet Harbor (2019)", self.attention())
+        self.assertEqual(len([s for s in self.said if "refused" in s]), 1, "it is not tried again by itself")
+        self.assertEqual(self.ask(folder, "now")[1]["folders"][0]["files"], 4, "his next yes sees the new list")
+        self.yes(folder, "now")
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.attention()), (False, ""))
+
+    def test_an_nfo_written_during_the_move_is_no_change(self):
+        self.yes()
+        self.put(f"{SHOW}/tvshow.nfo", "written once more")
+        self.mover.ends()
+        self.trash.tick()
+        self.now += DAYS * DAY + 60
+        self.trash.tick()
+        self.assertEqual(self.items(), [])
+
+    def test_a_file_that_came_during_the_move_waits_for_him(self):
+        self.yes()
+        self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E03.mkv")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(self.item()["state"], "stopped")
+        self.assertIn("S01E03", self.item()["why"])
+        self.now += DAYS * DAY + 60
+        self.trash.tick()
+        self.assertTrue(self.there(f"{BIN}/Quiet Harbor (2019)/Season 01/Quiet Harbor - S01E03.mkv"))
+
+    def test_without_the_remover_it_waits_and_nothing_else_deletes(self):
+        folder = self.in_the_trash()
+        self.now += DAYS * DAY + 60
+        self.up = False
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.item()["state"]), (True, "deleting"))
+        self.assertIn("remover", self.item()["why"])
+        self.up = True
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.items()), (False, []))
+
+    def test_a_title_somebody_took_out_by_hand_is_let_go(self):
+        folder = self.in_the_trash()
+        os.rename(self.disk(folder), self.disk(SHOW))
+        self.now += DAYS * DAY + 60
+        self.trash.tick()
+        self.assertEqual((self.items(), self.there(SHOW)), ([], True))
+
+
+class PutBack(Base):
+    def test_it_goes_back_to_where_it_was(self):
+        folder = self.in_the_trash()
+        self.assertEqual(self.ask(folder, "back")[0], 202)
+        self.assertEqual((self.item()["state"], self.mover.asked[-1]), ("going back", (folder, "back", 1)))
+        self.assertEqual(self.ask(folder, "back")[0], 409, "once is enough")
+        self.assertEqual(self.ask(folder, "now")[0], 409)
+        self.now += DAYS * DAY + 60
+        self.trash.tick()
+        self.assertTrue(self.there(folder), "it is on its way back, so its time does not count")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual((self.items(), self.there(SHOW)), ([], True))
+
+    def test_when_it_cannot_go_back_it_is_kept(self):
+        folder = self.in_the_trash()
+        self.ask(folder, "back")
+        self.mover.ends("refused", "a folder of that name is there again")
+        self.now += DAYS * DAY + 60
+        for _ in range(2):
+            self.trash.tick()
+        item = self.item()
+        self.assertEqual((item["state"], self.there(folder)), ("stopped", True), "he wanted it: no timer takes it now")
+        self.assertIn("that name", item["why"])
+        self.assertEqual(self.ask(folder, "back")[0], 202, "and he can try again")
+
+    def test_one_can_go_back_while_another_is_deleted(self):
+        show, film = self.in_the_trash(), self.in_the_trash(FILM)
+        self.now += DAYS * DAY + 60
+        remove = self.trash.remove
+
+        def meanwhile(folder, files):
+            if folder == show:
+                self.assertEqual(self.ask(show, "back")[0], 409)
+                self.assertEqual(self.ask(film, "back")[0], 202)
+            return remove(folder, files)
+        self.trash.remove = meanwhile
+        self.trash.tick()
+        self.assertEqual((self.there(show), self.there(film)), (False, True))
+        self.assertEqual(self.item()["state"], "going back")
+
+    def test_only_what_is_in_the_trash(self):
+        self.assertEqual(self.ask(SHOW, "back")[0], 409)
+        self.assertEqual(self.ask(SHOW, "now")[0], 409)
+        self.yes()
+        self.assertEqual(self.ask(SHOW, "back")[0], 409, "it is still on its way in")
+
+    def test_not_while_it_is_being_deleted(self):
+        folder = self.in_the_trash()
+        self.up = False
+        self.yes(folder, "now")
+        self.assertEqual(self.ask(folder, "back")[0], 202, "nothing was begun yet")
+        self.mover.ends("refused", "no")
+        self.trash.tick()
+        self.yes(folder, "now")
+        self.trash.removing = folder
+        self.assertEqual(self.ask(folder, "back")[0], 409)
+
+
+class Asked(Base):
+    def test_what_it_does_not_know(self):
+        self.assertEqual(self.ask(do="burn")[0], 400)
+        self.assertEqual(self.trash.answer("POST", {"do": "in"})[0], 409)
+        self.assertEqual(self.trash.answer("DELETE", {})[0], 404)
+
+    def test_the_log_says_at_the_start_when_it_cannot_be_used(self):
+        self.trash.check()
+        self.assertEqual(self.said, [])
+        self.plex = ["/queue/Disk2"]
+        self.trash.check()
+        self.assertIn("nothing can go into it", self.said[0])
+        self.assertNotIn("Disk2", self.said[0])
+
+    def test_a_bad_start_does_not_stop_it(self):
+        folder = self.in_the_trash()
+        self.now += DAYS * DAY + 60
+
+        def roots():
+            raise OSError("the categories are not known yet")
+
+        class Enough(Exception):
+            pass
+        self.trash.roots = roots
+        self.trash._wake.wait = mock.Mock(side_effect=Enough)
+        self.assertRaises(Enough, self.trash.run)
+        self.assertFalse(self.there(folder))
+        self.assertIn("not known yet", " ".join(self.said))
+
+    def test_the_folders_plex_reads(self):
+        sections = [{"key": "1", "Location": [{"path": "/media/a/Movies"}, {"path": "/media/b/"}]}, {"key": "2"},
+                    {"key": "3", "Location": [{"path": "/"}]}]
+        self.assertEqual(PlexItems({"/library/sections": {"Directory": sections}}).folders(), ["/media/a/Movies", "/media/b/", "/"])
+        self.assertRaises(OSError, PlexItems({}).folders)       # no answer is no "none"
+
+    def test_its_route(self):
+        gate = SimpleNamespace(qbit=SimpleNamespace(configured=True, blocked=False, last_error=""), known={})
+        api = API(gate, None, self.store, "tok", ("/downloads/", "/seedbox/downloads/"), log=self.said.append)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(api))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        def call(method, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/v1/trash", method=method,
+                                         data=json.dumps(body).encode() if body else None,
+                                         headers={"Authorization": "Bearer tok", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, json.loads(e.read())
+        self.assertEqual(call("GET")[0], 404, "off")
+        api.trash = self.trash
+        self.assertEqual(call("GET"), (200, {"days": 30, "off": "", "items": []}))
+        self.assertEqual(call("POST", {"folder": SHOW, "do": "in"})[1]["title"], "Quiet Harbor (2019)")
+        self.assertEqual(call("POST", {"folder": SHOW, "do": "back"})[0], 409)
+
+    def test_no_timer_and_no_list_puts_a_title_in(self):
+        self.now += 400 * DAY
+        self.trash.tick()
+        self.assertEqual((self.mover.asked, self.items()), ([], []))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -34,6 +34,13 @@ class PlexItems:
                     return d.get("key")
         return None
 
+    def folders(self):
+        """Every folder a library reads."""
+        got = self.plex.get("/library/sections")
+        if not got:
+            raise OSError("Plex did not list its libraries")
+        return [loc["path"] for d in got.get("Directory") or [] for loc in d.get("Location") or [] if loc.get("path")]
+
     def scanning(self):
         """Whether Plex is scanning or refreshing something now. Its other work (thumbnails, loudness) can go
         on for hours and changes no item, so it does not count."""

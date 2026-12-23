@@ -567,7 +567,7 @@ class Startup(unittest.TestCase):
                                        will_replace=lambda paths: "a replace" if paths == [MOVIES + "/Quiet Bay (2015)"] else "",
                                        categories=lambda: [{"kind": "tv", "folders": [TV]},
                                                            {"kind": "movies", "folders": [MOVIES]}])
-        api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None, organize=None,
+        api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None, organize=None, trash=None,
                                     mover=types.SimpleNamespace(nfo=None, view=lambda: {"jobs": []}))
         self.jobs = []
         tmp = tempfile.mkdtemp()
@@ -590,6 +590,22 @@ class Startup(unittest.TestCase):
         self.assertEqual(self.api.library_move.holds_dir, os.path.join(self.data, "autoempty-holds"))
         self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "AUTOEMPTY_HOLDS_DIR": "/shared/holds"}, px)
         self.assertEqual(self.api.library_move.holds_dir, "/shared/holds")
+
+    def test_the_trash_needs_its_switch_and_a_mover_that_can_do_it(self):
+        from unittest import mock
+        from automatic.library_move import LibraryMove
+        from automatic.trash import Trash
+        px = ("http://127.0.0.1:9", "token")
+        for value, move, can, on in (("", "true", True, False), ("yes", "true", True, False), ("true", "", True, False),
+                                     ("true", "true", False, False), ("true", "true", True, True)):
+            with mock.patch.object(LibraryMove, "forget", lambda *a: None, create=True) if can else mock.patch.dict({}):
+                _, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": move, "TRASH": value}, px)
+            self.assertEqual("trash" in [n for n, _, _ in started], on, (value, move, can))
+            self.assertEqual(isinstance(self.api.trash, Trash), on)
+        trash = self.api.trash
+        self.assertIs(trash.mover, self.api.library_move)
+        self.assertEqual(trash.remove.folder, "/jobs")
+        self.assertEqual(trash.libraries, trash.mover.items.folders)
 
     def test_the_library_move_asks_visionary_and_keeps_the_rename_record(self):
         shared = os.path.join(tempfile.mkdtemp(), "magnet", "renames.jsonl")
