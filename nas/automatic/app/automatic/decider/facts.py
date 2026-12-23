@@ -5,7 +5,7 @@ The pool is what may ever leave: a title whose one folder is an automated one. O
 only counts and names are told, never a folder."""
 import os
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..nfo.doc import MovieDoc, NfoUnreadable
 from ..nfo.plexinfo import _parts
@@ -30,6 +30,7 @@ class Unit:
     made: bool                  # made here, so no link brings it back
     covered: bool               # every file of it has a link
     best: bool = False          # a 2160p remux with HDR or Dolby Vision: the hardest copy to replace
+    bar: int = 90               # the number it needs to leave
 
 
 @dataclass(frozen=True)
@@ -101,14 +102,18 @@ def _best(q):
     return q.resolution == "2160p" and "REMUX" in q.source.upper() and (q.hdr not in ("", "none") or q.dv == "true")
 
 
+BAR, BAR_OF_THE_BEST = 90, 95
+
+
 def _units(doc):
     links = {ln.id: ln for ln in doc.links if ln.status != "abandoned"}
 
     def unit(number, files):
         ids = dict.fromkeys(i for f in files for i in f.covered_by.split() if i in links)
+        best = all(_best(f.quality) for f in files)
         return Unit(number, sum(f.size or 0 for f in files), tuple(links[i] for i in ids),
                     any(f.made_from and f.made_from.by == "visionary" for f in files),
-                    all(any(i in links for i in f.covered_by.split()) for f in files), all(_best(f.quality) for f in files))
+                    all(any(i in links for i in f.covered_by.split()) for f in files), best, BAR_OF_THE_BEST if best else BAR)
     if isinstance(doc, MovieDoc):
         return {v.file: unit(v.redownload, [v]) for v in doc.versions}
     held = [(s, [e for e in s.episodes if e.on_nas]) for s in doc.seasons]
@@ -206,6 +211,13 @@ class Gatherer:
         return Title(item["guid"], item["type"], item["title"], item.get("year"), names("Genre"), round(minutes / 60000) if minutes else None,
                      folders[0] if len(folders) == 1 else "", pool, size, seasons, item.get("addedAt") or 0,
                      item["userRating"] / 2 if item.get("userRating") else None, names("Collection"), tags, units, **played)
+
+    def whole(self, title):
+        """The same title with its units, also when it isn't in the pool: gather() reads the .nfo files of the pool alone."""
+        try:
+            return replace(title, units=_units(self.read(title.folder)) if title.folder else {})
+        except (OSError, ValueError, NfoUnreadable):
+            return replace(title, units={})
 
     # -- who played it ---------------------------------------------------------------------
     def _played(self, item, plays, after, log_began, at):

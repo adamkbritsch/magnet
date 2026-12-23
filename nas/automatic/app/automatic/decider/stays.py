@@ -12,7 +12,7 @@ from .page import GIVES, age, genres
 
 DAY = 86400
 MONTH, PLAYED, PARTWAY, UNSEEN, YEAR = 30, 90, 183, 183, 365               # days, the last one included
-ARRIVED, SEASON, HOLIDAY = 27, 92, 42
+ARRIVED, SEASON, HOLIDAY, THREE_WEEKS = 27, 92, 42, 21
 CHECKS, TWO_YEARS, COMFORT = 8, 2, 3
 KEEPING, WATCHING, LONGER, PROTECTED, NO = "keeping", "watching", "longer", "protected", "no"
 
@@ -51,6 +51,11 @@ class Reason:
             return self.text
         words = re.sub(r"\byou\b", "the AI", self.text)
         return words.replace("the viewer", "you").replace("hasn't", "haven't") if "the viewer" in words else words
+
+
+def sundays(n):
+    """In seconds: over by the nth Sunday from now, also when that night's work begins earlier than this one's ended, or the clocks change."""
+    return n * 7 * DAY - 3 * 3600
 
 
 def _ago(at, around):
@@ -106,7 +111,7 @@ def tag(t, around):
         until, reason = max(held, key=lambda one: one[0] or "9999")
         end = f" until {(day := date.fromisoformat(until)).day} {day:%B} {day.year}" if until else ""
         words = {WATCHING: "you are watching it, so it stays", NO: "you said that it stays"}.get(reason, "it stays")
-        return Reason("tag", words + end, asks=all(one != NO for _, one in held))
+        return Reason("tag", words + end, asks=all(one == WATCHING for _, one in held))
 
 
 def playing(t, around):
@@ -244,6 +249,17 @@ def kept_longer(t, around):
 def played_90(t, around):
     if _within(t.own_last, PLAYED, around):
         return Reason("played_90", f"the viewer played it {_ago(t.own_last, around)}")
+
+
+def may_ask(title, around):
+    """Why it stays, in the page's words, when the owner may be asked about it: only their own word keeps it, that for a while without
+    a play, and it could really leave. Else "". What is only a rule gives way to their yes."""
+    reasons = why(title, around, "A")
+    if not reasons or not all(r.asks for r in reasons) or not title.units or any(u.number < u.bar for u in title.units.values()):
+        return ""
+    is_kept = any(r.code == "kept" for r in reasons)
+    since = title.own_last or title.added
+    return "" if (around.at - since) // DAY < (YEAR if is_kept else THREE_WEEKS) else "kept" if is_kept else "watching it"
 
 
 RULES = (kept, not_known, tag, playing, made_here, unchecked, no_link, unverified, fading, visionary, protected,

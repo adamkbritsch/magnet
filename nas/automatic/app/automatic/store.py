@@ -95,14 +95,17 @@ CREATE TABLE IF NOT EXISTS decider_orders (  -- what a night's row was, beside w
 );
 CREATE TABLE IF NOT EXISTS decider_week (    -- what may leave: decider/week.py
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    side TEXT NOT NULL,                              -- leave: may leave | ask: one that stays, and the owner is asked
     guid TEXT NOT NULL, folder TEXT NOT NULL, title TEXT NOT NULL,
     files TEXT NOT NULL,                             -- [{"path", "size"}], as the offload gave them; a yes is to exactly these
     units INTEGER NOT NULL,                          -- films' versions, or seasons
     "by" TEXT NOT NULL,                              -- ai | you
     waits TEXT NOT NULL, why TEXT NOT NULL, codes TEXT NOT NULL,     -- what the room is for (A to D), its line, the rules that gave way
-    state TEXT NOT NULL, said TEXT NOT NULL,         -- listed | agreed | going | gone | off | refused, and why
+    state TEXT NOT NULL, said TEXT NOT NULL,         -- listed or asked | moving | agreed | going | gone | off | refused, and why
+    move INTEGER,                                    -- the library move that takes it out of the owner's own folder first
     at REAL NOT NULL, due REAL NOT NULL,             -- since when these files are on the list, and when they may go by themselves
-    looked REAL NOT NULL, agreed REAL NOT NULL DEFAULT 0, changed REAL NOT NULL
+    looked REAL NOT NULL, agreed REAL NOT NULL DEFAULT 0, changed REAL NOT NULL,
+    yes TEXT NOT NULL DEFAULT ''                     -- whose yes it has: you | week
 );
 CREATE TABLE IF NOT EXISTS nfo_items (
     path TEXT PRIMARY KEY,           -- the .nfo file, relay path
@@ -587,7 +590,7 @@ class Store:
 
     def decider_week(self, since=None):
         """The open lines; with since also those that changed from then on."""
-        return self._rows("SELECT * FROM decider_week WHERE state IN ('listed', 'agreed', 'going') OR changed>=? ORDER BY id",
+        return self._rows("SELECT * FROM decider_week WHERE state NOT IN ('gone', 'off', 'refused') OR changed>=? ORDER BY id",
                           (since if since is not None else float("inf"),))
 
     def decider_trim(self, before):

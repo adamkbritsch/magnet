@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
-from automatic.decider.choose import GB, MOST, after, kept, leaves, lists, room
+from automatic.decider.choose import GB, MOST, after, kept, leaves, lists, room, staying
 from automatic.decider.facts import Facts, Own, Title, Unit
 from automatic.decider.goal import Volume
 from automatic.decider.page import WAITS, age, columns, numbered, page, table
@@ -142,6 +142,61 @@ class TheSecondQuestion(unittest.TestCase):
         left = after([volume(over=50), volume("C", C, over=20)], [film(bytes=30 * GB), film(bytes=None)])
         self.assertEqual([v.must_leave // GB for v in left], [20, 20])
         self.assertEqual(after([volume(over=50)], [film(bytes=80 * GB)])[0].must_leave, 0)
+
+
+class Staying(unittest.TestCase):
+    """The titles he may be asked about: only his own word keeps them, and that for a while already."""
+    WATCHED = (("watching", "2027-07-01"),)
+
+    def names(self, *titles, asked=(), whole=lambda t: t, moves=True, **kw):
+        return [r["title"] for r in staying(facts(*titles), FULL, around(**kw), whole, dict(asked), moves)]
+
+    def test_one_he_watches_after_three_weeks(self):
+        watched = lambda name, last, **kw: show(name, seen=3, last=last, tags=self.WATCHED, **kw)
+        self.assertEqual(self.names(watched("Example Show", 20), watched("Third Show", 21)), ["Third Show"])
+        row, = staying(facts(watched("Third Show", 21)), FULL, around(), lambda t: t, {})
+        self.assertEqual((row["stays because"], row["shelf"], row["last played"]), ("watching it", "A", "3 weeks"))
+
+    def test_one_he_keeps_after_a_year(self):
+        units = {"a.mkv": unit()}
+        whole = lambda t: replace(t, units=units)
+        old, late, never, new = own("Old", last=365), own("Late", last=364), own("Never", last=None, added=ago(400)), own("New", last=None, added=ago(300))
+        self.assertEqual(self.names(old, late, never, new, whole=whole), ["Old", "Never"])
+        self.assertEqual(self.names(old, whole=whole, moves=False), [], "it couldn't be moved out of his folder")
+        self.assertEqual(staying(facts(old), FULL, around(), whole, {})[0]["stays because"], "kept")
+        self.assertEqual(self.names(film("Pressed Keep", last=300, tags=(("keeping", ""),))), [], "kept as well, its move only waits")
+
+    def test_what_could_not_leave_anyway_is_no_question(self):
+        for wrong in ({}, {"a.mkv": replace(unit(), made=True)}, {"a.mkv": unit(89)}, {"a.mkv": replace(unit(94), bar=95)}, {"a.mkv": unit(None)},
+                      {"a.mkv": unit(), "b.mkv": unit(50)}):
+            self.assertEqual(self.names(own(last=500), whole=lambda t: replace(t, units=wrong)), [], wrong)
+        self.assertEqual(self.names(own(last=500), whole=lambda t: replace(t, units={"a.mkv": unit(90)})), ["Quiet Bay"])
+        self.assertEqual(self.names(show(seen=3, last=30, tags=self.WATCHED), playing={"plex://Example Show"}), [])
+
+    def test_his_no_and_what_is_not_his_word(self):
+        for tags in ((*self.WATCHED, ("no", "2027-05-01")), (("no", ""),), (("protected", ""),), (("a later version's", ""),), ()):
+            self.assertEqual(self.names(show(seen=3, last=30, tags=tags)), [], tags)
+
+    def test_a_rule_alone_does_not_keep_the_question_away(self):
+        found = show(seen=3, last=30, tags=self.WATCHED, partway=ago(30))
+        self.assertEqual(self.names(found), ["Example Show"], "his yes counts more")
+        self.assertEqual(staying(facts(found), FULL, around(), lambda t: t, {})[0]["codes"], ["partway", "played_90"], "so it is no news at his yes")
+
+    def test_only_while_its_shelf_needs_room(self):
+        self.assertEqual(self.names(show(seen=3, last=30, tags=self.WATCHED, disk=B)), [])
+
+    def test_one_question_a_week_and_the_same_title_after_eight(self):
+        some = [show(name, seen=3, last=70, tags=self.WATCHED) for name in ("Example Show", "Third Show")]
+        self.assertEqual(self.names(*some, asked={"plex://Third Show": ago(6)}), [])
+        self.assertEqual(self.names(*some, asked={"plex://Third Show": ago(7)}), ["Example Show"])
+        self.assertEqual(self.names(*some, asked={"plex://Third Show": ago(56)}), ["Example Show", "Third Show"])
+
+    def test_ten_at_most_the_biggest_first(self):
+        read, units = [], {"a.mkv": unit()}
+        some = [own(f"Film {n}", last=500, bytes=n * GB) for n in range(1, 15)]
+        got = self.names(*some, whole=lambda t: read.append(t.title) or replace(t, units=units if t.title != "Film 14" else {}))
+        self.assertEqual(got, [f"Film {n}" for n in range(13, 3, -1)])
+        self.assertEqual(len(read), 11, "no more .nfo files are read than it takes")
 
 
 class TheCells(unittest.TestCase):

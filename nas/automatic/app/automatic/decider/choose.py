@@ -5,10 +5,11 @@ from dataclasses import replace
 
 from .keep import score
 from .page import NEEDED, TITLE, WAITS, age, genres, one_line
-from .stays import holiday_of, why
+from .stays import holiday_of, may_ask, sundays, why
 
 GB = 10 ** 9
-MOST, WEEK, PLACES = 40, 500 * GB, (3, 1)           # titles on a list; what may leave in a week; films and shows that may come
+MOST, STAYING, WEEK, PLACES = 40, 10, 500 * GB, (3, 1)      # titles on a list; what may leave in a week; films and shows that may come
+AGAIN = 8                           # weeks until the same title is asked about once more
 GENRES_NAMED, DECADES_NAMED = 8, 6
 KINDS = {"movie": "film", "show": "show"}
 
@@ -66,6 +67,22 @@ def _needed(rows, volumes):
         for r in there:
             if total >= v.must_leave > total - (r["bytes"] or 0):
                 r["note"], r["rule"] = (f"{words}; {NEEDED}" if words else NEEDED for words in (r["note"], r["rule"]))
+
+
+def staying(facts, volumes, around, whole, asked, moves=True):
+    """The rows of "Staying": what the owner may be asked about this week. whole(title) -> it with its units. asked: {guid: when they were
+    last asked}. moves: a title can be moved out of their own folder."""
+    if any(around.at - at < sundays(1) for at in asked.values()):
+        return []
+    shelves, found = {v.path: v.shelf for v in volumes if v.must_leave}, []
+    for t in sorted((t for t in facts.titles.values() if t.volume in shelves), key=lambda t: -(t.bytes or 0)):
+        reasons = why(t, around, "A")
+        if len(found) == STAYING or not reasons or not all(r.asks for r in reasons) or t.guid in asked and around.at - asked[t.guid] < sundays(AGAIN):
+            continue
+        if (t.pool or moves) and (because := may_ask(t := whole(t), around)):
+            rules = [r.code for r in why(t, around) if r.gives]
+            found.append({**_row(t, around, shelves[t.volume], []), "codes": rules, "stays because": because})
+    return found
 
 
 def _some(n, word):

@@ -1,29 +1,33 @@
 """The week's list: what may leave, who put it there, and how far it got.
 
 It never deletes anything. A yes goes to nfo's Offloads with the exact files the list showed, and only Offloads deletes, after its own
-checks. No title is ever named to it from here, so a title that stays is refused there too, even if this list were wrong. Before each
-yes, the owner's or the week's, why() is asked again with what is known at that moment."""
+checks. No title the AI may let go is ever named to it, so one that stays is refused there too, even if this list were wrong. Before each
+yes, the owner's or the week's, why() is asked again with what is known at that moment. Every rule gives way to the owner's own yes, but
+one that wasn't there when the line was listed is shown first.
+
+A title that stays is only ever a question. The owner's yes to it is the one yes that names a title: it ends what kept it, and one in
+their own folder is first moved to the automated one, by the library move and its checks."""
 import json
 import threading
 from datetime import timedelta
 
-from .choose import WEEK
+from .choose import AGAIN, WEEK
 from .facts import NotKnown
 from .service import Conflict
-from .stays import LONGER, NO, why
+from .stays import DAY, LONGER, NO, sundays, why
 
-DAY = 86400
-WEEK_S = 7 * DAY - 3 * 3600     # the next Sunday: its night's work may begin earlier than this one's ended, or the clocks change
-EARLY_S = DAY                   # what makes room for something that waits: time for the owner's no
-NO_DAYS, UNITS, SHOWN_S = 56, 50, 56 * DAY
+WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
+NO_DAYS, UNITS, SHOWN_S = 7 * AGAIN, 50, 7 * AGAIN * DAY
 STATES = {"waiting": "agreed", "checking": "agreed", "running": "going", "offloaded": "gone", "cancelled": "off"}    # Offloads' -> ours
 WAITING = ("A", "B", "C")       # what these wait for isn't held up by the week's day or its limit (forms/PAGES.md)
 
 
 class Week:
-    def __init__(self, store, clock, offload, fresh, stage, log):
-        """clock: the owner's. offload: nfo's Offloads. fresh() -> (Facts, Around), or NotKnown. stage() -> off | paper | ask | auto."""
+    def __init__(self, store, clock, offload, fresh, stage, log, move=None, whole=lambda title: title):
+        """clock: the owner's. offload: nfo's Offloads. fresh() -> (Facts, Around), or NotKnown. stage() -> off | paper | ask | auto.
+        move: the LibraryMove, or None when it is off. whole(title) -> it with its units, also from the owner's own folders."""
         self.store, self.clock, self.offload, self.fresh, self.stage, self.log = store, clock, offload, fresh, stage, log
+        self.move, self.whole, self._unknown = move, whole, ""
         self._lock = threading.RLock()
 
     # -- the lines -------------------------------------------------------------------------
@@ -51,13 +55,14 @@ class Week:
     def spent(self):
         """(bytes, films and seasons) that left within a week for the AI's own ideas, his yes to them included."""
         since = self.clock.clock() - WEEK_S
-        rows = [r for r in self.store.decider_week(since) if r["state"] in STATES.values() and r["state"] != "off" and r["agreed"] > since
+        rows = [r for r in self.store.decider_week(since) if r["state"] in ("agreed", "going", "gone") and r["agreed"] > since
                 and r["waits"] not in WAITING]
         return sum(map(_bytes, rows)), sum(r["units"] for r in rows)
 
     def view(self):
         size, units = self.spent()
-        return {"stage": self.stage(), "leaving": self.rows(), "week": {"bytes": size, "units": units, "most_bytes": WEEK, "most_units": UNITS}}
+        rows = self.rows()
+        return {"stage": self.stage(), "leaving": [r for r in rows if r["side"] == "leave"], "asked": [r for r in rows if r["side"] == "ask"], "week": {"bytes": size, "units": units, "most_bytes": WEEK, "most_units": UNITS}}
 
     def act(self, body):
         """One lever by hand: {"do": "add", "folder"}, {"do": "yes", "id", "files"}, {"do": "off", "id", "forever"} or
@@ -83,11 +88,22 @@ class Week:
                     if got["state"] in ("plan", "refused"):         # any other: it leaves already, by another door
                         self._list(p, got, "ai", waits)
 
-    def _list(self, pick, got, by, waits):
-        refused = got["state"] == "refused"
+    def ask(self, pick):
+        """The AI's one question: may this title leave, that only the owner's own word keeps?"""
+        with self._lock:
+            if all(r["guid"] != pick["guid"] for r in self._open()):
+                self._list(pick, {**self.offload.ask({"folder": pick["folder"]}), "why": []}, "ai", "A", "ask")
+
+    def asked(self):
+        """{guid: when the owner was last asked about it}, as far back as that matters."""
+        since = self.clock.clock() - sundays(AGAIN)
+        return {r["guid"]: r["at"] for r in self.store.decider_week(since) if r["side"] == "ask" and r["at"] > since}
+
+    def _list(self, pick, got, by, waits, side="leave"):
+        state = _begins(side) if side == "ask" or got["state"] != "refused" else "refused"
         line = self.store.decider_week_add(
             **{k: pick[k] for k in ("guid", "folder", "title", "units", "why")}, codes=json.dumps(list(pick["codes"])), by=by, waits=waits,
-            state="refused" if refused else "listed", said="; ".join(got["why"]), changed=self.clock.clock(), **self._since(got, waits))
+            side=side, state=state, said="; ".join(got["why"]), changed=self.clock.clock(), **self._since(got, waits))
         return _shown(self._row(line))
 
     def _since(self, got, waits):
@@ -116,21 +132,21 @@ class Week:
         """The owner's no: it stays for 8 weeks at least, whatever waits for its room."""
         with self._lock:
             row = self._row(id)
-            if row["state"] not in ("listed", "agreed"):
+            if row["state"] not in ("listed", "asked", "moving", "agreed"):
                 raise Conflict(_not_now(row))
             self._stop(row)
-            today = self.clock.now().date()
+            today, forever = self.clock.now().date(), forever or row["state"] == "moving"       # that one was in their own folder
             self.store.tag_put(row["guid"], NO, today.isoformat(), "" if forever else (today + timedelta(days=NO_DAYS)).isoformat(), "viewer")
             self._end(row, "off", "you said no")
             return _shown(self._row(id))
 
     # -- a yes -----------------------------------------------------------------------------
     def yes(self, id, files):
-        """The owner's yes to exactly these files: it is offloaded right away."""
+        """The owner's yes to exactly these files: it is offloaded right away, or moved first."""
         if self.stage() not in ("ask", "auto"):
             raise Conflict("nothing leaves while the AI is off or only tries things out")
         row = self._row(id)
-        if row["state"] != "listed":
+        if row["state"] != _begins(row["side"]):
             raise Conflict(_not_now(row))
         if files != json.loads(row["files"]):
             raise Conflict("this yes is to other files than the list has")
@@ -138,7 +154,7 @@ class Week:
         with self._lock:
             if self._row(id) != row:
                 raise Conflict("it changed just now: look at it again")
-            if said := self._agree(row, known):
+            if said := (self._let_go if row["side"] == "ask" else self._agree)({**row, "yes": "you"}, known):
                 raise Conflict(said)
             return _shown(self._row(id))
 
@@ -149,8 +165,20 @@ class Week:
             if row["state"] != "agreed":
                 raise Conflict(_not_now(row))
             self._stop(row)
-            self._save(row, state="listed", said="", agreed=0, **self._since({"files": json.loads(row["files"])}, row["waits"]))
+            self._anew(row, "")
             return _shown(self._row(id))
+
+    def _anew(self, row, said, got=None, **changes):
+        """The line waits for a yes again. got: the offload's plan, when it has other files now."""
+        got = got or {"files": json.loads(row["files"])}
+        self._save(row, state=_begins(row["side"]), said=said, agreed=0, yes="", **self._since(got, row["waits"]), **changes)
+        return said
+
+    def _news(self, row, t, around):
+        """The rules that didn't speak when the owner last saw the line: it shows them, and the next yes goes through. "" when none."""
+        codes = json.loads(row["codes"])
+        new = [r for r in why(t, around) if r.gives and r.code not in codes]
+        return self._anew(row, "; ".join(r.told for r in new), codes=json.dumps(codes + [r.code for r in new])) if new else ""
 
     def _known(self):
         try:
@@ -158,24 +186,50 @@ class Week:
         except NotKnown as e:
             raise Conflict(str(e)) from e
 
+    def _let_go(self, row, known):
+        """The owner's yes to one that stays: what kept it ends here. "" or why not."""
+        facts, around = known
+        t = facts.titles.get(row["guid"])
+        t = t and self.whole(t)
+        if not t or not t.units:
+            return self._end(row, "off", "its .nfo file can't be read" if t else "it isn't in Plex any more")
+        if reasons := [r for r in why(t, around, "A") if not r.asks]:
+            return self._end(row, "off", reasons[0].told)
+        if not t.pool and not self.move:
+            return "it can't be moved out of your own folder now"
+        if said := self._news(row, t, around):
+            return said
+        for tag in self._tags(row):
+            self.store.tag_end(tag["guid"], tag["reason"], self.clock.clock())
+        if t.pool:
+            return self._agree(row, known)
+        self._save(row, state="moving", yes="you", folder=t.folder, move=self.move.enqueue(t.folder, by="decider", to="automated")["id"])
+        return ""
+
     def _agree(self, row, known):
         """Hands the title to Offloads. Else why not, and the line says so too: it is off the list, or shows its new files."""
         facts, around = known
-        t = facts.titles.get(row["guid"])
+        t, ask, his = facts.titles.get(row["guid"]), row["side"] == "ask", row["yes"] == "you"
         if not t:
             return self._end(row, "off", "it isn't in Plex any more")
-        if reasons := why(t, around, row["waits"]):
+        if reasons := [r for r in why(t, around, "A" if his else row["waits"]) if not (ask and r.asks)]:
             return self._end(row, "off", reasons[0].told)
+        if his and (said := self._news(row, t, around)):
+            return said
+        if not t.pool:                                  # only after its move
+            self._save(row, said="Plex doesn't show it in its new folder yet")
+            return ""
         got = self.offload.ask({"folder": t.folder})
         if got["state"] == "refused":
             return self._end(row, "refused", "; ".join(got["why"]))
-        moved = t.folder != row["folder"]
-        if moved or got["files"] != json.loads(row["files"]):
+        moved = t.folder != row["folder"] and row["state"] != "moving"
+        if moved or _inside(got["files"], t.folder) != _inside(json.loads(row["files"]), row["folder"]):
             said = "it moved, so look at its files again" if moved else "its files changed, so look at them again"
-            self._save(row, state="listed", said=said, folder=t.folder, agreed=0, units=len(t.units), **self._since(got, row["waits"]))
-            return said
-        self._save(row, state="agreed", said="", agreed=self.clock.clock())     # first: after a restart tick() asks once more
-        got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"]})
+            return self._anew(row, said, got, folder=t.folder, units=len(t.units))
+        # Saved first: after a restart tick() asks once more.
+        self._save(row, state="agreed", said="", folder=t.folder, files=json.dumps(got["files"]), agreed=self.clock.clock(), yes=row["yes"] or "week")
+        named = {"title": got["title"]} if ask else {}
+        got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"], **named})
         return self._end(row, "refused", "; ".join(got["why"])) if got["state"] == "refused" else ""
 
     def _job(self, row):
@@ -192,18 +246,22 @@ class Week:
     # -- by itself -------------------------------------------------------------------------
     def tick(self):
         """Every minute. Plex is asked only when a line is due, and once a day for the others."""
-        stage, known = self.stage(), []
+        stage, known, unknown = self.stage(), None, ""
         for row in self._open():
             try:
                 step = self._step(row, stage)
-                if step and not known:
-                    known.append(self.fresh())
+                if not step or unknown:                 # one question to Plex a minute, whatever the answer
+                    continue
+                known = known or self.fresh()
+                self._unknown = ""
                 with self._lock:
-                    if step and self._row(row["id"]) == row:
-                        step(row, known[0])
+                    if self._row(row["id"]) == row:
+                        step(row, known)
             except NotKnown as e:
-                if row["said"] != str(e):
-                    self._save(row, said=str(e))
+                unknown = str(e)
+                if unknown != self._unknown:
+                    self.log(f"decider: the week's list waits: {unknown}")
+                self._unknown = unknown
             except Exception as e:                      # one line must not keep the others
                 self.log(f"decider: {row['title']} on the week's list: {type(e).__name__}: {e}")
 
@@ -212,9 +270,11 @@ class Week:
         with self._lock:
             if self._row(row["id"]) != row:
                 return None
+            if row["state"] == "moving":
+                return self._moving(row)
             job, now = self._job(row), self.clock.clock()
             state = STATES.get(job["state"], "refused") if job else row["state"]
-            if state in ("off", "refused"):
+            if job and state in ("off", "refused"):
                 self._end(row, state, "; ".join(job["why"]) or "it was taken back")
             elif state != row["state"]:
                 self._save(row, state=state, said="")
@@ -226,9 +286,26 @@ class Week:
                     return self._due(row, stage, now)
         return None
 
+    def _moving(self, row):
+        """The library move first: queued | running | moved | refused | failed."""
+        job = self.move and self.move.view(row["move"])
+        if job and job["state"] == "moved":
+            if not (said := self._touched(row)):
+                return self._agree
+            self._end(row, "off", said)
+        elif job and job["state"] in ("queued", "running"):
+            if (job["note"] or "") != row["said"]:
+                self._save(row, said=job["note"] or "")
+        elif self.move:
+            self._end(row, "refused", job and job["error"] or "its move came to nothing")
+        return None
+
     def _due(self, row, stage, now):
         """The step for a line that Offloads doesn't have yet."""
-        if row["state"] == "agreed":                    # Offloads never heard of that yes
+        if row["state"] == "asked":
+            if now >= row["at"] + WEEK_S:
+                self._end(row, "off", "no answer, so it stays")
+        elif row["state"] == "agreed":                    # Offloads never heard of that yes
             if stage in ("ask", "auto"):
                 return self._agree
             self._end(row, "off", "the AI was turned off")
@@ -240,14 +317,17 @@ class Week:
             return self._look
         return None
 
+    def _tags(self, row):
+        """The tags that keep it now; one that only the AI set gives way."""
+        today = self.clock.now().date().isoformat()
+        return [t for t in self.store.tags() if t["guid"] == row["guid"] and not t["ended"] and t["reason"] != LONGER
+                and (not t["until"] or t["until"] >= today)]
+
     def _touched(self, row):
         """What happened since it was listed, by the play log and the tags alone."""
         if self.store.played_since(row["guid"], row["at"]):
             return "it was played"
-        today = self.clock.now().date().isoformat()
-        if any(t["guid"] == row["guid"] and not t["ended"] and t["reason"] != LONGER and (not t["until"] or t["until"] >= today)
-               for t in self.store.tags()):
-            return "it stays now"
+        return "it stays now" if row["state"] != "asked" and self._tags(row) else ""
 
     def _fits(self, row):
         """In what may leave in a week without the owner's yes to it. One title bigger than that may leave alone."""
@@ -257,23 +337,31 @@ class Week:
     def _look(self, row, known):
         facts, around = known
         t = facts.titles.get(row["guid"])
-        reasons = why(t, around, row["waits"]) if t else []
+        reasons = [r for r in why(t, around, row["waits"]) if r.code not in json.loads(row["codes"])] if t else []
         if reasons or not t:
             self._end(row, "off", reasons[0].told if reasons else "it isn't in Plex any more")
         else:
-            self._save(row, looked=self.clock.clock(), said="")
+            self._save(row, looked=self.clock.clock())
 
 
 def _bytes(row):
     return sum(f["size"] for f in json.loads(row["files"]))
 
 
+def _begins(side):
+    return "asked" if side == "ask" else "listed"
+
+
+def _inside(files, folder):
+    return [(f["path"].removeprefix(folder), f["size"]) for f in files]
+
+
 def _not_now(row):
-    return {"going": "it has begun", "gone": "it is offloaded already", "agreed": "you agreed to it already"}.get(row["state"], "it is off the list")
+    return {"moving": "it is being moved out of your own folder", "going": "it has begun", "gone": "it is offloaded already", "agreed": "you agreed to it already"}.get(row["state"], "it is off the list")
 
 
 def _shown(row):
     """early: a rule gave way to what waits for the room."""
     codes = json.loads(row["codes"])
-    return {**{k: row[k] for k in ("id", "at", "guid", "folder", "title", "by", "waits", "why", "state", "said", "due")},
+    return {**{k: row[k] for k in ("id", "side", "at", "guid", "folder", "title", "by", "waits", "why", "state", "said", "due", "yes")},
             "files": json.loads(row["files"]), "bytes": _bytes(row), "codes": codes, "early": bool(codes)}
