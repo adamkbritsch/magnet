@@ -151,6 +151,72 @@ class Writer(WriterFixture):
         self.w.tick()
         self.assertEqual(os.stat(nfo).st_mtime_ns, before, "nothing changed, nothing written")
 
+    def old_folder(self, relay, plex_title):
+        """A title whose folder last changed long ago, with its first .nfo asked for: (target, folder)."""
+        self.lib.answers[_base_name(relay)] = streams(plex_title=plex_title)
+        target = self.arrive(relay)
+        folder = self.paths.to_host(target)
+        os.utime(folder, (1_700_000_000, 1_700_000_000))
+        return target, folder
+
+    def test_a_folder_keeps_its_time_when_its_nfo_is_written(self):
+        """Plex refreshes a title whose folder is newer than its last refresh, and may pick other pictures then."""
+        for relay, name in ((f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "movie.nfo"),
+                            (f"{TV}/Example Show (2016)/Season 01/Example Show - S01E01 - One [1080p BluRay x264]-GRP.mkv", "tvshow.nfo")):
+            t, folder = self.old_folder(relay, "One")
+            for n in range(2):
+                self.store.nfo_enqueue(*queue.keep(t, Keep("watching", "2027-04-20", f"2027-08-2{n}", "magnet"), str(n)))
+                self.assertEqual(self.w.tick(), 1, "written")
+                self.assertEqual(os.stat(folder).st_mtime, 1_700_000_000, (name, n))
+                self.assertGreater(os.stat(os.path.join(folder, name)).st_mtime, 1_700_000_000)
+
+    def written_while_a_subtitle_lands(self, late):
+        """The time of a film's folder after its .nfo was written, when a subtitle landed before that time was set back or right behind it."""
+        replace, utime = os.replace, os.utime
+        t, folder = self.old_folder(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "Quiet Bay")
+        subtitle = f"{t}/Quiet Bay.en.srt"
+
+        def replaced(*a):
+            replace(*a)
+            late or self.put(subtitle)
+
+        def set_back(path, *a, **kw):
+            utime(path, *a, **kw)
+            if late and not os.path.exists(self.paths.to_host(subtitle)):
+                self.put(subtitle)
+                utime(folder, (1_700_000_000, 1_700_000_000))           # as if it had landed just before
+        with mock.patch("automatic.nfo.writer.os.replace", replaced), mock.patch("automatic.nfo.writer.os.utime", set_back):
+            self.assertEqual(self.w.tick(), 1)
+        self.assertEqual(sorted(os.listdir(folder)), sorted([HD_FILE, "Quiet Bay.en.srt", "movie.nfo"]))
+        return os.stat(folder).st_mtime
+
+    def test_what_came_into_the_folder_meanwhile_stays_new_to_plex(self):
+        self.assertGreater(self.written_while_a_subtitle_lands(late=False), 1_700_000_000)
+
+    def test_what_came_in_just_before_the_time_was_set_back_stays_new_too(self):
+        self.assertGreater(self.written_while_a_subtitle_lands(late=True), 1_700_000_000)
+
+    def test_a_file_that_leaves_while_the_folder_is_looked_at_stops_no_nfo(self):
+        t, _ = self.old_folder(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "Quiet Bay")
+        with mock.patch("automatic.nfo.writer.os.scandir", side_effect=FileNotFoundError(2, "gone")):
+            self.assertEqual(self.w.tick(), 1)
+        self.assertEqual(read_doc(self.nfo(t)).title, "Quiet Bay")
+
+    def test_a_folder_whose_time_cannot_be_set_is_named_once(self):
+        t, _ = self.old_folder(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "Quiet Bay")
+        with mock.patch("automatic.nfo.writer.os.utime", side_effect=PermissionError(1, "no")):
+            for n in range(2):
+                self.store.nfo_enqueue(*queue.keep(t, Keep("watching", "2027-04-20", f"2027-08-2{n}", "magnet"), str(n)))
+                self.assertEqual(self.w.tick(), 1)
+        self.assertEqual([e for e in self.events if "keeps no time" in e], [f"nfo: {t} keeps no time of its own (PermissionError); Plex may refresh it"])
+        self.assertEqual(read_doc(self.nfo(t)).keeps[0].until, "2027-08-21")
+
+    def test_a_write_that_fails_leaves_the_folder_as_it_was(self):
+        t, folder = self.old_folder(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "Quiet Bay")
+        with mock.patch("automatic.nfo.writer.os.replace", side_effect=OSError(28, "full")):
+            self.w.tick()
+        self.assertEqual((os.listdir(folder), os.stat(folder).st_mtime), ([HD_FILE], 1_700_000_000))
+
     def test_a_new_movie_gets_its_movie_nfo_with_the_link_from_qb(self):
         self.lib.answers[UHD_FILE] = UHD
         t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)

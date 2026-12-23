@@ -12,6 +12,7 @@ import os
 import re
 import time
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import fields
 from datetime import datetime, timezone
 
@@ -332,6 +333,7 @@ class NfoWriter:
         self.moving = moving or (lambda paths: "")          # why a move has a hand in one of these folders, or ""
         self.lists = lists              # lists.Lists: every show's episode list, or None
         self._gone = set()
+        self._timeless = set()          # titles whose folder could not be given its time back: named once
         self._name_only_at = float("-inf")
 
     # ---- the loop ----------------------------------------------------------------------------
@@ -597,6 +599,33 @@ class NfoWriter:
         from .check import link_files
         return (link_files(self.store, infohash) or {}).get("files")
 
+    @contextmanager
+    def _folder_time_kept(self, target, *ours):
+        """The title's folder keeps its time while these files of ours in it are written. Plex refreshes a title whose folder is newer
+        than its last refresh, and may pick other pictures then. What else came into the folder meanwhile stays new to it."""
+        folder, names = os.path.dirname(ours[0]), {os.path.basename(p) for p in ours}
+
+        def others():
+            with os.scandir(folder) as it:
+                found = {e.name: e.stat(follow_symlinks=False) for e in it if e.name not in names}
+            return {name: (st.st_size, st.st_mtime_ns) for name, st in found.items()}
+        try:
+            there, was = others(), os.stat(folder)      # in this order: what lands in between is seen below
+        except OSError:
+            there = was = None                          # a file left while we looked: the .nfo is written all the same
+        try:
+            yield
+        finally:
+            try:
+                if was and others() == there:
+                    os.utime(folder, ns=(was.st_atime_ns, was.st_mtime_ns))
+                    if others() != there:               # it landed just before that
+                        os.utime(folder)
+            except OSError as e:
+                if target not in self._timeless:
+                    self._timeless.add(target)
+                    self.log(f"nfo: {target} keeps no time of its own ({type(e).__name__}); Plex may refresh it")
+
     def _save(self, o, now, index_only=False):
         """Derive, render, and write when the bytes change. Returns 1 when the file was written."""
         if o.on_disk is None and not _all_entries(o.doc) and not o.doc.links and not o.doc.history:
@@ -620,17 +649,18 @@ class NfoWriter:
                 tmp = o.nfo + TMP_SUFFIX
                 if o.on_disk is None and self.created_log:
                     self._list_created(o.target.rstrip("/") + "/" + os.path.basename(o.nfo), now)
-                try:
-                    with open(tmp, "wb") as f:
-                        f.write(data)
-                        f.flush()
-                        os.fsync(f.fileno())
-                    os.replace(tmp, o.nfo)
-                except OSError:
-                    o.doc.written = old
-                    if os.path.exists(tmp):
-                        os.remove(tmp)
-                    raise
+                with self._folder_time_kept(o.target, o.nfo, tmp):
+                    try:
+                        with open(tmp, "wb") as f:
+                            f.write(data)
+                            f.flush()
+                            os.fsync(f.fileno())
+                        os.replace(tmp, o.nfo)
+                    except OSError:
+                        o.doc.written = old
+                        if os.path.exists(tmp):
+                            os.remove(tmp)
+                        raise
                 o.on_disk, wrote = data, 1
         st = os.stat(o.nfo)
         self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, why, st.st_size, st.st_mtime,
