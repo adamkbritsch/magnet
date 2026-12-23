@@ -10,7 +10,7 @@ from automatic.decider.clock import OwnerClock
 from automatic.decider.facts import Facts, NotKnown, Unit
 from automatic.decider.service import Conflict
 from automatic.decider.stays import Around, why
-from automatic.decider.week import DAY, EARLY_S, WEEK_S, Week
+from automatic.decider.week import DAY, EARLY_S, WEEK_S, OnlyPlans, Week
 from automatic.nfo.doc import Link
 from automatic.nfo.types import Check
 from automatic.store import Store
@@ -96,6 +96,34 @@ class Base(unittest.TestCase):
     def yes(self, name="Quiet Bay", files=None):
         row = self.row(name)
         return self.week.yes(row["id"], row["files"] if files is None else files)
+
+
+class NoOffload(unittest.TestCase):
+    """While nothing here can delete, the list has its files, and no yes gets through."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        os.makedirs(os.path.join(self.tmp, "Season 01", "@eaDir"))
+        for name, size in (("Season 01/a.mkv", 7), ("Season 01/a.nfo", 1), ("tvshow.nfo", 1), ("Season 01/a.en.srt", 2), ("Season 01/@eaDir/a.jpg", 1)):
+            with open(os.path.join(self.tmp, name), "wb") as f:
+                f.write(b"x" * size)
+        self.plans = OnlyPlans(lambda folder: self.tmp if folder == "/queue/Disk1/tv-automated/Example Show" else None)
+
+    def test_a_plan_names_the_files_and_not_the_way_back(self):
+        folder = "/queue/Disk1/tv-automated/Example Show"
+        self.assertEqual(self.plans.ask({"folder": folder}), {"folder": folder, "title": "Example Show", "state": "plan", "why": [], "files": [
+            {"path": folder + "/Season 01/a.en.srt", "size": 2}, {"path": folder + "/Season 01/a.mkv", "size": 7}]})
+        self.assertEqual(self.plans.rows(), [])
+
+    def test_a_yes_is_refused_and_nothing_is_touched(self):
+        folder = "/queue/Disk1/tv-automated/Example Show"
+        got = self.plans.ask({"folder": folder, "confirm": True, "files": self.plans.ask({"folder": folder})["files"], "title": "Example Show"})
+        self.assertEqual((got["state"], got["why"]), ("refused", ["nothing can be offloaded here yet"]))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "Season 01", "a.mkv")))
+
+    def test_a_folder_that_cannot_be_read_has_no_plan(self):
+        self.assertEqual(self.plans.ask({"folder": "/queue/Disk1/tv-automated/Gone"})["state"], "refused")
 
 
 class Listing(Base):

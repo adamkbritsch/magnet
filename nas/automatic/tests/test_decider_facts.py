@@ -58,11 +58,14 @@ class Base(unittest.TestCase):
             raise doc
         return doc
 
-    def gather(self, at=None):
+    def gatherer(self):
         paths = Paths({"/queue/Disk1": "/host1", "/queue/Disk2": "/host2"}, {"/host1": "/data/disk1", "/host2": "/data/disk2"})
         return Gatherer(self.store, self.plex.get, self.libraries, paths, lambda: Roots([FILMS, OWN_FILMS], [SHOWS, OWN_SHOWS]), self.read,
                         Tags(self.store, "1", clock=self.clock), "1", self.clock, Known(Catalogue(**{i: (g, 7.0, 10) for i, g in self.genres.items()})),
-                        wait=lambda: self.waited.append(1)).gather(at)
+                        wait=lambda: self.waited.append(1))
+
+    def gather(self, at=None):
+        return self.gatherer().gather(at)
 
     def tags(self, names):
         return [{"tag": name} for name in names]

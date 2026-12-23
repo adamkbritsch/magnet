@@ -64,6 +64,13 @@ class Disks(unittest.TestCase):
         got = self.goals.volumes(coming={TWO: 30}, episodes={TWO: 40, ONE: 1})
         self.assertEqual([(v.coming, v.episodes) for v in got], [(0, 1), (30, 40), (0, 0)])
 
+    def test_the_coming_episodes_are_remembered_until_they_are_counted_again(self):
+        self.goals.expect({TWO: 40})
+        self.assertEqual([v.episodes for v in self.goals.volumes()], [0, 40, 0])
+        self.assertEqual([v["episodes"] for v in self.make([TWO]).listed()["volumes"]], [40], "after a restart too")
+        self.goals.expect({ONE: 5})
+        self.assertEqual([v.episodes for v in self.goals.volumes()], [5, 0, 0])
+
     def test_a_goal_is_a_whole_number_from_50_to_95(self):
         for bad in (49, 96, "90", 90.5, True, None):
             with self.assertRaises(ValueError):

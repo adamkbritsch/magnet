@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 GOALS = "decider.goals"                 # {path: percent}
+EPISODES = "decider.episodes"           # {path: bytes}, as they were last counted
 GOAL, LEAST, MOST = 90, 50, 95          # percent of a volume; the first until the owner sets another
 EXTRA_RUN = 95                          # above it Choose runs that night too, for letting go only
 DAYS_AHEAD, NEWEST = 30, 3
@@ -58,9 +59,15 @@ class Goals:
         self.store, self.paths, self.log, self.stat, self.device = store, sorted(paths), log, stat, device
         self._unread = set()
 
+    def expect(self, episodes):
+        """episodes_ahead(), as it was counted just now."""
+        self.store.put(EPISODES, episodes)
+
     def volumes(self, coming=None, episodes=None):
-        """Each volume, both arguments being {path: bytes}. One that can't be read is left out: nothing comes to it or leaves it."""
+        """Each volume, both arguments being {path: bytes}; without episodes those of the last count. One that can't be read is left out:
+        nothing comes to it or leaves it."""
         goals, seen, out = self.store.get(GOALS) or {}, set(), []
+        episodes = self.store.get(EPISODES) if episodes is None else episodes
         for n, path in enumerate(self.paths):
             try:
                 disk, device = self.stat(path), self.device(path)

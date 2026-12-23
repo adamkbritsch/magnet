@@ -8,9 +8,11 @@ one that wasn't there when the line was listed is shown first.
 A title that stays is only ever a question. The owner's yes to it is the one yes that names a title: it ends what kept it, and one in
 their own folder is first moved to the automated one, by the library move and its checks."""
 import json
+import os
 import threading
 from datetime import timedelta
 
+from ..library_move import _listing
 from .choose import AGAIN, WEEK
 from .facts import NotKnown
 from .service import Conflict
@@ -19,7 +21,26 @@ from .stays import DAY, LONGER, NO, sundays, why
 WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
 NO_DAYS, UNITS, SHOWN_S = 7 * AGAIN, 50, 7 * AGAIN * DAY
 STATES = {"waiting": "agreed", "checking": "agreed", "running": "going", "offloaded": "gone", "cancelled": "off"}    # Offloads' -> ours
+NO_OFFLOAD = "nothing can be offloaded here yet"
 WAITING = ("A", "B", "C")       # what these wait for isn't held up by the week's day or its limit (forms/PAGES.md)
+
+
+class OnlyPlans:
+    """In the place of nfo's Offloads while there is none: it says which files a title has, and refuses every yes."""
+
+    def __init__(self, disk):
+        """disk(folder) -> where it is opened here."""
+        self.disk = disk
+
+    def rows(self):
+        return []
+
+    def ask(self, body):
+        folder, no = body["folder"], NO_OFFLOAD if body.get("confirm") or body.get("stop") else ""
+        found = {} if no else _listing(self.disk(folder) or "")
+        files = [{"path": f"{folder}/{path}", "size": size} for path, (size, _) in sorted(found.items()) if not path.endswith(".nfo")]
+        why = no or ("" if files else "its folder can't be read, or holds nothing")
+        return {"folder": folder, "title": os.path.basename(folder), "state": "refused" if why else "plan", "why": [why] if why else [], "files": files}
 
 
 class Week:
