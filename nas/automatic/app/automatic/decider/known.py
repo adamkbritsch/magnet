@@ -16,14 +16,9 @@ class Known:
         """{id: what the catalogue knows, the main genre first}. An empty id, and one it doesn't know, isn't there."""
         ids = [i for i in dict.fromkeys(ids) if i]
         found = self.catalogue.many(ids) if self.catalogue and ids else {}
-        return {i: _main_first(one) for i, one in found.items()}
+        return {i: replace(one, genres=tuple(g for g in MAIN if g in one.genres)) for i, one in found.items()}
 
     def played(self, titles):
         """Store.titles() with their genres."""
         found = self.many(t["imdb"] for t in titles.values())
         return {guid: {**t, "genres": found[t["imdb"]].genres if t["imdb"] in found else ()} for guid, t in titles.items()}
-
-
-def _main_first(one):
-    genres = tuple(sorted(one.genres, key=MAIN.index))
-    return replace(one, genres=genres)

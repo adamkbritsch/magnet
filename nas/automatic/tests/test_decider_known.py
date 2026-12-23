@@ -20,7 +20,11 @@ class Catalogue:
     """many() as the real one has it: only what it knows, genres by the alphabet."""
 
     def __init__(self, **titles):
-        self.titles, self.asked = {id: Found(id, "film", *facts) for id, facts in titles.items()}, []
+        self.titles, self.asked = {}, []
+        self.put(**titles)
+
+    def put(self, **titles):
+        self.titles.update({id: Found(id, "film", *facts) for id, facts in titles.items()})
 
     def many(self, ids):
         self.asked.append(list(ids))
@@ -46,6 +50,9 @@ class Genres(unittest.TestCase):
                          {"tt1": ("science fiction", "action", "adventure"), "tt2": ("romance", "comedy", "drama"), "tt3": ("war", "history", "drama"),
                           "tt4": ("animation", "comedy", "adventure"), "tt5": ()})
         self.assertEqual((got["tt1"].score, got["tt1"].votes, got["tt5"].score), (7.1, 5000, None))
+
+    def test_a_word_the_form_does_not_have_is_left_out(self):
+        self.assertEqual(Known(Catalogue(tt1=(("drama", "curling", "crime"), 7.0, 10))).many(["tt1"])["tt1"].genres, ("crime", "drama"))
 
     def test_a_title_without_an_id_is_not_asked_for(self):
         catalogue = Catalogue(tt1=(("drama",), 7.0, 10))

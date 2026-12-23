@@ -225,7 +225,7 @@ def make_rows(decider):
     except (ValueError, IndexError) as e:
         log(f"DECIDER_DAYS can't be read ({e}); the usual days are used")
         days = ""
-    return RowsJob(decider.store, decider.asker, decider.clock, folder, decider.viewer, decider.ready, log, private=decider.private, days=days)
+    return RowsJob(decider.store, decider.asker, decider.clock, folder, decider.viewer, decider.ready, log, private=decider.private, known=decider.known, days=days)
 
 
 def make_tags(store, nfo, plex):

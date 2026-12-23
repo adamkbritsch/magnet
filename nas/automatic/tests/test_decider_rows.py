@@ -17,10 +17,12 @@ from automatic.decider import rows
 from automatic.decider.ask import Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import Connection, KeyFile, save
+from automatic.decider.known import Known
 from automatic.decider.rows import _changed as changed_row
-from automatic.decider.rows import RowsJob, read_candidates, read_order
+from automatic.decider.rows import RowsJob, read_candidates
 from automatic.decider.styles import Fault, Reply
 from automatic.store import Store
+from test_decider_known import Catalogue
 
 ZONE = "America/Denver"
 DAY = 86400
@@ -51,8 +53,26 @@ class AI:
         return Reply(json.dumps(answer) if how == "good" else how, "", 100, 20), took
 
 
+def read_order(path, day):
+    """The script's own rule (rows_exchange.py): a list of different numbers, for this day."""
+    with open(path) as f:
+        order = json.load(f)
+    if type(order["version"]) is not int or order["version"] != 2 or order["for"] != day:
+        return {}
+    for ids in order["rows"].values():
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("ids are not a list of different numbers")
+    return order["rows"]
+
+
 class Night(unittest.TestCase):
+    LEAST = 2                   # most of these nights have few titles; the real number has its own tests
+
     def setUp(self):
+        least = mock.patch.object(rows, "LEAST", self.LEAST)
+        least.start()
+        self.addCleanup(least.stop)
+        self.catalogue, self.shown = Catalogue(), {}
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.folder = os.path.join(self.tmp, "rows")
@@ -67,7 +87,7 @@ class Night(unittest.TestCase):
         clock = OwnerClock(ZONE, lambda: self.now)
         asker = Asker(self.store, KeyFile(self.tmp), clock, self.lines.append, send=self.ai.send)
         return RowsJob(self.store, asker, clock, self.folder, lambda: (["2027-01-01: \"ships\""], ["Films: 3."], [], self.tried), lambda: self.why_not,
-                       self.lines.append, private=self.tmp, rng=random.Random(4), **kw)
+                       self.lines.append, private=self.tmp, rng=random.Random(4), known=Known(self.catalogue), **kw)
 
     def at(self, day, hhmm):
         self.now = datetime.fromisoformat(f"{day}T{hhmm}:00").replace(tzinfo=ZoneInfo(ZONE)).timestamp()
@@ -76,14 +96,17 @@ class Night(unittest.TestCase):
         return os.path.join(self.folder, name)
 
     def candidates(self, films=12, shows=12, made=None, **kw):
-        def row(first, n, word):
-            return {"shown": list(range(first, first + min(n, 20))), "titles": [
-                {"id": first + i, "title": f"{word} {i}", "year": 2001, "genres": ["Drama"], "minutes": 100, "seasons": None, "came": self.now - 9 * DAY,
-                 "score": 7.0, "plays": 0, "episodes": None, "series": None, "note": ""} for i in range(n)]}
+        def row(name, first, n, word):
+            for i in range(first, first + n):
+                if f"tt{i}" not in self.catalogue.titles:
+                    self.catalogue.put(**{f"tt{i}": (("drama",), 7.0, 9000)})
+            return {"shown": self.shown.get(name, list(range(first, first + min(n, 20)))), "titles": [
+                {"id": first + i, "imdb": f"tt{first + i}", "title": f"{word} {i}", "year": 2001, "minutes": 100, "seasons": None,
+                 "came": int(self.now - 9 * DAY), "plays": 0, "episodes": None} for i in range(n)]}
         self.film_ids, self.show_ids = list(range(1000, 1000 + films)), list(range(5000, 5000 + shows))
         made = made or self.now - 540
-        doc = {"version": 1, "made": datetime.fromtimestamp(made, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               "rows": {"films": row(1000, films, "Quiet Bay"), "shows": row(5000, shows, "Kestrel")}, **kw}
+        doc = {"version": 2, "made": datetime.fromtimestamp(made, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "rows": {"films": row("films", 1000, films, "Quiet Bay"), "shows": row("shows", 5000, shows, "Kestrel")}, **kw}
         self.write(json.dumps(doc))
         self.made = doc["made"]
         return doc
@@ -112,9 +135,25 @@ class Night(unittest.TestCase):
     def result(self):
         return self.store.get("decider.rows")["result"]
 
-    def next_night(self, day):
+    def next_night(self, day, taken=True):
+        """taken: the script put last night's order into Plex."""
+        self.shown = self.order()["rows"] if taken and self.order() else {}
         self.at(day, "03:29")
         self.ai.asked.clear()
+
+    def by_hand(self):
+        """Its answer, once what it started has ended."""
+        why = self.job.start()
+        for _ in range(1000):
+            if not self.job.running:
+                return why
+            time.sleep(0.005)
+        self.fail("it never ends")
+
+    def films(self, **facts):
+        """What the catalogue knows of films by their number: f3=("horror",) or f3=(("horror",), 8.1, 12000)."""
+        for n, what in facts.items():
+            self.catalogue.put(**{f"tt{1000 + int(n[1:])}": what if what and isinstance(what[0], tuple) else (what, 7.0, 9000)})
 
 
 class Ordering(Night):
@@ -123,8 +162,8 @@ class Ordering(Night):
         self.night()
         self.assertEqual([len(r["ids"]) for r in self.ai.asked], [34, 33, 33, 30, 12])
         order = self.order()
-        self.assertEqual((order["version"], order["for"], sorted(order["rows"]["films"])), (1, "2027-04-20", sorted(self.film_ids)))
-        self.assertEqual(order["rows"]["films"][:12], [1000 + n for n in range(99, 87, -1)])
+        self.assertEqual((order["version"], order["for"]), (2, "2027-04-20"))
+        self.assertEqual(order["rows"]["films"], [1000 + n for n in range(99, 69, -1)], "ten, twenty more, and no other")
         self.assertEqual(order["rows"]["shows"], self.show_ids[::-1])
         self.assertEqual(self.result(), {"films": "ordered", "shows": "ordered"})
         self.assertEqual(order["candidates"], self.made)
@@ -137,15 +176,54 @@ class Ordering(Night):
         self.assertEqual([min(number(r["titles"])) for r in self.ai.asked[:3]], [0, 1, 2])
         last = sorted(number(self.ai.asked[3]["titles"]))
         self.assertEqual(last, list(range(70, 100)))
-        films = self.order()["rows"]["films"]
-        self.assertEqual(films[30:], self.film_ids[:70], "what the AI didn't name follows in the plain order")
 
-    def test_more_than_the_best_120_follow_in_the_plain_order(self):
+    def test_what_the_ai_did_not_name_fills_the_row_in_the_plain_order(self):
+        self.candidates(films=40, shows=0)
+        send = self.ai.send
+
+        def four(*a):
+            reply, took = send(*a)
+            answer = json.loads(reply.text)
+            return Reply(json.dumps({**answer, "next": answer["next"][:2]}), "", 100, 20), took
+        self.job.asker.send = four
+        self.night()
+        self.assertEqual(self.order()["rows"]["films"], [1000 + n for n in (*range(39, 27, -1), *range(18))])
+
+    def test_the_best_120_are_asked_about(self):
         self.candidates(films=200, shows=0)
+        self.films(f150=(("drama",), 9.0, 90000), f160=(("drama",), 9.4, 12), f3=(("drama",), 5.0, 90000), f170=(("drama",), None, 0))
         self.night()
         self.assertEqual([len(r["ids"]) for r in self.ai.asked], [40, 40, 40, 30])
-        films = self.order()["rows"]["films"]
-        self.assertEqual((films[0], films[-80:], len(films)), (1119, self.film_ids[120:], 200))
+        asked = {int(t.split()[-1]) for r in self.ai.asked for t in r["titles"]}
+        self.assertEqual(asked, {150, 160, *range(119)} - {3}, "twelve votes pull it up a little, no score is one in the middle, and the newest come first")
+        self.assertEqual([title for _, title, _ in self.store.decider_orders("2027-04-20")[0]["plain"][:3]], ["Quiet Bay 150", "Quiet Bay 160", "Quiet Bay 0"])
+
+    def test_a_third_of_one_genre_when_there_are_others(self):
+        self.candidates(films=200, shows=0)
+        self.films(**{f"f{n}": ("comedy", "drama") for n in range(130, 160)}, **{f"f{n}": () for n in range(160, 170)})
+        self.night()
+        asked = {int(t.split()[-1]) for r in self.ai.asked for t in r["titles"]}
+        self.assertEqual(asked, {*range(80), *range(130, 170)}, "40 dramas, 30 comedies, 10 of no known genre; then dramas fill what is left")
+
+    def test_the_file_is_not_asked_for_genres_or_scores(self):
+        doc = self.candidates(films=12, shows=0)
+        for t in doc["rows"]["films"]["titles"]:
+            t.update(genres=["Western"], score=1.0, note="made up elsewhere")
+        self.write(json.dumps(doc))
+        self.films(f3=(("crime", "drama"), 6.24, 800), f4=((), None, 0))
+        self.night()
+        page = self.ai.asked[0]["page"]
+        self.assertNotIn("western", page.casefold())
+        self.assertNotIn("elsewhere", page)
+        line = lambda n: next(line for line in page.split("\n") if f"| Quiet Bay {n} |" in line).split(" | ")[3:]
+        self.assertEqual([line(n)[i] for n in (3, 4) for i in (0, 3)], ["crime, drama", "6.2", "?", "?"])
+
+    def test_without_a_catalogue_the_file_s_order_is_the_plain_one(self):
+        self.job.known = Known()
+        self.candidates(films=200, shows=0)
+        self.night()
+        self.assertEqual({int(t.split()[-1]) for r in self.ai.asked for t in r["titles"]}, set(range(120)))
+        self.assertIn("| ? | 100 min |", self.ai.asked[0]["page"])
 
     def test_the_page_and_its_ids(self):
         self.candidates()
@@ -163,55 +241,76 @@ class Ordering(Night):
         self.night()
         self.assertIn("Coming up: Queen's Day in 7 days.", self.ai.asked[0]["page"])
 
+    def up_front(self):
+        lines = [[cell.strip() for cell in line.split("|")] for line in self.ai.asked[0]["page"].splitlines() if " | Quiet Bay " in line]
+        return {int(line[1].split()[-1]): int(cell[0]) for line in lines for cell in line if cell.endswith(" of 7")}
+
     def test_up_front_counts_the_nights(self):
-        for day in range(20, 24):
+        for day in range(20, 25):
             self.next_night(f"2027-04-{day}")
             self.candidates(films=12, shows=0)
             self.night()
-        fronts = dict(re.findall(r"(Quiet Bay \d+) .*(\d of 7)", self.ai.asked[0]["page"]))
-        self.assertEqual((fronts["Quiet Bay 0"], fronts["Quiet Bay 9"], fronts["Quiet Bay 11"]), ("4 of 7", "4 of 7", "0 of 7"))
-        for day in range(24, 30):
+        self.assertEqual(self.up_front(), {**dict.fromkeys(range(4, 12), 4), 3: 3, 2: 3, 1: 1, 0: 1}, "after three nights two new ones came in")
+        for day in range(25, 31):
             self.next_night(f"2027-04-{day}")
             self.candidates(films=12, shows=0)
             self.night()
         self.assertEqual(len(self.store.get("decider.rows")["fronts"]), 7)
 
-    def with_films(self, **changes):
-        """The file with films 0 to 11, some of them changed: {"f3": {...}}."""
+    def test_a_night_with_the_plain_row_is_not_one_up_front(self):
+        for day, taken in ((20, False), (21, True), (22, False), (23, True)):
+            self.next_night(f"2027-04-{day}", taken)
+            self.candidates(films=12, shows=0)
+            self.night()
+        self.assertEqual(self.up_front(), {**dict.fromkeys(range(2, 12), 2), 1: 0, 0: 0})
+        self.assertEqual([len(day.get("films", [])) for day in self.store.get("decider.rows")["fronts"].values()], [0, 10, 0, 10])
+
+    def test_our_order_is_known_with_a_title_gone_and_after_one_by_hand(self):
+        self.candidates(films=30, shows=0)
+        self.night()
+        first = self.order()["rows"]["films"]
+        self.at("2027-04-20", "10:00")
+        self.candidates(films=28, shows=0)
+        self.by_hand()
+        self.assertNotEqual(self.order()["rows"]["films"][:10], first[:10], "another order, which the script didn't take")
+        self.next_night("2027-04-21")
+        self.shown = {"films": first[:4] + first[5:]}
+        self.candidates(films=30, shows=0)
+        self.night()
+        self.assertEqual({n for n, nights in self.up_front().items() if nights}, {i - 1000 for i in first[:11]} - {first[4] - 1000})
+
+    def with_films(self, **genres):
+        """The file with films 0 to 11, some of them of other genres."""
         self.candidates(films=12, shows=0)
-        with open(self.path(), encoding="utf-8") as f:
-            doc = json.load(f)
-        for n, more in changes.items():
-            doc["rows"]["films"]["titles"][int(n[1:])].update(more)
-        self.write(json.dumps(doc))
+        self.films(**genres)
 
     def test_what_stands_behind_the_others_is_not_asked_about(self):
         self.tried = {"films": {"horror": (0, 4)}, "shows": {}}
-        self.with_films(f11={"series": {"part": 2, "of": 3, "before_seen": False}}, f10={"genres": ["Horror"]}, f9={"series": {"part": 2, "of": 3}},
-                        f8={"series": {"part": 2, "of": 3, "before_seen": True}})
+        self.with_films(f10=("horror",), f4=("horror",))
         self.night()
-        asked = {int(t.split()[-1]) for t in self.ai.asked[0]["titles"]}
-        self.assertEqual(asked, set(range(10)), "not known whether the part before was seen: it stays on the page")
-        self.assertEqual(self.order()["rows"]["films"], [1000 + n for n in (9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 10, 11)], "in the plain order")
+        self.assertEqual({int(t.split()[-1]) for t in self.ai.asked[0]["titles"]}, set(range(12)) - {4, 10})
+        self.assertEqual(self.order()["rows"]["films"], [1000 + n for n in (11, 9, 8, 7, 6, 5, 3, 2, 1, 0, 4, 10)], "in the plain order")
 
     def test_a_title_has_its_week_in_front(self):
-        for day in range(20, 25):
-            self.next_night(f"2027-04-{day}")
-            self.candidates(films=12, shows=0)
-            self.night()
+        stood = {f"2027-04-{day}": {"films": self.film_ids_of(range(10))} for day in range(15, 20)}
+        self.store.put("decider.rows", {"last": "2027-04-19", "result": {}, "fronts": stood})
+        self.candidates(films=12, shows=0)
+        self.night()
         self.assertEqual({int(t.split()[-1]) for t in self.ai.asked[0]["titles"]}, {10, 11}, "the other ten stood there for five nights")
         self.assertEqual(self.order()["rows"]["films"], [1011, 1010, *self.film_ids[:10]])
 
+    def film_ids_of(self, numbers):
+        return [1000 + n for n in numbers]
+
     def test_nothing_is_asked_when_one_title_is_left(self):
-        gone = {f"f{n}": {"genres": ["Horror"]} for n in range(11)}
+        gone = {f"f{n}": ("horror",) for n in range(11)}
         self.tried = {"films": {"horror": (0, 4)}, "shows": {}}
         self.with_films(**gone)
         self.night()
         self.assertEqual((self.ai.asked, self.order()["rows"]["films"][:2], self.result()["films"]), ([], [1011, 1000], "ordered"))
 
     def test_two_of_one_genre_among_the_first_six(self):
-        self.with_films(**{f"f{n}": {"genres": ["Comedy"]} for n in (11, 10, 9, 8, 3, 2)}, **{f"f{n}": {"genres": [g]} for n, g in
-                                                                                            ((7, "Drama"), (6, "Drama"), (5, "Crime"), (4, "Curling"), (1, "Curling"))})
+        self.with_films(**{f"f{n}": ("comedy",) for n in (11, 10, 9, 8, 3, 2)}, f7=("drama",), f6=("drama",), f5=("crime",), f4=(), f1=())
         self.night()
         self.assertEqual(self.order()["rows"]["films"][:10], [1000 + n for n in (11, 10, 7, 6, 5, 4, 9, 8, 3, 2)])
 
@@ -222,23 +321,39 @@ class Ordering(Night):
         self.night()
         self.assertEqual([i - 1000 for i in self.order()["rows"]["films"]], [29, 28, 27, 26, 25, 24, 23, 20, 19, 18, 22, 21, *range(17, -1, -1)])
 
+    def test_new_ones_when_the_ai_named_only_ten(self):
+        stood = {f"2027-04-{day}": {"films": self.film_ids_of(range(20, 30))} for day in (15, 16, 17)}
+        self.store.put("decider.rows", {"last": "2027-04-19", "result": {}, "fronts": stood})
+        self.candidates(films=30, shows=0)
+        self.films(f7=(("drama",), 8.8, 90000))
+        send = self.ai.send
+
+        def ten(*a):
+            reply, took = send(*a)
+            return Reply(json.dumps({**json.loads(reply.text), "next": []}), "", 100, 20), took
+        self.job.asker.send = ten
+        self.night()
+        self.assertEqual([i - 1000 for i in self.order()["rows"]["films"][:14]], [29, 28, 27, 26, 25, 24, 23, 7, 0, 1, 22, 21, 20, 2], "the best of our own")
+
     def test_where_the_new_ones_come_from(self):
-        titles = lambda *some: [{"id": n, "score": score} for n, score in some]
-        ten, nights = titles(*((n, 7.0) for n in range(10))), dict.fromkeys(range(10), 3)
-        changed = lambda after, named=10, **more: [t["id"] for t in changed_row(ten + after, named, lambda t: {**nights, **{int(k[1:]): v for k, v in more.items()}}.get(t["id"], 0))]
-        rest = titles((10, 5.0), (11, "none"), (12, 9.0), (13, 6.0))
-        self.assertEqual(changed(rest), [0, 1, 2, 3, 4, 5, 6, 12, 13, 10, 7, 8, 9, 11], "none is named: by score")
-        self.assertEqual(changed(rest, named=12), [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 7, 8, 9, 13], "those the AI named come first")
-        self.assertEqual(changed(rest, n0=2, n9=0), [0, 1, 2, 3, 4, 5, 6, 7, 9, 12, 8, 10, 11, 13], "two are new there already")
+        titles = lambda *some: [{"id": n} for n in some]
+        ten, nights = titles(*range(10)), dict.fromkeys(range(10), 3)
+        changed = lambda after, **more: [t["id"] for t in changed_row(ten + after, lambda t: {**nights, **{int(k[1:]): v for k, v in more.items()}}.get(t["id"], 0))]
+        rest = titles(10, 11, 12, 13)
+        self.assertEqual(changed(rest), [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 7, 8, 9, 13])
+        self.assertEqual(changed(rest, n0=2, n9=0), [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 8, 11, 12, 13], "two are new there already")
         self.assertEqual(changed(rest, n0=2, n1=2, n9=0), list(range(14)), "three are")
         self.assertEqual(changed(rest, n10=3, n12=3, n13=7), [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10, 12, 13], "there is only one new one")
         self.assertEqual(changed([]), list(range(10)))
-        self.assertEqual([t["id"] for t in changed_row(ten[:9], 9, lambda t: 3)], list(range(9)), "a short list stays as it is")
+        self.assertEqual([t["id"] for t in changed_row(ten[:9], lambda t: 3)], list(range(9)), "a short list stays as it is")
 
     def test_the_same_file_two_nights_is_one_night_up_front(self):
         self.candidates(films=12, shows=0)
         self.night()
         self.next_night("2027-04-21")
+        self.candidates(films=12, shows=0)
+        self.night()
+        self.next_night("2027-04-22")
         self.night()
         self.assertEqual(len(self.ai.asked), 1)
         self.assertIn("1 of 7", self.ai.asked[0]["page"])
@@ -260,8 +375,8 @@ class Stopping(Night):
             self.write(json.dumps(self.candidates())[:200])
         ways = {"no candidates.json": lambda: None, "candidates.json can't be read": half_a_file,
                 "candidates.json is too old": lambda: self.candidates(made=self.now - 14 * DAY),
-                "candidates.json has another version": lambda: self.candidates(version=2),
-                "its time is missing": lambda: self.candidates(made_=1) and self.write(json.dumps({"version": 1, "rows": {}}))}
+                "candidates.json has another version": lambda: self.candidates(version=1),
+                "its time is missing": lambda: self.candidates(made_=1) and self.write(json.dumps({"version": 2, "rows": {}}))}
         for why, how in ways.items():
             self.next_night("2027-04-20")
             self.store.put("decider.rows", None)
@@ -272,16 +387,17 @@ class Stopping(Night):
     def test_a_row_of_one_title_or_of_none_needs_no_order(self):
         self.candidates(films=1, shows=0)
         self.night()
-        self.assertEqual((self.ai.asked, self.order(), self.result()), ([], None, {"films": "nothing to order", "shows": "nothing to order"}))
+        self.assertEqual((self.ai.asked, self.order(), self.result()), ([], None, dict.fromkeys(("films", "shows"), "too few titles")))
 
     def test_what_is_wrong_in_the_file_costs_only_itself(self):
         doc = self.candidates(films=3, shows=0)
         titles = doc["rows"]["films"]["titles"]
-        titles += [{"title": "no id"}, {"id": 7}, "x", None, dict(titles[0]), {"id": True, "title": "Quiet Bay 50"}, {"id": "s-9", "title": "Quiet Bay 60"}]
+        titles += [{"title": "no id"}, {"id": 7}, "x", None, dict(titles[0]), {"id": True, "title": "Quiet Bay 50"}, {"id": "s-9", "title": "Quiet Bay 60"},
+                   {"id": 1060, "title": "Quiet Bay 60", "imdb": 5, "minutes": "long", "came": None, "episodes": 3}]
         doc["rows"]["shows"] = "none"
         self.write(json.dumps(doc))
         self.night()
-        self.assertEqual(self.order()["rows"], {"films": ["s-9", 1002, 1001, 1000]})
+        self.assertEqual(self.order()["rows"], {"films": [1060, 1002, 1001, 1000]}, "the script takes numbers only")
 
     def test_it_waits_ten_minutes_for_tonights_file(self):
         self.candidates(made=self.now - DAY, films=12, shows=0)
@@ -397,15 +513,6 @@ class Stopping(Night):
         self.assertEqual((self.ai.asked, self.order(), self.result()), ([], None, {"films": self.why_not, "shows": self.why_not}))
         self.assertEqual(len([line for line in self.lines if self.why_not in line]), 1)
 
-    def by_hand(self):
-        """Its answer, once what it started has ended."""
-        why = self.job.start()
-        for _ in range(1000):
-            if not self.job.running:
-                return why
-            time.sleep(0.005)
-        self.fail("it never ends")
-
     def test_by_hand_both_rows_are_ordered_for_today(self):
         self.at("2027-04-20", "10:00")
         self.candidates()
@@ -505,21 +612,6 @@ class TheScriptsSide(Night):
         self.assertEqual(read_order(path, "2027-04-20")["films"], self.film_ids[::-1])
         self.assertEqual(read_order(path, "2027-04-21"), {})
 
-    def test_whatever_is_there_it_gets_an_order_or_none(self):
-        path = self.path("order.json")
-        for text in (None, "", "{", "[]", "7", '{"version": 2, "for": "2027-04-20", "rows": {"films": [1]}}', '{"version": 1, "for": "2027-04-20"}',
-                     '{"version": 1, "for": "2027-04-20", "rows": {"films": 5}}'):
-            if text is not None:
-                with open(path, "w") as f:
-                    f.write(text)
-            self.assertEqual(read_order(path, "2027-04-20"), {}, text)
-
-    def test_it_can_be_copied_alone(self):
-        import inspect
-        alone = {}
-        exec(inspect.getsource(read_order), alone)
-        self.assertEqual(alone["read_order"]("/nowhere", "2027-04-20"), {})
-
     def test_the_file_is_there_whole_or_not_at_all(self):
         self.candidates(shows=0)
         with mock.patch("os.replace", side_effect=OSError("full")):
@@ -527,11 +619,27 @@ class TheScriptsSide(Night):
         self.assertEqual((self.order(), os.listdir(self.folder), self.result()["films"]), (None, ["candidates.json"], "order.json can't be written"))
 
 
+class HowMany(Night):
+    """The script uses an order of 20 to 30 titles."""
+    LEAST = rows.LEAST
+
+    def test_twenty_at_least(self):
+        self.candidates(films=19, shows=20)
+        self.night()
+        self.assertEqual(self.result(), {"films": "too few titles", "shows": "ordered"})
+        self.assertEqual({name: len(ids) for name, ids in read_order(self.path("order.json"), "2027-04-20").items()}, {"shows": 20})
+
+    def test_thirty_at_most(self):
+        self.candidates(films=31, shows=130)
+        self.night()
+        self.assertEqual({name: len(ids) for name, ids in read_order(self.path("order.json"), "2027-04-20").items()}, {"films": 30, "shows": 30})
+
+
 class Off(unittest.TestCase):
     def test_off_means_no_thread_no_request_and_no_file(self):
         from automatic.__main__ import make_rows
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as data:
-            d = types.SimpleNamespace(switches={"rows": False}, store=Store(os.path.join(data, "a.db")), asker=None, clock=None, viewer=None, ready=None, private=tmp)
+            d = types.SimpleNamespace(switches={"rows": False}, store=Store(os.path.join(data, "a.db")), asker=None, clock=None, viewer=None, ready=None, private=tmp, known=None)
             with mock.patch.dict(os.environ, {"ROWS_DIR": tmp}):
                 self.assertIsNone(make_rows(d))
                 d.switches["rows"] = True

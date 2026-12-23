@@ -93,9 +93,9 @@ class ThePage(unittest.TestCase):
     def test_a_candidate_as_cells(self):
         cells = lambda **kw: rows_cells(film(**kw), NOW, 0)
         self.assertEqual(rows_cells(film(), NOW, 5), {"title": "Signal from Ostra", "year": "2021", "genres": "science fiction", "length": "112 min",
-                                                      "came": "4 days", "score": "7.4", "played": "0", "series": "-", "up front": "5 of 7", "note": ""})
+                                                      "came": "4 days", "score": "7.4", "played": "0", "series": "?", "up front": "5 of 7", "note": ""})
         empty = rows_cells({"id": 1, "title": "Quiet Bay"}, NOW, 0)
-        self.assertEqual([empty[c] for c in ("year", "genres", "length", "came", "score", "played", "series", "note")], ["?"] * 6 + ["-", ""])
+        self.assertEqual([empty[c] for c in ("year", "genres", "length", "came", "score", "played", "series", "note")], ["?"] * 7 + [""])
         for came, text in ((NOW, "today"), (NOW + 50, "today"), (NOW - DAY, "1 day"), (NOW - 60 * DAY, "60 days"), (NOW - 61 * DAY, "older")):
             self.assertEqual(cells(came=came)["came"], text)
         for plays, text in ((1, "1x"), (3, "3x"), (None, "?")):

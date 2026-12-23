@@ -158,6 +158,8 @@ def _played(title):
 
 
 def _series(series):
+    if series is None:
+        return "?"
     if not isinstance(series, dict) or not _number(series.get("part")) or not _number(series.get("of")):
         return "-"
     text, before = f"{series['part']} of {series['of']}", series.get("before_seen")

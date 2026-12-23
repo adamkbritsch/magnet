@@ -19,11 +19,11 @@ from zoneinfo import ZoneInfo
 from automatic import __main__ as service
 from automatic.api import API, make_handler
 from automatic.decider.known import Known
-from automatic.decider.rows import read_order
 from automatic.plays import PlayLog
 from automatic.store import Store
 from fake_ai import FakeAI
 from test_decider_known import Catalogue
+from test_decider_rows import read_order
 
 ZONE = ZoneInfo("Europe/Berlin")
 KEY = "made-up-key-0123456789"
@@ -91,9 +91,10 @@ class WholeNight(unittest.TestCase):
         made = datetime.fromtimestamp(self.now, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         def titles(first, word):
-            return {"shown": [first], "titles": [{"id": first + n, "title": f"{word} {n}", "year": 2001, "genres": ["Drama"], "minutes": 100} for n in range(12)]}
+            return {"shown": [first], "titles": [{"id": first + n, "imdb": f"tt{first + n}", "title": f"{word} {n}", "year": 2001, "minutes": 100}
+                                                  for n in range(22)]}
         with open(os.path.join(self.folder, "candidates.json"), "w") as f:
-            json.dump({"version": 1, "made": made, "rows": {"films": titles(1000, "Quiet Bay"), "shows": titles(5000, "Kestrel")}}, f)
+            json.dump({"version": 2, "made": made, "rows": {"films": titles(1000, "Quiet Bay"), "shows": titles(5000, "Kestrel")}}, f)
         for _ in range(80):
             self.now += 30
             self.rows.tick()
@@ -135,7 +136,7 @@ class WholeNight(unittest.TestCase):
         ai.seen.clear()
         self.night("2027-04-20")
         path = os.path.join(self.folder, "order.json")
-        self.assertEqual(read_order(path, "2027-04-20"), {"films": list(range(1011, 999, -1)), "shows": list(range(5011, 4999, -1))})
+        self.assertEqual(read_order(path, "2027-04-20"), {"films": list(range(1021, 999, -1)), "shows": list(range(5021, 4999, -1))})
         self.assertEqual(self.call()["rows"]["last"], {"night": "2027-04-20", "result": {"films": "ordered", "shows": "ordered"}})
         self.assertEqual(len(ai.seen), 2)
         for _, headers, body in ai.seen:
