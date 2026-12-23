@@ -47,7 +47,9 @@ everything runs without it.
 
 At night the script that fills the rows leaves `candidates.json` in `ROWS_DIR` and finds `order.json` there by 04:00.
 With no order from that night it uses its own. `GET /v1/decider/runs` lists what was asked, and one run shows the
-whole page and answer. Your own lines about your taste go into `decider/words.md` in the service's data folder.
+whole page and answer. `POST /v1/decider/rows` orders both rows now, through the same checks; the script takes that
+order if it runs again the same day, and the night's own order comes all the same. Your own lines about your taste go into `decider/words.md` in the service's data folder,
+each beginning with its date: `- 2027-10-02: more films with ships`.
 
 Run the tests with:
 

@@ -31,7 +31,7 @@ class Taste(unittest.TestCase):
                             last=NOW - days * DAY)
 
     def rows(self, sections=("2", "4")):
-        return mine(self.store, "1", sections, NOW - 365 * DAY)
+        return mine(self.store, "1", sections, NOW - 365 * DAY, NOW)
 
     def lines(self):
         return counted(self.rows(), self.store.titles(), NOW)
@@ -46,6 +46,23 @@ class Taste(unittest.TestCase):
         self.play("Holiday 2019 at the lake", section="15")
         self.play("Quiet Orbit", section="2")
         self.assertEqual([t["title"] for t in self.recent()], ["Quiet Orbit"])
+
+    def test_a_past_day_knows_nothing_newer(self):
+        self.play("Quiet Orbit", days=12)
+        self.play("Old Film", days=9)
+        then = NOW - 10 * DAY
+        rows = mine(self.store, "1", ("2",), then - 365 * DAY, then)
+        self.assertEqual([t["title"] for t in lately(rows, self.store.titles(), then)], ["Quiet Orbit"])
+
+    def test_a_film_that_was_running_then_was_not_finished_yet(self):
+        self.play("Quiet Orbit", days=10)
+        self.store.play_update(1, 6000, 6000, NOW - 10 * DAY + 6000)
+        seen = {}
+        for minutes in (3, 50, 100):
+            then = NOW - 10 * DAY + minutes * 60
+            rows = mine(self.store, "1", ("2",), then - 365 * DAY, then)
+            seen[minutes] = [t["what they did"] for t in lately(rows, self.store.titles(), then)]
+        self.assertEqual(seen, {3: [], 50: ["watching"], 100: ["finished"]})
 
     def test_somebody_elses_play_is_not_the_viewers_taste(self):
         self.play("Quiet Orbit", account="7")

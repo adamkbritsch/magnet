@@ -7,6 +7,7 @@ import secrets
 import threading
 import time
 from dataclasses import asdict, replace
+from datetime import datetime
 
 from .ask import TEST_JOB, TIME_LIMIT_S, TOKENS
 from .check import fits, rows_check
@@ -63,6 +64,7 @@ class Decider:
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
         self.zone, self.rows, self.libraries, self.private = zone, rows, libraries, private
         self.owner = owner
+        self.job = None                 # rows.RowsJob, when the rows are on
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
 
@@ -90,12 +92,19 @@ class Decider:
             return "Plex doesn't answer"
         return next((f"Plex has no library called {name}" for name in self.libraries.names if name not in known), "")
 
-    def viewer(self):
-        """(the owner's own lines, what the play log says, the last two weeks) for a page. It raises when Plex doesn't answer."""
-        now = self.clock.clock()
-        plays = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S)
-        titles = self.store.titles()
-        return own_words(self.private), counted(plays, titles, now), lately(plays, titles, now)
+    def viewer(self, at=None):
+        """(the owner's own lines, what the play log says, the last two weeks) for a page. at: a past moment, for a page as it would
+        have been then: nothing newer is on it. It raises when Plex doesn't answer."""
+        now, day = (self.clock.clock(), None) if at is None else (at, datetime.fromtimestamp(at, self.clock.zone).date())
+        plays, titles = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S, now), self.store.titles()
+        return own_words(self.private, day), counted(plays, titles, now), lately(plays, titles, now)
+
+    def order_now(self):
+        """The two rows by the owner's hand. The night's own run comes all the same."""
+        why = self.job.start() if self.job else "ordering the rows is switched off"
+        if why:
+            raise Conflict(why)
+        return {"running": True}
 
     def status(self):
         conn, rows, month = load(self.store), self.store.get("decider.rows"), self.clock.month()
@@ -105,7 +114,8 @@ class Decider:
             running = self.testing == conn.id
             shown = {"style": conn.style, "address": conn.address, "model": conn.model, "home": conn.home, "key": bool(self.keys.id(conn.address)),
                      "test": {"running": running, **{k: test.get(k) for k in ("passed", "at", "steps", "month")}} if test or running else None}
-        return {"rows": {"on": self.rows, "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows else None},
+        return {"rows": {"on": self.rows, "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
+                         "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running)},
                 "connection": shown, "tokens": {"month": month, "used": self.asker.used(), "limit": conn.tokens_month if conn else 0},
                 "timezone": self.zone}
 

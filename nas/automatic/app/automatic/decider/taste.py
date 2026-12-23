@@ -14,9 +14,18 @@ LEAST_TITLES, LEAST_IN_GENRE, GENRES_NAMED, RECENT_NAMED = 5, 3, 8, 40
 EPISODES = 3                # more of them than this is more than a try
 
 
-def mine(store, owner, sections, since):
-    return [p for p in store.plays(since) if p["account_id"] == owner and p["section"] in sections and p["kind"] in ("movie", "episode") and p["guid"]
+def mine(store, owner, sections, since, at):
+    """The owner's plays in these libraries, as the log had them at that moment."""
+    plays = [_then(p, at) for p in store.plays(since) if p["at"] <= at]
+    return [p for p in plays if p["account_id"] == owner and p["section"] in sections and p["kind"] in ("movie", "episode") and p["guid"]
             and (_finished(p) or p["watched_s"] >= STARTED_S)]
+
+
+def _then(play, at):
+    """How far a play that went on after that moment had got isn't known."""
+    if (play["last"] or play["at"]) <= at:
+        return play
+    return {**play, "reached_s": None, "watched_s": min(play["watched_s"], at - play["at"])}
 
 
 def _finished(play):

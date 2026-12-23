@@ -166,6 +166,8 @@ def system_text(job, private_dir):
     return "\n\n".join(parts) + "\n", {name: hashlib.sha256(text.encode()).hexdigest()[:12] for name, text in files.items()}
 
 
-def own_words(private_dir):
-    """The owner's own lines: each "- " in words.md, with the indented lines under it."""
-    return [one_line(line, OWN_LINE) for line in re.findall(r"^- (.+(?:\n[ \t]+\S.*)*)", _private(private_dir, "words.md"), re.M)]
+def own_words(private_dir, day=None):
+    """The owner's own lines: each "- " in words.md, with the indented lines under it. day: only what they had said by that past day;
+    a line that doesn't begin with its date may be newer."""
+    lines = [one_line(line, OWN_LINE) for line in re.findall(r"^- (.+(?:\n[ \t]+\S.*)*)", _private(private_dir, "words.md"), re.M)]
+    return [line for line in lines if day is None or re.match(r"\d{4}-\d\d-\d\d\b", line) and line[:10] <= day.isoformat()]

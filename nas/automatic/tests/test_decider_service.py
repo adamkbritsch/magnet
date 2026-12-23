@@ -160,7 +160,7 @@ class Connecting(Service):
         self.assertEqual(self.call("GET", "/v1/tags")[0], 404, "as without a play log")
         self.assertEqual(self.call("GET", "/v1/events")[0], 200)
         self.assertEqual(self.call("GET", "/v1/decider"), (200, {
-            "rows": {"on": True, "why_not": "no AI is connected", "last": None}, "connection": None,
+            "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False}, "connection": None,
             "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin"}))
         self.api.decider = None
         self.assertEqual(self.call("GET", "/v1/decider")[0], 404)
@@ -336,7 +336,8 @@ class Ready(Service):
         self.api.decider = self.decider
         self.store.put("decider.rows", {"last": "2027-04-19", "result": {"films": "ordered"}, "fronts": {"2027-04-19": {}}})
         self.assertEqual(self.call("GET", "/v1/decider")[1]["rows"],
-                         {"on": False, "why_not": "no AI is connected", "last": {"night": "2027-04-19", "result": {"films": "ordered"}}})
+                         {"on": False, "why_not": "no AI is connected", "last": {"night": "2027-04-19", "result": {"films": "ordered"}},
+                          "by_hand": None, "running": False})
 
 
 class TheViewer(Service):
@@ -349,6 +350,39 @@ class TheViewer(Service):
             f.write("- more ships\n")
         words, counted, lately = self.decider.viewer()
         self.assertEqual((words, counted, [t["title"] for t in lately]), (["more ships"], [], ["Quiet Orbit"]))
+
+    def test_the_viewer_of_a_past_day(self):
+        self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, ["Drama"], 100)
+        self.store.title_put("plex://b", "movie", "Quiet Bay", 2019, ["Drama"], 100)
+        for guid, days in (("plex://a", 9), ("plex://b", 2)):
+            at = self.now - days * 86400
+            self.store.play_add(at, last=at + 6000, kind="movie", guid=guid, section="2", account_id="1", duration_s=6000, reached_s=6000, watched_s=6000)
+        with open(os.path.join(self.tmp, "words.md"), "w") as f:
+            f.write("- 2027-04-19: more ships\n- 2027-04-14: no westerns\n")
+        berlin = datetime(2027, 4, 13, 22, 30, tzinfo=timezone.utc).timestamp()         # the 14th there
+        words, _, lately = self.decider.viewer(berlin)
+        self.assertEqual((words, [t["title"] for t in lately]), (["2027-04-14: no westerns"], ["Quiet Orbit"]))
+
+
+class RowsNow(Service):
+    def test_the_owner_can_start_it(self):
+        started = []
+        self.decider.job = types.SimpleNamespace(start=lambda: started.append(1) or "", running=True)
+        self.assertEqual(self.call("POST", "/v1/decider/rows", {}), (202, {"running": True}))
+        self.assertEqual((started, self.call("GET", "/v1/decider")[1]["rows"]["running"]), ([1], True))
+
+    def test_what_stops_the_night_stops_it_too(self):
+        self.decider.job = types.SimpleNamespace(start=lambda: "its test hasn't passed", running=False)
+        self.assertEqual(self.call("POST", "/v1/decider/rows", {}), (409, {"error": "its test hasn't passed"}))
+
+    def test_switched_off_is_switched_off(self):
+        self.assertEqual(self.call("POST", "/v1/decider/rows", {}), (409, {"error": "ordering the rows is switched off"}))
+
+    def test_its_result_stands_beside_the_nights(self):
+        self.store.put("decider.rows", {"last": "2027-04-19", "result": {"films": "ordered"}, "fronts": {}, "by_hand": {"at": 5.0, "result": {"films": "no time left"}}})
+        got = self.call("GET", "/v1/decider")[1]["rows"]
+        self.assertEqual((got["last"]["result"], got["by_hand"], got["running"]),
+                         ({"films": "ordered"}, {"at": 5.0, "result": {"films": "no time left"}}, False))
 
 
 class Runs(Service):

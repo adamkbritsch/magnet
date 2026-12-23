@@ -7,6 +7,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from datetime import date
 
 from automatic.decider import page
 from automatic.decider.page import columns, form_for, genres, numbered, one_line, plain, rows_cells, rows_page, system_text
@@ -152,6 +153,12 @@ class TheGuides(unittest.TestCase):
         self.assertEqual(page.own_words(self.private), [])
         self.write("words.md", '# Mine\n\n- 2027-10-02: "more films with ships"\n- 2027-09-01: "and no\n  westerns"\n\nnot a line\n')
         self.assertEqual(page.own_words(self.private), ['2027-10-02: "more films with ships"', '2027-09-01: "and no westerns"'])
+
+    def test_their_own_lines_up_to_a_past_day(self):
+        self.write("words.md", '- 2027-10-02: "more ships"\n- no westerns, ever\n- 2027-09-01: "and no\n  sequels"\n- 2027-08-01: "comedies"\n')
+        self.assertEqual(page.own_words(self.private, date(2027, 9, 1)), ['2027-09-01: "and no sequels"', '2027-08-01: "comedies"'],
+                         "a line without a date may be newer")
+        self.assertEqual(len(page.own_words(self.private)), 4)
 
     def test_each_guide_is_one_page(self):
         names = sorted(os.listdir(GUIDES))

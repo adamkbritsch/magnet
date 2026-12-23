@@ -5,6 +5,8 @@ import random
 import re
 import shutil
 import tempfile
+import threading
+import time
 import types
 import unittest
 from datetime import datetime
@@ -303,6 +305,85 @@ class Stopping(Night):
         self.night()
         self.assertEqual((self.ai.asked, self.order(), self.result()), ([], None, {"films": self.why_not, "shows": self.why_not}))
         self.assertEqual(len([line for line in self.lines if self.why_not in line]), 1)
+
+    def by_hand(self):
+        """Its answer, once what it started has ended."""
+        why = self.job.start()
+        for _ in range(1000):
+            if not self.job.running:
+                return why
+            time.sleep(0.005)
+        self.fail("it never ends")
+
+    def test_by_hand_both_rows_are_ordered_for_today(self):
+        self.at("2027-04-20", "10:00")
+        self.candidates()
+        self.assertEqual(self.by_hand(), "")
+        order, state = self.order(), self.store.get("decider.rows")
+        self.assertEqual((order["for"], order["rows"]["films"], order["rows"]["shows"]), ("2027-04-20", self.film_ids[::-1], self.show_ids[::-1]))
+        self.assertEqual(state["by_hand"], {"at": self.now - 10, "result": {"films": "ordered", "shows": "ordered"}})
+
+    def test_the_night_comes_all_the_same(self):
+        self.at("2027-04-20", "02:00")
+        self.candidates()
+        self.by_hand()
+        self.at("2027-04-20", "03:29")
+        self.candidates()
+        self.night()
+        self.assertEqual((len(self.ai.asked), self.result()), (4, {"films": "ordered", "shows": "ordered"}))
+        self.assertIn("by_hand", self.store.get("decider.rows"))
+        fronts = self.store.get("decider.rows")["fronts"]
+        self.at("2027-04-20", "12:00")
+        self.by_hand()
+        state = self.store.get("decider.rows")
+        self.assertEqual((state["last"], state["fronts"]), ("2027-04-20", fronts))
+
+    def test_by_hand_nothing_is_skipped(self):
+        self.at("2027-04-20", "10:00")
+        self.assertEqual(self.by_hand(), "no candidates.json")
+        self.candidates()
+        self.why_not = "its test hasn't passed"
+        self.assertEqual(self.by_hand(), "its test hasn't passed")
+        self.why_not = ""
+        for hhmm in ("03:30", "03:59"):
+            self.at("2027-04-20", hhmm)
+            self.assertEqual(self.by_hand(), "it runs by itself between 03:30 and 04:00")
+        self.assertEqual((self.ai.asked, self.order()), ([], None))
+
+    def test_only_one_at_a_time(self):
+        self.at("2027-04-20", "03:00")
+        self.candidates()
+        go, send = threading.Event(), self.ai.send
+
+        def slow(*a):
+            go.wait(5)
+            return send(*a)
+        self.job.asker.send = slow
+        self.assertEqual(self.job.start(), "")
+        self.assertEqual(self.job.start(), "the rows are being ordered")
+        self.at("2027-04-20", "03:41")
+        self.job.tick()
+        self.assertEqual((self.ai.asked, (self.store.get("decider.rows") or {}).get("last")), ([], None), "the night waits for it")
+        go.set()
+        while self.job.running:
+            time.sleep(0.005)
+        self.job.tick()
+        self.assertEqual(self.store.get("decider.rows")["last"], "2027-04-20")
+
+    def test_by_hand_it_ends_before_the_night_begins(self):
+        self.at("2027-04-20", "03:20")
+        self.candidates()
+        self.ai.takes = 9 * 60
+        self.by_hand()
+        self.assertEqual(self.store.get("decider.rows")["by_hand"]["result"], {"films": "ordered", "shows": "no time left"})
+
+    def test_by_hand_a_failure_is_told_and_lets_go(self):
+        self.at("2027-04-20", "10:00")
+        self.candidates()
+        self.job.viewer = lambda: 1 / 0
+        self.by_hand()
+        self.assertEqual(self.store.get("decider.rows")["by_hand"]["result"], {"films": "it broke off", "shows": "it broke off"})
+        self.assertIn("ZeroDivisionError", self.lines[-1])
 
     def test_outside_the_window_it_looks_at_nothing(self):
         self.candidates()

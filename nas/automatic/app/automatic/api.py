@@ -1356,6 +1356,8 @@ def make_handler(api):
                         return self._json(200, d.connect(body))
                     if path == "/v1/decider/test" and method == "POST":
                         return self._json(202, d.start_test())
+                    if path == "/v1/decider/rows" and method == "POST":
+                        return self._json(202, d.order_now())
                     if path == "/v1/decider/runs" and method == "GET":
                         return self._json(200, d.runs(q.get("job"), float(q.get("since") or 0), int(q.get("limit") or 50)))
                     if path.startswith("/v1/decider/runs/") and method == "GET":
