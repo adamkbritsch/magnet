@@ -245,32 +245,48 @@ def make_rows(decider):
                    days=coming_days())
 
 
-def make_choose(decider, nfo, plex, sessions, tags):
-    """The weekly job for the list of what may leave, or None. nfo: the .nfo files' context; sessions() -> Plex's. Nothing here can
-    offload a title: the list says which files each one has, and refuses every yes."""
-    if decider.limit == "off":
-        return None
-    if not (nfo and plex and decider.goals):
-        log("DECIDER_CHOOSE is on, but it needs the .nfo files, Plex and the volumes; nothing is asked")
+def make_fresh(decider, nfo, plex, sessions, tags):
+    """What is known about every title at this moment (around.Surroundings), or None without the .nfo files or Plex. nfo: the .nfo
+    files' context; sessions() -> Plex's."""
+    if not (nfo and plex):
         return None
     from .decider.around import Surroundings, changed
     from .decider.facts import Gatherer
-    from .decider.sunday import ChooseJob
-    from .decider.week import OnlyPlans, Week
     from .library_move import _listing
     from .nfo.visionary import Visionary
-    store, clock, days, url = decider.store, decider.clock, coming_days(), os.environ.get("VISIONARY_URL", "").strip()
+    store, url = decider.store, os.environ.get("VISIONARY_URL", "").strip()
 
     def followed():
         paths = [nfo.paths.from_sonarr(s["path"]) for s in nfo.sonarr.get("series") or [] if s.get("monitored") and s.get("path")] if nfo.sonarr else []
         return {path.rstrip("/") for path in paths if path}
-    gatherer = Gatherer(store, plex.get, decider.libraries, nfo.paths, nfo.roots, nfo.read, tags, decider.owner, clock, decider.known,
+    gatherer = Gatherer(store, plex.get, decider.libraries, nfo.paths, nfo.roots, nfo.read, tags, decider.owner, decider.clock, decider.known,
                         wait=lambda: time.sleep(1 if nfo.streaming() else 0))
-    fresh = Surroundings(gatherer, sessions, lambda folder: nfo.lists.get(folder)[0] if nfo.lists else None, followed,
-                         Visionary(store, url, os.environ.get("VISIONARY_KEY", ""), log=log) if url else None,
-                         lambda folder: changed(_listing(nfo.paths.to_disk(folder) or "")), days)
+    return Surroundings(gatherer, sessions, lambda folder: nfo.lists.get(folder)[0] if nfo.lists else None, followed,
+                        Visionary(store, url, os.environ.get("VISIONARY_KEY", ""), log=log) if url else None,
+                        lambda folder: changed(_listing(nfo.paths.to_disk(folder) or "")), coming_days())
+
+
+def make_keeping(decider, fresh, mover):
+    """Keep and Stop Keeping, or None. mover: the LibraryMove, or None when it is off."""
+    if not fresh:
+        return None
+    from .decider.keeping import Keeping
+    return Keeping(decider.store, decider.clock, fresh, lambda: decider.week, mover, log)
+
+
+def make_choose(decider, nfo, fresh):
+    """The weekly job for the list of what may leave, or None. nfo: the .nfo files' context; fresh: make_fresh's. Nothing here can
+    offload a title: the list says which files each one has, and refuses every yes."""
+    if decider.limit == "off":
+        return None
+    if not (fresh and decider.goals):
+        log("DECIDER_CHOOSE is on, but it needs the .nfo files, Plex and the volumes; nothing is asked")
+        return None
+    from .decider.sunday import ChooseJob
+    from .decider.week import OnlyPlans, Week
+    store, clock = decider.store, decider.clock
     decider.week = Week(store, clock, OnlyPlans(nfo.paths.to_disk), fresh, decider.stage, log, whole=fresh.whole)
-    return ChooseJob(store, decider.asker, clock, fresh, decider.goals, decider.week, decider.viewer, decider.ready, log, private=decider.private, days=days)
+    return ChooseJob(store, decider.asker, clock, fresh, decider.goals, decider.week, decider.viewer, decider.ready, log, private=decider.private, days=fresh.days)
 
 
 def make_tags(store, nfo, plex):
@@ -405,7 +421,11 @@ def main():
         plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick, libraries=api.decider.libraries,
                         details=lambda key: item.get(f"/library/metadata/{key}?includeGuids=1")["Metadata"][0])
         threading.Thread(target=plays.run, name="plays", daemon=True).start()
-        choose = api.decider.choose = make_choose(api.decider, nfo, item, plex_sessions(*px), api.tags)
+        fresh = make_fresh(api.decider, nfo, item, plex_sessions(*px), api.tags)
+        api.decider.keeping = make_keeping(api.decider, fresh, api.library_move)
+        if api.decider.keeping:
+            threading.Thread(target=api.decider.keeping.run, name="keeping", daemon=True).start()
+        choose = api.decider.choose = make_choose(api.decider, nfo, fresh)
         if choose:
             threading.Thread(target=choose.run, name="choose", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))

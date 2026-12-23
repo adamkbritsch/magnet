@@ -62,6 +62,9 @@ list with every title's files. Titles you are watching, keep, or that have no ch
 it. A volume over 95% is asked about on any night. `POST /v1/decider/choose` asks now, and `POST /v1/decider/room` with
 `path` asks for one volume.
 
+Without any AI, `POST /v1/decider/keep` with `folder`, `title` and `keep` (true or false) keeps a title: it stays from that
+moment, and with `LIBRARY_MOVE` on it moves to your own folder. False moves it back; that deletes nothing.
+
 Run the tests with:
 
 ```bash

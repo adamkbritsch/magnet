@@ -1366,6 +1366,8 @@ def make_handler(api):
                         return self._json(202, d.choose_now())
                     if path == "/v1/decider/room" and method == "POST":
                         return self._json(202, d.make_room(body))
+                    if path == "/v1/decider/keep" and d.keeping and method in ("GET", "POST"):
+                        return self._json(200, d.keeping.view() if method == "GET" else d.keeping.act(body))
                     if path == "/v1/decider/goals" and d.goals:
                         if method == "PUT":
                             if not isinstance(body, dict):

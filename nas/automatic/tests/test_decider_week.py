@@ -68,7 +68,8 @@ class Base(unittest.TestCase):
             raise NotKnown("Plex gave no answer")
         tags = {}
         for t in self.store.tags():
-            tags.setdefault(t["guid"], []).append((t["reason"], t["until"]))
+            if not t["ended"]:
+                tags.setdefault(t["guid"], []).append((t["reason"], t["until"]))
         titles = {g: t.__class__(**{**t.__dict__, "tags": tuple(tags.get(g, t.tags))}) for g, t in self.titles.items()}
         return Facts(self.now, titles, None), Around(self.now, date.fromtimestamp(self.now), **self.around)
 

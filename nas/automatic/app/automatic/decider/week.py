@@ -172,6 +172,15 @@ class Week:
             self._end(row, "off", "you said no")
             return _shown(self._row(id))
 
+    def kept(self, guid):
+        """The owner keeps it: whatever the list has of it is over, a question too."""
+        with self._lock:
+            for row in [r for r in self._open() if r["guid"] == guid]:
+                if row["state"] not in ("listed", "asked", "moving", "agreed"):
+                    raise Conflict(_not_now(row))
+                self._stop(row)
+                self._end(row, "off", "you are keeping it")
+
     # -- a yes -----------------------------------------------------------------------------
     def yes(self, id, files):
         """The owner's yes to exactly these files: it is offloaded right away, or moved first."""

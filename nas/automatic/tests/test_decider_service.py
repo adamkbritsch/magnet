@@ -13,7 +13,7 @@ import urllib.request
 from datetime import datetime, timezone
 from unittest import mock
 
-from automatic.__main__ import make_choose, make_decider, make_rows, make_tags
+from automatic.__main__ import make_choose, make_decider, make_fresh, make_keeping, make_rows, make_tags
 from automatic.api import API, make_handler
 from automatic.decider import service
 from automatic.decider.ask import NOTICE, Asker
@@ -566,6 +566,14 @@ class ChoosingNow(Service):
         self.why = "it is being asked already"
         self.assertEqual(self.call("POST", "/v1/decider/choose", {}), (409, {"error": "it is being asked already"}))
 
+    def test_keep_and_stop_keeping(self):
+        self.assertEqual(self.call("GET", "/v1/decider/keep")[0], 404)
+        asked = []
+        self.decider.keeping = types.SimpleNamespace(view=lambda: {"waiting": []}, act=lambda body: asked.append(body) or {"kept": True})
+        self.assertEqual(self.call("GET", "/v1/decider/keep"), (200, {"waiting": []}))
+        self.assertEqual(self.call("POST", "/v1/decider/keep", {"folder": "x"}), (200, {"kept": True}))
+        self.assertEqual((asked, self.call("PUT", "/v1/decider/keep", {})[0]), ([{"folder": "x"}], 404))
+
     def test_without_the_job_it_is_switched_off(self):
         self.decider.choose = None
         self.assertEqual(self.call("POST", "/v1/decider/choose", {}), (409, {"error": "choosing what may leave is switched off"}))
@@ -718,8 +726,18 @@ class TheChooseJob(unittest.TestCase):
         return {"Metadata": [film] if "/sections/2/" in path or "/metadata/11" in path else []}
 
     def choose(self, **kw):
+        return make_choose(self.decider, self.nfo, self.fresh(**kw))
+
+    def fresh(self, **kw):
         tags = make_tags(self.store, None, self.plex)
-        return make_choose(self.decider, **{"nfo": self.nfo, "plex": self.plex, "sessions": lambda: {}, "tags": tags, **kw})
+        return make_fresh(self.decider, **{"nfo": self.nfo, "plex": self.plex, "sessions": lambda: {}, "tags": tags, **kw})
+
+    def test_keeping_needs_no_ai_and_no_list(self):
+        self.decider.limit = "off"
+        self.assertIsNone(make_keeping(self.decider, self.fresh(nfo=None), None))
+        keeping = make_keeping(self.decider, self.fresh(), None)
+        got = keeping.act({"folder": self.folder, "title": "Example Film", "keep": True})
+        self.assertEqual((got["kept"], [t["reason"] for t in self.store.tags()]), (True, ["keeping"]))
 
     def test_from_the_facts_to_the_list_on_paper(self):
         disk = types.SimpleNamespace(f_frsize=1, f_blocks=1000, f_bavail=95)

@@ -76,6 +76,7 @@ class Decider:
         self.goals = None               # goal.Goals, when the volumes can be seen from here
         self.week = None                # week.Week: what may leave
         self.choose = None              # sunday.ChooseJob, which fills it
+        self.keeping = None             # keeping.Keeping: the owner's Keep and Stop Keeping
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
         self._rests = {}                # {job: (until, why)}, after a fault
