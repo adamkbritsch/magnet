@@ -127,6 +127,22 @@ class Numbers(unittest.TestCase):
         self.rate(doc, L1=[1_000_000_000, 900_000_000])
         self.assertEqual((doc.seasons[0].redownload, doc.summary.redownload), (72, 72))        # 0.4 + 0.4 x 0.8
 
+    def test_a_pack_sure_of_one_season_counts_as_sure_of_it_in_the_shows_number(self):
+        # it names no audio: nothing S01's files leave open, half for S02 (Automatic's case, 12-23)
+        doc = show({1: 2, 2: 2}, link(1, "Example.Show.2015.S01-S02.1080p.WEB-DL.x264-ABC", 0.8, "search", "S01, S02", "season-pack"),
+                   pack(2, 2, 0.9))
+        for e in doc.seasons[0].episodes:
+            e.file, e.size = e.file.replace(" AAC 2.0", ""), 1_100_000_000
+            e.quality = quality("Example.Show.S01E01.1080p.WEB-DL.x264-GRP")
+        for size in (1_050_000_000, 1_100_000_000):       # nor may holding S01's very files make it less
+            self.store.put(META_FILES_PREFIX + H1, {"at": "2026-12-23", "verdict": "ok", "files": [
+                [f"Example.Show.S0{s}E0{n}.mkv", size if s == 1 else 900_000_000] for s in (1, 2) for n in (1, 2)]})
+            self.store.put(META_FILES_PREFIX + H2, {"at": "2026-12-23", "verdict": "ok", "files": [[f"Example.Show.S02E0{n}.mkv", 10 ** 9] for n in (1, 2)]})
+            self.rate(doc)
+            self.assertEqual(doc.seasons[0].redownload, 80)
+            self.assertIn(doc.seasons[1].redownload, (93, 94, 95))      # 0.9, and half the pack behind it
+            self.assertIn(doc.summary.redownload, (75, 76, 77))         # 0.8 x 0.95, not half of 0.8
+
     def test_a_pack_that_names_no_season_counts_only_once_its_files_are_read(self):
         doc = show({1: 2}, link(1, "Example.Show.COMPLETE.1080p.WEB-DL.AAC2.0.x264-GRP", 0.8, "search", "S01", "season-pack"))
         self.store.put(search.TITLE_LOOKUP_KEY, {"exampleshow": {"n": 1, "at": "2026-12-22T00:00:00+00:00"}})

@@ -12,7 +12,7 @@ from .release import parse_release
 from .score import ScoredLink, dep_key, link_odds, redownload
 
 KEYS_NAMED = 10
-SURE = "="              # after a link's id: the part of it that holds our very files, sure where the rest is not
+SURE = "="              # after a link's id: the part of it that is sure (our very files, or a season) where the rest is not
 
 
 def number(units, links, seed):
@@ -101,7 +101,7 @@ def rate(doc, store, target=""):
     entries = [e for s in doc.seasons for e in s.episodes]
     if not _looked(doc, entries):
         return ""
-    units, covers, least, uncovered, seasons = {}, {}, {}, [], []
+    units, covers, least, sure, uncovered, seasons = {}, {}, {}, {}, [], []
     for s in doc.seasons:
         counted = [e for e in s.episodes if e.on_nas or e.missing != "unconfirmed"]
         mine = {f"{e.key}|{e.file}": e.covered_by.split() for e in counted}
@@ -127,6 +127,8 @@ def rate(doc, store, target=""):
                 covers.setdefault(i, set()).add(u)
         for i, w in weights.items():
             least[i] = min(least.get(i, 1.0), w) if w > 0 else least.get(i, 1.0)
+            if w == 1:
+                sure.setdefault(i.removesuffix(SURE), []).extend(u for u, ids in mine.items() if i in ids)
         uncovered += [e.key for e in counted if not mine[f"{e.key}|{e.file}"]]
         s.redownload = number(mine, scored(weights, covers), f"{seed}:S{s.number}") if counted else None
         if counted:
@@ -134,6 +136,12 @@ def rate(doc, store, target=""):
         units.update(mine)
     if not units:
         return ""
+    for i, own in sure.items():             # over the whole show a link counts as in its least sure season, except here
+        if least.get(i, 1.0) < 1:
+            least[i + SURE] = 1.0
+            covers[i + SURE] = set(own)
+            for u in own:
+                units[u] = [x for x in units[u] if x != i + SURE] + [i + SURE]
     doc.summary.redownload = number(units, scored({i: w for i, w in least.items() if i in covers}, covers), seed)
     weakest = min(seasons, key=lambda x: x[:2])[2]
     doc.summary.weakest = "Specials" if weakest.number == 0 else weakest.folder
