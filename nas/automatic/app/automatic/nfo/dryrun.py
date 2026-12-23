@@ -153,23 +153,31 @@ def movie_categories(db):
     return json.loads(row[0]) if row else []
 
 
-def _from_env(kind="movie"):
-    """The service's own Movies (or TV) folders, path maps and Plex, as __main__ sets them up."""
-    from ..__main__ import plex_access
-    from ..plays import plex_sessions
-    from ..seasons import LibraryMap, Plex
-    from .paths import Paths
-    from .plexinfo import PlexLibrary
+def library(data):
+    """The service's path maps and library folders for a program beside it, as __main__ sets them up."""
+    from ..seasons import LibraryMap
+    from .paths import Paths, Roots
+    from .service import NfoContext
 
     def pairs(spec):
         return dict(p.split("=", 1) for p in (spec or "").split("|") if "=" in p)
-    data = os.environ.get("DATA_DIR", "/data")
-    library = LibraryMap(os.environ.get("LIBRARY_MAP", ""))      # as __main__ builds them
+    seasons = LibraryMap(os.environ.get("LIBRARY_MAP", ""))
     paths = Paths(pairs(os.environ.get("RELAY_MAP")), pairs(os.environ.get("PLEX_MAP")),
-                  library if library.roots else None, on_disk_at_relay=True)
-    cats = movie_categories(os.path.join(data, "automatic.db"))
-    want = "movies" if kind == "movie" else "tv"
-    roots = [f for c in cats if c.get("kind") == want for f in c.get("folders") or []]
+                  seasons if seasons.roots else None, on_disk_at_relay=True)
+    roots = Roots.roots_from(movie_categories(os.path.join(data, "automatic.db")))
+    return NfoContext(store=None, relay=None, qbit=None, paths=paths, roots=lambda: roots, plex=None, log=print,
+                      streaming=lambda: False, clock=time.time)
+
+
+def _from_env(kind="movie"):
+    """The service's own Movies (or TV) folders, path maps and Plex."""
+    from ..__main__ import plex_access
+    from ..plays import plex_sessions
+    from ..seasons import Plex
+    from .plexinfo import PlexLibrary
+    data = os.environ.get("DATA_DIR", "/data")
+    here = library(data)
+    paths, roots = here.paths, here.roots().movies if kind == "movie" else here.roots().tv
     px = plex_access()
     if not px:
         raise SystemExit("no Plex: PLEX_URL and PLEX_PREFS are needed")
