@@ -117,11 +117,39 @@ class JobLoopTest(unittest.TestCase):
             self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), 0)
         self.assertEqual(self.ran, ["a", "now-1", "b"])
 
-    def test_a_job_that_cannot_be_removed_is_done_once_a_run(self):
+    @contextlib.contextmanager
+    def stuck(self, name):
+        """That job's file can't be removed."""
+        real = os.remove
+
+        def remove(path, *a, **k):
+            if os.path.basename(path) == name + ".json" and "jobs" in path:
+                raise PermissionError(path)
+            return real(path, *a, **k)
+
+        with mock.patch.object(magnet_worker.os, "remove", remove):
+            yield
+
+    def test_a_job_that_cannot_be_removed_is_done_once_and_holds_up_no_other(self):
         self.jobs("a", "b")
-        with self.each_takes(1) as clock, mock.patch.object(magnet_worker.os, "remove"):
-            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), magnet_worker.JOBS_WAIT)
-        self.assertEqual(self.ran, ["a", "b"])
+        with self.each_takes(1) as clock, self.stuck("a"):
+            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), 0, "it is no work that waits")
+            self.assertEqual(self.ran, ["a", "b"])
+            os.unlink(os.path.join(self.root, "results/a.json"))        # its result was collected
+            self.jobs("c")
+            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), 0)
+        self.assertEqual(self.ran, ["a", "b", "c"])
+        magnet_worker.main(self.root)
+        self.assertFalse(exists(self.root, "jobs/a.json"), "removed as soon as it can be")
+        self.assertNotIn("a", json.dumps(read(self.root, "state.json").get("done", [])))
+
+    def test_a_job_whose_result_is_there_is_not_done_again(self):
+        self.jobs("a", "b")                                             # the run before was stopped after a's result
+        write(self.root, "results/a.json", {"id": "a", "items": [1]})
+        with self.each_takes(1) as clock:
+            self.assertEqual(magnet_worker.main(self.root, now=lambda: clock[0]), 0)
+        self.assertEqual((self.ran, read(self.root, "results/a.json")["items"]), (["b"], [1]))
+        self.assertFalse(exists(self.root, "jobs/a.json"))
 
     def test_an_unreadable_task_count_does_not_block(self):
         write(self.root, "jobs/j1.json", {"id": "j1", "kind": "scrape", "items": []})

@@ -941,7 +941,7 @@ def _trim_log(root):
 
 def _next_job(root, taken):
     """The next job's path, or None: the owner's own first, then the oldest. Looked up before each job, so one that
-    comes during a run is taken in it. taken: this run's, or one that can't be removed would run again and again."""
+    comes during a run is taken in it. taken: this run's."""
     paths = [p for p in glob.glob(os.path.join(root, JOB_GLOB)) if p not in taken]
 
     def order(p):
@@ -951,6 +951,23 @@ def _next_job(root, taken):
             at = 0.0            # gone since: opening it says so
         return not os.path.basename(p).startswith(FIRST), at, p
     return min(paths, key=order, default=None)
+
+
+def _settle(path, state):
+    """A job that is done: its file goes. One that can't be removed is remembered, so it never runs again, holds up no
+    other job and is no work that waits; the next run tries to remove it again."""
+    stem, done = os.path.basename(path)[:-len(".json")], set(state.get("done") or ())
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        if stem not in done:
+            _log(f"the file of job {stem} can't be removed: {e.strerror}")
+        state["done"] = sorted(done | {stem})
+        return
+    if stem in done:
+        state["done"] = sorted(done - {stem})
 
 
 def main(root, now=time.time):
@@ -973,11 +990,15 @@ def main(root, now=time.time):
             if path is None:
                 break
             taken.add(path)
+            stem = os.path.basename(path)[:-len(".json")]
+            result = os.path.join(root, "results", stem + ".json")
+            if stem in (state.get("done") or ()) or os.path.exists(result):
+                _settle(path, state)       # done before, by a run that was stopped or couldn't remove it
+                continue
             n = _tasks()
             if n is not None and n > TASKS_WAIT_ABOVE:
                 busy = n                # the box is near its cap: the job waits for a later run
                 break
-            stem = os.path.basename(path)[:-len(".json")]
             try:
                 with open(path) as f:
                     job = json.load(f)
@@ -987,14 +1008,14 @@ def main(root, now=time.time):
                 os.replace(path, path + ".bad")
                 continue
             job.setdefault("id", stem)
-            result = run_job(job, state, deadline, run, root)
-            _write_json(os.path.join(root, "results", stem + ".json"), result)
-            os.remove(path)
+            _write_json(result, run_job(job, state, deadline, run, root))
+            _settle(path, state)
             _write_json(os.path.join(root, "state.json"), state)
             done += 1
         _settle_skip(state, run)
         _write_json(os.path.join(root, "state.json"), state)
-        left = len(glob.glob(os.path.join(root, JOB_GLOB)))
+        left = len({os.path.basename(p)[:-len(".json")] for p in glob.glob(os.path.join(root, JOB_GLOB))}
+                   - set(state.get("done") or ()))
         waited = f", waited at {busy} tasks" if busy is not None else ""
         _log(f"{_iso(now())} jobs done {done}, left {left}, tasks {_tasks()}{waited}")
         return JOBS_WAIT if left and busy is None else 0    # a busy box gets the long rest
