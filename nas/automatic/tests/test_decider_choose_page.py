@@ -199,6 +199,15 @@ class Staying(unittest.TestCase):
         self.assertEqual(len(read), 11, "no more .nfo files are read than it takes")
 
 
+class ForTheWeek(unittest.TestCase):
+    def test_a_row_carries_what_the_weeks_list_needs(self):
+        """What week.Week.put takes from a pick, beside the AI's own line of why."""
+        two = replace(film("Quiet Bay"), units={"a.mkv": unit(), "b.mkv": unit()})
+        row, = lists(facts(two), FULL, around())["may_go"]
+        self.assertEqual({k: row[k] for k in ("guid", "folder", "title", "units", "codes")},
+                         {"guid": two.guid, "folder": two.folder, "title": "Quiet Bay", "units": 2, "codes": []})
+
+
 class TheCells(unittest.TestCase):
     def cells(self, t, **kw):
         row, = may_go(t, **kw)

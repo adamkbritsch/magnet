@@ -39,7 +39,7 @@ def _row(t, around, shelf, reasons):
             "put here by": "you" if t.guid in around.arrivals and t.guid not in around.back else "viewer", "played": t.played,
             "last played": age(t.own_last, around.at), "keep": points, "way back": min(u.number for u in t.units.values()), "note": note,
             "rule": "; ".join([r.text for r in reasons] + [note] * bool(note)),
-            "guid": t.guid, "folder": t.folder, "bytes": t.bytes, "codes": [r.code for r in reasons], "last": t.last or 0}
+            "guid": t.guid, "folder": t.folder, "bytes": t.bytes, "units": len(t.units), "codes": [r.code for r in reasons], "last": t.last or 0}
 
 
 def lists(facts, volumes, around, waits="", taken=()):
