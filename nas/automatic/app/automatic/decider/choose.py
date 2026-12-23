@@ -10,6 +10,7 @@ from .stays import holiday_of, may_ask, sundays, why
 GB = 10 ** 9
 MOST, STAYING, WEEK, PLACES = 40, 10, 500 * GB, (3, 1)      # titles on a list; what may leave in a week; films and shows that may come
 AGAIN = 8                           # weeks until the same title is asked about once more
+CHOICE = 1.5                        # the others on a shelf make its room when they are half as much again as what must leave
 GENRES_NAMED, DECADES_NAMED = 8, 6
 KINDS = {"movie": "film", "show": "show"}
 
@@ -53,10 +54,20 @@ def lists(facts, volumes, around, waits="", taken=()):
         name = "may_go" if not reasons else "protected" if waits and not why(t, around, waits) else ""
         if name:
             found.setdefault(name, []).append(_row(t, around, shelves[t.volume], reasons))
-    found = {name: sorted(rows, key=lambda r: (r["keep"], -(r["bytes"] or 0), r["last"]))[:MOST] for name, rows in found.items()}
+    found = {name: sorted(rows, key=lambda r: (r["keep"], -(r["bytes"] or 0), r["last"])) for name, rows in found.items()}
+    if waits:
+        found = _spared(found, volumes)
+    found = {name: rows[:MOST] for name, rows in found.items() if rows}
     if waits:
         _needed([r for rows in found.values() for r in rows], volumes)
     return found
+
+
+def _spared(found, volumes):
+    """The second question's lists without the titles two or more rules speak for, on every shelf whose others are enough."""
+    others = [r for rows in found.values() for r in [r for r in rows if len(r["codes"]) < 2][:MOST]]
+    enough = {v.shelf for v in volumes if sum(r["bytes"] or 0 for r in others if r["shelf"] == v.shelf) >= CHOICE * v.must_leave}
+    return {name: [r for r in rows if len(r["codes"]) < 2 or r["shelf"] not in enough] for name, rows in found.items()}
 
 
 def _needed(rows, volumes):
@@ -120,12 +131,18 @@ def kept(own):
 
 
 def leaves(picks, volumes, week=WEEK, spent=0):
-    """Those of the picks that really leave: from the top, as long as their volume lacks room. week: what may leave in one, spent: what
-    did already; a title bigger than a week may leave alone. week None: it isn't counted, for what waits matters more."""
+    """Those of the picks that really leave: from the top, as long as their volume lacks room; then, from the end, one without which it
+    has its room too stays. week: what may leave in one, spent: what did already; a title bigger than a week may leave alone.
+    week None: it isn't counted, for what waits matters more."""
     need, out, used = {v.path: v.must_leave for v in volumes}, [], spent
+    disk = lambda p: "/".join(p["folder"].split("/")[:3])
     for p in picks:
-        path, size = "/".join(p["folder"].split("/")[:3]), p["bytes"]
+        path, size = disk(p), p["bytes"]
         if size and need.get(path, 0) > 0 and (week is None or used + size <= week or not used):
             out.append(p)
             used, need[path] = used + size, need[path] - size
+    for p in out[::-1]:
+        if need[disk(p)] + p["bytes"] <= 0:
+            out.remove(p)
+            need[disk(p)] += p["bytes"]
     return out

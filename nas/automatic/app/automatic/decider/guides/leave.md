@@ -31,7 +31,7 @@ Put up to twenty in `let_go`, the easiest to miss first. Everything on it leaves
 Then your first picks weren't enough, and "Room" says what the room is for. Each title on this list has a rule on its side, named in `rule`. What waits matters more than that rule, so these titles may go too.
 
 - Take what is left in "May go" first, when they would hardly miss it.
-- Then take from "Protected", as few as you can. One big title is better than three small ones. A row can say that there isn't enough room without it: then it is that title or none.
+- Then take from "Protected", as few as you can: the one title that just makes the room, not three small ones, and not one three times as big. A row can say that there isn't enough room without it: then it is that title or none.
 - Compare the promises. Which one is the smallest loss for this viewer? A film they finished a month ago is a smaller loss than one they added last week and haven't seen. Two rules on one title weigh more than one.
 - `why` names both sides: what they lose, and what comes in its place.
 - If every one of them would hurt more than the missing room, stop. An empty list is allowed here too.

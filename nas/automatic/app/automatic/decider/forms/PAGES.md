@@ -158,7 +158,9 @@ Visionary works on it, or its facts can't be read.
 - **The second question** comes only when the picks don't make the room for something that waits, and only when a title is
   kept by nothing but rules that give way to it. One question for each thing that waits, A first, then B, C and D. Its page has
   no "Your record", "Offloaded", "New", "Against a rule" or "Staying". "May go" holds what is left there, and "Protected" the
-  titles whose rules all give way to it. When the others on its shelf together are too small, a title says so behind its rule or in its
+  titles whose rules all give way to it. A title for which two or more rules speak is only there when all the others on its shelf
+  together are less than one and a half times what `must leave`: a comfort title that someone else watches too doesn't go for 40 GB
+  that another one can free. When the others on its shelf together are too small, a title says so behind its rule or in its
   note: "without it there isn't enough room". `must leave` is what is still missing, and the line under "Room" is one of these, followed by "Your first picks are
   already counted.":
   - A: "This room is for something the viewer asked for."
@@ -198,7 +200,9 @@ Look and Choose drop a single pick, with a line in the log, and keep the rest:
   punctuation);
 - it is there twice (the first one stays), or beyond the limit;
 - it has no line of why;
-- it is in `keep_longer` and in `let_go`: the title stays, so `let_go` loses it.
+- it is in `keep_longer` without a reason that is true: `played_again` needs a title that was played twice or more, `own_words`
+  needs a line of their own words on the page. A code that isn't true is left out, and without one the pick doesn't count;
+- it is in `keep_longer` and in `let_go`: the title stays, so `let_go` loses it (looked at after the line above).
 
 Small repairs that change nothing: a line of why over 120 characters is cut at the end of a word, and a code that isn't
 on the list is left out.
@@ -223,8 +227,10 @@ holds fewer, the first of `next` move up, without a line of why. Titles that are
 - `weeks`: the middle one of three, the smaller one of two.
 - The line of why comes from the answer where the pick stood highest.
 - `let_go` is then cut to what is needed, from the top: a title leaves when its shelf still lacks some of its `must leave`, and,
-  in the first question, when it fits in what is left of the week's 500 GB (one title bigger than that may leave alone). The
-  others are left out, and the viewer never sees them.
+  in the first question, when it fits in what is left of the week's 500 GB (one title bigger than that may leave alone). Then,
+  from the end, a title is taken out again when its shelf has its room without it: nothing leaves that isn't needed. What is
+  left out the viewer never sees.
 - `bring_in` is followed until the week's places or the room are used up.
 - When the picks free too little, the second question follows (see "Rules, and what they give way to"). It is asked three times
-  as well, and a pick counts when two have it.
+  as well, and a pick counts when two have it. When that is still too little, it is asked again about what is missing, with
+  everything picked so far counted as gone: up to three times, and only as long as the last one brought something.

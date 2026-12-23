@@ -32,11 +32,10 @@ id | title | year | kind | genres | size | shelf | here | put here by | played |
 # Protected
 
 id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | rule
-5 | Cinder Road | 2003 | film | crime | 41 GB | A | 8 weeks | you | 1x | 7 weeks | 24 | 95 | the viewer played it 7 weeks ago
-1 | Moss and Iron | 2008 | film | drama, history | 47 GB | A | 12 days | viewer | 0 | never | 21 | 90 | the viewer added it 12 days ago
-6 | Emperors of the Delta | 2010 | show | history, drama | 170 GB | A | 3 weeks | you | 0 of 10 | never | 25 | 97 | you brought it in 3 weeks ago
+1 | Cinder Road | 2003 | film | crime | 41 GB | A | 8 weeks | you | 1x | 7 weeks | 24 | 95 | the viewer played it 7 weeks ago
+4 | Emperors of the Delta | 2010 | show | history, drama | 170 GB | A | 3 weeks | you | 0 of 10 | never | 25 | 97 | you brought it in 3 weeks ago; without it there isn't enough room
+5 | Moss and Iron | 2008 | film | drama, history | 47 GB | A | 12 days | viewer | 0 | never | 21 | 90 | the viewer added it 12 days ago
 3 | Low Harbour Radio | 2019 | show | comedy | 60 GB | A | 2 months | viewer | 0 of 20 | never | 40 | 96 | the viewer added it 2 months ago and hasn't seen it yet
-4 | The Supper Shift | 2006 | show | comedy | 130 GB | A | 3 years | viewer | 156 of 156, 4x | 6 weeks | 23 | 88 | someone else in the house played it lately; the viewer played it 6 weeks ago; a comfort title: 4 times
 
 # Your form
 

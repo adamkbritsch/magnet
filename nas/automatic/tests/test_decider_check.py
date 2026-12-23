@@ -115,7 +115,7 @@ def choose_pages():
         with open(path, encoding="utf-8") as f:
             spec = json.load(f)
         lists = {name: [{**row, "guid": "plex://" + row["title"]} for row in rows] for name, rows in spec["lists"].items()}
-        yield os.path.basename(path), lists, ("let_go",) if "again" in spec else None
+        yield os.path.basename(path), lists, ("let_go",) if "again" in spec else None, bool(spec["viewer"]["words"])
 
 
 def line(id, title, codes=("own_words",), why="It is long finished.", **kw):
@@ -131,18 +131,17 @@ LISTS["new"][7]["found by"] = "their own words: ships"
 class Picks(unittest.TestCase):
     """Choose: one bad pick costs only itself."""
 
-    def kept(self, lists=None, only=None, **levers):
+    def kept(self, lists=None, only=None, words=True, **levers):
         lists = lists or LISTS
         form = form_for("choose", lists, only)["properties"]
         answer = {k: levers.get(k, "" if form[k]["type"] == "string" else []) for k in form}
-        kept, out = picks_check("choose", lists, only)(json.dumps(answer))
-        return kept, out
+        return picks_check("choose", lists, only, words)(json.dumps(answer))
 
     def titles(self, lever, picks, **more):
         return [p["title"] for p in self.kept(**{lever: picks}, **more)[0][lever]]
 
     def test_a_good_answer_passes_on_every_page_of_the_hub(self):
-        for name, lists, only in choose_pages():
+        for name, lists, only, words in choose_pages():
             form, answer = form_for("choose", lists, only), {}
             for lever, part in form["properties"].items():
                 if part["type"] == "string":
@@ -150,10 +149,10 @@ class Picks(unittest.TestCase):
                     continue
                 pick_of, titles = part["items"]["properties"], {row["id"]: row["title"] for rows in lists.values() for row in rows}
                 ids = pick_of["id"]["enum"]
-                some = ids[:1] if lever != "keep_longer" else ids[1:][-1:]
-                answer[lever] = [line(i, titles[i], pick_of["codes"]["items"]["enum"][:1], **({"weeks": 8} if "weeks" in pick_of else {})) for i in some]
+                some, codes = (ids[:1], pick_of["codes"]["items"]["enum"][:1]) if lever != "keep_longer" else (ids[1:][-1:], ["time_of_year"])
+                answer[lever] = [line(i, titles[i], codes, **({"weeks": 8} if "weeks" in pick_of else {})) for i in some]
             with self.subTest(name):
-                kept, out = picks_check("choose", lists, only)(json.dumps(answer))
+                kept, out = picks_check("choose", lists, only, words)(json.dumps(answer))
                 self.assertEqual(out, [])
                 self.assertEqual({k: [p["title"] for p in v] if isinstance(v, list) else v for k, v in kept.items()},
                                  {k: [p["title"] for p in v] if isinstance(v, list) else v for k, v in answer.items()})
@@ -185,6 +184,23 @@ class Picks(unittest.TestCase):
         self.assertEqual([[p["title"] for p in kept[lever]] for lever in ("keep_longer", "let_go")], [["Leaves 1"], ["Leaves 0"]])
         self.assertEqual(out, ["left out: let_go: it is in keep_longer, so it stays"])
 
+    def test_a_title_is_kept_longer_only_for_a_reason_that_is_true(self):
+        def codes(played, *said, **kw):
+            lists = {"may_go": [{"id": 1, "title": "Leaves 0", "guid": "g", "played": played}, {"id": 2, "title": "Leaves 1", "guid": "h", "played": "never"}]}
+            kept, out = self.kept(lists, keep_longer=[line(1, "Leaves 0", said, weeks=8)], let_go=[line(1, "Leaves 0")], **kw)
+            left = [p["title"] for p in kept["let_go"]]
+            self.assertEqual(left, [] if kept["keep_longer"] else ["Leaves 0"], "a pick that doesn't count keeps nothing here")
+            return kept["keep_longer"][0]["codes"] if kept["keep_longer"] else out
+        no = ["left out: keep_longer: no reason that is true"]
+        self.assertEqual(codes("2x", "played_again"), ["played_again"])
+        self.assertEqual(codes("156 of 156, 4x", "played_again"), ["played_again"])
+        self.assertEqual([codes(p, "played_again") for p in ("1x", "0", "0 of 10", "12 of 24", None)], [no] * 5)
+        self.assertEqual(codes("1x", "own_words"), ["own_words"])
+        self.assertEqual(codes("1x", "own_words", words=False), no, "the page has no line of theirs")
+        self.assertEqual(codes("1x", "played_again", "time_of_year"), ["time_of_year"], "the untrue one is left out")
+        self.assertEqual(codes("1x"), no)
+        self.assertEqual(self.titles("let_go", [line(1, "Leaves 0")], words=False), ["Leaves 0"], "only keep_longer needs one")
+
     def test_one_pick_against_a_rule_counts(self):
         self.assertEqual(self.titles("bring_in", [line(71, "Ruled 0"), line(61, "Gone 0"), line(72, "Ruled 1")]), ["Ruled 0", "Gone 0"])
 
@@ -196,8 +212,8 @@ class Picks(unittest.TestCase):
         self.assertEqual(self.titles("let_go", [line(9, "Ruled"), line(1, "Leaves 0")], lists=lists, only=("let_go",)), ["Ruled", "Leaves 0"])
 
     def test_not_the_form_at_all(self):
-        self.assertEqual(picks_check("choose", LISTS)("no"), (None, ["not JSON"]))
-        self.assertEqual(picks_check("choose", LISTS)('{"let_go": []}'), (None, ["wrong shape"]))
+        self.assertEqual(picks_check("choose", LISTS, None, True)("no"), (None, ["not JSON"]))
+        self.assertEqual(picks_check("choose", LISTS, None, True)('{"let_go": []}'), (None, ["wrong shape"]))
 
 
 class Votes(unittest.TestCase):

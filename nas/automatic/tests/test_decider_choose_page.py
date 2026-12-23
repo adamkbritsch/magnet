@@ -129,6 +129,26 @@ class TheSecondQuestion(unittest.TestCase):
         self.assertEqual(said(30, 50, 20), [True, True, True], "exactly enough")
         self.assertEqual(said(80, waits="", over=70), [False], "the first question doesn't say it")
 
+    def test_a_title_two_rules_speak_for_only_when_the_others_are_too_small(self):
+        def there(*sizes, over=40, **kw):
+            """The first is kept by two rules, the others by one or none."""
+            some = [film(f"F{n}", bytes=size * GB, last=250 if n == 1 else 20, partway=None if n else ago(20)) for n, size in enumerate(sizes)]
+            got = lists(facts(*some), [volume(over=over)], around(), "A", **kw)
+            return [r["title"] for r in got.get("protected", [])]
+        self.assertEqual(there(100, 30, 30), ["F2"], "60 GB are one and a half times 40")
+        self.assertEqual(there(100, 30, 29), ["F0", "F2"])
+        self.assertEqual(there(100, 60), [], "what no rule keeps counts too")
+        self.assertEqual(there(100, 30, 30, taken={"plex://F1"}), ["F0", "F2"], "what was picked already doesn't")
+
+    def test_the_other_shelf_does_not_count_for_that(self):
+        got = lists(facts(film("Both", last=20, partway=ago(20)), film("Far", bytes=900 * GB, disk=C)), [volume(over=40), volume("C", C, over=40)], around(), "A")
+        self.assertEqual({name: [r["title"] for r in rows] for name, rows in got.items()}, {"may_go": ["Far"], "protected": ["Both"]})
+
+    def test_only_what_stands_on_the_page_makes_the_room(self):
+        some = [film(f"F{n:02}", bytes=GB, last=20) for n in range(MOST + 20)]
+        got = lists(facts(film("Both", bytes=GB, last=20, partway=ago(20)), *some), [volume(over=MOST - 5)], around(), "A")
+        self.assertIn("Both", [r["title"] for r in got["protected"]], "forty of them are less than one and a half times 35 GB")
+
     def test_only_its_own_shelf_counts_for_that(self):
         got = lists(facts(film("One", bytes=80 * GB), film("Two", bytes=90 * GB, disk=C)), [volume(over=70), volume("C", C, over=95)], around(), "D")
         self.assertEqual({r["title"]: r["note"] for r in got["may_go"]}, {"One": "without it there isn't enough room", "Two": ""})
@@ -297,6 +317,13 @@ class WhatLeaves(unittest.TestCase):
         self.assertEqual(self.left(full, 300, 250, week=None), ["1", "2"], "what leaves for something more important isn't counted")
         self.assertEqual([self.left(full, 300, 700, spent=n * GB) for n in (0, 100, 300)], [["1"], ["1"], []], "a part of the week is used up")
         self.assertEqual(self.left(full, 700, spent=GB), [], "it wouldn't leave alone")
+
+    def test_what_its_shelf_does_not_need_stays(self):
+        self.assertEqual(self.left([volume(over=50)], 10, 30, 50), ["3"], "without the first two it has its room too")
+        self.assertEqual(self.left([volume(over=50)], 10, 30, 25), ["2", "3"])
+        self.assertEqual(self.left([volume(over=50)], 25, 25, 10), ["1", "2"], "exactly enough is needed")
+        self.assertEqual(self.left([volume(over=50)], 10, 12, 45), ["1", "3"], "either of the first two could stay: the later one does")
+        self.assertEqual(self.left([volume(over=50)], 10, 30, 50, week=None), ["3"], "in the second question as well")
 
     def test_a_size_that_is_not_known(self):
         self.assertEqual(self.left([volume(over=50)], None, 30), ["2"])

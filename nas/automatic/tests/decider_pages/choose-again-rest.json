@@ -1,0 +1,170 @@
+{
+ "job": "choose",
+ "today": "Sunday, 20 June 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "again": "B",
+ "room": {
+  "shelves": [
+   [
+    "A",
+    "93%",
+    "90%",
+    0,
+    40
+   ]
+  ]
+ },
+ "lists": {
+  "may_go": [
+   {
+    "id": 2,
+    "title": "Harrow Street",
+    "year": "1978",
+    "kind": "film",
+    "genres": "crime",
+    "size": "35 GB",
+    "shelf": "A",
+    "here": "11 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "11 months",
+    "keep": "44",
+    "way back": "94",
+    "note": ""
+   }
+  ],
+  "protected": [
+   {
+    "id": 4,
+    "title": "Low Harbour Radio",
+    "year": "2019",
+    "kind": "show",
+    "genres": "comedy",
+    "size": "60 GB",
+    "shelf": "A",
+    "here": "2 months",
+    "put here by": "viewer",
+    "played": "0 of 20",
+    "last played": "never",
+    "keep": "40",
+    "way back": "96",
+    "rule": "the viewer added it 2 months ago and hasn't seen it yet"
+   },
+   {
+    "id": 1,
+    "title": "Moss and Iron",
+    "year": "2008",
+    "kind": "film",
+    "genres": "drama, history",
+    "size": "47 GB",
+    "shelf": "A",
+    "here": "12 days",
+    "put here by": "viewer",
+    "played": "0",
+    "last played": "never",
+    "keep": "21",
+    "way back": "90",
+    "rule": "the viewer added it 12 days ago"
+   },
+   {
+    "id": 3,
+    "title": "Cinder Road",
+    "year": "2003",
+    "kind": "film",
+    "genres": "crime",
+    "size": "41 GB",
+    "shelf": "A",
+    "here": "8 weeks",
+    "put here by": "you",
+    "played": "1x",
+    "last played": "7 weeks",
+    "keep": "24",
+    "way back": "95",
+    "rule": "the viewer played it 7 weeks ago"
+   }
+  ]
+ },
+ "off": {
+  "The Supper Shift": "the others on its shelf make the room"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "let_go",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "let_go": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        2,
+        1,
+        3,
+        4
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "never_played",
+         "finished",
+         "dropped",
+         "weaker_of_two",
+         "low_keep",
+         "out_of_season",
+         "easy_to_get_back",
+         "frees_much"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

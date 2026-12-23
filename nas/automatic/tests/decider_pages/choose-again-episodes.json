@@ -43,7 +43,7 @@
   ],
   "protected": [
    {
-    "id": 5,
+    "id": 1,
     "title": "Cinder Road",
     "year": "2003",
     "kind": "film",
@@ -59,7 +59,23 @@
     "rule": "the viewer played it 7 weeks ago"
    },
    {
-    "id": 1,
+    "id": 4,
+    "title": "Emperors of the Delta",
+    "year": "2010",
+    "kind": "show",
+    "genres": "history, drama",
+    "size": "170 GB",
+    "shelf": "A",
+    "here": "3 weeks",
+    "put here by": "you",
+    "played": "0 of 10",
+    "last played": "never",
+    "keep": "25",
+    "way back": "97",
+    "rule": "you brought it in 3 weeks ago; without it there isn't enough room"
+   },
+   {
+    "id": 5,
     "title": "Moss and Iron",
     "year": "2008",
     "kind": "film",
@@ -73,22 +89,6 @@
     "keep": "21",
     "way back": "90",
     "rule": "the viewer added it 12 days ago"
-   },
-   {
-    "id": 6,
-    "title": "Emperors of the Delta",
-    "year": "2010",
-    "kind": "show",
-    "genres": "history, drama",
-    "size": "170 GB",
-    "shelf": "A",
-    "here": "3 weeks",
-    "put here by": "you",
-    "played": "0 of 10",
-    "last played": "never",
-    "keep": "25",
-    "way back": "97",
-    "rule": "you brought it in 3 weeks ago"
    },
    {
     "id": 3,
@@ -105,26 +105,12 @@
     "keep": "40",
     "way back": "96",
     "rule": "the viewer added it 2 months ago and hasn't seen it yet"
-   },
-   {
-    "id": 4,
-    "title": "The Supper Shift",
-    "year": "2006",
-    "kind": "show",
-    "genres": "comedy",
-    "size": "130 GB",
-    "shelf": "A",
-    "here": "3 years",
-    "put here by": "viewer",
-    "played": "156 of 156, 4x",
-    "last played": "6 weeks",
-    "keep": "23",
-    "way back": "88",
-    "rule": "someone else in the house played it lately; the viewer played it 6 weeks ago; a comfort title: 4 times"
    }
   ]
  },
- "off": {},
+ "off": {
+  "The Supper Shift": "the others on its shelf make the room"
+ },
  "form": {
   "type": "object",
   "additionalProperties": false,
@@ -163,8 +149,7 @@
         1,
         3,
         4,
-        5,
-        6
+        5
        ]
       },
       "why": {

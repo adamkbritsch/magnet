@@ -1,5 +1,6 @@
 """What of an answer is taken. A provider's promise to keep the form is worth nothing here: every answer is checked."""
 import json
+import re
 
 from .page import cut, form_for, one_line, plain
 
@@ -83,8 +84,17 @@ def rows_check(tonight):
     return check
 
 
-def picks_check(job, lists, only=None):
-    """The check an Asker takes, for a page with these lists. A bad pick costs only itself. Each that counts has its title's guid."""
+def _true(code, row, words):
+    """Whether the page bears this reason for keeping a title longer."""
+    if code == "played_again":
+        times = re.search(r"(\d+)x", str(row.get("played")))
+        return bool(times) and int(times[1]) > 1
+    return words if code == "own_words" else True
+
+
+def picks_check(job, lists, only, words):
+    """The check an Asker takes, for a page with these lists. A bad pick costs only itself. Each that counts has its title's guid.
+    words: the page has a line of the owner's own words."""
     form, rows = form_for(job, lists, only), {row["id"]: row for some in lists.values() for row in some}
     against = {row["id"] for row in lists.get("against", ())}
 
@@ -109,6 +119,10 @@ def picks_check(job, lists, only=None):
             titles = {i: rows[i]["title"] for i in fields["id"]["enum"]}
             for p in answer[lever]:
                 pick, why = _pick(p, titles, fields)
+                if pick and lever == "keep_longer":
+                    pick["codes"] = [c for c in pick["codes"] if _true(c, rows[pick["id"]], words)]
+                    if not pick["codes"]:
+                        pick, why = None, "no reason that is true"
                 if pick and (no := refused(lever, pick["id"], got, kept)):
                     pick, why = None, no
                 if why:

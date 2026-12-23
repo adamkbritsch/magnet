@@ -46,7 +46,7 @@ def bench(spec):
 
 class ThePage(unittest.TestCase):
     def test_every_page_is_the_benchs_page(self):
-        self.assertEqual(len(PAGES), 35)
+        self.assertEqual(len(PAGES), 36)
         for path in PAGES:
             with open(path, encoding="utf-8") as f, open(path[:-5] + ".txt", encoding="utf-8") as g:
                 spec, text = json.load(f), g.read()
