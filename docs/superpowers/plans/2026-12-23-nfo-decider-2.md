@@ -10,7 +10,7 @@
 
 **Spec:** the master plan's L3 and L4 (private): L4 sections 3 to 7, 9 to 11 and 15, L3 sections 1 to 6. The pages, forms and guides are the hub's (`forms/PAGES.md`, `look.*`, `choose.*`, `guides/*`). Where this plan and `PAGES.md` differ, `PAGES.md` wins. The hub's test pages for Choose and Look are the test data.
 
-**Not in this plan:** any screen (what one needs is offered by the API), the page and the checks of the Links job (Torrents), the first sorting of titles into the automated folders, stand-ins in Plex.
+**Not in this plan:** any screen (what one needs is offered by the API), the page and the checks of the Links job (Torrents), the first sorting of titles into the automated folders, stand-ins in Plex, and the Trash (a plan of its own once the remover runs: it uses the mover, and the remover's exact lists).
 
 ## Global Constraints
 
@@ -26,6 +26,8 @@
 - New files in the data folder are 0640; a file with a key is 0600.
 - Python standard library only. The service has 128 MB, the remover 32 MB.
 - Made-up titles, names and addresses in tests, examples and commit messages.
+- The words a person reads: a title on the NAS is "Staying" (it never leaves without his yes) or "Visiting" (it may leave when room is needed). Off the NAS it is "Offloaded". Folder names, fields and tables keep theirs.
+- With the AI disconnected every job here ends with "no AI is connected", also one that is waiting for an answer (part 1).
 - Nothing asks Plex for a whole library, and nothing walks a folder, while somebody is watching.
 
 ## Review Focus
@@ -130,6 +132,8 @@ def test_a_job_without_a_switch_is_refused(self): ...        # question("anythin
 **Interfaces:**
 - Produces: `GOAL = 90`, `EXTRA_RUN = 95`; `Volume(shelf: str, path: str, size: int, free: int, goal: int)` with `full -> float` (percent), `room -> int` (bytes under the goal, never negative), `must_leave -> int` (bytes over it); `Goals(store, paths, stat=os.statvfs)` with `volumes(coming: dict[str, int] = {}) -> list[Volume]` and `set(path, percent)`.
 - `coming`: bytes already on their way to a volume. They count as there.
+- `episodes_ahead(shows, today, days=30) -> dict[str, int]`: for each volume, the episodes announced for the coming days times the size of that show's episodes. `shows`: `[(path, [air dates], [sizes, newest first])]`, from W6's lists. It is added to `coming`, so it counts in `room`, `must_leave` and what a screen shows.
+- New titles need `room`. A new episode of a show that is here never asks for it.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -140,6 +144,9 @@ def test_room_and_what_must_leave(self):
     self.assertEqual(Volume("B", "/queue/Disk2", 1000, 200, 90).room, 100)
 
 def test_what_is_on_its_way_counts_as_there(self): ...       # free=200, coming 80 -> room 20
+def test_the_coming_months_episodes_count_as_there(self): ...  # 4 dates within 30 days, newest three files 10, 20, 30 -> 80
+def test_a_show_without_a_file_or_a_date_counts_nothing(self): ...
+def test_an_offloaded_or_skipped_show_counts_nothing(self): ...
 def test_the_shelves_are_named_in_a_fixed_order(self): ...   # A, B, C by path; a page never shows a path
 def test_a_goal_is_a_whole_number_from_50_to_98(self): ...   # 49, 99, "90", 90.5 -> ValueError; it is kept
 def test_a_volume_that_cannot_be_read_is_left_out_and_said(self): ...   # OSError -> not in the list, one log line, no size 0
@@ -147,7 +154,7 @@ def test_two_paths_on_one_disk_are_one_volume(self): ...     # same st_dev: coun
 ```
 
 - [ ] **Step 2: Run** `test_decider_goal`. Expected: FAIL, no module.
-- [ ] **Step 3: Implement.** Free space is `f_bavail * f_frsize`, size `f_blocks * f_frsize`. Goals are kept under `decider.goals` as `{path: percent}`.
+- [ ] **Step 3: Implement.** Free space is `f_bavail * f_frsize`, size `f_blocks * f_frsize`. Goals are kept under `decider.goals` as `{path: percent}`. An episode's size is the mean of the show's three newest regular episodes. Until W6 is on main `episodes_ahead` gets an empty list.
 - [ ] **Step 4: Routes**, with a test each: `GET /v1/decider/goals` gives shelf, path, size, free, full, goal, room and must_leave of each; `PUT /v1/decider/goals` takes `{"path", "goal"}`.
 - [ ] **Step 5: Run** `test_decider_goal test_api`. Expected: OK. **Commit** `decider: each volume has a goal`
 
@@ -616,3 +623,35 @@ Back out at any step: the stage to `off`. What is listed is dropped, what has be
 | L3 6, rescues and refills of offloaded titles | not here; they need offloaded titles first |
 | Extras of shows in the automated folders | not here; the list and the yes would be the same, as an own line of the week |
 | The levers by hand | run now: 11 and 16; a hold: 12; the week's list: 9; an arrival: 14; the goal and "make room now": 2 and 11 |
+
+---
+
+### Task 18: Every show is followed
+
+It waits for the hub's answer on Sonarr, and for W6's lists on main. It doesn't need the AI, and no other task waits for it.
+
+**Ruling R12 (for the hub):** the running shows go into Sonarr, for new episodes only. Everything after that is there and has run for months: finding, quality, season folders, copying, and leaving an episode alone once it is good. A second way beside it would download the same episode twice. W6's lists say which show runs, so one that comes back after years is noticed too.
+
+**Files:**
+- Create: `app/automatic/following.py`, `tests/test_following.py`
+- Modify: `app/automatic/api.py` (`follow` as it is, plus the skip), `__main__.py`
+
+**Interfaces:**
+- `Following(store, api, shows, lists, plays, streaming)` with `wanted() -> [(folder, tvdb)]`, `tick()` once a day, and `skip(folder, on)`; the skip is kept in the database and moves with the folder.
+- A show is wanted when it is on the NAS, runs, isn't skipped, and isn't one Magnet brought in that he hasn't started.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_a_running_show_that_sonarr_lacks_is_added_for_new_episodes_only(self): ...   # monitor future, no search, no cutoff search
+def test_one_that_is_there_and_not_followed_is_switched_on(self): ...
+def test_an_ended_an_offloaded_or_a_skipped_one_is_not(self): ...    # an offloaded one that Sonarr follows is switched off
+def test_one_magnet_brought_in_waits_for_his_first_play(self): ...
+def test_a_season_here_that_sonarr_does_not_have_stops_it(self): ... # other numbers: not added, one notice
+def test_the_files_are_as_they_were_after_it_was_added(self): ...    # names and sizes before and after; else taken out again, files kept
+def test_at_most_five_a_day_and_none_while_somebody_watches(self): ...
+def test_skip_stops_new_episodes_and_get_them_again_starts_them(self): ...
+```
+
+- [ ] **Step 2: Run**, see them fail, implement, run. Routes: `GET /v1/following` (each show, whether it gets new episodes, and why not), `PUT /v1/following` with `{"folder", "skip": true | false}`.
+- [ ] **Step 3: On the NAS**, `wanted()` alone first: the hub reads the list. Then one show, then the rest. One in an automated folder is tried by itself, because Sonarr has no root folder there. **Commit** `Magnet: every show that still runs gets its new episodes`
