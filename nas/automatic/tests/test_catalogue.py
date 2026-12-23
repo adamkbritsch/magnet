@@ -440,6 +440,14 @@ class EachWeek(LoadCase):
         self.assertEqual((self.loads(), self.catalogue.age()), (1, 0))
         self.assertIn("503", " ".join(self.log))
 
+    def test_a_load_the_service_was_killed_in_does_not_start_again_the_same_night(self):
+        with mock.patch.object(self.catalogue, "load", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.weekly.tick()
+        self.now += 5400
+        self.assertEqual(self.loads(), 0)
+        self.now += 86400 - 5400
+        self.assertEqual((self.loads(), self.catalogue.age()), (1, 0))
+
     def test_three_weeks_without_a_load_give_a_notice_that_goes_with_the_next_good_one(self):
         self.instead = {"title.crew.tsv.gz": 503}
         for _ in range(21):

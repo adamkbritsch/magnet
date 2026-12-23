@@ -250,11 +250,12 @@ class Weekly:
 
     def tick(self):
         now, age = self.clock.clock(), self.catalogue.age()
-        if age == 0 or self.clock.now().hour not in NIGHT or now < self.store.get("catalogue.next", 0) or self.streaming():
+        if self.clock.now().hour not in NIGHT or now < self.store.get("catalogue.next", 0) or self.streaming():
             return
         keep = self.keep()
         if not keep or (age is not None and age < 7 and not self.catalogue.new(keep)):
             return
+        self.store.put("catalogue.next", now + 20 * 3600)       # first: a service that is killed in a load must not begin again
         try:
             read = self.catalogue.load(keep, self.streaming)
         except Stopped:
@@ -262,7 +263,6 @@ class Weekly:
             return
         except CatalogueError as e:
             self.log(f"catalogue: not read, the last one stays: {e}")
-            self.store.put("catalogue.next", now + 20 * 3600)
             since = self.store.get("catalogue.failing") or now
             self.store.put("catalogue.failing", since)
             if now - since >= 21 * DAY:
