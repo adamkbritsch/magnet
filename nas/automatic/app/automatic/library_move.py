@@ -27,7 +27,7 @@ from .nfo.names import upscaled
 from .nfo.paths import overlap
 from .nfo.release import is_visionary_master, parse_release
 from .nfo.rename import HALTED_KEY, STOPPED_KEY, off
-from .nfo.subtitles import idx_tracks, renamed, sidecars
+from .nfo.subtitles import UNREAD, idx_tracks, renamed, sidecars
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
 from .pictures import Pictures
 from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
@@ -317,9 +317,15 @@ class LibraryMove:
         elif os.path.lexists(self._disk(job["dest"])):
             raise Refused("a folder of that name is already where it would go")
         for p in _listing(self._disk(job["src"])):
-            tracks = idx_tracks(os.path.join(self._disk(job["src"]), p)) if p.lower().endswith(".idx") else 0
+            name = os.path.basename(p)
+            if name.startswith(".") or not name.lower().endswith(".idx"):
+                continue
+            try:
+                tracks = idx_tracks(os.path.join(self._disk(job["src"]), p))
+            except OSError:
+                raise Refused(f"{name} {UNREAD}") from None
             if tracks > 1:
-                raise Refused(f"{os.path.basename(p)} holds {tracks} subtitle tracks, and Plex keeps only one of them "
+                raise Refused(f"{name} holds {tracks} subtitle tracks, and Plex keeps only one of them "
                               "after any change to its folder")
         if job["to"] == "rename":
             for root in self.roots().tv:

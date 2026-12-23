@@ -16,10 +16,26 @@ def idx_tracks(path):
         return len(_IDX_TRACK.findall(f.read()))
 
 
-def several_tracks(folder):
-    """An .idx of several tracks in this folder on disk, or "": its files are then left as they are."""
-    return next((n for n in sorted(os.listdir(folder)) if n.lower().endswith(".idx")
-                 and idx_tracks(os.path.join(folder, n)) > 1), "")
+UNREAD = "could not be read, so it may hold several subtitle tracks"
+
+
+def idx_trouble(folder):
+    """What keeps the files of this folder on disk as they are, or "": an .idx of several tracks, or one that
+    cannot be read."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return "its folder could not be read"
+    for n in names:
+        path = os.path.join(folder, n)
+        if n.startswith(".") or not n.lower().endswith(".idx") or os.path.isdir(path):
+            continue
+        try:
+            if idx_tracks(path) > 1:
+                return f"{n} holds several subtitle tracks"
+        except OSError:
+            return f"{n} {UNREAD}"
+    return ""
 
 
 def _fold(name):

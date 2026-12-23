@@ -423,6 +423,16 @@ class TwoTracks(Base):
         self.put(self.REL, idx("en", "--"))
         self.assertLeftAlone(self.move())
 
+    def test_one_that_cannot_be_read_is_taken_for_one(self):
+        self.put(self.REL, idx("en"))
+        path = os.path.join(self.disk, self.REL)
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o600)
+        got = self.move()
+        self.assertEqual(got["state"], "refused", got)
+        self.assertIn(f"{SHOW} - S01E02.IDX could not be read, so it may hold several subtitle tracks", got["error"])
+        self.assertUntouched()
+
     def test_one_track_is_no_reason(self):
         self.put(self.REL, idx("en"))
         self.assertEqual(self.move()["state"], "moved")

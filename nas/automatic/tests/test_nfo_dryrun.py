@@ -145,11 +145,12 @@ class DryRun(unittest.TestCase):
         kept = []
         summary, plan = dryrun.run(files, lambda f: UHD, lambda: False, sleep=lambda s: None, exists=lambda p: False,
                                    header=lambda f: headers.get(f, {}), kept=kept,
-                                   several=lambda folder: "a.idx" if folder.endswith("/E (2015)") else "")
+                                   trouble=lambda folder: "a.idx holds several subtitle tracks"
+                                   if folder.endswith("/E (2015)") else "")
         self.assertEqual([p["planned"] for p in plan], [UHD_FILE, plain], "B's header proves nothing")
         self.assertEqual(summary["keep_name"], {"unproven": 1, "contradicted": 1, "idx": 1})
         self.assertEqual([(k["file"], k["why"]) for k in kept],
-                         [(files[3], "its name says HDR10, and its video is not HDR"), (files[4], "a.idx holds several tracks")])
+                         [(files[3], "its name says HDR10, and its video is not HDR"), (files[4], "a.idx holds several subtitle tracks")])
 
     def test_a_tv_dry_run_plans_no_episode_renames(self):
         os.makedirs(os.path.join(self.disk, "TV-Shows"))
@@ -233,7 +234,7 @@ class FromEnv(unittest.TestCase):
                 data, files, find, streaming, looks = dryrun._from_env()
                 find(files[0])
                 self.assertEqual((looks["header"](files[0]), looks["header"]("/gone.mkv")), ({}, {}))
-                self.assertEqual(looks["several"](os.path.dirname(files[0])), "")
+                self.assertEqual(looks["trouble"](os.path.dirname(files[0])), "")
             self.assertEqual((data, files), (tmp, [f"{disk}/Movies/Quiet Bay (2015)/{HD_FILE}"]))
             self.assertEqual(asked, [(f"{plex_root}/Movies/Quiet Bay (2015)/{HD_FILE}", "movie")])
         with open(db, "rb") as f:

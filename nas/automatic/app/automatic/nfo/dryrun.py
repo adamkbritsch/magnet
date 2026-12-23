@@ -23,7 +23,7 @@ from .constants import VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .release import CANONICAL, HDRS, parse_release
 from .rename import header_of, name_for
 from .step1 import describe
-from .subtitles import several_tracks
+from .subtitles import idx_trouble
 
 PLEX_PER_S = 4
 STREAM_WAIT_S = 60          # a stream is going: look again in a minute
@@ -69,9 +69,9 @@ def rename_kind(name, planned):
 
 
 def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None, exists=os.path.lexists,
-        kind="movie", header=lambda f: {}, several=lambda folder: "", kept=None):
+        kind="movie", header=lambda f: {}, trouble=lambda folder: "", kept=None):
     """(summary, plan). find(relay file) -> PlexStreams or None; header(relay file) -> what its header shows;
-    several(relay folder) -> an .idx of several tracks in it, or ""; kept, when a list, gains {"file", "why"} for each
+    trouble(relay folder) -> why its files stay as they are, or ""; kept, when a list, gains {"file", "why"} for each
     file that something about it keeps from its name; capture, when a dict, gains
     {file name: {"folder", "streams"}} for each file Plex lists. A planned name already in
     the folder (`exists`, given a relay path: in the container the relay paths are on disk),
@@ -100,12 +100,12 @@ def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=
         keep, planned = d.keep_name, d.planned_name
         if not keep and planned and planned != name:
             planned, why = name_for(name, planned, lambda: header(f))
-            idx = several(_dir(f)) if planned and planned != name else ""
+            held = trouble(_dir(f)) if planned and planned != name else ""
             target = f"{_dir(f)}/{planned}"
-            if not planned or idx:
-                keep = "idx" if idx else "contradicted"
+            if not planned or held:
+                keep = "idx" if held else "contradicted"
                 if kept is not None:
-                    kept.append({"file": f, "why": f"{idx} holds several tracks" if idx else why})
+                    kept.append({"file": f, "why": held or why})
             elif planned == name:
                 keep = "unproven"
             elif target in taken or exists(target):
@@ -187,7 +187,7 @@ def _from_env(kind="movie"):
             return header_of(paths.to_disk(f) or "")
         except OSError:
             return {}
-    looks = {"header": header, "several": lambda folder: several_tracks(paths.to_disk(folder))}
+    looks = {"header": header, "trouble": lambda folder: idx_trouble(paths.to_disk(folder))}
     return data, movie_files(roots, paths), (lambda f: plex.find(f, kind)), streaming, looks
 
 
