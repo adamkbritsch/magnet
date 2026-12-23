@@ -156,10 +156,12 @@ class FakeChecker:
     def probing(self):
         return False
 
-    def tick(self, new=True):
+    def tick(self, new=True, keep=False):
         self.new.append(new)
-        out, self.done = self.done, []
-        return out
+        return list(self.done)
+
+    def settle(self, infohash, tries=0):
+        self.done = [d for d in self.done if tries or d["infohash"] != infohash]
 
 
 def pt(seeders, ok=True):

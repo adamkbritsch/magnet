@@ -652,10 +652,17 @@ class MetadataChecker:
         first, last = start // piece, (start + need - 1) // piece
         return isinstance(states, list) and last < len(states) and all(x == 2 for x in states[first:last + 1])
 
-    def tick(self, new=True) -> list[dict]:
+    def settle(self, infohash, tries=0) -> None:
+        """A finished check's result is saved, and off the list; or saving it failed, tries times by now."""
+        st = self._load()
+        st["finished"] = [dict(d, tries=tries) if d["infohash"] == infohash else d for d in st["finished"]
+                          if tries or d["infohash"] != infohash]
+        self.store.put(METACHECK_KEY, st)
+
+    def tick(self, new=True, keep=False) -> list[dict]:
         """Starts queued checks (new False: none) and collects finished ones: [{"infohash", "verdict"[, "name"]
         [, "files"][, "left": True]}], "files" being [[name, size], ...] and "name" the torrent's own name
-        whenever metadata came back."""
+        whenever metadata came back. keep: they stay on the list, and come back each time, until settle."""
         st = self._load()
         now = self.clock()
         self._start(st, now, new)
@@ -708,7 +715,9 @@ class MetadataChecker:
             del st["active"][h]
             self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
         self._start(st, now, new)             # the next check starts in the tick that finished one
-        done, st["finished"] = st["finished"], []
+        done = st["finished"]
+        if not keep:
+            st["finished"] = []
         self.store.put(METACHECK_KEY, st)
         return done
 
@@ -1046,51 +1055,58 @@ def _look(ctx, checker, now, new=True) -> bool:
 def _metadata(ctx, checker, now, new=True):
     if checker is None:
         return
-    for done in checker.tick(new=new and not (checker.waiting() and _box_full(ctx, now))) or []:
-        h = str(done.get("infohash") or "").lower()
-        name = str(done.get("name") or "")
-        before = (link_files(ctx.store, h) or {}).get("files")
-        text = done.get("text") if isinstance(done.get("text"), dict) else None
-        probe = done.get("probe") if isinstance(done.get("probe"), dict) else None
-        if done.get("files"):
-            got = {"at": _iso(now), "verdict": done.get("verdict"), "files": done["files"]}
-            if name:
-                got["name"] = name
-            old = link_files(ctx.store, h) or {}
-            for k, v in (("text", text), ("probe", probe)):
-                if v is not None or k in old:
-                    got[k] = v if v is not None else old[k]     # read or tried: not fetched again
-            ctx.store.put(META_FILES_PREFIX + h, got)
-            detail.files_known(ctx, h, now)
-        attrs = {}
-        for said in (text, probe):
-            if said is not None and not said.get("error"):
-                attrs.update({a: {"value": v, "source": said.get("source")} for a, v in (said.get("attrs") or {}).items()})
-        files = (link_files(ctx.store, h) or {}).get("files") if done.get("files") else None
-        for r in ctx.store.nfo_links():
-            if (r.get("infohash") or "").lower() != h:
-                continue
-            fresh = bool(name) and name != (r.get("name") or "")
-            ours, all_ours = _our_files(ctx, r, files)
-            # One that holds our very file counts in full from now on: the .nfo is written again (the hub, 12-23).
-            if fresh or attrs or (ours and files != before):
-                # The torrent's own name and what its own text says, for W1's writer (W4 Task 21): the
-                # name replaces a cut site title and fills what it states; the text fills what the name
-                # left unknown. W4 never writes the .nfo itself.
-                ctx.enqueue(nfoqueue.evidence(r["target"], h, {"name": name if fresh else "", "attrs": attrs,
-                                                               "at": _iso(now)}))
-            if r.get("status") == "dead-a-month":
-                continue
-            verdict = "ok" if all_ours else done.get("verdict")
-            if verdict == "ok" and _lacks_episodes(ctx, r, name, done.get("files") or []):
-                verdict = "wrong"
-            ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)
-            if ab is not None:
-                ctx.enqueue(nfoqueue.abandon(r["target"], h, ab[0], _iso(now), ab[1]))
-        if done.get("left"):
-            ctx.attention(f"nfo-check-left-{h[:8]}", "A link check left a torrent in qBittorrent",
-                          f"The metadata check of {h} left its torrent in qBittorrent: it was moved out of "
-                          f"{CHECK_CATEGORY}, or it had written data. Its files were kept.")
+    for done in checker.tick(new=new and not (checker.waiting() and _box_full(ctx, now)), keep=True) or []:
+        job = {"tries": done.get("tries") or 0}
+        saved = save_tried(ctx, f"of the check of {done.get('infohash')}", job, lambda: _save_metadata(ctx, done, now))
+        checker.settle(done.get("infohash"), 0 if saved else job["tries"])
+
+
+def _save_metadata(ctx, done, now) -> None:
+    """One finished metadata check: its file list, and what follows from it for every title with that link."""
+    h = str(done.get("infohash") or "").lower()
+    name = str(done.get("name") or "")
+    before = None if done.get("tries") else (link_files(ctx.store, h) or {}).get("files")   # a first try may have stored it
+    text = done.get("text") if isinstance(done.get("text"), dict) else None
+    probe = done.get("probe") if isinstance(done.get("probe"), dict) else None
+    if done.get("files"):
+        got = {"at": _iso(now), "verdict": done.get("verdict"), "files": done["files"]}
+        if name:
+            got["name"] = name
+        old = link_files(ctx.store, h) or {}
+        for k, v in (("text", text), ("probe", probe)):
+            if v is not None or k in old:
+                got[k] = v if v is not None else old[k]     # read or tried: not fetched again
+        ctx.store.put(META_FILES_PREFIX + h, got)
+        detail.files_known(ctx, h, now)
+    attrs = {}
+    for said in (text, probe):
+        if said is not None and not said.get("error"):
+            attrs.update({a: {"value": v, "source": said.get("source")} for a, v in (said.get("attrs") or {}).items()})
+    files = (link_files(ctx.store, h) or {}).get("files") if done.get("files") else None
+    for r in ctx.store.nfo_links():
+        if (r.get("infohash") or "").lower() != h:
+            continue
+        fresh = bool(name) and name != (r.get("name") or "")
+        ours, all_ours = _our_files(ctx, r, files)
+        # One that holds our very file counts in full from now on: the .nfo is written again (the hub, 12-23).
+        if fresh or attrs or (ours and files != before):
+            # The torrent's own name and what its own text says, for W1's writer (W4 Task 21): the
+            # name replaces a cut site title and fills what it states; the text fills what the name
+            # left unknown. W4 never writes the .nfo itself.
+            ctx.enqueue(nfoqueue.evidence(r["target"], h, {"name": name if fresh else "", "attrs": attrs,
+                                                           "at": _iso(now)}))
+        if r.get("status") == "dead-a-month":
+            continue
+        verdict = "ok" if all_ours else done.get("verdict")
+        if verdict == "ok" and _lacks_episodes(ctx, r, name, done.get("files") or []):
+            verdict = "wrong"
+        ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)
+        if ab is not None:
+            ctx.enqueue(nfoqueue.abandon(r["target"], h, ab[0], _iso(now), ab[1]))
+    if done.get("left"):
+        ctx.attention(f"nfo-check-left-{h[:8]}", "A link check left a torrent in qBittorrent",
+                      f"The metadata check of {h} left its torrent in qBittorrent: it was moved out of "
+                      f"{CHECK_CATEGORY}, or it had written data. Its files were kept.")
 
 
 def link_files(store, infohash):

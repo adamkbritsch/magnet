@@ -6,9 +6,11 @@ import shutil
 import tempfile
 import unittest
 import urllib.parse
+from types import SimpleNamespace
 from unittest import mock
 
 import fakes
+from automatic.nfo import check
 from automatic.nfo.check import AT_ONCE, METACHECK_KEY, QB_BUSY, TEXT_TIMEOUT_S, MetadataChecker
 from automatic.nfo.constants import CHECK_CATEGORY, METADATA_TIMEOUT_S
 from automatic.qbit import QBit
@@ -137,6 +139,54 @@ class MetadataCheckTest(unittest.TestCase):
         self.qb.finish_metadata(h(9), [(full + "/Example.Show.S01E01.mkv", 900)], name=full)
         [done] = self.checker.tick()
         self.assertEqual(done["name"], full)
+
+    def two_finished(self):
+        for n in (1, 2):
+            self.checker.queue(h(n), magnet(n), [], None)
+        self.checker.tick()
+        for n in (1, 2):
+            self.qb.torrents[h(n)]["downloaded"] = 0
+            self.qb.finish_metadata(h(n), [(f"Example.Film.{n}.mkv", 900)])
+        log = []
+        return SimpleNamespace(store=self.store, log=log.append, logged=log, enqueue=lambda row: None)
+
+    def look(self, ctx, fails):
+        """One look at the checks, saving the ones of these hashes failing."""
+        def save(ctx, infohash, now):
+            tried.append(infohash)
+            if infohash in fails:
+                raise OSError("the database is locked")
+        tried = []
+        with mock.patch.object(check.detail, "files_known", save):
+            check._metadata(ctx, self.checker, check.now_of(SimpleNamespace(clock=lambda: self.now[0])))
+        return tried
+
+    def test_a_result_that_fails_to_save_is_tried_again_and_costs_no_other(self):
+        ctx = self.two_finished()
+        self.assertEqual(sorted(self.look(ctx, {h(1), h(2)})), [h(1), h(2)])
+        self.assertEqual(sorted(self.look(ctx, ())), [h(1), h(2)])
+        self.assertEqual(self.look(ctx, ()), [], "saved: off the list")
+        self.assertEqual(check.link_files(self.store, h(2))["files"], [["Example.Film.2.mkv", 900]])
+
+    def test_a_result_that_never_saves_is_set_aside(self):
+        ctx = self.two_finished()
+        self.assertEqual(sorted(self.look(ctx, {h(1)})), [h(1), h(2)])
+        self.assertEqual(self.look(ctx, {h(1)}), [h(1)])
+        self.assertEqual(self.look(ctx, {h(1)}), [])
+        self.assertIn("set aside", ctx.logged[-1])
+
+    def test_a_result_saved_halfway_still_says_it_holds_our_file(self):
+        """Its file list was stored before the failure: the second try must not take that for old news."""
+        ctx, rows = self.two_finished(), []
+        ctx.enqueue = rows.append
+        self.store.nfo_links_set("/queue/Vol/Movies/Example Film (2017)",
+                                 [{"link_id": "L1", "kind": "movie", "covers": "", "infohash": h(1), "uri": magnet(1), "name": "a",
+                                   "status": "alive"}])
+        with mock.patch.object(check, "_our_files", return_value=(True, True)):
+            self.look(ctx, {h(1)})
+            self.assertEqual(rows, [])
+            self.look(ctx, ())
+        self.assertEqual(len(rows), 1)
 
     def test_timeout_gives_dead_and_removes_check_torrent(self):
         self.checker.queue(h(3), magnet(3), [], 1000)
