@@ -4,7 +4,7 @@ Which title may stand on a list is stays.py's to say. Paths, files and people ar
 from dataclasses import replace
 
 from .keep import score
-from .page import TITLE, WAITS, age, genres, one_line
+from .page import NEEDED, TITLE, WAITS, age, genres, one_line
 from .stays import holiday_of, why
 
 GB = 10 ** 9
@@ -52,7 +52,20 @@ def lists(facts, volumes, around, waits="", taken=()):
         name = "may_go" if not reasons else "protected" if waits and not why(t, around, waits) else ""
         if name:
             found.setdefault(name, []).append(_row(t, around, shelves[t.volume], reasons))
-    return {name: sorted(rows, key=lambda r: (r["keep"], -(r["bytes"] or 0), r["last"]))[:MOST] for name, rows in found.items()}
+    found = {name: sorted(rows, key=lambda r: (r["keep"], -(r["bytes"] or 0), r["last"]))[:MOST] for name, rows in found.items()}
+    if waits:
+        _needed([r for rows in found.values() for r in rows], volumes)
+    return found
+
+
+def _needed(rows, volumes):
+    """A title without which the others of its shelf on this page are too small says so."""
+    for v in volumes:
+        there = [r for r in rows if r["shelf"] == v.shelf]
+        total = sum(r["bytes"] or 0 for r in there)
+        for r in there:
+            if total >= v.must_leave > total - (r["bytes"] or 0):
+                r["note"], r["rule"] = (f"{words}; {NEEDED}" if words else NEEDED for words in (r["note"], r["rule"]))
 
 
 def _some(n, word):

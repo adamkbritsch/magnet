@@ -32,24 +32,23 @@ Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long sh
 # New
 
 id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
-10 | Quiet Orbit | 2019 | film | science fiction | 104 min | 28 GB | 7.3 | 22,800 | like Signal from Ostra, which they finished 9 days ago | Ines Tavo | "Two crews share one lifeboat." |
-8 | Beacon House | 1967 | film | history | 115 min | 13 GB | 6.7 | 553 | history, 1960s | ? | "Nobody in town says a word." |
-4 | Ember Road | 1997 | film | comedy | 106 min | 25 GB | 6.4 | 541 | comedy, 1990s | ? | "Nobody in town says a word." |
 2 | The Ninth Ward | 2016 | show | drama | 3 seasons, 45 min | 110 GB | 8.9 | 212,000 | drama, 2010s, show | L. Osei | "Doctors and nurses fight for every life in a city hospital." |
-5 | Gravel Affair | 1987 | film | romance | 91 min | 14 GB | 6.7 | 492 | romance, 1980s | ? | "Nobody in town says a word." |
-3 | The Salt Cartographer | 1994 | film | adventure | 112 min | 31 GB | 7.6 | 14,200 | like The Brass Meridian, which they finished 4 days ago | Yusuf Arden | "A mapmaker hunts for an island that moves." |
-12 | Gravel Hill | 1965 | film | history | 101 min | 13 GB | 6.3 | 1,156 | history, 1960s | ? | "Nobody in town says a word." |
+8 | Beacon House | 1967 | film | history | 115 min | 13 GB | 6.7 | 553 | history, 1960s | ? | "Nobody in town says a word." |
+10 | Quiet Orbit | 2019 | film | science fiction | 104 min | 28 GB | 7.3 | 22,800 | like Signal from Ostra, which they finished 9 days ago | Ines Tavo | "Two crews share one lifeboat." |
+4 | Ember Road | 1997 | film | comedy | 106 min | 25 GB | 6.4 | 541 | comedy, 1990s | ? | "Nobody in town says a word." |
 6 | Juniper Season | 1997 | film | romance | 99 min | 15 GB | 6.6 | 1,608 | romance, 1990s | ? | "Nobody in town says a word." |
-9 | Ember Market | 2002 | film | history | 91 min | 30 GB | 6.6 | 401 | history, 2000s | ? | "Nobody in town says a word." |
+11 | Gravel Hill | 1965 | film | history | 101 min | 13 GB | 6.3 | 1,156 | history, 1960s | ? | "Nobody in town says a word." |
+5 | Gravel Affair | 1987 | film | romance | 91 min | 14 GB | 6.7 | 492 | romance, 1980s | ? | "Nobody in town says a word." |
+7 | Ember Market | 2002 | film | history | 91 min | 30 GB | 6.6 | 401 | history, 2000s | ? | "Nobody in town says a word." |
+3 | The Salt Cartographer | 1994 | film | adventure | 112 min | 31 GB | 7.6 | 14,200 | like The Brass Meridian, which they finished 4 days ago | Yusuf Arden | "A mapmaker hunts for an island that moves." |
 
 # Against a rule
 
 id | title | year | kind | genres | length | size | score | votes | found by | makers | about | rule
-1 | The Reindeer Wire | 1990 | film | family, comedy | 97 min | 18 GB | 8.1 | 46,000 | comedy, 1990s, film | S. Lark | "A telegraph line to the North Pole." | a Christmas title, out of its season
-11 | Nobody Sleeps in Quill | 1975 | film | horror | 101 min | 19 GB | 7.9 | 41 | horror, 1970s, film | ? | "The scariest film ever made." | horror: they never finish one
-13 | The Glass Causeway | 1971 | film | horror | 99 min | 24 GB | 8.2 | 61,000 | makers of Signal from Ostra, which they finished 9 days ago | Ines Tavo | "A road that is there only at low tide." | horror: they never finish one
-7 | Ash Harbour II | 2016 | film | action | 121 min | 45 GB | 8.4 | 210,000 | action, 2010s, film | T. Vance | "The harbour burns again." | part 2 of 3; part 1 not seen, not here
-14 | Moss and Iron | 2008 | film | drama, history | 156 min | 47 GB | 5.7 | 1,900 | drama, 2000s, film | ? | "An epic of our time." | a score of 5.7, and nothing here is like it
+13 | Nobody Sleeps in Quill | 1975 | film | horror | 101 min | 19 GB | 7.9 | 41 | horror, 1970s, film | ? | "The scariest film ever made." | horror: they never finish one
+9 | Moss and Iron | 2008 | film | drama, history | 156 min | 47 GB | 5.7 | 1,900 | drama, 2000s, film | ? | "An epic of our time." | a score of 5.7, and nothing here is like it
+1 | The Glass Causeway | 1971 | film | horror | 99 min | 24 GB | 8.2 | 61,000 | makers of Signal from Ostra, which they finished 9 days ago | Ines Tavo | "A road that is there only at low tide." | horror: they never finish one
+12 | Ash Harbour II | 2016 | film | action | 121 min | 45 GB | 8.4 | 210,000 | action, 2010s, film | T. Vance | "The harbour burns again." | part 2 of 3; part 1 not seen, not here
 
 # Your form
 

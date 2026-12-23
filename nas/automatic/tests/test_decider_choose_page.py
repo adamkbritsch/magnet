@@ -116,6 +116,23 @@ class TheSecondQuestion(unittest.TestCase):
         self.assertEqual(lists(facts(noel), FULL, around(), "A")["protected"][0]["rule"],
                          "an Easter title, and Easter is in 2 weeks; the viewer played it 2 weeks ago", "said once")
 
+    def test_a_title_without_which_there_is_not_enough_room(self):
+        def said(*sizes, waits="D", over=100):
+            some = [film(f"F{n}", bytes=size * GB, last=20 if n else 250) for n, size in enumerate(sizes)]
+            got = lists(facts(*some), [volume(over=over)], around(), waits)
+            words = {r["title"]: r["note" if name == "may_go" else "rule"] for name, rows in got.items() for r in rows}
+            return [words[f"F{n}"].endswith("without it there isn't enough room") for n in range(len(sizes))]
+        self.assertEqual(said(30, 80, 30), [False, True, False], "60 GB are too little")
+        self.assertEqual(said(80, 30, 30), [True, False, False], "in its note, where no rule is")
+        self.assertEqual(said(30, 80, 70), [False, False, False], "any two of them do")
+        self.assertEqual(said(10, 80, 5), [False, False, False], "all of them are too little")
+        self.assertEqual(said(30, 50, 20), [True, True, True], "exactly enough")
+        self.assertEqual(said(80, waits="", over=70), [False], "the first question doesn't say it")
+
+    def test_only_its_own_shelf_counts_for_that(self):
+        got = lists(facts(film("One", bytes=80 * GB), film("Two", bytes=90 * GB, disk=C)), [volume(over=70), volume("C", C, over=95)], around(), "D")
+        self.assertEqual({r["title"]: r["note"] for r in got["may_go"]}, {"One": "without it there isn't enough room", "Two": ""})
+
     def test_what_was_picked_already_is_gone_from_both(self):
         plain, played = film("Plain"), film("Played", last=20)
         got = lists(facts(plain, played, film("Other")), FULL, around(), "D", taken={plain.guid, played.guid})

@@ -24,6 +24,7 @@ PART, BEST, WINNERS = 40, 120, 10
 STALE_S = 48 * 3600
 FRONT, NIGHTS, LONG = 10, 7, 5       # a title that stood among the first ten on 5 of 7 nights had its week
 TOP, OF_ONE_GENRE = 6, 2
+NEW, FRESH = 2, 3                   # one that stood there on at most 2 is new there, and at least three of the ten are
 SHOWN_FROM = timedelta(hours=4)     # what the script calls shown went up at the last 04:00
 TICK_S = 30
 
@@ -78,6 +79,10 @@ def _row(doc, name):
     return [i for i in shown if _is_id(i)] if isinstance(shown, list) else [], list(known.values())
 
 
+def _nights(title, fronts):
+    return sum(title["id"] in ids for ids in fronts)
+
+
 def _two_of_a_genre(titles):
     """The same order, but among the first six at most two of one main genre: the third one stands behind them."""
     front, many = [], {}
@@ -88,6 +93,24 @@ def _two_of_a_genre(titles):
             many[main] = many.get(main, 0) + 1
     there = {t["id"] for t in front}
     return front + [t for t in titles if t["id"] not in there]
+
+
+def _score(title):
+    score = title.get("score")
+    return score if type(score) in (int, float) else 0
+
+
+def _changed(titles, named, nights):
+    """The same order, but with enough new ones among the first ten. named: how many of the titles the AI put in order: those come
+    first, then the others by score. nights(title): how often it stood there lately."""
+    front, after = titles[:FRONT], titles[FRONT:]
+    old, behind = [t for t in front if nights(t) > NEW], max(0, named - FRONT)
+    come = [t for t in after[:behind] + sorted(after[behind:], key=_score, reverse=True) if nights(t) <= NEW]
+    n = min(max(0, FRESH - len(front) + len(old)), len(old), len(come))
+    if not n or len(front) < FRONT:
+        return titles
+    moved = {t["id"] for t in old[-n:] + come[:n]}
+    return [t for t in front if t["id"] not in moved] + come[:n] + old[-n:] + [t for t in after if t["id"] not in moved]
 
 
 class Run(NamedTuple):
@@ -223,7 +246,7 @@ class RowsJob:
     def _order(self, run, name, titles):
         """The ids in the AI's order and then the plain one, or None."""
         fronts = [day.get(name, []) for day in run.fronts.values()]
-        behind = {t["id"] for t in titles if self._behind(t, fronts, run.tried[name])}
+        behind, got = {t["id"] for t in titles if self._behind(t, fronts, run.tried[name])}, []
         ahead = [t for t in titles if t["id"] not in behind]
         if len(ahead) > 1:
             got = self._best(run, name, ahead, fronts)
@@ -231,13 +254,14 @@ class RowsJob:
                 return None
             place = {i: n for n, i in enumerate(got)}
             ahead.sort(key=lambda t: place.get(t["id"], len(got)))
-        return [t["id"] for t in _two_of_a_genre(ahead[:FRONT]) + ahead[FRONT:] + [t for t in titles if t["id"] in behind]]
+        ahead = _changed(_two_of_a_genre(ahead[:FRONT]) + ahead[FRONT:], len(got), lambda t: _nights(t, fronts))
+        return [t["id"] for t in ahead + [t for t in titles if t["id"] in behind]]
 
     @staticmethod
     def _behind(t, fronts, tried):
         """What the page says nothing of: it follows behind the others."""
         series = t.get("series")
-        return (isinstance(series, dict) and series.get("before_seen") is False or sum(t["id"] in ids for ids in fronts) >= LONG
+        return (isinstance(series, dict) and series.get("before_seen") is False or _nights(t, fronts) >= LONG
                 or never(genres(t.get("genres")), tried))
 
     def _best(self, run, name, titles, fronts):

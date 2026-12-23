@@ -30,7 +30,7 @@ id | title | year | kind | genres | size | shelf | here | put here by | played |
 4 | Quiet Orbit | 2019 | film | science fiction | 28 GB | A | 3 weeks | you | 1x | 6 days | 21 | 96 | the viewer played it 6 days ago
 1 | Vale of Tin | 1997 | film | drama | 14 GB | A | 7 months | viewer | 1x | 8 weeks | 17 | 95 | the viewer played it 8 weeks ago
 3 | Grey Harvest | 2013 | film | drama | 12 GB | A | 6 months | viewer | 1x | 9 weeks | 15 | 95 | the viewer played it 9 weeks ago
-2 | Cinder Road | 2003 | film | crime | 62 GB | A | 11 weeks | you | 1x | 10 weeks | 24 | 95 | the viewer played it 10 weeks ago
+2 | Cinder Road | 2003 | film | crime | 62 GB | A | 11 weeks | you | 1x | 10 weeks | 24 | 95 | the viewer played it 10 weeks ago; without it there isn't enough room
 
 # Your form
 

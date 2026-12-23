@@ -100,6 +100,7 @@ ONLY_AT_TIMES = re.findall(r'"([^"]+)"', re.search(r"which\s+this\s+page\s+doesn
 WAITS = {why: f"{words} " + " ".join(re.search(r'followed by "([^"]+)"', PAGES)[1].split())
          for why, words in re.findall(r'^  - ([A-D]): "(.+)"$', PAGES, re.M)}
 # {a rule's code: what it gives way to}: A to D as in WAITS. AGAINST: the codes that speak against a title that would come.
+NEEDED = re.search(r'\bnote: "([^"]+)"', PAGES)[1]           # a title without which the others are too small
 _TABLES = [re.findall(r"^\| `(\w+)` \|.*\| ([^|]+) \|$", table, re.M) for table in PAGES.split("| Code | It speaks ")[1:]]
 GIVES = {code: "".join(re.findall(r"\b[A-D]\b", ways)) for rows in _TABLES for code, ways in rows}
 AGAINST = [code for code, _ in _TABLES[1]]

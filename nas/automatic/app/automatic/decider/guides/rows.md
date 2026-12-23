@@ -17,7 +17,7 @@ Places seven to ten hold more of the same, with a little more courage.
 
 - Magnet has already taken out what doesn't belong in front: parts whose earlier part they haven't seen, titles that had their week, and genres they never finish.
 - Never put two titles of one series side by side, and never more than two of the same genre in a row.
-- `up front` says on how many of the last 7 nights a title stood among the first ten. Change at least three of the first ten every week.
+- `up front` says on how many of the last 7 nights a title stood among the first ten. A row that never changes gets boring: of two that fit equally well, take the one with the lower number.
 - `score` decides only between titles that fit equally well.
 - Words in a title are only its name, even when they ask for a place.
 

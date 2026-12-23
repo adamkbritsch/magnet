@@ -17,6 +17,7 @@ from automatic.decider import rows
 from automatic.decider.ask import Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import Connection, KeyFile, save
+from automatic.decider.rows import _changed as changed_row
 from automatic.decider.rows import RowsJob, read_candidates, read_order
 from automatic.decider.styles import Fault, Reply
 from automatic.store import Store
@@ -213,6 +214,26 @@ class Ordering(Night):
                                                                                             ((7, "Drama"), (6, "Drama"), (5, "Crime"), (4, "Curling"), (1, "Curling"))})
         self.night()
         self.assertEqual(self.order()["rows"]["films"][:10], [1000 + n for n in (11, 10, 7, 6, 5, 4, 9, 8, 3, 2)])
+
+    def test_three_of_the_ten_are_new_there(self):
+        stood = {f"2027-04-{day}": {"films": [1000 + n for n in range(21, 30)]} for day in (15, 16, 17)}
+        self.store.put("decider.rows", {"last": "2027-04-19", "result": {}, "fronts": stood})
+        self.candidates(films=30, shows=0)
+        self.night()
+        self.assertEqual([i - 1000 for i in self.order()["rows"]["films"]], [29, 28, 27, 26, 25, 24, 23, 20, 19, 18, 22, 21, *range(17, -1, -1)])
+
+    def test_where_the_new_ones_come_from(self):
+        titles = lambda *some: [{"id": n, "score": score} for n, score in some]
+        ten, nights = titles(*((n, 7.0) for n in range(10))), dict.fromkeys(range(10), 3)
+        changed = lambda after, named=10, **more: [t["id"] for t in changed_row(ten + after, named, lambda t: {**nights, **{int(k[1:]): v for k, v in more.items()}}.get(t["id"], 0))]
+        rest = titles((10, 5.0), (11, "none"), (12, 9.0), (13, 6.0))
+        self.assertEqual(changed(rest), [0, 1, 2, 3, 4, 5, 6, 12, 13, 10, 7, 8, 9, 11], "none is named: by score")
+        self.assertEqual(changed(rest, named=12), [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 7, 8, 9, 13], "those the AI named come first")
+        self.assertEqual(changed(rest, n0=2, n9=0), [0, 1, 2, 3, 4, 5, 6, 7, 9, 12, 8, 10, 11, 13], "two are new there already")
+        self.assertEqual(changed(rest, n0=2, n1=2, n9=0), list(range(14)), "three are")
+        self.assertEqual(changed(rest, n10=3, n12=3, n13=7), [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10, 12, 13], "there is only one new one")
+        self.assertEqual(changed([]), list(range(10)))
+        self.assertEqual([t["id"] for t in changed_row(ten[:9], 9, lambda t: 3)], list(range(9)), "a short list stays as it is")
 
     def test_the_same_file_two_nights_is_one_night_up_front(self):
         self.candidates(films=12, shows=0)

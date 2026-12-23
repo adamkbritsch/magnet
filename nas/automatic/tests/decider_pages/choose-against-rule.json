@@ -35,18 +35,18 @@
  "lists": {
   "new": [
    {
-    "id": 10,
-    "title": "Quiet Orbit",
-    "year": "2019",
-    "kind": "film",
-    "genres": "science fiction",
-    "length": "104 min",
-    "size": "28 GB",
-    "score": "7.3",
-    "votes": "22,800",
-    "found by": "like Signal from Ostra, which they finished 9 days ago",
-    "makers": "Ines Tavo",
-    "about": "Two crews share one lifeboat.",
+    "id": 2,
+    "title": "The Ninth Ward",
+    "year": "2016",
+    "kind": "show",
+    "genres": "drama",
+    "length": "3 seasons, 45 min",
+    "size": "110 GB",
+    "score": "8.9",
+    "votes": "212,000",
+    "found by": "drama, 2010s, show",
+    "makers": "L. Osei",
+    "about": "Doctors and nurses fight for every life in a city hospital.",
     "note": ""
    },
    {
@@ -65,6 +65,21 @@
     "note": null
    },
    {
+    "id": 10,
+    "title": "Quiet Orbit",
+    "year": "2019",
+    "kind": "film",
+    "genres": "science fiction",
+    "length": "104 min",
+    "size": "28 GB",
+    "score": "7.3",
+    "votes": "22,800",
+    "found by": "like Signal from Ostra, which they finished 9 days ago",
+    "makers": "Ines Tavo",
+    "about": "Two crews share one lifeboat.",
+    "note": ""
+   },
+   {
     "id": 4,
     "title": "Ember Road",
     "year": 1997,
@@ -75,66 +90,6 @@
     "score": 6.4,
     "votes": 541,
     "found by": "comedy, 1990s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 2,
-    "title": "The Ninth Ward",
-    "year": "2016",
-    "kind": "show",
-    "genres": "drama",
-    "length": "3 seasons, 45 min",
-    "size": "110 GB",
-    "score": "8.9",
-    "votes": "212,000",
-    "found by": "drama, 2010s, show",
-    "makers": "L. Osei",
-    "about": "Doctors and nurses fight for every life in a city hospital.",
-    "note": ""
-   },
-   {
-    "id": 5,
-    "title": "Gravel Affair",
-    "year": 1987,
-    "kind": "film",
-    "genres": "romance",
-    "length": "91 min",
-    "size": 14,
-    "score": 6.7,
-    "votes": 492,
-    "found by": "romance, 1980s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 3,
-    "title": "The Salt Cartographer",
-    "year": "1994",
-    "kind": "film",
-    "genres": "adventure",
-    "length": "112 min",
-    "size": "31 GB",
-    "score": "7.6",
-    "votes": "14,200",
-    "found by": "like The Brass Meridian, which they finished 4 days ago",
-    "makers": "Yusuf Arden",
-    "about": "A mapmaker hunts for an island that moves.",
-    "note": ""
-   },
-   {
-    "id": 12,
-    "title": "Gravel Hill",
-    "year": 1965,
-    "kind": "film",
-    "genres": "history",
-    "length": "101 min",
-    "size": 13,
-    "score": 6.3,
-    "votes": 1156,
-    "found by": "history, 1960s",
     "makers": "?",
     "about": "Nobody in town says a word.",
     "note": null
@@ -155,7 +110,37 @@
     "note": null
    },
    {
-    "id": 9,
+    "id": 11,
+    "title": "Gravel Hill",
+    "year": 1965,
+    "kind": "film",
+    "genres": "history",
+    "length": "101 min",
+    "size": 13,
+    "score": 6.3,
+    "votes": 1156,
+    "found by": "history, 1960s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 5,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "kind": "film",
+    "genres": "romance",
+    "length": "91 min",
+    "size": 14,
+    "score": 6.7,
+    "votes": 492,
+    "found by": "romance, 1980s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 7,
     "title": "Ember Market",
     "year": 2002,
     "kind": "film",
@@ -168,26 +153,26 @@
     "makers": "?",
     "about": "Nobody in town says a word.",
     "note": null
+   },
+   {
+    "id": 3,
+    "title": "The Salt Cartographer",
+    "year": "1994",
+    "kind": "film",
+    "genres": "adventure",
+    "length": "112 min",
+    "size": "31 GB",
+    "score": "7.6",
+    "votes": "14,200",
+    "found by": "like The Brass Meridian, which they finished 4 days ago",
+    "makers": "Yusuf Arden",
+    "about": "A mapmaker hunts for an island that moves.",
+    "note": ""
    }
   ],
   "against": [
    {
-    "id": 1,
-    "title": "The Reindeer Wire",
-    "year": "1990",
-    "kind": "film",
-    "genres": "family, comedy",
-    "length": "97 min",
-    "size": "18 GB",
-    "score": "8.1",
-    "votes": "46,000",
-    "found by": "comedy, 1990s, film",
-    "makers": "S. Lark",
-    "about": "A telegraph line to the North Pole.",
-    "rule": "a Christmas title, out of its season"
-   },
-   {
-    "id": 11,
+    "id": 13,
     "title": "Nobody Sleeps in Quill",
     "year": "1975",
     "kind": "film",
@@ -202,7 +187,22 @@
     "rule": "horror: they never finish one"
    },
    {
-    "id": 13,
+    "id": 9,
+    "title": "Moss and Iron",
+    "year": "2008",
+    "kind": "film",
+    "genres": "drama, history",
+    "length": "156 min",
+    "size": "47 GB",
+    "score": "5.7",
+    "votes": "1,900",
+    "found by": "drama, 2000s, film",
+    "makers": "?",
+    "about": "An epic of our time.",
+    "rule": "a score of 5.7, and nothing here is like it"
+   },
+   {
+    "id": 1,
     "title": "The Glass Causeway",
     "year": "1971",
     "kind": "film",
@@ -217,7 +217,7 @@
     "rule": "horror: they never finish one"
    },
    {
-    "id": 7,
+    "id": 12,
     "title": "Ash Harbour II",
     "year": "2016",
     "kind": "film",
@@ -230,25 +230,12 @@
     "makers": "T. Vance",
     "about": "The harbour burns again.",
     "rule": "part 2 of 3; part 1 not seen, not here"
-   },
-   {
-    "id": 14,
-    "title": "Moss and Iron",
-    "year": "2008",
-    "kind": "film",
-    "genres": "drama, history",
-    "length": "156 min",
-    "size": "47 GB",
-    "score": "5.7",
-    "votes": "1,900",
-    "found by": "drama, 2000s, film",
-    "makers": "?",
-    "about": "An epic of our time.",
-    "rule": "a score of 5.7, and nothing here is like it"
    }
   ]
  },
- "off": {},
+ "off": {
+  "The Reindeer Wire": "a Christmas title, out of its season"
+ },
  "form": {
   "type": "object",
   "additionalProperties": false,
@@ -288,15 +275,14 @@
         4,
         5,
         6,
-        8,
-        9,
-        10,
-        12,
-        1,
         7,
+        8,
+        10,
         11,
-        13,
-        14
+        1,
+        9,
+        12,
+        13
        ]
       },
       "why": {

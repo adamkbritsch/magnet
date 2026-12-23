@@ -35,4 +35,4 @@ When an offloaded title and a new one answer the same wish, put the offloaded on
 
 ## Against a rule
 
-This short list holds films that one rule keeps out, and `rule` names it. One of them may still come in, when something in its row outweighs that rule for this viewer. For example: they never finish that genre, but this one has the makers of two films they loved, and a high score from many people. `why` names both sides. A holiday title out of its season waits for the next one: only the viewer's own words outweigh that. Most weeks none of them earns it, and then you take none.
+This short list holds films that one rule keeps out, and `rule` names it. One of them may still come in, when something in its row outweighs that rule for this viewer. For example: they never finish that genre, but this one has the makers of two films they loved, and a high score from many people. `why` names both sides. Most weeks none of them earns it, and then you take none.

@@ -130,7 +130,7 @@ A = the viewer asked for it, by hand or in their own words. B = new episodes of 
 | `others_90` | Someone else in the house played it in the last 90 days | someone else in the house played it lately | A, B |
 | `set` | Its set stays: other parts of it are here and may not go | part 2 of 3; the other parts stay | A, B, C |
 | `comfort` | Played 3 times or more, the last time within a year | a comfort title: 4 times | A, B, C |
-| `new_season` | A season starts within 3 months, or its newest one is still coming out | season 4 starts in 5 weeks | A, B, C |
+| `new_season` | A season starts within 3 months, or its newest one is still coming out | season 4 starts in 5 weeks; season 4 is still coming out | A, B, C |
 | `season_of_year` | Its holiday is within 6 weeks, or it is played every year at this time | a Christmas title, and Christmas is in 5 weeks | A, B, C |
 | `last_of_kind` | The last one of its main genre, and it was played | the last western here | A, B, C |
 | `own_183` | The viewer added it at most 183 days ago and hasn't seen it | the viewer added it 3 months ago and hasn't seen it yet | A, B, C |
@@ -142,8 +142,8 @@ A = the viewer asked for it, by hand or in their own words. B = new episodes of 
 | Code | It speaks against a title that would come | Its words (`rule`) | Gives way to |
 |---|---|---|---|
 | `low_score` | Under 6.3, and not found by "like", "makers of" or the viewer's own words | a score of 5.9, and nothing here is like it | A; D: one film a week |
-| `never_finish` | All of its genres that were counted: 3 or more started, none finished | horror: they never finish one | A; D: one film a week |
-| `out_of_season` | A holiday title, unless its day is 1 to 6 weeks away | a Christmas title, out of its season | A; D: one film a week |
+| `never_finish` | All of its genres that were counted: 3 or more started, none finished. A show is judged by the shows: none past 3 episodes | horror: they never finish one | A; D: one film a week |
+| `out_of_season` | A holiday title, unless its day is 1 to 6 weeks away | a Christmas title, out of its season | A |
 | `part_before` | The part before it was neither seen nor is it here | part 2 of 3; part 1 not seen, not here | A; D: one film a week |
 | `long_show` | More than 3 seasons, and another long show came this month | a second long show this month | A |
 | `dropped` | The viewer dropped it | stopped at 20% | A |
@@ -158,7 +158,8 @@ Visionary works on it, or its facts can't be read.
 - **The second question** comes only when the picks don't make the room for something that waits, and only when a title is
   kept by nothing but rules that give way to it. One question for each thing that waits, A first, then B, C and D. Its page has
   no "Your record", "Offloaded", "New", "Against a rule" or "Staying". "May go" holds what is left there, and "Protected" the
-  titles whose rules all give way to it. `must leave` is what is still missing, and the line under "Room" is one of these, followed by "Your first picks are
+  titles whose rules all give way to it. When the others on its shelf together are too small, a title says so behind its rule or in its
+  note: "without it there isn't enough room". `must leave` is what is still missing, and the line under "Room" is one of these, followed by "Your first picks are
   already counted.":
   - A: "This room is for something the viewer asked for."
   - B: "This room is for new episodes of shows that are here."
@@ -182,6 +183,9 @@ One request per row (films, shows).
 - Not on the page, but behind the others in the plain order: a part whose earlier part isn't seen, a title that stood in front on
   5 or more of the last 7 nights, and a genre the viewer never finishes. Of one main genre at most two stand among the first
   six; Magnet moves the third one back by itself.
+- The row changes: at least three of the first ten stood in front on at most 2 of the last 7 nights. When there are fewer, Magnet takes
+  such titles from `next`, then from the rest by score. They come in at the end of the ten, in place of the last ones that stood there
+  longer, and those go to the front of `next`. A list of fewer than ten stays as it is.
 
 ## Checking an answer
 
@@ -200,8 +204,8 @@ Small repairs that change nothing: a line of why over 120 characters is cut at t
 on the list is left out.
 
 Look drops a search when `from` is missing for "like" or "makers", when the genre is missing for "genre", when it
-repeats one from the last 4 weeks, and when two start from the same title (the first one stays). A genre
-of which the viewer finished fewer than one in three (3 or more started) needs the code own_words. When no search is for a
+repeats one from the last 4 weeks, and when it is there twice (one "like" and one "makers" from the same title are two). A genre
+of which the viewer finished fewer than one in three (3 or more started; for a show, by the shows) needs the code own_words. When no search is for a
 show, Magnet adds one itself: `like` the first show under "Finished lately", else under "Loved before".
 
 Choose: titles found by the viewer's own words go to the front of `bring_in`. A set goes whole or not at all. What leaves is cut
