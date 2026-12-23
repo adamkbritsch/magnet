@@ -123,7 +123,8 @@ class DryRun(unittest.TestCase):
                  f"{MOVIES}/Sky-Hook (2011)/{SCENE}"]
         clock = Clock()
         summary, plan = dryrun.run(files, lambda f: answers[f.rsplit("/", 1)[-1]], lambda: False,
-                                   sleep=clock.sleep, clock=clock, exists=lambda p: False)
+                                   sleep=clock.sleep, clock=clock, exists=lambda p: False,
+                                   header=lambda f: {"transfer": "smpte2084", "dv_profile": "8", "dv_compat": "1"})
         self.assertEqual(summary["renames"], {"hdr-dv": 1, "parse": 1, "scene": 1})
         self.assertEqual([(e["planned"], e["why"]) for e in plan],
                          [(UHD_FILE, "hdr-dv"), (HD_FILE, "parse"), (SKY, "scene")])
@@ -133,6 +134,22 @@ class DryRun(unittest.TestCase):
         self.assertEqual(dryrun.rename_kind(UHD_FILE.replace("HDR10", "HDR"), UHD_FILE), "hdr-dv",
                          "a more specific HDR word, proven by the streams, is a correction")
         self.assertEqual(dryrun.rename_kind(UHD_FILE, UHD_FILE.replace("HDR10", "HDR")), "parse")
+
+    def test_a_name_is_planned_as_the_renamer_would_give_it(self):
+        plain = UHD_FILE.replace(" HDR10 DV", "")
+        scene = "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HEVC.TrueHD.Atmos.7.1-GRP.mkv"
+        says = "Quiet.Bay.2015.2160p.UHD.BluRay.REMUX.HDR10.HEVC.TrueHD.Atmos.7.1-GRP.mkv"
+        p8 = {"transfer": "smpte2084", "dv_profile": "8", "dv_compat": "1"}
+        files = [f"{MOVIES}/{n} (2015)/{f}" for n, f in (("A", scene), ("B", scene), ("C", plain), ("D", says), ("E", scene))]
+        headers = {files[0]: p8, files[3]: {"transfer": "bt709", "dv_profile": "none"}, files[4]: p8}
+        kept = []
+        summary, plan = dryrun.run(files, lambda f: UHD, lambda: False, sleep=lambda s: None, exists=lambda p: False,
+                                   header=lambda f: headers.get(f, {}), kept=kept,
+                                   several=lambda folder: "a.idx" if folder.endswith("/E (2015)") else "")
+        self.assertEqual([p["planned"] for p in plan], [UHD_FILE, plain], "B's header proves nothing")
+        self.assertEqual(summary["keep_name"], {"unproven": 1, "contradicted": 1, "idx": 1})
+        self.assertEqual([(k["file"], k["why"]) for k in kept],
+                         [(files[3], "its name says HDR10, and its video is not HDR"), (files[4], "a.idx holds several tracks")])
 
     def test_a_tv_dry_run_plans_no_episode_renames(self):
         os.makedirs(os.path.join(self.disk, "TV-Shows"))
@@ -213,8 +230,10 @@ class FromEnv(unittest.TestCase):
             with mock.patch.dict(os.environ, env), \
                     mock.patch("automatic.__main__.plex_access", lambda: ("http://plex", "t")), \
                     mock.patch("automatic.nfo.plexinfo.PlexLibrary", Library):
-                data, files, find, streaming = dryrun._from_env()
+                data, files, find, streaming, looks = dryrun._from_env()
                 find(files[0])
+                self.assertEqual((looks["header"](files[0]), looks["header"]("/gone.mkv")), ({}, {}))
+                self.assertEqual(looks["several"](os.path.dirname(files[0])), "")
             self.assertEqual((data, files), (tmp, [f"{disk}/Movies/Quiet Bay (2015)/{HD_FILE}"]))
             self.assertEqual(asked, [(f"{plex_root}/Movies/Quiet Bay (2015)/{HD_FILE}", "movie")])
         with open(db, "rb") as f:

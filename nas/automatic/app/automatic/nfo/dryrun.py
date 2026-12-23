@@ -4,6 +4,10 @@ the Plex streams of each file, which the golden runner (nfo_golden.py) reads on 
 
     docker exec magnet-automatic python3 -m automatic.nfo.dryrun movies|tv [--capture PATH]
 
+A planned name is the one the renamer (rename.py) would give: without an HDR or DV word the file's header does not
+prove ("unproven" when that leaves the name it has), and none where the header says the opposite of the name
+("contradicted") or where the folder has an .idx of several tracks ("idx"). The last two are listed under "kept".
+
 Each planned rename says why: "hdr-dv" (a canonical name gains only HDR/DV words its streams
 prove), "scene" (a name not yet in the library's form) or "parse" (a canonical name step 1 would
 write differently otherwise). G1's gate counts only "parse", and it must be 0.
@@ -17,7 +21,9 @@ from dataclasses import asdict, replace
 
 from .constants import VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .release import CANONICAL, HDRS, parse_release
+from .rename import header_of, name_for
 from .step1 import describe
+from .subtitles import several_tracks
 
 PLEX_PER_S = 4
 STREAM_WAIT_S = 60          # a stream is going: look again in a minute
@@ -63,8 +69,10 @@ def rename_kind(name, planned):
 
 
 def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=None, exists=os.path.lexists,
-        kind="movie"):
-    """(summary, plan). find(relay file) -> PlexStreams or None; capture, when a dict, gains
+        kind="movie", header=lambda f: {}, several=lambda folder: "", kept=None):
+    """(summary, plan). find(relay file) -> PlexStreams or None; header(relay file) -> what its header shows;
+    several(relay folder) -> an .idx of several tracks in it, or ""; kept, when a list, gains {"file", "why"} for each
+    file that something about it keeps from its name; capture, when a dict, gains
     {file name: {"folder", "streams"}} for each file Plex lists. A planned name already in
     the folder (`exists`, given a relay path: in the container the relay paths are on disk),
     or one an earlier file of the run is planned to take, is a collision: kept, never renamed."""
@@ -89,30 +97,39 @@ def run(files, find, streaming, sleep=time.sleep, clock=time.monotonic, capture=
             capture[name] = {"folder": folder, "streams": asdict(streams)}
         d = describe(name, folder, streams, kind)
         summary["files"] += 1
-        keep = d.keep_name
-        if not keep and d.planned_name and d.planned_name != name:
-            target = f"{_dir(f)}/{d.planned_name}"
-            if target in taken or exists(target):
+        keep, planned = d.keep_name, d.planned_name
+        if not keep and planned and planned != name:
+            planned, why = name_for(name, planned, lambda: header(f))
+            idx = several(_dir(f)) if planned and planned != name else ""
+            target = f"{_dir(f)}/{planned}"
+            if not planned or idx:
+                keep = "idx" if idx else "contradicted"
+                if kept is not None:
+                    kept.append({"file": f, "why": f"{idx} holds several tracks" if idx else why})
+            elif planned == name:
+                keep = "unproven"
+            elif target in taken or exists(target):
                 keep = "collision"
             else:
                 taken.add(target)
-                why = rename_kind(name, d.planned_name)
+                why = rename_kind(name, planned)
                 summary["would_rename"] += 1
                 summary["renames"][why] = summary["renames"].get(why, 0) + 1
-                plan.append({"file": f, "planned": d.planned_name, "why": why})
+                plan.append({"file": f, "planned": planned, "why": why})
         if keep:
             summary["keep_name"][keep] = summary["keep_name"].get(keep, 0) + 1
     return summary, plan
 
 
 def report(files, find, streaming, data_dir, capture_path, day, sleep=time.sleep, clock=time.monotonic,
-           kind="movie"):
+           kind="movie", **looks):
     """Runs the dry run, writes /data/nfo-dryrun-<day>.json (nfo-dryrun-tv-<day>.json for TV, and
     the capture), returns the summary line."""
-    capture = {} if capture_path else None
-    summary, plan = run(files, find, streaming, sleep=sleep, clock=clock, capture=capture, kind=kind)
+    capture, kept = {} if capture_path else None, []
+    summary, plan = run(files, find, streaming, sleep=sleep, clock=clock, capture=capture, kind=kind, kept=kept,
+                        **looks)
     name = f"nfo-dryrun-{day}.json" if kind == "movie" else f"nfo-dryrun-tv-{day}.json"
-    _write(os.path.join(data_dir, name), {"summary": summary, "plan": plan})
+    _write(os.path.join(data_dir, name), {"summary": summary, "plan": plan, "kept": kept})
     if capture_path:
         _write(capture_path, capture)
     return json.dumps(summary, sort_keys=True)
@@ -164,7 +181,14 @@ def _from_env(kind="movie"):
             return int((sessions().get("MediaContainer") or {}).get("size", 0)) > 0
         except Exception:
             return False
-    return data, movie_files(roots, paths), (lambda f: plex.find(f, kind)), streaming
+
+    def header(f):
+        try:
+            return header_of(paths.to_disk(f) or "")
+        except OSError:
+            return {}
+    looks = {"header": header, "several": lambda folder: several_tracks(paths.to_disk(folder))}
+    return data, movie_files(roots, paths), (lambda f: plex.find(f, kind)), streaming, looks
 
 
 def main(argv):
@@ -173,8 +197,8 @@ def main(argv):
         return 2
     kind = "movie" if argv[0] == "movies" else "show"
     capture = argv[argv.index("--capture") + 1] if "--capture" in argv else None
-    data, files, find, streaming = _from_env(kind)
-    print(report(files, find, streaming, data, capture, time.strftime("%Y%m%d"), kind=kind))
+    data, files, find, streaming, looks = _from_env(kind)
+    print(report(files, find, streaming, data, capture, time.strftime("%Y%m%d"), kind=kind, **looks))
     return 0
 
 

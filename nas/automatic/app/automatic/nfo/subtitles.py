@@ -16,6 +16,12 @@ def idx_tracks(path):
         return len(_IDX_TRACK.findall(f.read()))
 
 
+def several_tracks(folder):
+    """An .idx of several tracks in this folder on disk, or "": its files are then left as they are."""
+    return next((n for n in sorted(os.listdir(folder)) if n.lower().endswith(".idx")
+                 and idx_tracks(os.path.join(folder, n)) > 1), "")
+
+
 def _fold(name):
     return unicodedata.normalize("NFC", name).casefold()
 

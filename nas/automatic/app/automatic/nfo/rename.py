@@ -63,6 +63,21 @@ def proven_name(old, new, attrs):
     return format_movie_name(replace(b, **keep), ext), ""
 
 
+def name_for(old, new, header):
+    """proven_name's answer for a file. header() -> what header_of tells; asked only when HDR or Dolby Vision is in a
+    name."""
+    a, b = parse_release(old), parse_release(new)
+    if a.hdr in HDRS or b.hdr in HDRS or a.dv or b.dv:
+        return proven_name(old, new, header())
+    return new, ""
+
+
+def header_of(path):
+    """What the start of a file on disk shows of its video; {} for one that is not Matroska."""
+    with open(path, "rb") as f:
+        return evidence(read_header(f.read(HEAD_BYTES)))
+
+
 class Renamer:
     def __init__(self, store, paths, mover, log=print):
         """mover: the LibraryMove."""
@@ -76,10 +91,8 @@ class Renamer:
         if not new:
             self.store.event("nfo_name", "", f"{folder}/{file} keeps its name: {keeps or 'nothing says what it is'}")
             return
-        old, name, why = file, new, ""
-        a, b = parse_release(old), parse_release(new)
-        if a.hdr in HDRS or b.hdr in HDRS or a.dv or b.dv:
-            name, why = proven_name(old, new, self._header(f"{folder}/{old}"))
+        old = file
+        name, why = name_for(old, new, lambda: self._header(f"{folder}/{old}"))
         key = "nfo-name-" + hashlib.sha1(f"{folder}/{old}".encode()).hexdigest()[:8]
         if not name:
             attention_post(self.store, key, f"{old} keeps its name", f"{why[0].upper()}{why[1:]}. It is in {folder}.")
@@ -91,10 +104,8 @@ class Renamer:
             self.store.event("nfo_name", "", f"{folder}/{old} has its name already")
 
     def _header(self, path):
-        """What the start of the file shows, read from the NAS; {} for a file that is not Matroska."""
         try:
-            with open(self.paths.to_disk(path), "rb") as f:
-                return evidence(read_header(f.read(HEAD_BYTES)))
+            return header_of(self.paths.to_disk(path) or "")
         except OSError as e:
             self.log(f"nfo: {path} could not be read for its name: {e}")
             return {}
