@@ -125,7 +125,7 @@ class Faults(Asking):
             self.night(how)
             self.assertEqual(self.lines[0], f"decider: rows films: {said}")
         self.reset()
-        self.ai.server.server_close()
+        self.ai.close()
         self.lines.clear()
         self.assertIsNone(self.asker.session().ask("rows", "films", "the guides", "the page", FORM, check, {}))
         self.assertRegex(self.lines[0], r"^decider: rows films: it can't be reached \(ConnectionRefusedError \d+\)$")
