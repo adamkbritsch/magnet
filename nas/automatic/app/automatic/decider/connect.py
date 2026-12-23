@@ -90,6 +90,13 @@ class KeyFile:
                 os.remove(tmp)
             raise
 
+    def remove(self):
+        """OSError when it can't."""
+        try:
+            os.remove(self._path)
+        except FileNotFoundError:
+            pass
+
     def _field(self, name, address):
         try:
             with open(self._path) as f:

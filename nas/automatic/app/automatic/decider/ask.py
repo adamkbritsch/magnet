@@ -58,12 +58,16 @@ class Asker:
                     self.log(f"decider: {job} {part}: no time left to ask")
                     return None
                 got = self.once(conn, job, part, system, page, form, check, versions, left)
+                if self._disconnected():
+                    return None
                 if got.kept is not None:
                     attention_clear(self.store, NOTICE)
                     return got.kept
                 self.why = why = got.why
             self.log(f"decider: {job} {part}: no usable answer, skipped")
         except styles.Fault as fault:
+            if self._disconnected():
+                return None
             self.night_over, self.why = True, fault.why
             why = fault.why
             self.log(f"decider: {job} {part}: {why}; nothing more is asked tonight")
@@ -74,6 +78,13 @@ class Asker:
         if len(nights) == SILENT_NIGHTS and not any(went_well for _, went_well in nights):
             self._notice(f"It gave no usable answer in its last {SILENT_NIGHTS} nights. The last reason: {why}.")
         return None
+
+    def _disconnected(self):
+        """The owner took the AI away while it was thinking: its answer is used for nothing."""
+        if load(self.store) is None:
+            self.why = "no AI is connected"
+            return True
+        return False
 
     def once(self, conn, job, part, system, page, form, check, versions, timeout):
         """One request, recorded and counted. Raises the Fault; also when the owner's limit is reached, before anything is sent."""

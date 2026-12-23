@@ -161,7 +161,7 @@ class Connecting(Service):
         self.assertEqual(self.call("GET", "/v1/tags")[0], 404, "as without a play log")
         self.assertEqual(self.call("GET", "/v1/events")[0], 200)
         self.assertEqual(self.call("GET", "/v1/decider"), (200, {
-            "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False}, "connection": None,
+            "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False}, "connection": None, "before": None,
             "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin"}))
         self.api.decider = None
         self.assertEqual(self.call("GET", "/v1/decider")[0], 404)
@@ -397,11 +397,63 @@ class TheNotice(Service):
         self.assertFalse(self.there())
 
 
+class Disconnecting(Service):
+    def off(self):
+        return self.call("POST", "/v1/decider/disconnect", {})
+
+    def test_the_key_goes_every_job_stops_and_the_address_stays(self):
+        self.connect(tokens_month=500_000)
+        self.keys.save(self.ai.url, "sk-made-up")
+        self.run_test()
+        self.assertEqual(self.decider.ready(), "")
+        attention_post(self.store, NOTICE, "The AI couldn't be asked", "The key was refused.")
+        status, got = self.off()
+        self.assertEqual((status, got["connection"], got["rows"]["why_not"]), (200, None, "no AI is connected"))
+        self.assertEqual(got["before"], {"style": "openai", "address": self.ai.url, "model": "made-up-1", "max_tokens": 6000, "tokens_month": 500_000})
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "decider-key.json")))
+        self.assertNotIn(NOTICE, self.store.get("attention.posted") or {}, "it was about this one")
+        self.assertNotIn("sk-made-up", json.dumps(got) + "".join(self.lines))
+
+    def test_connecting_again_takes_what_was_kept_and_needs_its_test(self):
+        self.connect()
+        self.run_test()
+        before = self.off()[1]["before"]
+        status, got = self.put(before)
+        self.assertEqual((status, got["connection"]["address"], got["connection"]["test"], got["before"]), (200, self.ai.url, None, None))
+        self.assertEqual(self.decider.ready(), "its test hasn't passed")
+
+    def test_with_none_connected_a_key_that_is_there_goes_all_the_same(self):
+        self.keys.save(self.ai.url, "sk-made-up")
+        self.assertEqual(self.off()[0], 200)
+        self.assertEqual(self.keys.read(self.ai.url), "")
+
+    def test_a_test_that_runs_asks_nothing_more(self):
+        self.connect()
+
+        def made(body):
+            self.off()
+            return GOOD
+        self.ai.make = made
+        self.assertEqual(self.call("POST", "/v1/decider/test")[0], 202)
+        for _ in range(500):
+            if self.ai.seen and not self.decider.testing:
+                break
+            time.sleep(0.01)
+        self.assertEqual((len(self.ai.seen), load(self.store)), (1, None))
+
+    def test_a_key_file_that_stays_is_said(self):
+        self.connect()
+        with mock.patch.object(self.keys, "remove", side_effect=OSError("no")):
+            status, got = self.off()
+        self.assertEqual((status, got["error"]), (409, "the AI is disconnected, but the file with its key could not be removed"))
+        self.assertIsNone(load(self.store))
+
+
 class RowsNow(Service):
     def test_the_owner_can_start_it(self):
         started = []
         self.decider.job = types.SimpleNamespace(start=lambda: started.append(1) or "", running=True)
-        self.assertEqual(self.call("POST", "/v1/decider/rows", {}), (202, {"running": True}))
+        self.assertEqual(self.call("POST", "/v1/decider/rows", {}), (202, {"running": True, "shows": "in Plex within about 5 minutes after it is ordered, or after the stream ends"}))
         self.assertEqual((started, self.call("GET", "/v1/decider")[1]["rows"]["running"]), ([1], True))
 
     def test_what_stops_the_night_stops_it_too(self):

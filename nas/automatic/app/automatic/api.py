@@ -1354,6 +1354,8 @@ def make_handler(api):
                         return self._json(200, d.status())
                     if path == "/v1/decider/connection" and method == "PUT":
                         return self._json(200, d.connect(body))
+                    if path == "/v1/decider/disconnect" and method == "POST":
+                        return self._json(200, d.disconnect())
                     if path == "/v1/decider/test" and method == "POST":
                         return self._json(202, d.start_test())
                     if path == "/v1/decider/rows" and method == "POST":

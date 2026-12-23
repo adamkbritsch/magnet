@@ -90,6 +90,12 @@ class Key(Base):
         self.assertNotEqual(self.keys.id("https://ai.example.com"), first)
         self.assertNotIn("made", first)
 
+    def test_a_removed_key_is_gone_and_none_to_remove_is_fine(self):
+        self.keys.save("https://ai.example.com", "sk-made-up")
+        self.keys.remove()
+        self.assertEqual((os.path.exists(self.path), self.keys.read("https://ai.example.com")), (False, ""))
+        self.keys.remove()
+
     def test_no_file_or_a_broken_one_is_no_key(self):
         self.assertEqual((self.keys.read("https://ai.example.com"), self.keys.id("https://ai.example.com")), ("", ""))
         for text in ("", "{", "[]", '{"address": "https://ai.example.com"}'):

@@ -19,7 +19,8 @@ from .taste import counted, lately, mine
 
 COMPANY = ("This AI belongs to a company. Every page goes to it: what you watched, the titles on the lists, and your own lines about your "
            "taste. A free service may keep them or train on them. Unless it is free, every run costs you money. The monthly limit stops it.")
-TEST = "decider.test"
+TEST, BEFORE = "decider.test", "decider.before"         # the second: what was connected until the owner took it away
+ON_SCREEN = "in Plex within about 5 minutes after it is ordered, or after the stream ends"      # the script's own pace
 STEPS = ("key", "form", "long")
 MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that thinks before it answers
 REQUESTS_A_NIGHT, NIGHTS = 8, 30                # what the month's figure counts with
@@ -105,7 +106,7 @@ class Decider:
         why = self.job.start() if self.job else "ordering the rows is switched off"
         if why:
             raise Conflict(why)
-        return {"running": True}
+        return {"running": True, "shows": ON_SCREEN}
 
     def status(self):
         conn, rows, month = load(self.store), self.store.get("decider.rows"), self.clock.month()
@@ -117,7 +118,8 @@ class Decider:
                      "test": {"running": running, **{k: test.get(k) for k in ("passed", "at", "steps", "month")}} if test or running else None}
         return {"rows": {"on": self.rows, "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
                          "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running)},
-                "connection": shown, "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},
+                "connection": shown, "before": None if conn else self.store.get(BEFORE),
+                "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},
                 "timezone": self.zone}
 
     def connect(self, body):
@@ -143,6 +145,20 @@ class Decider:
         save(self.store, Connection(secrets.token_hex(8), style, address, model, home, max_tokens=max_tokens, tokens_month=tokens_month))
         attention_clear(self.store, NOTICE)             # it was about the one before
         self.log("decider: a new AI is connected; it is asked for nothing before its test has passed")
+        return self.status()
+
+    def disconnect(self):
+        """No job asks anything from now on, and the key is gone. What is needed to connect it again stays, for the form."""
+        conn = load(self.store)
+        if conn:
+            self.store.put(BEFORE, {k: getattr(conn, k) for k in ("style", "address", "model", "max_tokens", "tokens_month")})
+            self.store.put(CONNECTION, None)
+            self.log("decider: the AI is disconnected")
+        attention_clear(self.store, NOTICE)
+        try:
+            self.keys.remove()
+        except OSError as e:
+            raise Conflict("the AI is disconnected, but the file with its key could not be removed") from e
         return self.status()
 
     # ---- the test ----
@@ -208,6 +224,8 @@ class Decider:
             self.testing = ""
 
     def _ask(self, conn, part, page, form, check, system="You answer with one JSON object and nothing around it.", versions=None):
+        if load(self.store) is None:
+            raise Fault("stop", "no AI is connected")
         return self.asker.once(conn, TEST_JOB, part, system, page, form, check, versions or {}, TIME_LIMIT_S)
 
     def _short_question(self, conn):

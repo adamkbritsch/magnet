@@ -155,6 +155,24 @@ class Faults(Asking):
         self.assertEqual(self.notices(), [NOTICE])
 
 
+class Disconnected(Asking):
+    """The owner takes the AI away while it thinks."""
+
+    def test_its_answer_is_used_for_nothing_and_it_is_not_asked_again(self):
+        for last in ("good", "blank", 401, 503):
+            with self.subTest(last):
+                self.reset()
+                self.connect()
+                self.asker.new_night()
+
+                def made(body):
+                    self.store.put("decider.connection", None)
+                    return json.dumps(GOOD)
+                self.ai.make, self.ai.answers = made, [last]
+                self.assertIsNone(self.ask())
+                self.assertEqual((self.asker.why, len(self.ai.seen), self.notices()), ("no AI is connected", 1, []))
+
+
 class Limits(Asking):
     def test_the_monthly_limit_stops_before_a_request_and_starts_again_next_month(self):
         self.connect(tokens_month=300)
