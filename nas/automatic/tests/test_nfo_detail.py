@@ -4,6 +4,7 @@ import json
 import unittest
 
 from automatic.nfo import check, detail
+from automatic.nfo.doc import Version
 from automatic.nfo.constants import WORKER_ROOT
 
 from test_nfo_runners import MOVIE, NOW, FakeChecker, FakeCtx, ago, hx, link_obj, movie_doc, row
@@ -130,8 +131,18 @@ class DetailRunnerTest(unittest.TestCase):
         ln.states = "fps:inferred"                                  # a regular rate by name alone isn't enough
         self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["fps", "language"])
         ln.states = ""
-        ln.name = self.FULL.replace("1080p", "1080p.60fps")         # a frame rate the name states
-        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["language"])
+        ln.name = self.FULL.replace("1080p", "1080p.60fps")         # a frame rate the name states, and no match for it
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], ln, gating=True), ["language", "match"])
+
+    def test_a_link_for_one_of_a_films_two_copies_needs_no_match_with_the_other(self):
+        self.setup_full(gating=True)
+        doc = self.ctx.docs[MOVIE]
+        doc.versions.append(Version(file="Example Film (2017) [2160p UHD BluRay HEVC HDR10 TrueHD 7.1]-GRP.mkv", size=9 * 10 ** 9))
+        ln = doc.links[0]
+        ln.quality.fps, ln.states = "23.976", "language:evidenced"
+        self.assertEqual(check.link_unknowns(doc, ln, gating=True), [])
+        ln.name = self.FULL.replace("1080p", "720p")
+        self.assertEqual(check.link_unknowns(doc, ln, gating=True), ["match"])
 
     def test_a_pages_summary_or_free_text_is_never_evidence(self):
         # the hub's rule A33: an uploader's claim can't pass a delete gate

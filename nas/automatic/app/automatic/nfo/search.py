@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS
 from .doc import Quality
 from .magnets import PUBLIC_TRACKERS, public_magnet
-from .match import RULES, SeasonFloor, alive, match, match_detail, our_file, rank, version_words
+from .match import RULES, SeasonFloor, _is_tv, alive, match, match_detail, our_file, rank, version_words
 from .names import SEASON_WORDS, country_off, only_extras, other_name, own_release, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
@@ -789,13 +789,28 @@ def _season_floor_of(season, listed):
     if not held:
         return None
     sizes = {e.file: e.size for e in held}
-    by_key = {r.key: r for r in rows}
+    by_key: dict = {}
+    for r in rows:
+        by_key.setdefault(r.key, []).append(r)      # one file can hold two listed episodes numbered as one
     keys = list(dict.fromkeys(k for e in held for k in _keys(e.key)))
     named = [e for e in held if _names_episode(e.file)]
     alone = [e for e in named if sum(1 for x in held if x.file == e.file) == 1 and e.size]
     return SeasonFloor(sum(sizes.values()) if all(sizes.values()) else None,
-                       _seconds([by_key.get(k) for k in keys]) if len(named) == len(held) else None, False,
+                       _seconds([r for k in keys for r in by_key.get(k) or [None]]) if len(named) == len(held) else None, False,
                        tuple((e.key, e.size) for e in alone))
+
+
+def _in_show(nas, key):
+    """A show's file whose own name says no season or date ("E01 - ... Film Cut") stands where its entry does (key: the
+    season's or the episode's), or match would judge it as a film and refuse every link."""
+    if _is_tv(nas):
+        return nas
+    m = _EP_KEY.fullmatch(key)
+    if m:
+        return replace(nas, season=int(m.group(1)),
+                       episodes=(int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3))))
+    m = _SEASON_TERM.fullmatch(key)
+    return replace(nas, season=int(m.group(1))) if m else replace(nas, air_date=key)
 
 
 def _unit_of(doc, unit, kind, file, listed=None):
@@ -830,16 +845,16 @@ def _unit_of(doc, unit, kind, file, listed=None):
             return None
         else:
             nas = parse_release(_base(rel))
-        nas = replace(_measured(nas, (plain or eps)[0]), lengths=_lengths(eps))
+        nas = replace(_measured(_in_show(nas, unit), (plain or eps)[0]), lengths=_lengths(eps))
         return (nas, None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps], stand_in,
                 None if stand_in else _season_floor_of(season, listed))
     e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
     if e is None or not (e.release or e.file):
         return None
     if _unknown_master(e):
-        return (_measured(_master_release(e.file, "show"), e), None, [_held(l) for l in doc.links if _covers(l, unit)],
+        return (_measured(_in_show(_master_release(e.file, "show"), unit), e), None, [_held(l) for l in doc.links if _covers(l, unit)],
                 excluded, [e.key], True, None)
-    return (_measured(parse_release(_base(e.release or e.file)), e), e.size,
+    return (_measured(_in_show(parse_release(_base(e.release or e.file)), unit), e), e.size,
             [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key], False, None)
 
 

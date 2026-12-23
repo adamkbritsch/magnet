@@ -1110,7 +1110,8 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
     metadata read's [name, size]) settle, never a text read; the coverage of a TV link whose name says no
     season, until its file list is read (_metadata judges it then); and the edition. An unknown identity (a
     film's year one off or missing, a shortened title; a show's shared title or country, which target and store
-    give) is listed for any link: its own text may name it. One that holds our very files leaves nothing open."""
+    give) is listed for any link: its own text may name it. One that holds our very files leaves nothing open.
+    Gating, "match" too for a link a unit of its refuses, or that stands for none: an empty list says proved."""
     from . import search
     from .evidence import link_evidence, parse_states
     from .match import FLOOR_ATTRS, HIGH_FPS, match_detail, unconfirmed
@@ -1124,7 +1125,7 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
         if not getattr(ln.quality, "language", "") and states_now.get("language") not in ("stated", "evidenced"):
             out.add("language")
     cand = parse_release(ln.name or "")
-    ours = rest = False
+    ours = rest = refused = False
     for unit, kind, file in _primary_units(doc, [ln]):
         if kind != "movie" and not search._covers(ln, unit):
             continue
@@ -1144,11 +1145,16 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
             if store is None and kind != "movie":
                 unknown.discard("identity")             # nobody to ask whether TVDB knows another show by its title
             out |= unknown
-    if ours and not rest:
+        elif kind != "movie":
+            refused = True                  # a film's link stands for one of its copies, a show's for every unit it covers
+    if ours and not rest and not refused:
         return []
+    if gating and (refused or not (ours or rest)):
+        out.add("match")
     if files is not None:
         out.discard("coverage")
-    return [a for a in FLOOR_ATTRS + ("identity",) + (("edition",) + GATE_ATTRS + CUT_ATTRS if gating else ()) if a in out]
+    return [a for a in FLOOR_ATTRS + ("identity",) + (("edition",) + GATE_ATTRS + CUT_ATTRS + ("match",) if gating else ())
+            if a in out]
 
 
 def _primary_units(doc, live):
@@ -1250,7 +1256,7 @@ def _first_record(ctx, checker) -> None:
                 if got is None or ("text" not in got and text_file(got.get("files")) is not None):
                     unknown = [a for a in link_unknowns(doc, ln, learned, gating=target in firsts, listed=listed,
                                                         files=(got or {}).get("files"), target=target, store=ctx.store)
-                               if a not in CUT_ATTRS and a != "source"]     # a runtime settles these, not a text
+                               if a not in CUT_ATTRS + ("source", "match")]     # no text settles these
                     if unknown and not detail.pending(ctx, target, h, ln.found.page):
                         told = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
                         text = any(a not in told for a in unknown)

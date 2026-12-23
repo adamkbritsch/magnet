@@ -245,6 +245,63 @@ class DeleteGate(unittest.TestCase):
         self.assertIn("bitrate", check.link_unknowns(doc, ln, gating=True), "its files not read yet")
         self.assertNotIn("bitrate", check.link_unknowns(doc, ln, gating=True, files=pack_files()))
 
+    def test_a_link_that_matches_nothing_is_never_the_empty_answer_of_a_proved_one(self):
+        doc = show(Episode(key="S01E01", file=EP_FILE.format(1), size=3 * GB))
+        ln = Link(id="L1", kind="season-pack", covers="S01", status="alive", infohash="a" * 40, size=3 * GB,
+                  name="Example.Show.S01.720p.WEB-DL.DDP5.1.H.264-OTHER", quality=Quality(fps="23.976", language="en"))
+        doc.links = [ln]
+        self.assertIn("match", check.link_unknowns(doc, ln, gating=True, files=[["a.mkv", 3 * GB + 1]]))
+        self.assertNotIn("match", check.link_unknowns(doc, ln), "no text would settle it")
+        ln.name = PACK.format("OTHER")
+        self.assertNotIn("match", check.link_unknowns(doc, ln, gating=True))
+
+
+class NamelessSeason(unittest.TestCase):
+    """A file whose own name says no season stands where its entry does; judged as a film, every link was refused."""
+
+    def kind(self, key, unit, kind, file, name):
+        doc = show(Episode(key=key, file=file, size=30 * GB))
+        got = search._unit(doc, unit, kind, None)
+        return got[0], match_detail(got[0], parse_release(name), cand_name=name)[0]
+
+    def test_a_seasons_merged_cut(self):
+        nas, kind = self.kind("S01E01", "S01", "season", "Season 1/E01 - Example Show Hardcover Edition Film Cut v2 2160p.mkv",
+                              PACK.format("OTHER"))
+        self.assertEqual((nas.season, nas.episodes), (1, ()))
+        self.assertIsNotNone(kind)
+
+    def test_a_plain_episode(self):
+        nas, kind = self.kind("S01E03-E04", "S01E03-E04", "episode", "Season 1/E03 - Example Show 2160p.mkv",
+                              "Example.Show.S01E03E04.2160p.WEB-DL.HDR.DDP5.1.H.265-OTHER")
+        self.assertEqual((nas.season, nas.episodes), (1, (3, 4)))
+        self.assertIsNotNone(kind)
+
+    def test_a_daily_episode(self):
+        nas, kind = self.kind("2019-04-05", "2019-04-05", "episode", "Season 1/Example Show 2160p.mkv",
+                              "Example.Show.2019.04.05.2160p.WEB-DL.HDR.DDP5.1.H.265-OTHER")
+        self.assertEqual(nas.air_date, "2019-04-05")
+        self.assertIsNotNone(kind)
+
+    def test_a_master_whose_source_nobody_knows(self):
+        doc = show(Episode(key="S01E01", file="Season 1/E01 - Example Show 2160p HDR10 DV upscaled.mkv", size=30 * GB,
+                           made_from=MadeFrom(by="visionary")))
+        for unit, kind in (("S01", "season"), ("S01E01", "episode")):
+            got = search._unit(doc, unit, kind, None)
+            self.assertEqual((got[0].season, got[5]), (1, True), unit)
+
+    def test_a_name_that_says_its_season_is_left_alone(self):
+        nas, _ = self.kind("S01E01", "S01", "season", EP_FILE.format(1), PACK.format("OTHER"))
+        self.assertEqual((nas.season, nas.episodes), (1, (1,)))
+
+
+class TwoListedAsOne(unittest.TestCase):
+    def test_a_file_holding_two_listed_episodes_under_one_key_counts_both(self):
+        doc = show(Episode(key="S01E01", file=EP_FILE.format(1), size=3 * GB), Episode(key="S01E02", file=EP_FILE.format(2), size=4 * GB))
+        floor = lambda *rows: search._season_floor_of(doc.seasons[0], listed(*rows)).runtime
+        self.assertEqual(floor(("S01E01", 60), ("S01E02", 60)), 2 * HOUR)
+        self.assertEqual(floor(("S01E01", 60), ("S01E02", 60), ("S01E02", 60)), 3 * HOUR)
+        self.assertIsNone(floor(("S01E01", 60), ("S01E02", 60), ("S01E02", None)))
+
 
 if __name__ == "__main__":
     unittest.main()
