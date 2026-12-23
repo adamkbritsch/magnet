@@ -29,7 +29,7 @@ services:
     ports:
       - "${API_HOST_PORT:-8790}:8790"   # Magnet's Automatic mode; token required
       - "172.17.0.1:8791:8791"       # the gate, reachable only from containers (Sonarr)
-    mem_limit: 128m
+    mem_limit: 256m                # about 65 MB at rest; a read of the whole library comes on top
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=5)"]
       interval: 60s
