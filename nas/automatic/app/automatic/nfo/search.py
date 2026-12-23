@@ -11,17 +11,18 @@ import threading
 import unicodedata
 import urllib.parse
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from types import SimpleNamespace
 
-from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, VIDEO_EXTS
+from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS
+from .doc import Quality
 from .magnets import PUBLIC_TRACKERS, public_magnet
 from .match import RULES, SeasonFloor, alive, match, match_detail, rank, version_words
-from .names import SEASON_WORDS, country_off, only_extras, other_name, short_titles
+from .names import SEASON_WORDS, country_off, only_extras, other_name, own_release, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
 from .units import covers as unit_held, episode_key
-from .writer import _link_units
+from .writer import _fill_unknown, _link_units
 
 SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")
 SEARCH_JOB_MAX = 25             # distinct queries per I4 search job
@@ -290,33 +291,111 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
     return picked[:max(limit, 0)]
 
 
-def _plain_name(name):
-    n = str(name or "").strip()
-    for ext in VIDEO_EXTS:
-        if n.lower().endswith(ext):
-            return n[:-len(ext)].casefold()
-    return n.casefold()
-
-
-def attach_known(row: dict, versions: list[dict]) -> list[tuple[str, str]]:
-    """Which versions a known link (an I3 /v1/nfo/known row) attaches to: [(version id, match kind)].
-    Each version is {"id", "release": Release, "release_name", "size", "infohashes": set}. The row's
-    nas_path is never used: sorter paths predate the folder move and the renames. A record whose identity stays
-    unknown (another year, a shortened title) is attached to none: nothing here would settle it."""
-    h = str(row.get("infohash") or "").lower()
+def attach_known(row: dict, versions: list[dict]) -> tuple[list[tuple[str, str]], str]:
+    """Which versions a known link (an I3 /v1/nfo/known row) attaches to, by its name: ([(version id, match kind)],
+    why none does). Each version is {"id", "release": Release, "files": its files' names, "size", "infohashes": set},
+    with "stand_in" and "season" as _unit gives them. The row's nas_path is never used: sorter paths predate the
+    folder move and the renames. The release a version's own file came as is attached whatever it is; one whose
+    identity stays unknown (another year, a shortened title) to none: nothing here would settle it."""
+    h, name = str(row.get("infohash") or "").lower(), str(row.get("name") or "")
     if any(h in (v.get("infohashes") or ()) for v in versions):
-        return []
-    name = _plain_name(row.get("name"))
-    same = [(v["id"], "exact") for v in versions if name and _plain_name(v.get("release_name")) == name]
+        return [], "already a link"
+    same = [(v["id"], "exact") for v in versions if any(own_release(name, f) for f in v["files"])]
     if same:
-        return same
-    r = parse_release(row.get("name") or "")
-    out = []
+        return same, ""
+    r = parse_release(name)
+    out, why = [], ""
     for v in versions:
-        kind, states = match_detail(v["release"], r, cand_name=row.get("name") or "", nas_size=v.get("size"))
+        kind, states = match_detail(v["release"], r, cand_name=name, nas_size=v.get("size"),
+                                    stand_in=v.get("stand_in", False), season=v.get("season"))
         if kind is not None and states.get("identity") != "unknown":
             out.append((v["id"], kind))
+        else:
+            why = why or (states.get("refused") or "no match" if kind is None else "identity")
+    return out, "" if out else why
+
+
+def _title_keys(title, show, numbers=()):
+    """The keys a title is looked up by: more than it needs, for the match rule has the last word."""
+    from .match import _country, show_title
+    if not show:
+        return {title_key(t) for t in [title, *short_titles(title)]}
+    return {title_key(title), show_title(title, numbers)[0], _country(title, numbers)[0]}
+
+
+def known_index(docs) -> dict:
+    """{(is a show, title key): [(target, doc)]} over (target, doc) pairs, for known_links."""
+    out = {}
+    for target, doc in docs:
+        show = hasattr(doc, "seasons")
+        names = [doc.title, _also(target, doc)] if show else [doc.title]
+        for k in {k for t in names if t for k in _title_keys(t, show, _numbers(target, doc) if show else ())} - {""}:
+            out.setdefault((show, k), []).append((target, doc))
     return out
+
+
+def known_links(ctx, row, index) -> tuple[list[tuple[str, dict]], str]:
+    """The links a past download makes, found by its release name alone: ([(target, link)], why there is none)."""
+    from . import check
+    name = str(row.get("name") or "")
+    if not name.strip():
+        return [], "no name"
+    r = parse_release(name)
+    show = r.season is not None or bool(r.air_date or r.episodes or r.pack)
+    found = {t: d for k in _title_keys(r.title or "", show) for t, d in index.get((show, k), [])}
+    links, whys = [], []
+    for target, doc in found.items():
+        if show:
+            look_up_names(ctx, target, doc, check.now_of(ctx))
+        link, why = _known_link(row, target, doc, ctx.store)
+        if link is None:
+            whys.append(why)
+        else:
+            links.append((target, link))
+    return links, "" if links else (whys or ["not in the library"])[0]
+
+
+def _known_link(row, target, doc, store):
+    """(link, "") for the film, the season or the episodes a past download holds, or (None, why). It is the
+    original download when every file it covers has its name; else it is judged like any other link."""
+    name, h = str(row["name"]), str(row.get("infohash") or "").lower()
+    if h in {(k.infohash or "").lower() for k in doc.history}:
+        return None, "dropped before"
+    if not hasattr(doc, "seasons"):
+        kind, covers = "movie", ""
+        held = [(("", "movie", v.file), [v]) for v in doc.versions if v.file]
+    else:
+        kind, covers, silent = _link_units(name, True, "")
+        if silent:
+            return None, "names no season"
+        here = [(s, [e for e in s.episodes if e.on_nas and e.file]) for s in doc.seasons]
+        if kind == "episode":
+            held = [((e.key, "episode", None), [e]) for _, eps in here for e in eps if unit_held(covers, e.key)]
+        else:
+            held = [((f"S{s.number:02d}", "season", None), eps) for s, eps in here
+                    if eps and _covers(SimpleNamespace(covers=covers), f"S{s.number:02d}")]
+    if not held:
+        return None, "no such episode on the NAS" if kind != "movie" else "no file on the NAS"
+    links = {(k.infohash or "").lower() for k in doc.links}
+    versions = []
+    for (unit, what, file), entries in held:
+        got = _unit(doc, unit, what, file, target=target, store=store)
+        if got is not None:
+            versions.append({"id": (unit, file), "release": got[0], "size": got[1], "infohashes": links, "stand_in": got[5],
+                             "season": got[6], "files": [_base(e.release or e.file) for e in entries if e.made_from is None]})
+    hits, why = attach_known(row, versions)
+    if not hits:
+        return None, why or "no match"
+    entries = [e for _, es in held for e in es]
+    own = all(e.made_from is None and own_release(name, e.release or e.file) == "name" for e in entries)
+    link = {"infohash": h, "uri": public_magnet(h, name, row.get("magnet"), row.get("trackers")), "name": name,
+            "size": row.get("size"), "kind": kind, "covers": covers, "covers_from": "name", "status": "unchecked",
+            "match": hits[0][1], "found": {"how": "original-download" if own else "known-record", "at": str(row.get("first_seen") or "")}}
+    if own and len(entries) == 1:
+        quality = Quality.from_release(parse_release(name), source_from="name")
+        _fill_unknown(quality, entries[0].quality)
+        link["quality"] = asdict(quality)
+    return link, ""
 
 
 # The live queue behind /v1/nfo/live/* (W5 searches these sites from the Mac's browser; I3).
@@ -706,6 +785,7 @@ def _unit_of(doc, unit, kind, file, listed=None):
         stand_in = _unknown_master(v)
         if stand_in:
             nas, size = _master_release(v.file, "movie"), None
+            nas = replace(nas, title=nas.title or doc.title, year=nas.year or doc.year)     # a plain name gives neither
         else:
             made = v.made_from.release if v.made_from and v.made_from.release else ""
             nas = parse_release(_base(made or v.release or v.file))

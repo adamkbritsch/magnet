@@ -45,15 +45,28 @@ class ImportKnownTest(unittest.TestCase):
             rc = import_known.main(argv, post=post)
         return rc, buf.getvalue()
 
-    def test_dry_run_posts_nothing_and_prints_counts_only(self):
+    def test_dry_run_asks_what_would_happen_and_prints_counts_only(self):
         path = self.write([tsv_row(n) for n in range(5)])
-        posted = []
-        rc, out = self.run_main([path, "--dry-run"], posted.append)
-        self.assertEqual((rc, posted), (0, []))
-        self.assertIn("rows 5", out)
-        self.assertNotIn("Example", out)
-        self.assertNotIn("/queue/", out)
-        self.assertNotIn("example.invalid", out)
+        bodies = []
+
+        def post(body):
+            bodies.append(body)
+            return {"attached": 1, "original": 1, "unmatched": len(body["dry_run"]) - 1,
+                    "why": {"resolution": 1, "not in the library": len(body["dry_run"]) - 2}}
+        rc, out = self.run_main([path, "--dry-run", "--chunk", "3"], post)
+        self.assertEqual((rc, [list(b) for b in bodies]), (0, [["dry_run"], ["dry_run"]]), "never rows: nothing is imported")
+        self.assertEqual(out, "dry run, nothing imported: rows 5, attached 2 (2 original downloads), unmatched 3\n"
+                              "  resolution 2\n  not in the library 1\n")
+
+    def test_a_dry_run_on_an_older_service_says_so_and_imports_nothing(self):
+        path = self.write([tsv_row(n) for n in range(5)])
+
+        def post(body):
+            self.assertNotIn("rows", body)
+            raise RuntimeError("400: rows must be a list")
+        rc, out = self.run_main([path, "--dry-run"], post)
+        self.assertEqual(rc, 1)
+        self.assertIn("stopped after 0 of 5 rows", out)
 
     def test_chunks_of_200(self):
         path = self.write([tsv_row(n) for n in range(450)])

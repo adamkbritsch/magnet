@@ -296,6 +296,8 @@ class OwnRelease(unittest.TestCase):
         self.own("", film, "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265-ABC", "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265", "A.Film.2019.1080p.WEB-DL.x265-GRP",
                  "A.Film.2019.WEB-DL.DDP5.1.H.265-GRP", "A.Film.2018.2160p.WEB-DL.DDP5.1.H.265-GRP", "A.Film.2019.2160p.BluRay.x265-GRP",
                  "A.Film.2019.Extended.2160p.WEB-DL.DDP5.1.H.265-GRP", "A.Film.2019.2160p.WEB-DL.TrueHD.7.1.H.265-GRP")
+        self.own("", film, "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265-GRP.exe", "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265.7z-GRP")
+        self.own("said", "A Film (2019) [1080p BluRay x264 DTS 5.1]-GRP.mkv", "A.Film.2019.1080p.BluRay.x264.DTS.5.1-GRP")   # the same letters
         self.own("", film.replace("]-GRP", "]"), "A.Film.2019.2160p.WEB-DL.DDP5.1.H.265-GRP")
         self.own("said", "A Film (2019) [1080p WEBRip x264 AC3 2.0]-GRP.mkv", "A.Film.2019.V2.1080p.HDTS.English.Mic.Audio.x264-GRP")
         fixed = "A Film (2019) [1080p WEB-DL x264 DDP 5.1 REPACK]-GRP.mkv"

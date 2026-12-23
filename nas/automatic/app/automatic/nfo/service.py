@@ -140,13 +140,29 @@ class Nfo:
 
     # -- known records (W4's import, I3) ------------------------------------------------
     def known(self, body):
-        rows = (body or {}).get("rows")
+        """{"rows": [...]} attaches each record to the files it is for; {"dry_run": [...]} says what that would do and
+        queues nothing (a key of its own: a service that doesn't know it refuses it, and imports nothing). A record
+        is found by its release name (search.known_links), else by its nas_path."""
+        from .search import known_links
+        body = body or {}
+        dry = "dry_run" in body
+        rows = body.get("dry_run" if dry else "rows")
         if not isinstance(rows, list):
             raise ValueError("rows must be a list")
-        attached = unmatched = 0
-        masters = None
+        attached = unmatched = original = 0
+        masters = index = None
+        whys = {}
         for r in rows:
-            got = None
+            got, why = None, "not a record"
+            if isinstance(r, dict) and r.get("infohash") and not r.get("made_from"):
+                index = self._by_title() if index is None else index
+                links, why = known_links(self.ctx, r, index)
+                if links:
+                    attached += 1
+                    original += any(ln["found"]["how"] == "original-download" for _, ln in links)
+                    for target, ln in links if not dry else ():
+                        self.ctx.enqueue(queue.link(target, ln["covers"], ln))
+                    continue
             made = r.get("made_from") if isinstance(r, dict) and isinstance(r.get("made_from"), dict) else None
             # A made_from row may have no torrent (P9): it sets the master's made_from and adds no link.
             if isinstance(r, dict) and r.get("name") and (r.get("infohash") or made) and r.get("nas_path"):
@@ -157,11 +173,13 @@ class Nfo:
                     got = hits[0] if len(hits) == 1 else None
                 else:
                     got = self._entry(str(r["nas_path"]))
-            if got is None or not self._attach(r, *got):
+            if got is None or not self._attach(r, *got, dry=dry):
                 unmatched += 1
+                whys[why] = whys.get(why, 0) + 1
             else:
                 attached += 1
-        return {"attached": attached, "unmatched": unmatched}
+        out = {"attached": attached, "unmatched": unmatched}
+        return dict(out, original=original, why=whys) if dry else out
 
     def _read(self, target):
         try:
@@ -179,6 +197,11 @@ class Nfo:
         entry = next((e for e in _all_entries(doc) if e.file == rel), None) if doc else None
         return (where[0], doc, entry) if entry else None
 
+    def _by_title(self):
+        from .search import known_index
+        docs = ((i["path"], self._read(i["path"])) for i in self.ctx.store.nfo_items())
+        return known_index((target, doc) for target, doc in docs if doc is not None)
+
     def _by_basename(self):
         out = {}
         for item in self.ctx.store.nfo_items():
@@ -188,7 +211,7 @@ class Nfo:
                     out.setdefault(os.path.basename(e.file), []).append((item["path"], doc, e))
         return out
 
-    def _attach(self, r, target, doc, entry):
+    def _attach(self, r, target, doc, entry, dry=False):
         name, infohash = str(r["name"]), str(r.get("infohash") or "").lower()
         made = r.get("made_from") if isinstance(r.get("made_from"), dict) else None
         is_show = not isinstance(doc, MovieDoc)
@@ -208,7 +231,8 @@ class Nfo:
         if made:
             link.update(made_from={"release": str(made.get("release") or ""), "by": str(made.get("by") or "")},
                         for_file=entry.file)
-        self.ctx.enqueue(queue.link(target, covers, link))
+        if not dry:
+            self.ctx.enqueue(queue.link(target, covers, link))
         return True
 
     # -- the score's weak items (W2's redownload list) ----------------------------------

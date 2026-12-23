@@ -298,6 +298,28 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": rows}), (200, {"attached": 0, "unmatched": 2}))
         self.assertNotIn("link", [k for k, _ in self.rows()])
 
+    def test_known_finds_a_record_by_its_name_when_its_path_does_not(self):
+        self.written(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        show = f"{TV}/Example Show (2015)"
+        name = "Example.Show.S01E01.The.Pier.1080p.WEB-DL.DDP5.1.H.264-GRP"
+        self.written(f"{show}/Season 01/{name}.mkv")
+        gone = "/queue/Disk2/Downloads/old name.mkv"
+        rows = [self.row("c", "Quiet.Bay.2015.1080p.BluRay.x264.DTS.5.1-ABC", gone), self.row("d", name, ""),
+                self.row("e", "Quiet.Bay.2015.720p.WEB-DL.DD5.1-GRP", ""), self.row("f", "Other.Film.2001.1080p.BluRay-GRP", "")]
+        want = {"attached": 2, "unmatched": 2, "original": 1, "why": {"not in the library": 1, "resolution": 1}}
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"dry_run": rows}), (200, want))
+        self.assertNotIn("link", [k for k, _ in self.rows()], "a dry run queues nothing")
+        self.assertEqual(self.call("POST", "/v1/nfo/known", {"rows": rows}), (200, {"attached": 2, "unmatched": 2}))
+        self.writer.tick()
+        [film], [ep] = self.doc(f"{MOVIES}/Quiet Bay (2015)").links, self.doc(show).links
+        self.assertEqual((film.infohash, film.found.how), ("c" * 40, "known-record"))
+        self.assertEqual((ep.infohash, ep.found.how, ep.covers), ("d" * 40, "original-download", "S01E01"))
+        self.assertEqual(self.doc(show).seasons[0].episodes[0].covered_by, ep.id)
+
+    def test_known_refuses_a_body_that_is_neither(self):
+        for body in ({}, {"rows": "x"}, {"dry_run": True}):
+            self.assertEqual(self.call("POST", "/v1/nfo/known", body)[0], 400)
+
     # -- weak, live, attention -----------------------------------------------------------
     def test_weak_lists_scored_items_below_the_threshold(self):
         self.store.nfo_index(f"{MOVIES}/A (2001)", "movie", 40, "one seeder", 1, 1)

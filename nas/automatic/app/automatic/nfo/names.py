@@ -238,9 +238,10 @@ def own_release(name, file):
     among them. Else "". A master was made here: never a download."""
     file = (file or "").rsplit("/", 1)[-1]
     ours, theirs = _less_tags(file), _less_tags(name)
-    if is_visionary_master(file) or not (QUALITY_RE.search(ours) and QUALITY_RE.search(theirs)):
+    if is_visionary_master(file) or _NO_VIDEO.search(theirs) or not (QUALITY_RE.search(ours) and QUALITY_RE.search(theirs)):
         return ""
-    if _folded(ours) == _folded(theirs):
+    renamed = bool(CANONICAL.match(ours))
+    if not renamed and _folded(ours) == _folded(theirs):
         return "name"
     f, r = parse_release(file), parse_release(name or "")
     if r.pack == "season-pack":
@@ -249,7 +250,7 @@ def own_release(name, file):
                 and _folded(ours[:key.start()]) == _folded(theirs[:term.start()])
                 and _folded(ours[key.end():]).endswith(_folded(theirs[term.end():])))
         return "name" if same else ""
-    if not CANONICAL.match(ours) or not f.group or not r.group or f.group.casefold() != r.group.casefold():
+    if not renamed or not f.group or not r.group or f.group.casefold() != r.group.casefold():
         return ""
     heard = {codec for codec, _ in tracks(r)}
     same = (title_key(f.title) == title_key(r.title) and f.year == r.year and f.resolution and f.resolution == r.resolution
