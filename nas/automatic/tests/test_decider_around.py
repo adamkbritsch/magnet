@@ -55,6 +55,18 @@ class What(Here):
                          {"type": "track", "guid": "plex://track/9"}]
         self.assertEqual(self.around().playing, {"plex://show/21", "plex://movie/11"})
 
+    def test_a_past_moment(self):
+        """Who watched then, and what Visionary worked on, isn't known any more: nobody is asked."""
+        folder = self.show(21, "Example Show")
+        self.lists = {folder: EpisodeList("sonarr", "x", 30, (listed(1, 1, -900), listed(2, 1, -20)))}
+        self.film(11, "Example Film", addedAt=NOW - 10 * DAY)
+        self.sessions, self.visionary = None, Visionary(busy=[folder])
+        facts, around = self.surroundings()(NOW - 40 * DAY)
+        self.assertEqual((set(facts.titles), around.at, around.today), ({"plex://show/21"}, NOW - 40 * DAY, TODAY - timedelta(days=40)))
+        self.assertEqual((around.playing, around.visionary, self.visionary.refreshed), (frozenset(), frozenset(), 0))
+        self.assertEqual(around.seasons, {"plex://show/21": (2, TODAY - timedelta(days=20))})
+        self.assertEqual(next(iter(around.holidays)), "Easter")
+
     def test_sessions_that_do_not_answer_are_not_known(self):
         def none():
             raise OSError("no answer")

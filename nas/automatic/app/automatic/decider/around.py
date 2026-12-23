@@ -2,6 +2,7 @@
 works on, and how much the coming episodes will take."""
 import os
 from collections import Counter
+from datetime import datetime
 
 from ..plays import _play
 from .clock import US_DAYS, next_days
@@ -18,11 +19,13 @@ class Surroundings:
         self.gatherer, self.sessions, self.lists, self.followed = gatherer, sessions, lists, followed
         self.visionary, self.files, self.days, self.whole = visionary, files, days or US_DAYS, gatherer.whole
 
-    def __call__(self):
-        """(the Facts, what is Around them) now; NotKnown when Plex gives no whole answer."""
-        facts, clock = self.gatherer.gather(), self.gatherer.clock
-        today = clock.now().date()
-        return facts, Around(facts.at, today, self._playing(), visionary=self._worked_on(facts), seasons=self._seasons(facts, today),
+    def __call__(self, at=None):
+        """(the Facts, what is Around them) now; NotKnown when Plex gives no whole answer. at: as they were at that moment. Who watched then,
+        and what Visionary worked on, isn't known any more: it counts as nobody and nothing."""
+        facts, clock = self.gatherer.gather(at), self.gatherer.clock
+        today = clock.now().date() if at is None else datetime.fromtimestamp(at, clock.zone).date()
+        playing, worked_on = (self._playing(), self._worked_on(facts)) if at is None else (frozenset(), frozenset())
+        return facts, Around(facts.at, today, playing, visionary=worked_on, seasons=self._seasons(facts, today),
                              holidays=next_days(today, self.days), kinds=dict(Counter(words[0] for t in facts.titles.values() if (words := genres(t.genres)))),
                              zone=clock.zone)
 
