@@ -11,7 +11,7 @@ from dataclasses import replace
 from automatic.nfo import queue, search
 from automatic.nfo.doc import Episode, Link, Quality, Season, ShowDoc, UniqueId, read_doc, render
 from automatic.nfo.episodes import ListUnavailable
-from automatic.nfo.lists import Lists
+from automatic.nfo.lists import FILLED_KEY, Lists
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.release import parse_release
 from automatic.nfo.service import NfoContext
@@ -35,7 +35,8 @@ class FakeSonarr:
         self.files, self.aired = {}, {}         # {(season, number): its file's path}, {(season, number): its air date}
 
     def add(self, id, tvdb, path, *episodes):
-        self.series.append({"id": id, "tvdbId": tvdb, "title": "Example Show", "path": path, "runtime": 44})
+        self.series.append({"id": id, "tvdbId": tvdb, "title": "Example Show", "path": path, "runtime": 44,
+                            "status": "ended"})
         self.episodes[id] = list(episodes)
 
     def get(self, path, **params):
@@ -55,13 +56,13 @@ class FakeTVMaze:
     """{tvdb id: [(season, number)]}, or an exception for every call."""
 
     def __init__(self):
-        self.shows, self.calls, self.error = {}, [], None
+        self.shows, self.calls, self.error, self.status = {}, [], None, "Ended"
 
     def show(self, tvdb, imdb):
         self.calls.append((tvdb, imdb))
         if self.error:
             raise self.error
-        return {"id": int(tvdb), "averageRuntime": 44} if tvdb in self.shows else None
+        return {"id": int(tvdb), "averageRuntime": 44, "status": self.status} if tvdb in self.shows else None
 
     def episodes(self, show_id):
         return [{"name": f"T {s}x{n}", "season": s, "number": n, "type": "regular", "airdate": "2011-01-03", "runtime": 44}
@@ -180,6 +181,66 @@ class Refresh(Base):
         self.now += DAY
         self.refresh()
         self.assertEqual(self.off(), {"S01E02": ""})
+
+    def test_a_running_show_is_asked_for_every_day_an_ended_one_every_week(self):
+        self.put(SHOW, ep("S01E01"))
+        self.put(f"{TV}/Other Show", ep("S01E01"), tvdb="100002")
+        self.put(f"{TV}/Unknown Show", ep("S01E01"), tvdb="100003")
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1))
+        self.sonarr.series[0]["status"] = "continuing"
+        self.tvmaze.shows["100002"] = [(1, 1)]
+        self.assertEqual(self.lists.tick(), 3)
+        self.assertEqual([self.lists.get(t)[0].ended for t in (SHOW, f"{TV}/Other Show")], [False, True])
+        self.now += DAY - 1
+        self.assertEqual(self.lists.tick(), 0, "a day, not less")
+        self.now += 1
+        self.tvmaze.calls.clear()
+        self.assertEqual((self.lists.tick(), self.tvmaze.calls), (1, []), "the one that runs")
+        self.now += 6 * DAY
+        self.assertEqual(self.lists.tick(), 3)
+
+    def test_an_ended_show_that_gets_a_date_is_asked_for_daily_until_it_has_aired(self):
+        day = lambda ago: datetime.datetime.fromtimestamp(self.now - ago * DAY, datetime.timezone.utc).strftime("%Y-%m-%d")
+        self.put(SHOW, ep("S01E01"))
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1), (1, 2))
+        self.sonarr.aired[1, 2] = day(-1)
+        got = []
+        for _ in range(4):
+            self.refresh()
+            got.append((self.lists.get(SHOW)[0].ended, self.off()))
+            self.now += DAY
+        self.assertEqual(got, [(False, {}), (False, {}), (False, {}), (True, {"S01E02": ""})],
+                         "its last episode is listed as missing before the show is left for a week")
+        self.assertEqual(self.lists.tick(), 0)
+
+    def test_lists_kept_before_they_said_so_are_all_asked_for_again_once(self):
+        shows = [self.put(f"{TV}/Show {i:02d}", ep("S01E01"), tvdb=str(200000 + i)) for i in range(25)]
+        self.tvmaze.shows.update({str(200000 + i): [(1, 1)] for i in range(24)})        # the last is in neither source
+        self.lists.tick()
+        self.lists.tick()
+        for t in shows[:24]:                    # as they were kept before
+            body = json.loads(self.store.nfo_list(t)["body"])
+            del body["ended"]
+            self.store.nfo_list_set(t, body=json.dumps(body))
+        self.store.put(FILLED_KEY, None)
+        self.now += 60
+        self.assertIsNone(self.lists.get(shows[0])[0].ended, "not known yet")
+        self.assertEqual([self.lists.tick() for _ in range(3)], [20, 5, 0], "at the usual pace, then weekly again")
+        self.assertEqual({self.lists.get(t)[0].ended for t in shows[:24]}, {True})
+
+    def test_a_list_that_fails_while_all_are_asked_for_again_waits_its_hour(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1)]
+        self.lists.tick()
+        self.store.put(FILLED_KEY, None)
+        self.tvmaze.error = ListUnavailable("TVmaze answered 429")
+        self.assertEqual(self.lists.tick(), 0)
+        calls = len(self.tvmaze.calls)
+        self.lists.tick()
+        self.assertEqual(len(self.tvmaze.calls), calls)
+        self.now += 3601
+        self.tvmaze.error = None
+        self.assertEqual(self.lists.tick(), 1)
 
     def test_never_fetched_shows_come_first_and_twenty_a_tick(self):
         self.put(SHOW, ep("S01E01"))

@@ -72,6 +72,9 @@ These come from the design and master plan as they stand now. Where an older lin
 - Files whose names number no episode count as what Plex says they are; when Plex doesn't, the show is in doubt.
 - A `mark` row for a show with no file waits 30 days, then fails with a line in the log.
 - No missing episode is searched until the store's `nfo.search.missing` is true: the owner sees the numbers first.
+- Each list says whether its show has ended (`EpisodeList.ended`): its source says so, and no air date is still to
+  come. Any other status counts as running; `None` is a list kept before this was asked. A running show is asked for
+  daily, an ended one (or one neither source knows) weekly. The first tick after the update makes every list due once.
 
 ## Review Focus
 
@@ -91,7 +94,7 @@ All paths are under `nas/automatic/`.
 | File | Responsibility |
 |---|---|
 | `app/automatic/nfo/episodes.py` | `Listed`, `EpisodeList`, `from_sonarr`, `TVMaze`, `from_tvmaze`, `Held`, `align`, `apply_list` |
-| `app/automatic/nfo/lists.py` | `Lists`: the cache, the weekly refresh, the pins for hand edits, what the writer calls |
+| `app/automatic/nfo/lists.py` | `Lists`: the cache, the daily or weekly refresh, the pins for hand edits, what the writer calls |
 | `app/automatic/nfo/doc.py` | `Episode.listed`, `ShowDoc.cuts`, `ShowDoc.wanted`, `Version.on_nas`, `missing="offloaded"` |
 | `app/automatic/nfo/plexinfo.py` | `PlexLibrary.episodes(relay_folder)`: Plex's title and air date for each file |
 | `app/automatic/store.py` | the `nfo_lists` table; one new `nfo_items` column |

@@ -406,6 +406,10 @@ class Store:
     def nfo_list_move(self, old, new):
         self._exec("UPDATE OR REPLACE nfo_lists SET target=? WHERE target=?", (new, old))
 
+    def nfo_lists_again(self):
+        """Makes every show's list due now."""
+        self._exec("UPDATE nfo_lists SET due=0")
+
     def nfo_lists_due(self, now, limit):
         """The shows whose list is due: never fetched first, then the oldest."""
         return [r["path"] for r in self._rows(

@@ -118,6 +118,26 @@ class Sources(unittest.TestCase):
             with self.assertRaises(ListUnavailable):
                 from_tvmaze(tvmaze(get), {"tvdb": "100001"}, NOW)
 
+    def ended(self, status, *aired):
+        """What Sonarr's list and TVmaze's say of a show with this status and these air dates."""
+        sonarr = from_sonarr(StubSonarr([(1, n, 44, {"airDate": d}) for n, d in enumerate(aired, 1)]),
+                             {**SERIES, **({"status": status} if status else {})}, NOW)
+        show = {**json.loads(_saved("lookup.json")), **({"status": status.title()} if status else {})}
+        eps = [{"name": "", "season": 1, "number": n, "type": "regular", "airdate": d or "", "runtime": 44}
+               for n, d in enumerate(aired, 1)]
+        web = Web({"/lookup": (200, json.dumps(show).encode()), "/shows/9001/episodes": (200, json.dumps(eps).encode())})
+        return sonarr.ended, from_tvmaze(tvmaze(web), {"tvdb": "100001"}, NOW).ended
+
+    def test_a_list_says_whether_its_show_has_ended(self):
+        self.assertEqual(self.ended("ended", "2011-01-03", None), (True, True), "an episode with no date brings nothing")
+        for status in ("continuing", "upcoming", "running", "to be determined", "deleted", ""):
+            self.assertEqual(self.ended(status, "2011-01-03"), (False, False), status)
+
+    def test_an_ended_show_with_a_new_date_is_running_until_that_day_is_over_everywhere(self):
+        day = lambda ago: datetime.datetime.fromtimestamp(NOW - ago * 86400, datetime.timezone.utc).strftime("%Y-%m-%d")
+        self.assertEqual([self.ended("ended", "2011-01-03", day(ago)) for ago in (-20, 0, 1, 2)],
+                         [(False, False), (False, False), (False, False), (True, True)])
+
     def test_a_daily_show_is_keyed_by_air_date(self):
         eps = [{"name": "Monday", "season": 2020, "number": None, "type": "regular", "airdate": "2020-01-06", "runtime": 30}]
         web = Web({"/shows/9001/episodes": (200, json.dumps(eps).encode())})

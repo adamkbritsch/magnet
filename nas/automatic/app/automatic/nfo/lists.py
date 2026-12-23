@@ -1,6 +1,6 @@
-"""Every show's episode list (episodes.py): asked for weekly, kept in the database in Plex's order, and applied to
-its tvshow.nfo by the writer, which calls apply() before it derives and saved() after it wrote. It only lists what
-is missing; nothing here downloads anything."""
+"""Every show's episode list (episodes.py): asked for daily while the show runs and weekly once it has ended, kept in
+the database in Plex's order, and applied to its tvshow.nfo by the writer, which calls apply() before it derives and
+saved() after it wrote. It only lists what is missing; nothing here downloads anything."""
 import copy
 import json
 import time
@@ -12,17 +12,17 @@ from ..sonarr import SonarrError
 from ..sorter import _is_automated_folder
 from . import queue
 from .doc import NfoUnreadable, render
-from .episodes import (EpisodeList, Held, Listed, ListUnavailable, _numbers, align, apply_list, from_sonarr,
+from .episodes import (EpisodeList, Held, Listed, ListUnavailable, _numbers, aired_by, align, apply_list, from_sonarr,
                        from_tvmaze, unnumbered)
 from .units import key_parts
 
-CHECK_EVERY_DAYS = 7
+CHECK_EVERY_DAYS = 7            # a show that has ended, or that neither source knows; one that runs, every day
 PER_TICK = 20                   # shows refreshed in one tick
 RETRY_S = 3600                  # after a source that could not answer
 DAY_S = 86400
-AIRED_S = 2 * DAY_S             # an air date this far back is over everywhere; the clock here is UTC
 OFFLOADED = "-offloaded"        # a TV root of shows that are off the NAS on purpose
 LOGGED_KEY = "nfo.lists.logged"     # {source: when its last failure was logged}
+FILLED_KEY = "nfo.lists.filled"     # True once every list kept before they said whether the show has ended was made due
 
 
 class _Down(Exception):
@@ -84,7 +84,7 @@ class Lists:
             return None
         body = json.loads(row["body"])
         return EpisodeList(row["source"], body["fetched"], body["usual_runtime"],
-                           tuple(Listed(**e) for e in body["episodes"]))
+                           tuple(Listed(**e) for e in body["episodes"]), body.get("ended"))
 
     # ---- what the writer calls ---------------------------------------------------------------
     def apply(self, target, doc):
@@ -101,7 +101,7 @@ class Lists:
         if not (fetched or away or doc.cuts):
             return                              # not asked for yet
         was = doc.episode_list
-        apply_list(doc, self._list(row) if fetched else None, time.strftime("%Y-%m-%d", time.gmtime(self.ctx.clock() - AIRED_S)),
+        apply_list(doc, self._list(row) if fetched else None, aired_by(self.ctx.clock()),
                    pins, tuple(others.values()), self._carries(target, others), away)
         if not fetched:
             doc.episode_list = was
@@ -197,6 +197,9 @@ class Lists:
         """Refresh the shows whose list is due, never-fetched first, then the oldest; how many were."""
         if self.store.get("paused", False):
             return 0
+        if not self.store.get(FILLED_KEY):
+            self.store.nfo_lists_again()
+            self.store.put(FILLED_KEY, True)
         done, down, series = 0, set(), None
         for target in self.store.nfo_lists_due(self.ctx.clock(), PER_TICK):
             if self.ctx.streaming():
@@ -266,10 +269,11 @@ class Lists:
         if lst is not None:
             rows = [replace(r, file=r.file and (self.ctx.paths.from_sonarr(r.file) or r.file)) for r in lst.episodes]
             lst = align(replace(lst, episodes=tuple(rows)), held)
-            body = json.dumps({"fetched": lst.fetched, "usual_runtime": lst.usual_runtime,
+            body = json.dumps({"fetched": lst.fetched, "usual_runtime": lst.usual_runtime, "ended": lst.ended,
                                "episodes": [{**asdict(r), "file": at.get(r.key, "")} for r in lst.episodes],
                                "held": sorted({h.key for h in held}), "unnumbered": sorted(loose.values())})
-        self.store.nfo_list_set(target, source=lst.source if lst else "none", fetched=now, due=now + self.every_s, body=body)
+        due = now + (self.every_s if lst is None or lst.ended else DAY_S)
+        self.store.nfo_list_set(target, source=lst.source if lst else "none", fetched=now, due=due, body=body)
         self.store.nfo_enqueue(*queue.episodes(target, f"list@{now}"))
         return True
 

@@ -30,6 +30,7 @@ CUT_NAMED, CUT_UNNAMED = 1.5, 1.25      # longer than its listed episodes by thi
 # A title that says only which number it is, or that there is none yet.
 NO_TITLE = re.compile(r"(?:episode|ep|part|chapter)?\d*|tba|tbd")
 SPECIALS_DIR = re.compile(r"(?i)specials?|season[\s._-]*0+")
+AIRED_S = 2 * 86400     # an air date this far back is over everywhere; the clock here is UTC
 
 
 class ListUnavailable(Exception):
@@ -58,10 +59,22 @@ class EpisodeList:
     fetched: str
     usual_runtime: int | None
     episodes: tuple
+    ended: bool | None = None       # its source says so and no air date is still to come; None: kept before it was asked
 
 
 def _iso(now):
     return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
+
+
+def aired_by(now):
+    """The last air date that is over everywhere (YYYY-MM-DD)."""
+    return time.strftime("%Y-%m-%d", time.gmtime(now - AIRED_S))
+
+
+def _ended(status, episodes, now):
+    """Whether a show has ended: any other status, or none, is one that still runs."""
+    over = aired_by(now)
+    return (status or "").lower() == "ended" and all(e.aired <= over for e in episodes)
 
 
 # ---- Sonarr ------------------------------------------------------------------------------
@@ -80,7 +93,7 @@ def from_sonarr(sonarr, series, now):
         out.append(Listed(episode_key(season, (number,), None), season, number, e.get("absoluteEpisodeNumber"),
                           e.get("title") or "", e.get("airDate") or "", runtime, kind, sure,
                           file=files.get(e.get("episodeFileId"), "")))
-    return EpisodeList("sonarr", _iso(now), usual, tuple(out))
+    return EpisodeList("sonarr", _iso(now), usual, tuple(out), _ended(series.get("status"), out, now))
 
 
 # ---- TVmaze ------------------------------------------------------------------------------
@@ -146,7 +159,8 @@ def from_tvmaze(tvmaze, ids, now):
         else:
             continue
         out.append(Listed(key, season, number, None, e.get("name") or "", aired, e.get("runtime") or None, kind, sure))
-    return EpisodeList("tvmaze", _iso(now), show.get("averageRuntime") or show.get("runtime") or None, tuple(out))
+    return EpisodeList("tvmaze", _iso(now), show.get("averageRuntime") or show.get("runtime") or None, tuple(out),
+                       _ended(show.get("status"), out, now))
 
 
 # ---- in Plex's order ---------------------------------------------------------------------
