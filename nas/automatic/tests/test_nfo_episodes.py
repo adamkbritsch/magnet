@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from automatic.nfo.doc import Episode, MadeFrom, Quality, Season, ShowDoc, UniqueId, derive
 from automatic.nfo.episodes import (EpisodeList, Held, Listed, ListUnavailable, TVMaze, align, apply_list, from_sonarr,
-                                    from_tvmaze, same_show)
+                                    from_tvmaze, named_title, same_show)
 from automatic.nfo.release import parse_release
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "tvmaze")
@@ -161,11 +161,12 @@ def listing(*rows, source="sonarr"):
     return EpisodeList(source, "2026-12-22T00:00:00+00:00", 44, tuple(rows))
 
 
-def on_nas(key, title="", aired="", file=""):
-    """One episode a file holds, with Plex's title and date for it."""
+def on_nas(key, title="", aired="", file="", named=""):
+    """One episode a file holds, with Plex's title and date for it; named: the title in its own name."""
+    file = file or f"Example Show - {key}{' - ' * bool(named)}{named} [1080p].mkv"
     if key[0] != "S":
-        return Held(None, None, key, title, aired, file or f"{key}.mkv")
-    return Held(int(key[1:3]), int(key[4:]), "", title, aired, file or f"{key}.mkv")
+        return Held(None, None, key, title, aired, file)
+    return Held(int(key[1:3]), int(key[4:]), "", title, aired, file)
 
 
 class SameShow(unittest.TestCase):
@@ -209,6 +210,69 @@ class Align(unittest.TestCase):
         got = align(listing(row("S01E01", "Homecoming", "2010-01-04"), row("S03E01", "Arrival", "2012-01-04")),
                     [on_nas("S03E05", "Homecoming", "2012-02-01")])
         self.assertEqual(self.keys(got), [("S01E01", "", True), ("S03E01", "", True)], "a year apart: another episode")
+
+    def test_a_title_in_the_files_own_name_comes_before_plexs(self):
+        got = align(listing(row("2016-08-19", "Sports Day", "2016-08-19", "special"), row("S02E01", "Walkout", "2016-09-22"),
+                            row("S02E02", "First Shift", "2016-09-29"), row("S02E03", "Pins & Needles", "2016-10-06")),
+                    [on_nas("S02E01", "Sports Day", "2016-08-19", named="Walkout"),        # Plex counts the special as the first
+                     on_nas("S02E02", "Walkout", "2016-09-22", named="First Shift")])
+        self.assertEqual(self.keys(got), [("2016-08-19", "", True), ("S02E01", "", True), ("S02E02", "", True), ("S02E03", "", True)])
+
+    def test_a_title_in_the_files_own_name_comes_before_its_number_and_sonarrs_record(self):
+        f = "Season 05/Example Show - S05E02 - The Idle Day [1080p].mkv"
+        rows = (row("S05E02", "The Repeat", "2016-09-05", file=f), row("S05E04", "The Idle Day", "2016-09-15"))
+        for plex in (("The Repeat", "2016-09-05"), ("", "")):
+            got = align(listing(*rows), [on_nas("S05E02", *plex, file=f)])
+            self.assertEqual(self.keys(got), [("2016-09-05", "S05E02", False), ("S05E02", "S05E04", True)])
+
+    def test_sonarrs_record_does_not_take_what_another_files_name_settled(self):
+        other = "Season 05/Example Show - S05E04 [1080p].mkv"
+        got = align(listing(row("S05E02", "The Repeat", "2016-09-05"), row("S05E04", "The Idle Day", "2016-09-15", file=other)),
+                    [on_nas("S05E02", "The Repeat", "2016-09-05", named="The Idle Day"), on_nas("S05E04", file=other)])
+        self.assertEqual(self.keys(got), [("2016-09-05", "S05E02", False), ("S05E02", "S05E04", True)])
+
+    def test_sonarrs_record_still_places_the_second_episode_of_a_file_named_after_its_first(self):
+        f = "Season 01/Example Show - S01E01 - Alpha.mkv"
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04", file=f), row("S01E02", "Bravo", "2010-01-04", file=f)),
+                    [on_nas("S01E01", "Alpha", "2010-01-04", file=f)])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E01", "S01E02", True)])
+
+    def test_a_file_of_two_episodes_is_not_named_after_one(self):
+        f = "Season 01/Example Show - S01E01-E02 - Bravo.mkv"
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-04")),
+                    [on_nas("S01E01", file=f), on_nas("S01E02", file=f)])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True)])
+
+    def test_a_named_title_that_fits_no_row_or_two_settles_nothing(self):
+        rows = (row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Alpha", "2010-01-11"), row("S01E03", "Charlie", "2010-01-18"))
+        got = align(listing(*rows), [on_nas("S01E02", "Alpha", "2010-01-11", named="Alpha"), on_nas("S01E03", "Charlie", "2010-01-18", named="Delta")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True), ("S01E03", "", True)])
+
+    def test_a_title_of_many_digits_is_a_title(self):
+        rows = (row("S01E14", "10110111", "1988-02-01"), row("S01E15", "Long Night", "1988-02-08"))
+        got = align(listing(*rows), [on_nas("S01E15", "Long Night", "1988-02-08", named="10110111")])
+        self.assertEqual(self.keys(got), [("S01E15", "S01E14", True), ("1988-02-08", "S01E15", False)])
+
+    def test_two_files_named_after_one_episode_place_only_the_first(self):
+        rows = (row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-11"))
+        got = align(listing(*rows), [on_nas("S01E01", named="Alpha"), on_nas("S01E02", named="Alpha")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True)])
+
+    def test_the_title_in_a_files_name(self):
+        for name, title in (("Example Show - S01E23 - Paper Thin [1080p BluRay x265]-GRP", "Paper Thin"),
+                            ("Example.Show.S03E09.To.Paint.a.Fence.2160p.ATVP.WEB-DL.DDP5.1", "To Paint a Fence"),
+                            ("Example Show (2005) - S07E12 - The Lanterns (1080p BluRay)", "The Lanterns"),
+                            ("Example_Show_S01E04_Kestrel", "Kestrel"), ("Example Show 2x05 Harbour Day", "Harbour Day"),
+                            ("27 Letters On the Door", "Letters On the Door"), ("Example Show S02 E01 Arrival", "Arrival"),
+                            ("Example Show - S01E05-E06 - Alpha and Bravo", "Alpha and Bravo"),
+                            ("Example Show - S02E12 - Stand Off (2) [720p]", "Stand Off (2)"),
+                            ("Example Show S06E04 Harbour Day Part 2 HDTV", "Harbour Day Part 2"),
+                            ("Example Show (2005) - S07E22 - Cloud Kings HDR10 DV upscaled", "Cloud Kings"),
+                            ("Example Show - S01E15 - 10110111 [1080p]", "10110111"),
+                            ("Example Show - S01E02 [1080p]", ""), ("Example Show S01E02 1080p WEB-DL", ""), ("Example Show", ""),
+                            ("Example Show - 2011-01-03 - Monday", "Monday")):
+            with self.subTest(name):
+                self.assertEqual(named_title(f"Season 01/{name}.mkv"), title)
 
     def test_two_swapped_episodes_are_both_present(self):
         got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-04")),

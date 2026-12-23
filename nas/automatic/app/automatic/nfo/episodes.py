@@ -28,9 +28,16 @@ TARGET_ATTRS = ("resolution", "source", "source_from", "hdr", "dv", "codec", "bi
 MEASURED_ATTRS = tuple(f.name for f in fields(Quality) if f.name not in TARGET_ATTRS)   # only a file here had these
 CUT_NAMED, CUT_UNNAMED = 1.5, 1.25      # longer than its listed episodes by this: a file holds others too
 # A title that says only which number it is, or that there is none yet.
-NO_TITLE = re.compile(r"(?:episode|ep|part|chapter)?\d*|tba|tbd")
+NO_TITLE = re.compile(r"(?:episode|ep|part|chapter)?\d{0,4}|tba|tbd")
 SPECIALS_DIR = re.compile(r"(?i)specials?|season[\s._-]*0+")
 AIRED_S = 2 * 86400     # an air date this far back is over everywhere; the clock here is UTC
+# An episode's title in its file's name starts after its number or air date (or the bare number the name starts with),
+# and ends at a bracket that says more than which part it is, or at a release's first tag.
+NUMBERED = (re.compile(r"(?i)\b(?:s\d{1,2} ?e\d{1,3}(?:-?e?\d{1,3})*|\d{1,2}x\d{2,3}|\d{4}[- ]\d\d[- ]\d\d) "),
+            re.compile(r"^\d{1,3} "))
+TITLE_ENDS = re.compile(r"(?i)\[|\((?!(?:part |pt )?(?:\d{1,2}|[ivx]+)\))|\b(?:\d{3,4}[pi]|web|web-?dl|web-?rip|blu-?ray|"
+                        r"bdrip|brrip|dvd|dvdrip|hdtv|remux|amzn|nf|dsnp|hulu|hmax|atvp|remastered|repack|proper|"
+                        r"upscaled|hdr\d*|dv|[xh] ?26[45]|hevc)\b")
 
 
 class ListUnavailable(Exception):
@@ -180,6 +187,13 @@ class Held:
         return self.date or episode_key(self.season, (self.number,), None)
 
 
+def named_title(file):
+    """The episode's title in its file's own name; "" when there is none."""
+    name = re.sub(r"[._\s]+", " ", file.rsplit("/", 1)[-1].rsplit(".", 1)[0]) + " "
+    m = next((m for m in (p.search(name) for p in NUMBERED) if m), None)
+    return TITLE_ENDS.split(name[m.end():], maxsplit=1)[0].strip(" -") if m else ""
+
+
 def _letters(name):
     """A name to compare: no case, accents, punctuation or leading article."""
     t = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))
@@ -239,9 +253,10 @@ def _same_episode(h, row):
 
 def align(lst, held):
     """The list with each row's key in Plex's order, which the .nfo's keys follow. A row is a file's episode when
-    Sonarr's own record says so, else when title and air date do, else by its number while nothing speaks against
-    it, else when the two are alone on their air date. A row no file holds keeps its number, unless a file has that
-    number: then only its air date names it, and it is unsure, as it is when Sonarr has a file for it."""
+    the title in the file's own name fits it alone (Plex and Sonarr go by the number, which can follow another
+    order), else when Sonarr's own record says so, else when title and air date do, else by its number while nothing
+    speaks against it, else when the two are alone on their air date. A row no file holds keeps its number, unless a
+    file has that number: then only its air date names it, and it is unsure, as it is when Sonarr has a file for it."""
     rows, held = lst.episodes, tuple(held)
     if not held:
         return lst
@@ -263,12 +278,24 @@ def align(lst, held):
     files = {}
     for h in held:
         files.setdefault(h.file, []).append(h)
-    placed = set()                                      # (file, key) of what Sonarr's own record places
+    record = {}                                         # file -> the rows Sonarr has it for
     for i, r in enumerate(rows):
         if r.file in files:
-            h = next((h for h in files[r.file] if own(h) == i), files[r.file][0])
-            at[i] = h.key
+            record.setdefault(r.file, []).append(i)
+    placed = set()                                      # (file, key) of what its own name or Sonarr's record places
+    for h in held:
+        fits = by_title.get(_plain(named_title(h.file)), ()) if len(files[h.file]) == 1 else ()
+        if len(fits) == 1 and free(fits[0], h):
+            at[fits[0]] = h.key
             placed.add((h.file, h.key))
+            if fits[0] not in record.get(h.file, ()):
+                record.pop(h.file, None)                # Sonarr went by the number
+    for file, mine in record.items():
+        for i in mine:
+            h = next((h for h in files[file] if own(h) == i), files[file][0])
+            if free(i, h):
+                at[i] = h.key
+                placed.add((h.file, h.key))
     unsure = []
     for h in held:                                      # what a title settles comes before a bare number
         if (h.file, h.key) in placed:

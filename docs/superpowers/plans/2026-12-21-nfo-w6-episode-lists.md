@@ -79,6 +79,9 @@ These come from the design and master plan as they stand now. Where an older lin
   looked up by folder: one id both have must agree; with none to compare, the title and the year must both agree.
 - A list that changes takes back what the one before it wrote: its titles and dates, and the entries made from it that
   the new one lacks. What was set by hand, and what a file that was here left, stays. (`was` in the kept list.)
+- Plex names a file by its number alone, and so does Sonarr, so neither knows a file numbered in another order. In
+  `align` the title in the file's own name (`named_title`) comes first when it fits exactly one row and the file holds
+  one episode; then Sonarr's record and the rest, as before. A title of five digits or more counts as a title.
 
 ## Review Focus
 
