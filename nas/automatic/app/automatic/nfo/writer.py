@@ -609,6 +609,12 @@ class NfoWriter:
             with os.scandir(folder) as it:
                 found = {e.name: e.stat(follow_symlinks=False) for e in it if e.name not in names}
             return {name: (st.st_size, st.st_mtime_ns) for name, st in found.items()}
+
+        def unchanged():
+            try:
+                return others() == there
+            except OSError:
+                return False                            # not sure: a refresh too many is better than a subtitle Plex misses
         try:
             there, was = others(), os.stat(folder)      # in this order: what lands in between is seen below
         except OSError:
@@ -617,9 +623,9 @@ class NfoWriter:
             yield
         finally:
             try:
-                if was and others() == there:
+                if was and unchanged():
                     os.utime(folder, ns=(was.st_atime_ns, was.st_mtime_ns))
-                    if others() != there:               # it landed just before that
+                    if not unchanged():                 # it landed just before that
                         os.utime(folder)
             except OSError as e:
                 if target not in self._timeless:

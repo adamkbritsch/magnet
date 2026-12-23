@@ -202,6 +202,31 @@ class Writer(WriterFixture):
             self.assertEqual(self.w.tick(), 1)
         self.assertEqual(read_doc(self.nfo(t)).title, "Quiet Bay")
 
+    def test_a_folder_that_cannot_be_looked_at_again_stays_new(self):
+        """Not sure whether something came in: one refresh too many can be put right, a subtitle Plex missed goes unseen."""
+        scandir, replace = os.scandir, os.replace
+        for fails in (1, 2):                        # the look after the write, and the one after the time was set back
+            t, folder = self.old_folder(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "Quiet Bay")
+            self.store.nfo_enqueue(*queue.keep(t, Keep("watching", "2027-04-20", f"2027-08-2{fails}", "magnet"), str(fails)))
+            looks = None                            # counted from the write on
+
+            def written(*a):
+                nonlocal looks
+                replace(*a)
+                looks = []
+
+            def look(path):
+                if looks is not None:
+                    looks.append(path)
+                    if len(looks) == fails:
+                        raise OSError(5, "no answer")
+                return scandir(path)
+            with mock.patch("automatic.nfo.writer.os.scandir", look), mock.patch("automatic.nfo.writer.os.replace", written):
+                self.assertEqual(self.w.tick(), 1)
+            self.assertEqual(looks, [folder] * fails)
+            self.assertGreater(os.stat(folder).st_mtime, 1_700_000_000, fails)
+        self.assertEqual([e for e in self.events if "keeps no time" in e], [])
+
     def test_a_folder_whose_time_cannot_be_set_is_named_once(self):
         t, _ = self.old_folder(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", "Quiet Bay")
         with mock.patch("automatic.nfo.writer.os.utime", side_effect=PermissionError(1, "no")):
