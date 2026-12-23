@@ -18,8 +18,10 @@ services:
       SONARR_CONFIG: /sonarr/config.xml
       PROWLARR_CONFIG: /prowlarr/config.xml
       PLEX_PREFS: /plex/Preferences.xml
+      VISIONARY_KEY: /keys/visionary-look
     volumes:
       - ./app:/app:ro
+      - ./keys:/keys:ro                # keys other apps write for this one: the folder, so that a new file is seen
       - "${AUTOMATIC_DATA:?set AUTOMATIC_DATA in .env}:/data"
       - "${SONARR_CONFIG_FILE:?set SONARR_CONFIG_FILE in .env}:/sonarr/config.xml:ro"
       - "${PROWLARR_CONFIG_FILE:-/dev/null}:/prowlarr/config.xml:ro"

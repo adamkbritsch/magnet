@@ -518,11 +518,11 @@ class Startup(unittest.TestCase):
         shared = os.path.join(tempfile.mkdtemp(), "magnet", "renames.jsonl")
         self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(shared)))
         on = {"NFO_WRITE": "true", "LIBRARY_MOVE": "true"}
-        self._started({**on, "VISIONARY_URL": "http://mac:1", "VISIONARY_TOKEN": "k", "RENAMES_COPY": shared},
+        self._started({**on, "VISIONARY_URL": "http://mac:1", "VISIONARY_KEY": "/keys/visionary-look", "RENAMES_COPY": shared},
                       plex=("http://127.0.0.1:9", "token"))
         mover = self.api.library_move
-        self.assertEqual((mover.visionary.urls, mover.visionary.headers, mover.visionary.follows),
-                         (["http://mac:1"], {"Authorization": "Bearer k"}, True))
+        self.assertEqual((mover.visionary.urls, mover.visionary.key_file, mover.visionary.follows),
+                         (["http://mac:1"], "/keys/visionary-look", True))
         mover.record(TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)")
         for path in (os.path.join(self.data, "renames.jsonl"), shared):
             with open(path) as f:

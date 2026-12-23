@@ -32,16 +32,24 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
         self.now, self.calls, self.answer = 1_800_000_000.0, [], page()
+        self.key = os.path.join(self.tmp, "visionary-look")
+        self.enter("k\n")
         self.v = self.make()
 
-    def make(self, url="http://mac:1", token="k"):
+    def enter(self, text):
+        """As Visionary writes it: a new file renamed over the old one."""
+        with open(self.key + ".new", "w") as f:
+            f.write(text)
+        os.replace(self.key + ".new", self.key)
+
+    def make(self, url="http://mac:1"):
         def fetch(address, headers):
             self.calls.append((address, headers))
             got = self.answer(address) if callable(self.answer) else self.answer
             if isinstance(got, Exception):
                 raise got
             return got if isinstance(got, bytes) else json.dumps(got).encode()
-        return Visionary(self.store, url, token, fetch=fetch, clock=lambda: self.now, log=lambda m: None, follows=True)
+        return Visionary(self.store, url, self.key, fetch=fetch, clock=lambda: self.now, log=lambda m: None, follows=True)
 
     def why(self, folder=SHOW, files=None, **state):
         self.answer = page(**state)
@@ -206,15 +214,32 @@ class Answers(Base):
         self.assertTrue(v.refresh())
         self.assertEqual(len(self.calls), 3, "the first one answered, so the second is not asked")
 
-    def test_no_key_sends_none_and_none_is_ever_logged(self):
+    def test_a_new_key_counts_at_the_next_check(self):
+        self.v.refresh()
+        self.enter("k2\n")
+        self.v.refresh()
+        self.assertEqual([c[1] for c in self.calls], [{"Authorization": "Bearer k"}, {"Authorization": "Bearer k2"}])
+
+    def test_without_a_key_nothing_is_asked_and_the_saved_answer_stands(self):
+        self.why(keyed_folders=[SHOW])
+        self.calls.clear()
         said = []
-        v = self.make(token="")
-        v.refresh()
-        self.assertEqual(self.calls[-1][1], {})
+        self.v.log = said.append
+        for text in ("", " \n", "two words\n", "two\nlines\n", "k\u00e9y"):
+            self.enter(text)
+            self.assertFalse(self.v.refresh(), text)
+        os.remove(self.key)
+        self.assertFalse(self.v.refresh())
+        self.assertEqual((self.calls, self.v.keyed(SHOW), len(said)), ([], True, 1))
+        self.enter("k\n")
+        self.assertTrue(self.v.refresh())
+
+    def test_the_key_is_never_logged(self):
+        said = []
+        self.enter("secret-key\n")
         self.answer = OSError("refused")
-        v = self.make(token="secret-key")
-        v.log = said.append
-        v.refresh()
+        self.v.log = said.append
+        self.v.refresh()
         self.assertTrue(said and not any("secret-key" in m for m in said), said)
 
     def test_a_mac_that_stays_away_is_logged_once(self):

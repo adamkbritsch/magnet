@@ -263,7 +263,11 @@ class Base(unittest.TestCase):
             if self.page is None:
                 raise OSError("no route")
             return json.dumps(self.page).encode()
-        return Visionary(self.store, "http://mac:1", "", fetch=fetch, clock=lambda: self.now, log=lambda m: None,
+        key = os.path.join(tempfile.mkdtemp(), "visionary-look")
+        self.addCleanup(shutil.rmtree, os.path.dirname(key))
+        with open(key, "w") as f:
+            f.write("k\n")
+        return Visionary(self.store, "http://mac:1", key, fetch=fetch, clock=lambda: self.now, log=lambda m: None,
                          follows=True)
 
     def put(self, rel, data=b"x" * 10):

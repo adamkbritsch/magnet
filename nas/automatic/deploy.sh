@@ -46,6 +46,7 @@ os.chmod(\".env\", 0o600)
 "${SSH[@]}" bash -s <<REMOTE
 set -euo pipefail
 cd '$MAGNET_NAS_DIR'
+mkdir -p keys && chmod 700 keys       # before Docker mounts it: it would make it as root
 DATA=\$(grep '^AUTOMATIC_DATA=' .env | cut -d= -f2-)
 PUIDV=\$(grep '^PUID=' .env | cut -d= -f2-); PGIDV=\$(grep '^PGID=' .env | cut -d= -f2-)
 if [[ ! -d "\$DATA" ]]; then
@@ -69,7 +70,7 @@ def mounts(name):
     except Exception:
         return []
 # The service's own folders inside its container: a library mount there would replace them.
-RESERVED = ("/app", "/data", "/sonarr", "/prowlarr", "/plex")
+RESERVED = ("/app", "/data", "/keys", "/sonarr", "/prowlarr", "/plex")
 def clashes(d):
     return d in ("", "/") or any(d == r or d.startswith(r + "/") or r.startswith(d + "/") for r in RESERVED)
 roots = []

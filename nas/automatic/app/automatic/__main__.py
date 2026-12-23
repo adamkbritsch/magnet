@@ -115,7 +115,7 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
         api.library_move = LibraryMove(
             store, paths, roots, Plex(*px, timeout=60), hooks, sonarr=sonarr, streaming=api.streaming,
             copying=in_flight(sorter.relay, api.mover), tidying=seasons.busy if seasons else lambda: (), log=log,
-            visionary=Visionary(store, os.environ.get("VISIONARY_URL", ""), os.environ.get("VISIONARY_TOKEN", ""),
+            visionary=Visionary(store, os.environ.get("VISIONARY_URL", ""), os.environ.get("VISIONARY_KEY", ""),
                                 follows=bool(shared), log=log),
             record=lambda old, new: record_rename(data, old, new, "organizer", "folder", copy=shared),
             holds_dir=os.environ.get("AUTOEMPTY_HOLDS_DIR") or os.path.join(data, "autoempty-holds"),

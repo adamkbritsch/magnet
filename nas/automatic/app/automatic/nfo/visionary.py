@@ -51,20 +51,31 @@ def read_state(page):
 
 
 class Visionary:
-    def __init__(self, store, url="", token="", follows=False, fetch=_fetch, clock=time.time, log=print):
+    def __init__(self, store, url="", key_file="", follows=False, fetch=_fetch, clock=time.time, log=print):
         """url: its address, or several with commas (a laptop has one by cable and one by Wi-Fi); "" for none.
-        follows: the rename record has a copy that Visionary reads."""
+        key_file: where Visionary writes the key to its page. follows: the rename record has a copy that it reads."""
         self.store, self.follows, self.fetch, self.clock, self.log = store, follows, fetch, clock, log
         self.urls = [u.strip().rstrip("/") for u in url.split(",") if u.strip()]
-        self.headers = {"Authorization": f"Bearer {token}"} if token else {}
+        self.key_file = key_file
         self.answered, self._told = False, False
+
+    def _key(self):
+        """Read at every check, so a new key needs no restart. "" for none, or for what can't be one."""
+        try:
+            with open(self.key_file) as f:
+                key = f.read().strip()
+        except (OSError, ValueError):
+            return ""
+        return key if key.isascii() and key.isprintable() and " " not in key else ""
 
     def refresh(self) -> bool:
         """Reads the page. False, and the saved answer stands, when it doesn't answer or can't be understood."""
-        self.answered = False
-        for url in self.urls:
+        self.answered, key = False, self._key()
+        if self.urls and not key and not self._told:
+            self.log("Visionary was not asked: there is no key to its page")
+        for url in self.urls if key else ():
             try:
-                state = read_state(json.loads(self.fetch(f"{url}/api/state", self.headers)))
+                state = read_state(json.loads(self.fetch(f"{url}/api/state", {"Authorization": f"Bearer {key}"})))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
                 if not self._told:
                     self.log(f"Visionary did not answer: {type(e).__name__}: {e}")
