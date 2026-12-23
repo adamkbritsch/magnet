@@ -377,6 +377,20 @@ class Gates(RunBase):
         self.assertEqual(self.run.films_moved, 1)
         self.assertEqual(self.lock_state()["holder"], "Magnet: Files: a move")
 
+    def test_what_is_on_its_way_is_asked_again_once_the_batch_can_be_seen(self):
+        self.start()
+        seen = []
+
+        def copying(paths):
+            seen.append(bool(self.runner.has_in_hand(self.run, [f"{ROOT}/{BAY}"])))
+            return "a library move of it is not finished" if len(seen) == 2 else ""
+        self.runner.copying = copying
+        self.assertWaits("library move")
+        self.assertEqual((seen, self.run.todo, self.run.batch), ([False, True], [self.plan.entries[0].id], None),
+                         "of two that start at once, one sees the other")
+        self.assertEqual(self.lock_state(), {})
+        self.assertEqual(self.go().state, "done")
+
     def test_open_poster_guard_item_refuses_the_next_batch(self):
         attention_post(self.store, "poster-guard-1", "Posters", "3 posters changed")
         self.start()
@@ -595,6 +609,38 @@ class Check(RunBase):
         self.assertEqual([(i["rk"], i["images"]["posters"]) for i in before["items"]], [("7", "metadata://posters/7")])
 
 
+    def test_a_loss_keeps_plexs_trash_whatever_else_runs_until_someone_answers(self):
+        first = self.organized(HOOK)
+        self.loose(9, SIGNAL, views=1)
+        self.plex.new_film_items = True
+        self.start()
+        lost = self.go()
+        self.assertEqual((lost.halt["reason"], self.plex.auto, self.runner.unsettled()), ("recreated", False, [lost.id]))
+        self.plex.new_film_items = False
+        self.runner.undo(first.id)
+        self.run = first
+        self.assertEqual(self.go().state, "undone", first.halt)
+        self.assertFalse(self.plex.auto, "the old item, with its watch history, is still in Plex's trash")
+        self.assertIn("organize-halted", self.attention())
+        with self.assertRaises(ValueError):
+            self.runner.keep(first.id)
+        self.runner.keep(lost.id)
+        self.runner.settle()
+        self.assertEqual((self.runner.unsettled(), self.attention()), ([], {}))
+        self.assertLetGo()
+
+    def test_the_undo_of_a_loss_lets_plexs_trash_go_at_its_end(self):
+        self.loose(8, HOOK)
+        self.after(BAY, lambda items: items["7"].update(views=0))
+        self.start()
+        self.assertEqual(self.go().state, "halted")
+        self.plex.on_scan = None
+        self.plex.items["7"]["views"] = 2
+        self.runner.undo(self.run.id)
+        self.assertEqual((self.go().state, self.runner.unsettled()), ("undone", []))
+        self.assertLetGo()
+
+
 class Crash(Exception):
     pass
 
@@ -663,6 +709,78 @@ class Restart(RunBase):
             self.runner.step(self.run.id)
         self.again()
         self.assertEqual(self.recorded, [(f"{ROOT}/{BAY}.mkv", f"{ROOT}/{BAY}/{BAY}.mkv")])
+
+
+    def cut_off(self):
+        """Killed when Quiet Bay has moved and Sky-Hook's subtitle has not; Plex is not there yet when it starts again."""
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+        self.put(f"{HOOK}.en.srt")
+        self.runner = self.crash_at(2)
+        self.start()
+        with self.assertRaises(Crash):
+            self.runner.step(self.run.id)
+        real, self.plex.get = self.plex.get, self.refused
+        self.runner.pipeline_lock.release()
+        self.runner = self.make_runner()
+        self.run = self.runner.load(self.run.id)
+        return real
+
+    def refused(self, *a):
+        raise OSError("refused")
+
+    def test_a_restart_while_plex_still_starts_puts_the_film_back_and_waits(self):
+        real = self.cut_off()
+        for _ in range(2):
+            self.runner.step(self.run.id)
+            self.assertEqual(self.tree(), [f"{BAY}/{BAY}.mkv", f"{HOOK}.en.srt", f"{HOOK}.mkv"])
+            self.assertEqual((self.run.state, self.run.films_moved), ("waiting", 1), self.run.halt)
+            self.assertIn("Plex", self.run.note)
+            self.assertEqual(self.lock_state(), {}, "others may use the NAS meanwhile")
+        self.plex.get = real
+        self.assertEqual((self.go().state, [h["reason"] for h in self.run.held]), ("done", ["interrupted"]))
+        self.assertEqual(len(self.recorded), len(set(self.recorded)) , "each change once")
+        self.assertLetGo()
+
+    def test_plex_away_for_long_after_a_restart_halts_and_undo_is_offered(self):
+        real = self.cut_off()
+        run = self.go(60)
+        self.assertEqual((run.state, run.halt["reason"], run.films_moved), ("halted", "plex", 1))
+        self.assertIn("Undo", self.attention()["organize-plex"])
+        self.assertTrue(self.runner.can_undo(run))
+        self.plex.get = real
+        self.runner.undo(run.id)
+        self.assertEqual((self.go().state, self.folders()), ("undone", []))
+
+    def test_plex_away_before_a_batch_is_waited_for(self):
+        self.loose(7, BAY)
+        self.start()
+        real, self.plex.get = self.plex.get, self.refused
+        self.runner.step(self.run.id)
+        self.assertEqual((self.run.state, self.renamed), ("waiting", []), self.run.halt)
+        self.assertIn("Plex", self.run.note)
+        self.plex.get = real
+        self.assertEqual(self.go().state, "done")
+
+    def test_a_rollback_line_cut_short_does_not_spoil_the_next(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+        self.start()
+        path, real, asked = os.path.join(self.tmp, "organize", f"{self.run.id}.rollback.jsonl"), self.runner._line, []
+
+        def line(run, **what):
+            asked.append(what)
+            if len(asked) == 3:                     # the second film's first
+                with open(path, "a") as f:
+                    f.write('{"op": "mkdir", "path": "/que')
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(run, **what)
+        self.runner._line = line
+        with self.assertRaises(OSError):
+            self.runner.step(self.run.id)
+        self.assertEqual((self.go().state, self.run.films_moved), ("done", 2))
+        self.runner.undo(self.run.id)
+        self.assertEqual((self.go().state, self.tree()), ("undone", [f"{BAY}.mkv", f"{HOOK}.mkv"]))
 
 
 class Undo(RunBase):
@@ -851,9 +969,141 @@ class Undo(RunBase):
         self.assertEqual((self.folders(), self.run.undo["put_back"]), ([], 2))
         self.assertLetGo()
 
+    def test_an_undo_that_left_films_for_now_can_be_asked_for_again(self):
+        run = self.organized(BAY, HOOK)
+        self.page = free(orchestrator={"current": None, "finishing": {"stage": "upload"}, "finishing2": None})
+        self.assertEqual((self.undo().state, len(run.undo["left"])), ("undone", 2))
+        self.assertTrue(self.runner.can_undo(run))
+        self.page = free()
+        self.assertEqual((self.undo().state, run.undo["left"], run.undo["put_back"]), ("undone", [], 2))
+        self.assertEqual((self.folders(), self.attention(), self.runner.can_undo(run)), ([], {}, False))
+
+    def test_undo_is_offered_as_long_as_it_has_something_to_do(self):
+        self.loose(7, BAY)
+        self.start()
+        self.assertFalse(self.runner.can_undo(self.run), "it has not ended")
+        self.assertTrue(self.runner.can_undo(self.go()))
+        gone = os.path.join(self.tmp, "elsewhere")
+        os.rename(self.folder(f"{BAY}/{BAY}.mkv"), gone)
+        self.assertFalse(self.runner.can_undo(self.run))
+        os.rename(gone, self.folder(f"{BAY}/{BAY}.mkv"))
+        self.undo()
+        self.assertFalse(self.runner.can_undo(self.run))
+
+    def test_an_undo_cut_off_after_one_that_halted_puts_its_own_films_back(self):
+        self.organized(*(f"Film {i:02} (2001)" for i in range(60)))
+        self.plex.items["79"].update(labels=["Keep"])
+        self.plex.on_scan = lambda plex, path: plex.items["79"].update(labels=[])
+        self.assertEqual(self.undo().state, "halted")
+        self.plex.on_scan = None
+        self.plex.items["79"].update(labels=["Keep"])
+        self.runner.undo(self.run.id)
+        self.runner._prepare = lambda *a: (_ for _ in ()).throw(Crash())
+        with self.assertRaises(Crash):
+            self.runner.step(self.run.id)
+        self.runner.pipeline_lock.release()
+        self.runner = self.make_runner()
+        self.run = self.runner.load(self.run.id)
+        self.assertEqual((self.go().state, self.folders(), self.run.undo["left"]), ("undone", [], []))
+
+    def test_an_undo_can_be_stopped_and_goes_on_when_asked_again(self):
+        run = self.organized(*(f"Film {i:02} (2001)" for i in range(51)))
+        self.runner.undo(run.id)
+        self.runner.step(run.id)
+        self.runner.stop(run.id)
+        self.assertEqual((self.go().state, run.halt["reason"], run.films_moved), ("halted", "stopped", 1))
+        self.assertEqual((self.undo().state, self.folders()), ("undone", []))
+
+    def test_undo_leaves_the_subtitle_beside_a_better_copy(self):
+        self.put(f"{BAY}.en.srt")
+        run = self.organized(BAY)
+        os.remove(self.folder(f"{BAY}/{BAY}.mkv"))
+        self.put(f"Movies/{BAY}/{BAY} [2160p].mkv")
+        self.undo()
+        self.assertEqual(self.tree(), [f"{BAY}/{BAY} [2160p].mkv", f"{BAY}/{BAY}.en.srt"])
+        self.assertIn("its video", {x["path"]: x["why"] for x in run.undo["left"]}[f"{ROOT}/{BAY}/{BAY}.en.srt"])
+        self.assertFalse(self.runner.can_undo(run), "asking again would change nothing")
+
+    def test_undo_by_hand_is_refused_while_the_service_moves_films(self):
+        run = self.organized(BAY)
+        self.loose(30, HOOK)
+        said = []
+
+        def rename(a, b):
+            os.rename(a, b)
+            by_hand = self.make_runner(nas_lock=NasLock(""), pipeline_lock=PipelineLock(""))
+            with self.assertRaises(ValueError) as e:
+                by_hand.undo_offline(run.id)
+            said.append(str(e.exception))
+        self.runner = self.make_runner(rename=rename, nas_lock=NasLock(""), pipeline_lock=PipelineLock(""))
+        self.start()
+        self.assertEqual(self.go().state, "done")
+        self.assertIn("moving", said[0])
+
+    def test_undo_by_hand_takes_a_run_that_never_ended_only_when_no_service_has_it(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+
+        def rename(a, b):
+            if self.renamed:
+                raise Crash()
+            self.rename(a, b)
+        service = self.runner = self.make_runner(rename=rename)
+        self.assertTrue(service.serve())
+        self.start()
+        with self.assertRaises(Crash):
+            service.step(self.run.id)
+        service.pipeline_lock.release()
+        by_hand = self.make_runner()
+        with self.assertRaises(ValueError):
+            by_hand.undo_offline(self.run.id)
+        service.serving.release()                   # it is not there any more
+        run = by_hand.undo_offline(self.run.id)
+        self.assertEqual((run.state, self.tree(), self.folders()), ("undone", [f"{BAY}.mkv", f"{HOOK}.mkv"], []))
+        self.assertEqual(self.store.get(SKIP_KEY) or [], [], "the .nfo writer has the folders back")
+        self.assertLetGo()
+
+    def test_undo_by_hand_waits_for_nobody(self):
+        run = self.organized(BAY)
+        self.copying, self.watching = "a copy into it is on its way", True
+        self.assertEqual((self.runner.undo_offline(run.id).state, self.tree()), ("undone", [f"{BAY}.mkv"]))
+
+    def test_plex_away_as_a_loss_is_undone_lets_its_trash_go_once_it_is_back(self):
+        self.loose(9, SIGNAL, views=1)
+        self.plex.new_film_items = True
+        self.start()
+        lost = self.go()
+        real, self.plex.get, self.plex.put = (self.plex.get, self.plex.put), self.refused, self.refused
+        self.assertEqual(self.runner.undo_offline(lost.id).state, "undone")
+        self.assertIn("organize-trash", self.attention())
+        self.runner.settle()
+        self.assertFalse(self.plex.auto)
+        self.plex.get, self.plex.put = real
+        self.runner.settle()
+        self.assertEqual(self.attention(), {})
+        self.assertLetGo()
+
+    def refused(self, *a):
+        raise OSError("refused")
+
+    def test_undo_by_hand_keeps_plexs_trash_while_the_films_move(self):
+        run = self.organized(BAY)
+        seen = []
+
+        def rename(a, b):
+            seen.append(self.plex.auto)
+            os.rename(a, b)
+        self.runner.rename = rename
+        del self.plex.calls[:]
+        self.runner.undo_offline(run.id)
+        self.assertEqual(seen, [False])
+        self.assertEqual([p for kind, p in self.plex.calls if kind == "scan"], ["/media/Movies", f"/media/Movies/{BAY}"],
+                         "and is told where they are now")
+        self.assertLetGo()
+
     def test_undo_without_plex_or_the_service(self):
         run = self.organized(BAY, HOOK)
-        self.plex.get = self.plex.refresh = self.plex.put = lambda *a: self.fail("Plex is not asked")
+        self.plex.get = self.plex.refresh = self.plex.put = lambda *a: (_ for _ in ()).throw(OSError("refused"))
         self.put(f"{BAY}.mkv", b"a new download")
         self.runner.undo_offline(run.id)
         self.assertEqual((run.state, run.undo["put_back"], len(run.undo["left"])), ("undone", 1, 1))

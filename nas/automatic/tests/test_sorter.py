@@ -649,6 +649,7 @@ class Sorting(unittest.TestCase):
         self.assertEqual(so.film_folder("Harbour: Unlit", 1996), "Harbour - Unlit (1996)")
         self.assertEqual(so.film_folder("Tic/Tock", 1997), "Tic Tock (1997)")
         self.assertEqual(so.film_folder('What "Is" It? <Cut|1>*', 2005), "What Is It Cut1 (2005)")
+        self.assertEqual(so.film_folder("...And Harbour", 1996), "And Harbour (1996)", "a dot first would hide it")
         self.assertEqual(so.film_folder("Untitled", None), "Untitled")
         self.assertEqual(so.film_folder("Example Film (2021)", 2021), "Example Film (2021)", "never twice")
 

@@ -3,9 +3,11 @@ import json
 import os
 import time
 import unittest
+from dataclasses import replace
+from unittest import mock
 
 from automatic.nfo.constants import HOLD_REASONS
-from automatic.nfo.organize_plan import Plan, find_libraries, folder_name, sidecars
+from automatic.nfo.organize_plan import Move, Plan, find_libraries, folder_name, sidecars
 from automatic.nfo.plexinfo import PlexFilm
 from automatic.sorter import FILM_FOLDER
 from organize_base import AUTO, BAY, FERRY, HOOK, MASTER, ONE_TRACK, ROOT, SIGNAL, TWO_TRACKS, OrganizeBase, free
@@ -92,6 +94,10 @@ class Folders(PlanCase):
         self.assertEqual(name, ("Sky-Hook - Part II III (2011)", "Sky-Hook: Part II/III?", 2011, "plex"))
         self.assertTrue(FILM_FOLDER.match(name[0]))
 
+    def test_a_title_that_begins_with_dots_gives_no_hidden_folder(self):
+        named = lambda title: folder_name(PlexFilm("7", "plex://movie/a", title, 2015, "", True), "x.mkv")[0]
+        self.assertEqual((named("...And Quiet Bay"), named("...")), ("And Quiet Bay (2015)", None))
+
     def test_named_from_the_file_when_plex_does_not_know_it(self):
         want = (BAY, "Quiet Bay", 2015, "name")
         self.assertEqual(folder_name(None, "Quiet Bay (2015) {edition-Extended} [2160p].mkv"), want)
@@ -133,6 +139,23 @@ class Folders(PlanCase):
         self.assertEqual(Plan.from_json(doc), plan)
         self.assertEqual(doc["counts"], {"films_to_move": 1, "files_to_move": 1, "held": 1})
         self.assertEqual(doc["visionary"]["answered"], True)
+
+    def test_a_name_that_is_no_text_is_listed_and_stops_nothing(self):
+        self.put(f"{BAY}.mkv")
+        self.put(f"{HOOK}.mkv")
+        bad, real = b"Caf\xe9 (2015).mkv".decode("utf-8", "surrogateescape"), self.planner._film
+
+        def film(kind, here, videos):
+            if videos == [f"{HOOK}.mkv"]:
+                with mock.patch.object(self.planner, "_files", lambda *a: ()):
+                    e = real(kind, here, [bad])
+                return replace(e, files=(Move(f"{ROOT}/{bad}", f"{ROOT}/x/{bad}", "video", 1, 1.0),))
+            return real(kind, here, videos)
+        self.planner._film = film
+        plan = self.scan()
+        self.assertEqual([e.title for e in plan.entries], ["Quiet Bay"])
+        self.assertEqual([(x["path"].isprintable(), "name" in x["why"]) for x in plan.left["listed"]], [(True, True)])
+        json.dumps(plan.to_json(), ensure_ascii=False).encode()
 
     def test_an_entrys_id_is_the_same_in_the_next_scan(self):
         self.put(f"{BAY}.mkv")
@@ -209,6 +232,19 @@ class Holds(PlanCase):
         self.put(f"Movies/{BAY}/Quiet.Bay.2015.2160p-GRP/Quiet.Bay.2015.2160p-GRP.mkv")
         self.assertHeld("same-name-parent", BAY)
 
+    def test_a_film_in_a_folder_named_after_its_release_has_its_folder(self):
+        d = "Quiet.Bay.2015.1080p.BluRay-GRP"
+        self.put(f"Movies/{d}/{d}.mkv")
+        self.put(f"Movies/{d}/poster.jpg")
+        self.put(f"Movies/{d}/Special Features/Making Of.mkv")
+        self.plex.film(7, "Quiet Bay", 2015, f"Movies/{d}/{d}.mkv")
+        self.assertHeld("same-name-parent", d)
+
+    def test_a_folder_of_films_named_after_the_first_of_them_is_organized(self):
+        self.put(f"Movies/Quiet Bay/{BAY}.mkv")
+        self.put(f"Movies/Quiet Bay/{HOOK}/{HOOK}.mkv")
+        self.assertEqual((self.only().action, self.only().folder), ("move", f"{ROOT}/Quiet Bay/{BAY}"))
+
     def test_a_film_visionary_has_in_work_is_held_whole(self):
         self.put(f"{BAY} [1080p].mkv")
         self.put(f"{BAY} [2160p].mkv")
@@ -246,6 +282,11 @@ class Holds(PlanCase):
         self.assertEqual(self.only().action, "move")
         self.put(f"{HOOK}.idx", TWO_TRACKS)
         self.assertHeld("two-track-idx", f"{HOOK}.idx")
+
+    def test_an_idx_that_cannot_be_read_holds_its_folder_and_stops_nothing(self):
+        self.put(f"{BAY}.mkv")
+        os.chmod(self.put(f"{BAY}.idx", ONE_TRACK), 0)
+        self.assertHeld("two-track-idx", "could not be read")
 
     def test_a_film_does_not_join_a_folder_with_a_two_track_idx(self):
         self.put(f"Movies/{BAY}/{BAY} [720p].mkv")

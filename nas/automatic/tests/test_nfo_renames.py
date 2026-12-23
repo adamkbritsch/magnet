@@ -2,6 +2,7 @@
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 
 from automatic.nfo.renames import RENAMES_FILE, record_rename
@@ -77,6 +78,23 @@ class Record(unittest.TestCase):
         self.add(NEW, OLD)
         self.assertTrue(self.text(self.record).startswith(whole + '{"at": "2026-01-02T03:04:05Z", "old": "' + NEW))
         self.assertEqual(self.text(self.record).count("\n"), 2)
+        self.assertEqual(self.text(self.copy), self.text(self.record))
+
+    def test_two_writers_at_once_lose_and_mix_up_nothing(self):
+        failed = []
+
+        def work(who):
+            for i in range(60):
+                try:
+                    self.add(f"/{who}/{i}", f"/{who}/new {i}")
+                except Exception as e:
+                    failed.append(e)
+        both = [threading.Thread(target=work, args=(w,)) for w in "ab"]
+        for t in both:
+            t.start()
+        for t in both:
+            t.join()
+        self.assertEqual((failed, self.text(self.record).count("\n")), ([], 120))
         self.assertEqual(self.text(self.copy), self.text(self.record))
 
     def test_an_unknown_kind_or_writer_is_refused(self):

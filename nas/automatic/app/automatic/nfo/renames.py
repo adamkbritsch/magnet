@@ -1,5 +1,6 @@
 """The permanent record of every rename or move of an existing library file or folder, one line each. Another app
 reads it on from the byte it stopped at, so its lines keep their form and are only ever added."""
+import fcntl
 import json
 import os
 import time
@@ -10,10 +11,20 @@ WRITERS, KINDS = ("rename", "organizer", "backfill"), ("file", "folder")
 
 def record_rename(data_dir, old, new, by, kind, copy="", clock=time.time):
     """Adds the line for a change that has been made, and brings `copy`, the one the other app can reach, up to it.
-    Called again for the same change (a restart, or a copy that could not be written), it adds no second line."""
+    Called again for the same change (a restart, or a copy that could not be written), it adds no second line. One
+    caller at a time, in whatever thread or process: the copy must get the lines in the record's order."""
     if by not in WRITERS or kind not in KINDS:
         raise ValueError(f"unknown writer or kind: {by}, {kind}")
     path = os.path.join(data_dir, RENAMES_FILE)
+    lock = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _record(path, old, new, by, kind, copy, clock)
+    finally:
+        os.close(lock)
+
+
+def _record(path, old, new, by, kind, copy, clock):
     have = _read(path)
     whole = have[:have.rfind(b"\n") + 1]
     if have != whole:                                       # a full disk cut its last line short; nobody read it

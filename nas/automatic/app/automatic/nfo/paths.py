@@ -3,6 +3,11 @@ which folder a file's .nfo belongs to."""
 from .constants import is_extras_dir
 
 
+def overlap(these, those):
+    """Whether one of these paths is one of those, is in it, or has it in it."""
+    return any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in these if a for b in those)
+
+
 def _swap(path, pairs):
     """Replace the longest matching prefix; a prefix only matches whole path segments."""
     if not path:

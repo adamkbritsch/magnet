@@ -1,9 +1,9 @@
 """The folder organizer: it looks for films that have no "Title (Year)" folder of their own, offers to give them one,
 and runs what was approved. The Mac's review sheet talks to it through /v1/organize.
 
-A library seen for the first time is always reviewed. Films dropped in loose later get the same offer, or, with the
-automatic setting on, go into their folders by themselves: only films Plex knows, at most one batch, and never a
-Visionary master or a folder of several films, which are still offered for review.
+A library is reviewed until someone has answered for it once, or all its films have their folders. Films dropped in
+loose later get the same offer, or, with the automatic setting on, go into their folders by themselves: only films Plex
+knows, at most one batch, and never a Visionary master or a folder of several films, which are still offered for review.
 
 By hand, inside the container (nothing is moved by the first):
 
@@ -28,10 +28,12 @@ from .visionary import Visionary
 from .writer import attention_clear, attention_post
 
 ORGANIZE_EVERY_H = 6            # how often a library is looked at for new loose films
-TICK_S, PLEX_AWAY_S = 60, 600
+TICK_S, AGAIN_S = 60, 600       # ... and again after Plex, or a library, could not be read
+RUNS_KEPT = 20                  # how far back a run can be undone from the Mac
 LIBRARIES_KEY, AUTO_KEY = "organize.libraries", "organize.auto"
-ACTIVE_KEY, LAST_KEY = "organize.run", "organize.last"
-REVIEW, UNSETTLED = "organize-review", ("organize-halted", "organize-plex", "organize-trash")
+ACTIVE_KEY, LAST_KEY, RUNS_KEY = "organize.run", "organize.last", "organize.runs"
+REVIEW, LOOK, IDX = "organize-review", "organize-look", "organize-idx"
+STOPPED = ("organize-halted", "organize-plex", "organize-trash")
 ID = re.compile(r"[\w-]+")
 
 
@@ -51,6 +53,7 @@ class Organizer:
         self.clock, self.log = runner.clock, runner.log
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._asked, self._retry_at = set(), 0
+        self._failed = {}                           # {library: (when to look again, why it could not be)}
 
     # -- the thread ------------------------------------------------------------------------
     def run(self):
@@ -65,6 +68,8 @@ class Organizer:
 
     def tick(self):
         """One batch of the run that is on, or a look for libraries that are due. Returns when to come back."""
+        if not self.runner.serve():
+            return TICK_S                           # someone undoes a run by hand
         run = self.active()
         if run:
             before = (run.batches_done, run.slices)
@@ -73,10 +78,11 @@ class Organizer:
             return 0 if (run.batches_done, run.slices) != before else TICK_S
         if not self.runner.streaming() and self.clock() >= self._retry_at:
             try:
+                self.runner.settle()
                 self._look()
             except PlexDown as e:
                 self.log(f"organizer: {e}")
-                self._retry_at = self.clock() + PLEX_AWAY_S
+                self._retry_at = self.clock() + AGAIN_S
         return TICK_S
 
     def active(self):
@@ -104,10 +110,20 @@ class Organizer:
     def _look(self):
         for root in self.libraries():
             lib = self._library(root)
-            if lib and root not in self._asked and self.clock() - lib["at"] < ORGANIZE_EVERY_H * 3600:
+            due = lib["at"] + ORGANIZE_EVERY_H * 3600 if lib else 0
+            if root not in self._asked and self.clock() < self._failed.get(root, (due, ""))[0]:
                 continue
-            if self._scan(root, lib):
+            try:
+                if self._scan(root, lib):
+                    self._asked.discard(root)
+                self._failed.pop(root, None)
+            except PlexDown:
+                raise
+            except Exception as e:                  # it holds up no other library
+                self.log(f"organizer: {root}: {type(e).__name__}: {e}")
                 self._asked.discard(root)
+                self._failed[root] = self.clock() + AGAIN_S, f"{root} ({getattr(e, 'strerror', None) or e})"
+            self._say(LOOK, "A Movies library could not be looked at", "; ".join(w for _, w in self._failed.values()))
             if self.active():
                 return                              # a run has begun: the other libraries after it
 
@@ -125,20 +141,22 @@ class Organizer:
             if self.active():
                 return False                        # approved since: its films are not where this scan saw them
             if mine:
-                run = self.runner.start(plan.only(lambda e: e.id in mine, "auto"), auto=True)
-                self.store.put(ACTIVE_KEY, run.id)
+                self._start(plan.only(lambda e: e.id in mine, "auto"), auto=True)
                 plan = plan.only(lambda e: e.id not in mine, "review")
             self._offer(root, plan, lib, reviewed)
         return True
 
+    def _start(self, plan, exclude=frozenset(), auto=False):
+        run = self.runner.start(plan, exclude, auto)
+        self.store.put(ACTIVE_KEY, run.id)
+        self.store.update(RUNS_KEY, lambda have: [run.id, *(have or [])][:RUNS_KEPT])
+        return run
+
     def _undeclined(self, plan):
-        """The plan without the films someone said no to, or put back, as long as they have not changed."""
+        """The plan without the films someone said no to, or put back, as long as they have not changed. An answer is
+        kept when its film isn't seen: the drive may only be away."""
         said = self.store.get(DECLINED_KEY) or {}
         no = {e.id for e in plan.entries if e.videos and all(said.get(m.src) == [m.size, m.mtime] for m in e.videos)}
-        here = {m.src for e in plan.entries for m in e.files}
-        gone = {p for p in said if p.startswith(plan.root + "/") and p not in here}
-        if gone:
-            self.store.update(DECLINED_KEY, lambda have: {p: v for p, v in (have or {}).items() if p not in gone})
         return Plan(plan.id, plan.root, plan.built_at, plan.visionary, tuple(e for e in plan.entries if e.id not in no),
                     plan.left)
 
@@ -146,8 +164,8 @@ class Organizer:
         """The films an automatic run takes: none when there are too many, when one is only known by its file's name,
         or while an earlier run waits for someone's look."""
         mine = [e for e in plan.moves if e.kind == "loose" and not e.master]
-        if (len(mine) > ORGANIZE_BATCH_MAX or any(e.named_from != "plex" for e in mine)
-                or any(k in (self.store.get("attention.posted") or {}) for k in UNSETTLED)):
+        if (len(mine) > ORGANIZE_BATCH_MAX or any(e.named_from != "plex" for e in mine) or self.runner.unsettled()
+                or any(k in (self.store.get("attention.posted") or {}) for k in STOPPED)):
             return set()
         return {e.id for e in mine}
 
@@ -160,8 +178,12 @@ class Organizer:
             if plan_id:
                 self.runner.write(f"plan-{plan_id}.json", plan.to_json())
             self._forget(old if old != plan_id else None)
+        idx = [e.detail for e in plan.entries if e.reason == "two-track-idx"]
+        # Nobody has to be asked about a library whose films all have their folders.
+        organized = not plan.entries and plan.left["film_folders"] > 0
         self._set(root, state="offered" if plan.moves else "organized", plan=plan_id, moves=len(plan.moves),
-                  held=len(plan.entries) - len(plan.moves), reviewed=reviewed or not plan.moves, at=self.clock())
+                  held=len(plan.entries) - len(plan.moves), reviewed=reviewed or organized, at=self.clock(),
+                  idx=f"{_films(len(idx))} in {root}: {idx[0]}" if idx else "")
 
     def _same(self, plan_id, plan):
         try:
@@ -178,22 +200,27 @@ class Organizer:
 
     def _set(self, root, **what):
         self.store.update(LIBRARIES_KEY, lambda have: {**(have or {}), root: {**(have or {}).get(root, {}), **what}})
-        offered = [f"{_films(lib['moves'])} in {r}" for r, lib in sorted(self.store.get(LIBRARIES_KEY).items())
-                   if lib["state"] == "offered"]
-        posted = (self.store.get("attention.posted") or {}).get(REVIEW)
-        if offered:
-            detail = ", ".join(offered) + ". Nothing moves until you approve the plan in Files."
-            if not posted or posted["detail"] != detail:
-                attention_post(self.store, REVIEW, "Films to put in their own folders", detail, self.clock)
-        elif posted:
-            attention_clear(self.store, REVIEW)
+        libs = sorted(self.store.get(LIBRARIES_KEY).items())
+        offered = ", ".join(f"{_films(lib['moves'])} in {r}" for r, lib in libs if lib["state"] == "offered")
+        self._say(REVIEW, "Films to put in their own folders",
+                  offered and offered + ". Nothing moves until you approve the plan in Files.")
+        self._say(IDX, "Films wait because of a subtitle file", "; ".join(lib["idx"] for _, lib in libs if lib.get("idx")))
+
+    def _say(self, key, title, detail):
+        """An attention item, as long as there is something to say."""
+        posted = (self.store.get("attention.posted") or {}).get(key)
+        if detail and (not posted or posted["detail"] != detail):
+            attention_post(self.store, key, title, detail, self.clock)
+        elif posted and not detail:
+            attention_clear(self.store, key)
 
     # -- the routes ------------------------------------------------------------------------
     def answer(self, method, path, q, body):
         """(status, answer) for a /v1/organize route."""
         routes = {("GET", ""): lambda: self.overview(), ("GET", "/plan"): lambda: self.plan(q.get("id")),
-                  ("GET", "/run"): lambda: self._run(q.get("id")).view(), ("POST", "/scan"): lambda: self.scan(body),
+                  ("GET", "/run"): lambda: self._seen(self._run(q.get("id"))), ("POST", "/scan"): lambda: self.scan(body),
                   ("POST", "/approve"): lambda: self.approve(body), ("POST", "/undo"): lambda: self.undo(body),
+                  ("POST", "/keep"): lambda: self.keep(body),
                   ("POST", "/stop"): lambda: self.stop(body), ("GET", "/settings"): lambda: self.settings(),
                   ("PUT", "/settings"): lambda: self.set_settings(body)}
         route = routes.get((method, path[len("/v1/organize"):]))
@@ -207,9 +234,15 @@ class Organizer:
     def overview(self):
         run, last = self.active(), self.store.get(LAST_KEY)
         last = self.runner.load(last) if last else None
-        return {"auto": self.auto(), "run": run.view() if run else None, "last": last.view() if last else None,
+        ended = [r for r in map(self.runner.load, self.store.get(RUNS_KEY) or []) if r and r is not run]
+        return {"auto": self.auto(), "run": self._seen(run) if run else None, "last": self._seen(last) if last else None,
+                "runs": [r for r in map(self._seen, ended) if r["can_undo"]],
                 "libraries": [{"root": root, **{k: lib[k] for k in ("state", "plan", "moves", "held")}}
                               for root, lib in sorted((self.store.get(LIBRARIES_KEY) or {}).items())]}
+
+    def _seen(self, run):
+        """A run as the Mac sees it."""
+        return {**run.view(), "can_undo": self.runner.can_undo(run), "unsettled": run.id in self.runner.unsettled()}
 
     def _plan(self, plan_id):
         if not ID.fullmatch(str(plan_id or "")):
@@ -229,7 +262,7 @@ class Organizer:
         return run
 
     def scan(self, body):
-        known = set(self.store.get(LIBRARIES_KEY) or {})
+        known = {*(self.store.get(LIBRARIES_KEY) or {}), *self._failed}
         root = body.get("root")
         if root is not None and root not in known:
             raise Missing("no such library")
@@ -251,12 +284,16 @@ class Organizer:
                 raise Conflict("another run is still running")
             plan = self._plan(plan_id)
             no = [e for e in plan.moves if e.id in exclude]
+            if len(no) < len(plan.moves):
+                if self.runner.unsettled():
+                    raise Conflict("Plex lost something in an earlier run: undo that run, or keep it as it is, first")
+                if not os.path.isdir(self.paths.to_disk(root) or ""):
+                    raise Conflict(f"{root} is not there now")
             self.store.update(DECLINED_KEY, lambda have: {
                 **(have or {}), **{m.src: [m.size, m.mtime] for e in no for m in e.videos}})
             run = None
             if len(no) < len(plan.moves):
-                run = self.runner.start(plan, frozenset(exclude))
-                self.store.put(ACTIVE_KEY, run.id)
+                run = self._start(plan, frozenset(exclude))
             self._set(root, state="organized", plan=None, moves=0, reviewed=True)
             self._forget(plan_id)
         self._wake.set()
@@ -266,20 +303,35 @@ class Organizer:
         with self._lock:
             run = self._run(body.get("run"))
             other = self.active()
-            if other and other.id != run.id:
-                raise Conflict("another run is still running")
+            if other:
+                raise Conflict("another run is still running" if other is not run else "that run is still running")
+            self.store.put(ACTIVE_KEY, run.id)      # first: a restart in between finds a run that has ended
             try:
-                self.runner.undo(run.id)
+                if run.state != "undoing":
+                    self.runner.undo(run.id)
             except ValueError as e:
+                self.store.put(ACTIVE_KEY, None)
                 raise Conflict(str(e)) from None
-            self.store.put(ACTIVE_KEY, run.id)
         self._wake.set()
         return {"undo": run.id}
+
+    def keep(self, body):
+        """A run after which Plex did not have everything stays as it is."""
+        with self._lock:
+            run = self._run(body.get("run"))
+            if self.active() is run:
+                raise Conflict("that run is still running")
+            try:
+                self.runner.keep(run.id)
+            except ValueError as e:
+                raise Conflict(str(e)) from None
+        self._wake.set()
+        return {"kept": run.id}
 
     def stop(self, body):
         run = self.runner.stop(self._run(body.get("run")).id)
         self._wake.set()
-        return run.view()
+        return self._seen(run)
 
     def auto(self):
         said = self.store.get(AUTO_KEY)

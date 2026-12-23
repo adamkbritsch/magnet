@@ -15,10 +15,11 @@ from automatic import __main__ as service
 from automatic.api import API, make_handler
 from automatic.nfo import organize
 from automatic.nfo.organize import Organizer
-from organize_base import AUTO, BAY, FERRY, HOOK, MASTER, Q, ROOT, SIGNAL, free
+from organize_base import AUTO, BAY, FERRY, HOOK, MASTER, Q, ROOT, SIGNAL, TWO_TRACKS, free
 from test_nfo_organize_run import RunBase
 
 HOUR = 3600
+OLD = "Old Film (1990)/Old Film (1990).mkv"
 
 
 class Base(RunBase):
@@ -69,7 +70,8 @@ class Base(RunBase):
         return {e["title"]: e["id"] for e in plan["entries"]}
 
     def organized_before(self):
-        """The library has been through its first organize."""
+        """The library has been through its first organize: its films have their folders."""
+        self.put(f"Movies/{OLD}")
         self.ticks()
         self.assertEqual(self.library()["state"], "organized")
 
@@ -131,7 +133,7 @@ class Offers(Base):
         self.assertEqual(self.get(f"/v1/organize/run?id={got['run']}"), doc["last"])
         self.assertEqual(set(doc["last"]), {
             "id", "plan", "root", "auto", "state", "note", "total", "batches", "batches_done", "films_moved", "held", "halt",
-            "undo", "started_at", "finished_at"})
+            "undo", "started_at", "finished_at", "stopping", "can_undo", "unsettled"})
 
     def test_approve_refuses_a_stale_plan_or_a_second_run(self):
         self.loose(7, BAY)
@@ -238,6 +240,77 @@ class Offers(Base):
         self.assertEqual(self.call("POST", "/v1/organize/scan", {})[0], 200)
 
 
+    def test_one_library_that_cannot_be_looked_at_holds_up_no_other(self):
+        self.loose(7, BAY)
+        self.put(f"movies-automated/{HOOK}.mkv")
+        os.chmod(os.path.join(self.disk, "Movies"), 0)
+        self.addCleanup(os.chmod, os.path.join(self.disk, "Movies"), 0o755)
+        self.ticks()
+        self.assertEqual([x["root"] for x in self.get("/v1/organize")["libraries"]], [AUTO])
+        self.assertIn(ROOT, self.attention()["organize-look"])
+        asked = len(self.plex.calls)
+        self.ticks(5)
+        self.assertEqual(len(self.plex.calls), asked, "not every minute")
+        os.chmod(os.path.join(self.disk, "Movies"), 0o755)
+        self.now += 600
+        self.ticks()
+        self.assertEqual((self.library()["state"], "organize-look" in self.attention()), ("offered", False))
+
+    def test_a_look_asked_for_by_hand_does_not_wait_after_one_that_failed(self):
+        self.loose(7, BAY)
+        movies = os.path.join(self.disk, "Movies")
+        os.chmod(movies, 0)
+        self.ticks()
+        os.chmod(movies, 0o755)
+        self.assertEqual(self.call("POST", "/v1/organize/scan", {"root": ROOT})[0], 200)
+        self.ticks()
+        self.assertEqual((self.library()["state"], self.attention().get("organize-look")), ("offered", None))
+
+    def test_a_library_that_could_not_be_read_keeps_what_was_said_about_it(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+        self.ticks()
+        self.approve([self.ids()["Quiet Bay"], self.ids()["Sky-Hook"]])
+        movies = os.path.join(self.disk, "Movies")
+        os.chmod(movies, 0)
+        self.now += 6 * HOUR
+        self.ticks()
+        os.chmod(movies, 0o755)
+        os.rename(movies, movies + ".away")             # a drive that is not mounted: an empty folder
+        os.mkdir(movies)
+        self.now += 6 * HOUR
+        self.ticks()
+        os.rmdir(movies)
+        os.rename(movies + ".away", movies)
+        self.now += 6 * HOUR
+        self.ticks()
+        self.assertEqual((self.library()["state"], self.attention()), ("organized", {}))
+
+    def test_a_plan_for_a_library_that_is_not_there_now_starts_nothing(self):
+        self.loose(7, BAY)
+        self.ticks()
+        plan = self.library()["plan"]
+        movies = os.path.join(self.disk, "Movies")
+        os.rename(movies, movies + ".away")
+        self.assertEqual(self.call("POST", "/v1/organize/approve", {"plan": plan, "exclude": []})[0], 409)
+        os.rename(movies + ".away", movies)
+        self.assertEqual(self.approve()[0], 200)
+
+    def test_films_that_wait_for_a_subtitle_file_are_said_with_its_name(self):
+        for i in range(3):
+            self.loose(100 + i, f"Film {i} (2001)")
+        idx = self.put("Film 1 (2001).idx", TWO_TRACKS)
+        self.ticks()
+        self.assertEqual((self.library()["state"], self.library()["held"]), ("organized", 3))
+        said = self.attention()["organize-idx"]
+        self.assertIn("3 films", said)
+        self.assertIn("Film 1 (2001).idx", said)
+        os.remove(idx)
+        self.now += 6 * HOUR
+        self.ticks()
+        self.assertEqual((self.library()["state"], "organize-idx" in self.attention()), ("offered", False))
+
+
 class ByItself(Base):
     """The automatic setting."""
 
@@ -253,7 +326,7 @@ class ByItself(Base):
         self.organized_before()
         self.loose(7, BAY)
         self.later()
-        self.assertEqual((self.tree(), self.attention()), ([f"{BAY}/{BAY}.mkv"], {}))
+        self.assertEqual((self.tree(), self.attention()), ([OLD, f"{BAY}/{BAY}.mkv"], {}))
         last = self.get("/v1/organize")["last"]
         self.assertEqual((last["auto"], last["state"]), (True, "done"))
 
@@ -267,6 +340,20 @@ class ByItself(Base):
         self.loose(8, HOOK)
         self.later()
         self.assertIn(f"{HOOK}/{HOOK}.mkv", self.tree())
+
+    def test_a_library_nobody_was_asked_about_is_still_a_first_organize(self):
+        self.loose(7, BAY)
+        self.put(f"{BAY}.mkv", at=self.now - 60)        # held as just copied
+        self.ticks()
+        self.assertEqual((self.library()["state"], self.library()["held"]), ("organized", 1))
+        self.later()
+        self.assertEqual((self.renamed, self.library()["state"]), ([], "offered"))
+
+    def test_an_empty_library_is_still_a_first_organize(self):
+        self.ticks()
+        self.loose(7, BAY)
+        self.later()
+        self.assertEqual((self.renamed, self.library()["state"]), ([], "offered"))
 
     def test_auto_mode_offers_review_for_more_than_fifty_or_name_only_films(self):
         self.organized_before()
@@ -315,7 +402,7 @@ class ByItself(Base):
         self.plex.on_scan = None
         self.loose(8, HOOK)
         self.later()
-        self.assertEqual((self.library()["state"], self.tree()), ("offered", [f"{BAY}/{BAY}.mkv", f"{HOOK}.mkv"]))
+        self.assertEqual((self.library()["state"], self.tree()), ("offered", [OLD, f"{BAY}/{BAY}.mkv", f"{HOOK}.mkv"]))
 
 
 class Routes(Base):
@@ -338,13 +425,87 @@ class Routes(Base):
         self.ticks()
         self.assertEqual(self.get("/v1/organize")["last"]["halt"]["reason"], "stopped")
 
+    def lose(self):
+        """A run after which Plex had made a new item."""
+        self.loose(7, BAY, views=2)
+        self.put(f"movies-automated/{HOOK}.mkv")
+        self.ticks()
+        self.plex.new_film_items = True
+        run = self.approve()[1]["run"]
+        self.ticks(3)
+        self.plex.new_film_items = False
+        self.assertEqual(self.get("/v1/organize")["last"]["halt"]["reason"], "recreated")
+        return run
+
+    def test_nothing_else_starts_until_a_loss_is_undone_or_kept(self):
+        run = self.lose()
+        self.assertTrue(self.get("/v1/organize")["last"]["unsettled"])
+        status, got = self.approve(root=AUTO)
+        self.assertEqual((status, "Plex" in got["error"]), (409, True), got)
+        self.assertFalse(self.plex.auto, "the promise was: until Undo")
+        self.assertEqual(self.call("POST", "/v1/organize/undo", {"run": run})[0], 200)
+        self.ticks(3)
+        self.assertEqual((self.get("/v1/organize")["last"]["unsettled"], self.approve(root=AUTO)[0]), (False, 200))
+
+    def test_a_loss_can_be_kept(self):
+        run = self.lose()
+        self.assertEqual(self.call("POST", "/v1/organize/keep", {"run": run}), (200, {"kept": run}))
+        self.assertEqual(self.call("POST", "/v1/organize/keep", {"run": run})[0], 409)
+        self.ticks()
+        self.assertTrue(self.plex.auto)
+        self.assertNotIn("organize-halted", self.attention())
+        self.assertIn(f"{BAY}/{BAY}.mkv", self.tree())
+        self.assertEqual(self.approve(root=AUTO)[0], 200)
+
+    def test_an_earlier_run_can_still_be_undone(self):
+        self.loose(7, BAY)
+        self.put(f"movies-automated/{HOOK}.mkv")
+        self.ticks()
+        first = self.approve()[1]["run"]
+        self.ticks(3)
+        second = self.approve(root=AUTO)[1]["run"]
+        self.ticks(3)
+        doc = self.get("/v1/organize")
+        self.assertEqual((doc["last"]["id"], [r["id"] for r in doc["runs"]]), (second, [second, first]))
+        self.assertTrue(all(r["can_undo"] for r in doc["runs"]))
+        self.call("POST", "/v1/organize/undo", {"run": first})
+        self.ticks(3)
+        self.assertEqual([r["id"] for r in self.get("/v1/organize")["runs"]], [second], "nothing left to undo in the first")
+
+    def test_an_undo_the_service_was_killed_at_goes_on(self):
+        self.loose(7, BAY)
+        self.ticks()
+        run = self.approve()[1]["run"]
+        self.ticks(3)
+
+        class Killed(BaseException):
+            pass
+        for writes in (1, 2):
+            left, real = [writes], self.store.put
+
+            def put(key, value):
+                left[0] -= 1
+                if not left[0]:
+                    raise Killed()
+                real(key, value)
+            with mock.patch.object(self.store, "put", put), contextlib.suppress(Killed):
+                self.organizer.undo({"run": run})
+            self.runner.serving.release()
+            self.runner = self.make_runner()
+            self.organizer = self.api.organize = self.make()
+            self.ticks(3)
+            if self.tree() != [f"{BAY}.mkv"]:
+                self.assertEqual(self.call("POST", "/v1/organize/undo", {"run": run})[0], 200)
+                self.ticks(3)
+            self.assertEqual(self.tree(), [f"{BAY}.mkv"])
+
     def test_settings_default_from_env_and_put_persists(self):
         self.assertEqual(self.get("/v1/organize/settings"), {"auto": False})
         self.api.organize = self.make(auto=True)
         self.assertEqual(self.get("/v1/organize/settings"), {"auto": True})
         self.assertEqual(self.call("PUT", "/v1/organize/settings", {"auto": False}), (200, {"auto": False}))
         self.api.organize = self.make(auto=True)
-        self.assertEqual(self.get("/v1/organize"), {"auto": False, "libraries": [], "run": None, "last": None})
+        self.assertEqual(self.get("/v1/organize"), {"auto": False, "libraries": [], "run": None, "last": None, "runs": []})
         self.assertEqual(self.call("PUT", "/v1/organize/settings", {"auto": "yes"})[0], 400)
 
     def test_what_is_not_there_is_a_404(self):
@@ -363,6 +524,7 @@ class Routes(Base):
         self.ticks()
         self.approve()
         self.runner.pipeline_lock.release()
+        self.runner.serving.release()
         self.runner = self.make_runner()
         self.organizer = self.api.organize = self.make()
         self.ticks(3)

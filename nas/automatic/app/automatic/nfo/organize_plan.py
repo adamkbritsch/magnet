@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 
 from ..sorter import FILM_FOLDER, _is_automated_folder, film_folder
-from .classify import classify, film_groups, is_film_video
+from .classify import classify, film_groups, film_key, is_film_video
 from .constants import NOT_SIDECAR_PREFIXES, NOT_SIDECAR_SUFFIXES, SETTLE_S, SIDECAR_SEPS, is_extras_dir
 from .release import is_visionary_master, parse_release
 
@@ -92,11 +92,16 @@ def folder_name(film, file_name):
         episode = r.season is not None or r.episodes or r.air_date or r.pack
         title, year, by = r.title or "", None if episode else r.year, "name"
     name = film_folder(title, year) if title else ""
-    return name if FILM_FOLDER.match(name) else None, title, year, by
+    return name if FILM_FOLDER.match(name) and not name.startswith(".") else None, title, year, by
 
 
 def _fold(name):
     return unicodedata.normalize("NFC", name).casefold()
+
+
+def _shown(path):
+    """A path as text for a person, whatever bytes its name has."""
+    return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 def sidecars(videos, others):
@@ -126,6 +131,7 @@ class _Look:
     """One folder as it is now, listed once for all the films in it."""
 
     def __init__(self, relay, disk, tracks):
+        """tracks(path): how many subtitle tracks an .idx lists."""
         self.relay = relay
         with os.scandir(disk) as it:
             entries = sorted(it, key=lambda e: e.name)
@@ -134,8 +140,19 @@ class _Look:
         for e in entries:
             self.names.setdefault(_fold(e.name), e.name)
         self.beside = sidecars([n for n in files if is_film_video(n)], [n for n in files if not is_film_video(n)])
-        self.two_track_idx = next((n for n in files if n.lower().endswith(".idx") and not n.startswith(".")
-                                   and tracks(os.path.join(disk, n)) > 1), "")
+        self.idx = next(filter(None, (_idx_trouble(os.path.join(disk, n), tracks) for n in files
+                                      if n.lower().endswith(".idx") and not n.startswith("."))), "")
+
+
+def _idx_trouble(path, tracks):
+    """Why nothing in this .idx's folder may change, or ""."""
+    name = _shown(os.path.basename(path))
+    try:
+        several = tracks(path) > 1
+    except OSError:
+        return f"{name} in the same folder could not be read, so it may hold several subtitle tracks"
+    return (f"{name} in the same folder holds several subtitle tracks, and Plex drops one of them when anything there "
+            "changes") if several else ""
 
 
 class Planner:
@@ -165,12 +182,16 @@ class Planner:
             left["collection_folders"] += 1
         kind = "several" if folder != root and found.kind == "several" else "loose"
         if kind == "several":
-            left["listed"] += [{"path": f"{folder}/{n}", "why": "extras of a film that can't be told"}
+            left["listed"] += [{"path": _shown(f"{folder}/{n}"), "why": "extras of a film that can't be told"}
                                for n in sorted(os.listdir(disk)) if is_extras_dir(n)
                                and os.path.isdir(os.path.join(disk, n))]
         if found.groups:
             here = self._look(folder)
             films = [self._film(kind, here, [os.path.basename(p) for p in g]) for g in found.groups]
+            unclear = [m.src for e in films for m in e.files if _shown(m.src) != m.src]
+            if unclear:                             # the plan could not even be written down for the Mac
+                left["listed"] += [{"path": _shown(p), "why": "its name is not text"} for p in unclear]
+                films = [e for e in films if not any(m.src in unclear for m in e.files)]
             names = Counter(_fold(e.folder) for e in films if e.folder)
             entries += [self._judged(e, here, shared=names[_fold(e.folder)] > 1) for e in films]
         for sub in found.subfolders:
@@ -208,7 +229,8 @@ class Planner:
         known = next((f for f in films if f.matched), None)
         name, title, year, by = folder_name(known, videos[0])
         folder = f"{here.relay}/{name}" if name else ""
-        eid = hashlib.sha1("\n".join(f"{here.relay}/{v}" for v in sorted(videos)).encode()).hexdigest()[:12]
+        own = "\n".join(f"{here.relay}/{v}" for v in sorted(videos)).encode("utf-8", "surrogateescape")
+        eid = hashlib.sha1(own).hexdigest()[:12]
         return Entry(id=eid, action="move", kind=kind, title=title or os.path.splitext(videos[0])[0], year=year,
                      named_from=by, folder=folder, join=False, files=self._files(here, videos, folder),
                      rating_keys=tuple(dict.fromkeys(f.rating_key for f in films)),
@@ -260,11 +282,9 @@ class Planner:
         used = self.in_use(entry.folder or here.relay, [(m.src, m.mtime) for m in entry.files])
         if used:
             return used
-        idx = here.two_track_idx or (self._look(entry.folder).two_track_idx
-                                     if there and os.path.isdir(self._disk(entry.folder)) else "")
+        idx = here.idx or (self._look(entry.folder).idx if there and os.path.isdir(self._disk(entry.folder)) else "")
         if idx:
-            return "two-track-idx", (f"{idx} in the same folder holds several subtitle tracks, and Plex drops one of "
-                                     "them when anything there changes")
+            return "two-track-idx", idx
         if not name:
             return "unidentified", "it can't be told which film this is"
         said = next((y for y in (parse_release(os.path.basename(m.src)).year for m in entry.videos) if y), None)
@@ -279,15 +299,19 @@ class Planner:
                 return "target-exists", f"{os.path.basename(m.dst)} is already in {name}"
         if any(self.dev(self._disk(m.src)) != self.dev(self._disk(here.relay)) for m in entry.files):
             return "other-volume", "it is on another drive than its folder"
-        if _fold(name) == _fold(os.path.basename(here.relay)):
-            return "same-name-parent", f"it is already in {name}, beside another folder with videos"
+        own = os.path.basename(here.relay)
+        if _fold(name) == _fold(own) or film_key(own)[1] and film_key(own) == film_key(name):
+            return "same-name-parent", f"it is already in {own}, beside another folder with videos"
         return None
 
     def _same_film(self, entry):
         """Whether the folder that is there holds this film and no other, or no video at all."""
         folder = self._disk(entry.folder)
-        inside = classify(folder, self._film_key)
+        try:
+            inside = classify(folder, self._film_key)
+        except OSError:
+            return False                                # a file can have that name
         if inside.kind == "empty":
-            return os.path.isdir(folder)                # a file can have that name
+            return True
         videos = [p for g in inside.groups for p in g] + [self._disk(m.src) for m in entry.videos]
         return inside.kind == "film" and len(film_groups(videos, self._film_key)) == 1

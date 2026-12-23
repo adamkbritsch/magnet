@@ -77,8 +77,12 @@ class PipelineLock:
     def __init__(self, path):
         self.path, self._fd = path, None
 
+    @property
+    def held(self):
+        return self._fd is not None
+
     def try_take(self):
-        if not self.path or self._fd is not None:
+        if not self.path or self.held:
             return True
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
         try:
@@ -90,7 +94,7 @@ class PipelineLock:
         return True
 
     def release(self):
-        if self._fd is not None:
+        if self.held:
             os.close(self._fd)
             self._fd = None
 

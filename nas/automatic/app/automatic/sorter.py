@@ -327,7 +327,7 @@ def film_folder(title, year):
     hold is written the way the library's renamer writes it: "Harbour - Unlit (1996)"."""
     t = str(title).replace("/", " ").replace(":", " -")
     t = re.sub(r"\s+", " ", re.sub(r'[<>"\\|?*]', "", t)).strip()
-    return with_year(t, year)
+    return with_year(t.lstrip(". ") or t, year)         # a dot first would hide the folder
 
 
 def renamed(videos, subs, as_name):

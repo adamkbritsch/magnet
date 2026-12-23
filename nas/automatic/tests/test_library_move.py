@@ -577,6 +577,14 @@ class Waits(Base):
         self.goes(jid)
 
 
+    def test_a_move_has_a_hand_in_everything_in_its_folder(self):
+        self.watching = True
+        self.assertEqual(self.move()["state"], "queued")
+        said = [bool(self.mover.busy([p])) for p in (self.src, f"{self.src}/Season 1/x.mkv", f"{self.dest}/Season 1",
+                                                     f"{self.src} Again")]
+        self.assertEqual(said, [True, True, True, False])
+
+
 class Rollbacks(Base):
     def rolled_back(self):
         got = self.move()

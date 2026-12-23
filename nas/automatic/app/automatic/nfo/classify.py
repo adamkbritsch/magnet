@@ -65,11 +65,9 @@ def _holds_videos(folder):
 
 
 def classify(host_dir, plex_key=None):
-    try:
-        with os.scandir(host_dir) as it:
-            entries = sorted(it, key=lambda e: e.name)
-    except OSError:
-        return Folder("empty")
+    """Raises OSError for a folder that can't be listed: that is not an empty one."""
+    with os.scandir(host_dir) as it:
+        entries = sorted(it, key=lambda e: e.name)
     groups = film_groups([e.path for e in entries if e.is_file() and is_film_video(e.name)], plex_key)
     inside = tuple(e.path for e in entries if e.is_dir() and not e.name.startswith(".")
                    and not is_extras_dir(e.name) and _holds_videos(e.path))
@@ -78,4 +76,7 @@ def classify(host_dir, plex_key=None):
 
 
 def film_state(host_dir, plex_key=None):
-    return classify(host_dir, plex_key).kind
+    try:
+        return classify(host_dir, plex_key).kind
+    except OSError:
+        return "empty"

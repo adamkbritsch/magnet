@@ -23,6 +23,7 @@ import time
 
 from .nfo.constants import NFO_MOVIE, NFO_SHOW
 from .nfo.names import upscaled
+from .nfo.paths import overlap
 from .nfo.release import is_visionary_master, parse_release
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
@@ -91,7 +92,7 @@ def in_flight(relay, mover):
         for j in jobs:
             src = (j.get("src") or "").rstrip("/")
             dest = (j.get("dest_dir") or "").rstrip("/") + "/" + (j.get("dest_name") or os.path.basename(src))
-            if any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in (src, dest) if a for b in paths):
+            if overlap((src, dest), paths):
                 return "a copy into it or out of it is on its way"
         return ""
     return look
@@ -152,10 +153,10 @@ class LibraryMove:
         return {"id": jid}
 
     def busy(self, paths):
-        """Why a move not yet ended has a hand in one of these folders, or "" (the .nfo writer asks)."""
+        """Why a move not yet ended has a hand in one of these, or "" (the .nfo writer and the organizer ask)."""
         with self._lock:
             mine = {p for j in self._jobs if j["state"] in ("queued", "running") for p in (j["src"], j["dest"])}
-        return "a library move of it is not finished" if mine & set(paths) else ""
+        return "a library move of it is not finished" if overlap(mine, paths) else ""
 
     def view(self, jid):
         with self._lock:
