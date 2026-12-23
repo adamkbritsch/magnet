@@ -257,10 +257,18 @@ def _hand_over(ctx, job) -> None:
 
 
 def _landed(ctx, job) -> bool:
+    """What the sorter says of it. It keeps its word on a torrent for days after that is gone, and says "done" too when
+    the copy didn't check out and the old file was kept."""
     said = (ctx.store.get("sorter.torrents", {}) or {}).get(job["infohash"]) or {}
-    if said.get("status") in ("done", "removed"):
-        return True
-    if said.get("status") == "refused" or said.get("status") == "failed" and said.get("tries", 0) >= 3:
-        job.update(state="stopped", why=said.get("why") or "its copy failed")
-        return False
-    return not said and _row(ctx, job["infohash"]) is None      # he deleted the torrent: the file stays
+    status, why = said.get("status"), said.get("why") or ""
+    if status in ("done", "removed"):
+        if not os.path.exists(ctx.paths.to_disk(f"{job['target']}/{job['file']}")):
+            return True
+        job.update(state="stopped", why="the new copy didn't check out: both are there")
+    elif status != "copying" and _row(ctx, job["infohash"]) is None:
+        return True                             # he deleted the torrent: the file stays
+    elif status == "refused" or status == "failed" and said.get("tries", 0) >= 3:
+        job.update(state="stopped", why=why or "its copy failed")
+    else:
+        job["why"] = why if status in ("waiting", "held", "failed") else ""
+    return False

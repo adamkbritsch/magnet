@@ -84,6 +84,15 @@ class Redo(SearchFixture):
             self.ctx.now += datetime.timedelta(**(later or {"minutes": 1}))
             redo.tick(self.ctx, FakeChecker())
 
+    def sorter_says(self, status, **more):
+        self.ctx.store.put("sorter.torrents", {hx(2): {"status": status, **more}})
+
+    def downloading(self):
+        self.read(2)
+        self.take_off()
+        self.tick(2)
+        self.assertEqual(self.job()["state"], "downloading")
+
     def job(self, target=MOVIE):
         [got] = levers.links(self.ctx, target)["again"]
         return got
@@ -103,7 +112,11 @@ class Film(Redo):
         self.assertEqual((self.job()["state"], self.job()["infohash"]), ("downloading", hx(2)))
         self.tick(3)
         self.assertEqual(len(self.done), 2, "once")
-        self.ctx.store.put("sorter.torrents", {hx(2): {"status": "done"}})
+        self.sorter_says("copying")
+        self.tick()
+        self.assertEqual((self.job()["state"], self.job()["why"]), ("downloading", ""))
+        os.remove(f"{self.tmp}{MOVIE}/{HD_FILE}")
+        self.sorter_says("done")
         self.tick()
         self.assertEqual(levers.links(self.ctx, MOVIE)["again"], [])
 
@@ -287,6 +300,39 @@ class Film(Redo):
         ln.quality.channels, ln.quality.fps, ln.quality.language = "5.1", "23.976", "en"
         self.tick()
         self.assertEqual(self.done, [("add", hx(2), "Movies", "stopped")], self.job())
+
+    def test_a_torrent_he_deletes_ends_it_whatever_the_sorter_still_remembers(self):
+        for status in ("new", "waiting", "held", "failed"):
+            with self.subTest(status):
+                self.ctx.store.kv.clear()
+                self.there.clear()
+                self.nfo(film_link("L1", 1, BLURAY.format("FIRST"), found=Found(how="original-download")), film_link("L2", 2, NEW[:-4]))
+                self.downloading()
+                self.sorter_says(status, why="no room on the volume")
+                self.tick()
+                self.assertEqual((self.job()["state"], self.job()["why"]), ("downloading", "" if status == "new" else "no room on the volume"))
+                self.there.clear()
+                self.tick()
+                self.assertEqual(levers.links(self.ctx, MOVIE)["again"], [])
+
+    def test_a_copy_that_is_under_way_goes_on_without_its_torrent(self):
+        self.downloading()
+        self.sorter_says("copying")
+        self.there.clear()
+        self.tick(3)
+        self.assertEqual(self.job()["state"], "downloading")
+
+    def test_when_the_old_file_is_still_there_afterwards_it_says_so(self):
+        for status in ("done", "removed"):
+            with self.subTest(status):
+                self.ctx.store.kv.clear()
+                self.there.clear()
+                self.nfo(film_link("L1", 1, BLURAY.format("FIRST"), found=Found(how="original-download")), film_link("L2", 2, NEW[:-4]))
+                self.downloading()
+                self.sorter_says(status)
+                self.tick()
+                self.assertEqual(self.job()["state"], "stopped")
+                self.assertIn("both are there", self.job()["why"])
 
     def test_a_file_that_went_ends_it(self):
         self.read(2)
