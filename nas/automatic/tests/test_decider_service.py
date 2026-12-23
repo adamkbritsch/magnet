@@ -761,7 +761,10 @@ class TheChooseJob(unittest.TestCase):
             return {"Directory": [{"title": "Films", "key": "2"}, {"title": "Shows", "key": "4"}]}
         film = {"type": "movie", "ratingKey": "11", "guid": "plex://movie/11", "title": "Example Film", "year": 2019, "duration": 6_000_000, "addedAt": 1_600_000_000,
                 "Guid": [{"id": "imdb://tt11"}], "Media": [{"Part": [{"file": "/data/disk1/movies-automated/Example Film (2019)/Example Film.mkv", "size": 9}]}]}
-        return {"Metadata": [film] if "/sections/2/" in path or "/metadata/11" in path else []}
+        if path.endswith("/collection"):
+            return {"size": 0}
+        films = [film] if "/sections/2/" in path or "/metadata/11" in path else []
+        return {"totalSize": len(films), "Metadata": films}
 
     def choose(self, **kw):
         return make_choose(self.decider, self.nfo, self.fresh(**kw))

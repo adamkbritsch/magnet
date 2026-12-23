@@ -147,7 +147,7 @@ class Gatherer:
             items = [{**item, "section": section} for section in sorted(sections) for item in self._list(section, "includeGuids=1")
                      if item.get("type") in ("movie", "show") and item.get("guid") and item.get("title")]
             self._whole(items)
-            collections = self._collections(sections)
+            collections = self._collections(sections, items)
             told = self.known.many(map(imdb_of, items))
             everybodys = counts(self.store.plays(), sections, at)
             later = [p for p in self.store.plays(at) if p["at"] > at and p["account_id"] == self.owner and was_finished(p)]
@@ -175,25 +175,34 @@ class Gatherer:
 
     def _list(self, section, what, show=None):
         """All of one of a library's lists. show: the key of the one whose episodes these are; with another's among them, there are none."""
-        out = []
-        while True:
+        out, total = [], None
+        while total is None or len(out) < total:
             page = self.get(f"/library/sections/{section}/all?{what}&{SHORT}&X-Plex-Container-Start={len(out)}&X-Plex-Container-Size={PAGE}")
-            page = page.get("Metadata") or []
-            if len(page) > PAGE:
-                raise NotKnown("Plex gave more titles than it was asked for")
-            if show and any(one.get("grandparentRatingKey") != show for one in page):
+            rows, said = page.get("Metadata") or [], page["totalSize"]
+            if len(rows) != min(PAGE, said - len(out)) or total not in (None, said):
+                raise NotKnown("one of Plex's lists isn't whole, or it changed while it was read")
+            if show and any(one.get("grandparentRatingKey") != show for one in rows):
                 return []
-            out += page
-            if len(page) < PAGE:
-                return out
+            out, total = out + rows, said
+        return out
 
-    def _collections(self, sections):
-        """{title's key in Plex: its collections}. The library's own list names only two of a title's."""
+    def _collections(self, sections, items):
+        """{title's key in Plex: its collections}. The library's own list names only two of a title's. One that is missed here may be what
+        keeps a title, so whatever doesn't fit together is no answer."""
         out = {}
         for section in sorted(sections):
-            for one in self.get(f"/library/sections/{section}/collection").get("Directory") or []:
-                for item in self._list(section, f"collection={one['key']}"):
+            here = self.get(f"/library/sections/{section}/collection")
+            names = here.get("Directory") or []
+            if len(names) != here["size"]:
+                raise NotKnown("Plex's list of collections isn't whole")
+            for one in names:
+                titles = self._list(section, f"collection={one['key']}")
+                if not titles:
+                    raise NotKnown("Plex names a collection and no title that is in it")
+                for item in titles:
                     out.setdefault(item["ratingKey"], []).append(one["title"])
+        if any(own["tag"] not in out.get(item["ratingKey"], ()) for item in items for own in item.get("Collection") or ()):
+            raise NotKnown("a title names a collection that Plex doesn't list it in")
         return out
 
     def _whole(self, items):
