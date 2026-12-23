@@ -355,8 +355,8 @@ struct ShuttleView: View {
         // Coming back to Files is what coming back to the Shuttle app used to be:
         // the NAS side may have changed meanwhile. Same throttle.
         .onChange(of: presence.visible) { _, visible in if visible { refreshOnReturn() } }
-        .modifier(SeedboxFollow(batch: link.batch, landing: store.landedIn,
-                                onBatch: applySeedbox, onLanding: tagCopied))
+        .modifier(SeedboxFollow(batch: link.batch, landing: store.landedIn, status: store.status,
+                                onBatch: applySeedbox, onLanding: tagCopied, onStatus: relayStatusChanged))
         .modifier(FileTagsPrompts(recategorizing: $recategorizing, onMove: { p in
             Task { await deliver(p) }
         }))
@@ -503,7 +503,7 @@ struct ShuttleView: View {
             .background(Theme.surface)
         case .offline(let reason):
             OfflineView(reason: reason, base: store.baseURL, visible: presence.visible,
-                        onRetry: { Task { await retry() } },
+                        onRetry: { Task { await store.start() } },
                         onSettings: onSettings)
                 .background(Theme.surface)
         }
@@ -1630,9 +1630,10 @@ struct ShuttleView: View {
         await store.poll(force: true)
     }
 
-    private func retry() async {
-        await store.start()
-        if case .live = store.status {
+    /// The relay is back, by itself or by Try Again: the panes list their folders anew.
+    private func relayStatusChanged(_ was: RelayStore.Status, _ now: RelayStore.Status) {
+        guard case .offline = was, case .live = now else { return }
+        Task {
             await seedbox.restoreOrFallback()
             await dest.restoreOrFallback()
         }
@@ -2047,18 +2048,21 @@ enum FilesHooks {
     @MainActor static var nfoNotes: (([NfoNote]) async throws -> Int)?
 }
 
-/// Files following qBittorrent: its own modifier, so the window's body stays one the
-/// compiler can check.
+/// Files following qBittorrent and the relay: its own modifier, so the window's body stays
+/// one the compiler can check.
 private struct SeedboxFollow: ViewModifier {
     let batch: SeedboxLink.Batch
     let landing: Landing
+    let status: RelayStore.Status
     let onBatch: (SeedboxLink.Batch) -> Void
     let onLanding: (Landing) -> Void
+    let onStatus: (RelayStore.Status, RelayStore.Status) -> Void
 
     func body(content: Content) -> some View {
         content
             .onChange(of: batch) { _, b in onBatch(b) }
             .onChange(of: landing) { _, l in onLanding(l) }
+            .onChange(of: status) { was, now in onStatus(was, now) }
     }
 }
 

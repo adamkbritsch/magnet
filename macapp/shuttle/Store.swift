@@ -78,10 +78,10 @@ final class RelayStore: ObservableObject {
     let nasBackend: RelayBackend
     let macBackend = LocalBackend()
 
-    init() {
+    init(api given: RelayAPI? = nil) {
         let saved = UserDefaults.standard.string(forKey: "shuttle.relay.base") ?? RelayAPI.defaultBase
         baseURL = saved
-        let a = RelayAPI(base: saved, token: TokenStore.current)
+        let a = given ?? RelayAPI(base: saved, token: TokenStore.current)
         api = a
         seedboxBackend = RelayBackend(kind: .seedbox, api: a)
         nasBackend = RelayBackend(kind: .nas, api: a)
@@ -327,8 +327,9 @@ final class RelayStore: ObservableObject {
         switch await api.jobs() {
         case .unchanged:
             // The whole point of the ETag: publish NOTHING, so @Published does not
-            // churn and SwiftUI does not rebuild the list every second.
-            break
+            // churn and SwiftUI does not rebuild the list every second. It is an answer
+            // all the same: a relay that comes back often has nothing new to say.
+            await cameBack()
         case .page(let p):
             // A job that was active and no longer is has just landed something on
             // disk. That is a FACT the app already knows, a second before the user
@@ -351,7 +352,7 @@ final class RelayStore: ObservableObject {
             if p.active != active { active = p.active }
             let session = p.recent.filter { ($0.finishedAt ?? 0) >= launchedAt }
             if session != recent { recent = session }
-            if case .offline = status { await refreshStatus() }
+            await cameBack()
         case .unauthorized:
             status = .offline(.unauthorized)
         case .unreachable(let why):
@@ -359,6 +360,14 @@ final class RelayStore: ObservableObject {
         }
         await refreshMoves(force: force)
         reschedule()
+    }
+
+    /// The relay answered a poll. If it was away, its screen goes by itself, and what
+    /// start() reads is read again; ShuttleView then lists the panes.
+    private func cameBack() async {
+        guard case .offline = status else { return }
+        await refreshStatus()
+        if case .live = status { await loadTargets() }
     }
 
     // ---------- actions ----------

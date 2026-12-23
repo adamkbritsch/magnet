@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import SwiftUI
 
 // Files (what was Shuttle) inside Magnet, and the window's qBittorrent look: the
@@ -1263,6 +1264,82 @@ check("a stat asks about the whole path, & + = ; # included",
       RelayAPI.statPath("/queue/Disk2/Movies/Cat & Mouse + Co = 1; #2 (2020)/movie.nfo")
           == "v1/stat?path=/queue/Disk2/Movies/Cat%20%26%20Mouse%20%2B%20Co%20%3D%201%3B%20%232%20%282020%29/movie.nfo",
       RelayAPI.statPath("/queue/Disk2/Movies/Cat & Mouse + Co = 1; #2 (2020)/movie.nfo"))
+
+// MARK: - The relay gone and back
+
+/// A relay on this Mac that can stop answering, and that says "nothing changed" (304) as the real one does.
+final class FakeRelay {
+    private let listener = try! NWListener(using: .tcp, on: .any)
+    private let queue = DispatchQueue(label: "fake-relay")
+    var away = false
+    private(set) var answers: [String] = []
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    init() {
+        listener.newConnectionHandler = { [weak self] c in c.start(queue: self!.queue); self?.read(c, Data()) }
+        listener.start(queue: queue)
+        let deadline = Date().addingTimeInterval(5)
+        while port == 0 && Date() < deadline { usleep(5000) }
+    }
+
+    private func read(_ c: NWConnection, _ soFar: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, _ in
+            guard let self else { return }
+            let got = soFar + (data ?? Data())
+            guard let ask = String(data: got, encoding: .utf8), ask.contains("\r\n\r\n") else {
+                return done ? c.cancel() : self.read(c, got)
+            }
+            if self.away { self.answers.append("away"); return c.cancel() }
+            let path = ask.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            let known = ask.lowercased().contains("if-none-match: \"same\"")
+            var code = "200 OK", body = ""
+            switch path {
+            case "/healthz": body = #"{"ok": true, "api": 1, "jobs_active": 0}"#
+            case "/v1/jobs" where known: code = "304 Not Modified"
+            case "/v1/jobs": body = #"{"active": [], "recent": [], "rev": "same"}"#
+            case "/v1/targets":
+                body = #"{"targets": [{"name": "Media", "path": "/queue/Media", "free_bytes": 5, "is_test_target": false, "exists": true}]}"#
+            default: code = "404 Not Found"; body = "{}"
+            }
+            self.answers.append("\(path) \(code.prefix(3))")
+            let head = "HTTP/1.1 \(code)\r\nETag: \"same\"\r\nContent-Type: application/json\r\n"
+                + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
+            c.send(content: Data((head + body).utf8), completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+}
+
+MainActor.assumeIsolated {
+    func wait(_ work: @escaping @MainActor () async -> Void) {
+        var done = false
+        Task { @MainActor in await work(); done = true }
+        let deadline = Date().addingTimeInterval(20)
+        while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+    let relay = FakeRelay()
+    let store = RelayStore(api: RelayAPI(base: "http://127.0.0.1:\(relay.port)", token: "t"))
+    // With an address of its own the store would publish it for the other tools on this Mac.
+    precondition(store.baseURL.isEmpty, "this test must not touch the real relay address")
+    @MainActor func live() -> Bool { if case .live = store.status { return true } else { return false } }
+    @MainActor func offline() -> Bool { if case .offline = store.status { return true } else { return false } }
+
+    wait { await store.refreshStatus(); await store.poll() }
+    check("the relay answers", live(), "\(store.status)")
+    relay.away = true
+    wait { await store.poll() }
+    check("the relay gone shows as offline", offline(), "\(store.status)")
+    wait { await store.poll() }
+    check("and stays so while it is away", offline() && store.targets.isEmpty)
+    relay.away = false
+    wait { await store.poll() }
+    check("the next poll finds the relay back, even when it has nothing new to say",
+          live() && relay.answers.contains("/v1/jobs 304"), "\(store.status) \(relay.answers.suffix(4))")
+    check("and reads what Try Again reads", store.targets.map(\.name) == ["Media"], "\(store.targets)")
+    let asked = relay.answers.count
+    wait { await store.poll() }
+    check("once it is back a poll is one question again", relay.answers.count == asked + 1,
+          "\(relay.answers.suffix(relay.answers.count - asked))")
+}
 
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
