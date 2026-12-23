@@ -8,7 +8,7 @@ import urllib.parse
 from automatic.library_move import LibraryMove
 from automatic.nfo.doc import Episode, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version
 from automatic.titles import Titles
-from test_posters import Plex, Posters
+from test_posters import Plex, Posters, named
 from test_titles import BAY, FILMS, GB, OWN_FILMS, OWN_SHOWS, SHOW, SHOWS, Served, a_film, a_show
 
 UHD, HD = Quality(resolution="2160p", source="WEB-DL", hdr="HDR10", dv="true"), Quality(resolution="1080p", source="BluRay REMUX", hdr="none", dv="false")
@@ -124,7 +124,7 @@ class Played(Page):
         plex = Plex()
         plex.items = {"2": [Plex.item(15, "imdb://tt0000015", viewCount=2, lastViewedAt=1790000000)],
                       "4": [Plex.item(111, "tvdb://111", viewedLeafCount=3, leafCount=4, lastViewedAt=1780000000)]}
-        posters = Posters(plex, os.path.join(self.tmp, "posters"), log=lambda m: None)
+        posters = Posters(plex, os.path.join(self.tmp, "posters"), named(plex, "Films", "Shows"), log=lambda m: None)
         self.titles = self.api.titles = Titles(self.ctx, posters)
         film, show = self.add(f"{FILMS}/{BAY}", a_film()), self.add(f"{SHOWS}/{SHOW}", a_show())
         self.assertIsNone(self.page(film)["played"], "Plex wasn't asked yet")

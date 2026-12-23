@@ -4,6 +4,7 @@ import os
 import urllib.error
 import urllib.parse
 
+from automatic.plays import Libraries
 from automatic.posters import PAGE, Posters
 from automatic.titles import Titles
 from test_titles import BAY, FILMS, SHOW, SHOWS, Served, a_film, a_show
@@ -16,8 +17,9 @@ class Plex:
 
     def __init__(self):
         self.asked, self.down, self.picture = [], False, JPEG
-        self.sections = [{"key": "2", "type": "movie"}, {"key": "4", "type": "show"}, {"key": "9", "type": "artist"}]
-        self.items = {"2": [self.item(15, "imdb://tt0000015")], "4": [self.item(111, "tvdb://111")]}
+        self.sections = [{"key": key, "type": kind, "title": name} for key, kind, name in
+                         (("7", "movie", "Not Named"), ("2", "movie", "Films"), ("4", "show", "Shows"), ("9", "artist", "Songs"))]
+        self.items = {"7": [self.item(77, "imdb://tt0000015")], "2": [self.item(15, "imdb://tt0000015")], "4": [self.item(111, "tvdb://111")]}
 
     @staticmethod
     def item(rk, *ids, stamp=1700000000, **kw):
@@ -41,11 +43,15 @@ class Plex:
         return self.picture
 
 
+def named(plex, *names):
+    return Libraries(names, lambda: {d["title"]: d["key"] for d in plex.get("/library/sections")["Directory"]})
+
+
 class Base(Served):
     def setUp(self):
         super().setUp()
         self.plex, self.folder = Plex(), os.path.join(self.tmp, "posters")
-        self.posters = Posters(self.plex, self.folder, log=lambda m: None)
+        self.posters = Posters(self.plex, self.folder, named(self.plex, "Films", "Shows", "Songs"), log=lambda m: None)
         self.titles = self.api.titles = Titles(self.ctx, self.posters)
         self.bay = self.add(f"{FILMS}/{BAY}", a_film())
 
@@ -61,6 +67,23 @@ class Which(Base):
         self.assertEqual({r["title"]: (r["poster"], r["since"]) for r in self.rows()},
                          {"Quiet Bay": ("15-1700000000", 1690000015), "Made Up Show": ("111-1700000000", 1690000111)})
         self.assertFalse([p for p in self.plex.asked if "/sections/9/" in p], "music has no title here")
+
+    def test_a_library_the_owner_did_not_name_is_not_read_kept_or_shown(self):
+        self.posters.look()
+        self.assertFalse([p for p in self.plex.asked if "/sections/7/" in p], "not even asked for its list")
+        self.assertEqual(self.got("poster"), ("15-1700000000",), "though the film is in both")
+        self.assertNotIn("77", repr((self.posters._of, self.posters._keys)))
+        self.plex.asked.clear()
+        self.assertEqual((self.get("/v1/poster/77-1700000000")[0], self.plex.asked), (404, []))
+
+    def test_without_a_named_library_none_is_read(self):
+        self.posters.look()
+        self.get("/v1/poster/15-1700000000")
+        self.posters.libraries = named(self.plex)
+        self.plex.asked.clear()
+        self.posters.look()
+        self.assertFalse([p for p in self.plex.asked if "/all" in p])
+        self.assertEqual((self.got("poster"), self.get("/v1/poster/15-1700000000")[0], self.kept()), (("",), 404, []), "what was kept goes too")
 
     def test_a_long_list_is_read_in_pages_and_episodes_never(self):
         self.plex.items["2"] = [Plex.item(n, f"imdb://tt{n:07d}") for n in range(1000, 1000 + 2 * PAGE)] + [Plex.item(15, "imdb://tt0000015")]

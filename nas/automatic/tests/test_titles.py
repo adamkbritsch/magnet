@@ -10,7 +10,9 @@ import types
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
+from automatic import __main__ as service
 from automatic.api import API, make_handler
 from automatic.decider.goal import Goals
 from automatic.nfo.doc import Episode, Keep, MadeFrom, MovieDoc, Season, ShowDoc, UniqueId, Version, render
@@ -243,6 +245,33 @@ class Room(Library):
         got = Titles(self.ctx).room()["volumes"]
         self.assertEqual([v["path"] for v in got], ["/queue/Disk2"], "the other one isn't there")
         self.assertGreater(got[0]["size"], got[0]["free"])
+
+
+class Switch(Library):
+    """Only Magnet's screens ask for all this, so it is off until TITLES=true says otherwise."""
+
+    def started(self, plex=("http://plex.invalid", "t"), **env):
+        threads = []
+        api = types.SimpleNamespace(titles=None, library_move=None)
+        with mock.patch.dict(os.environ, {"TITLES": "", "DECIDER_LIBRARIES": "", **env}), mock.patch.object(service, "plex_access", lambda: plex), \
+                mock.patch.object(service.threading, "Thread", lambda target, name, daemon: types.SimpleNamespace(start=lambda: threads.append(name))):
+            service.start_titles(self.ctx, api, self.tmp)
+        return api.titles, threads
+
+    def test_off_reads_nothing_and_has_no_routes(self):
+        for value in ("", "false", "yes", "1"):
+            self.assertEqual(self.started(TITLES=value), (None, []), value)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("TITLES", None)
+            self.assertFalse(service.titles_enabled())
+
+    def test_on_reads_the_nfo_files_and_the_named_libraries(self):
+        titles, threads = self.started(TITLES="True", DECIDER_LIBRARIES="Films | Shows")
+        self.assertEqual((sorted(threads), titles.posters.libraries.names), (["posters", "titles"], ("Films", "Shows")))
+
+    def test_on_without_plex_there_is_the_list_without_pictures(self):
+        titles, threads = self.started(TITLES="true", plex=None)
+        self.assertEqual((threads, titles.posters, titles.listed()["titles"]), (["titles"], None, []))
 
 
 class Served(Library):

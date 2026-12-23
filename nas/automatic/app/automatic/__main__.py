@@ -19,12 +19,10 @@ from .space import SeedboxSpace
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
 from .plexmatch import PlexMatch
-from .posters import Posters
 from .plays import Libraries, PlayLog, plex_sessions
 from .sonarr import Sonarr, read_api_key
 from .sources import Prowlarr, ProwlarrError, SourceSync, read_api_key as prowlarr_key
 from .store import Store
-from .titles import Titles
 
 
 def log(msg):
@@ -188,6 +186,27 @@ def start_organize(ctx, api):
                                   lib.busy(paths) if lib else ""), log)
     threading.Thread(target=api.organize.run, name="organize", daemon=True).start()
     return api.organize
+
+
+def titles_enabled():
+    """The titles, their pages and pictures, and the room: only when TITLES=true is set."""
+    return os.environ.get("TITLES", "").strip().lower() == "true"
+
+
+def start_titles(ctx, api, data):
+    """What Magnet's screens show of the NAS. Off, nothing is read for it and its routes answer 404."""
+    if not titles_enabled():
+        return
+    from .posters import Posters
+    from .titles import Titles
+    px, posters = plex_access(), None
+    if px:
+        plex = Plex(*px, timeout=20)
+        posters = Posters(plex, os.path.join(data, "posters"), named_libraries(plex), log)
+        threading.Thread(target=posters.run, name="posters", daemon=True).start()
+    clock, _ = owner_clock()
+    api.titles = Titles(ctx, posters, lambda: api.library_move, lambda: clock.now().date())
+    threading.Thread(target=api.titles.warm, name="titles", daemon=True).start()
 
 
 def owner_clock():
@@ -419,13 +438,7 @@ def main():
     if nfo_enabled() and sorter and api.mover:
         nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
         start_organize(nfo, api)
-        px = plex_access()
-        posters = Posters(Plex(*px, timeout=20), os.path.join(data, "posters"), log) if px else None
-        if posters:
-            threading.Thread(target=posters.run, name="posters", daemon=True).start()
-        clock, _ = owner_clock()
-        api.titles = Titles(nfo, posters, lambda: api.library_move, lambda: clock.now().date())
-        threading.Thread(target=api.titles.warm, name="titles", daemon=True).start()
+        start_titles(nfo, api, data)
     start_catalogue(store, api, data)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()

@@ -153,7 +153,7 @@ class API:
         self.nfo = None          # nfo.watch.NfoHooks: each import queued for its .nfo; None = off
         self.tags = None         # decider.tag.Tags: the titles that must stay on the NAS; None = no play log
         self.decider = None      # decider.service.Decider: the /v1/decider routes; None = off (they answer 404)
-        self.titles = None       # titles.Titles: every title on the NAS; None without .nfo files (404)
+        self.titles = None       # titles.Titles: every title on the NAS; None = off (its routes answer 404)
         self.nfo_api = None      # nfo.service.Nfo: the /v1/nfo routes; None = off (they answer 404)
         self._transfer_lock = threading.Lock()
         self._episodes = {}       # episode id -> (when, episode record), for naming seedbox rows

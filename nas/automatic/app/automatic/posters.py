@@ -18,20 +18,21 @@ class NoPicture(Exception):
 
 
 class Posters:
-    def __init__(self, plex, folder, log=print):
-        """plex: seasons.Plex. folder: where the pictures are kept."""
-        self.plex, self.folder, self.log = plex, folder, log
+    def __init__(self, plex, folder, libraries, log=print):
+        """plex: seasons.Plex. folder: where the pictures are kept. libraries: plays.Libraries, the only ones that are read."""
+        self.plex, self.folder, self.libraries, self.log = plex, folder, libraries, log
         self._of = {}                   # {(kind, id, edition): (key, when Plex added it, what was played)}
         self._keys = {}                 # {key: Plex's path of the picture}
         self._silent = False
 
     # -- which title has which -------------------------------------------------------------
     def look(self):
-        """Reads Plex's lists. Without an answer, what was known stays."""
+        """Reads Plex's lists of the libraries the owner named. Without an answer, what was known stays."""
         of, keys = {}, {}
         try:
+            named = self.libraries.numbers()
             for section in self.plex.get("/library/sections").get("Directory") or []:
-                if section.get("type") not in KINDS:
+                if section.get("type") not in KINDS or section["key"] not in named:
                     continue
                 for item in self._listed(section["key"]):
                     m = _THUMB.fullmatch(item.get("thumb") or "")
