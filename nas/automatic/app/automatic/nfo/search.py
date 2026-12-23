@@ -300,7 +300,7 @@ def attach_known(row: dict, versions: list[dict]) -> tuple[list[tuple[str, str]]
     h, name = str(row.get("infohash") or "").lower(), str(row.get("name") or "")
     if any(h in (v.get("infohashes") or ()) for v in versions):
         return [], "already a link"
-    same = [(v["id"], "exact") for v in versions if any(own_release(name, f) for f in v["files"])]
+    same = [(v["id"], "stand-in" if v.get("stand_in") else "exact") for v in versions if any(own_release(name, f) for f in v["files"])]
     if same:
         return same, ""
     r = parse_release(name)
@@ -355,6 +355,11 @@ def known_links(ctx, row, index) -> tuple[list[tuple[str, dict]], str]:
     return links, "" if links else (whys or ["not in the library"])[0]
 
 
+def _downloaded(e) -> bool:
+    """Does a file's name say what it came as? One made here by AI tools has another's; a Visionary master keeps it."""
+    return e.made_from is None or is_visionary_master(e.file or "")
+
+
 def _known_link(row, target, doc, store):
     """(link, "") for the film, the season or the episodes a past download holds, or (None, why). It is the
     original download when every file it covers has its name; else it is judged like any other link."""
@@ -382,16 +387,16 @@ def _known_link(row, target, doc, store):
         got = _unit(doc, unit, what, file, target=target, store=store)
         if got is not None:
             versions.append({"id": (unit, file), "release": got[0], "size": got[1], "infohashes": links, "stand_in": got[5],
-                             "season": got[6], "files": [_base(e.release or e.file) for e in entries if e.made_from is None]})
+                             "season": got[6], "files": [_base(e.release or e.file) for e in entries if _downloaded(e)]})
     hits, why = attach_known(row, versions)
     if not hits:
         return None, why or "no match"
     entries = [e for _, es in held for e in es]
-    own = all(e.made_from is None and own_release(name, e.release or e.file) == "name" for e in entries)
+    own = all(_downloaded(e) and own_release(name, e.release or e.file) == "name" for e in entries)
     link = {"infohash": h, "uri": public_magnet(h, name, row.get("magnet"), row.get("trackers")), "name": name,
             "size": row.get("size"), "kind": kind, "covers": covers, "covers_from": "name", "status": "unchecked",
             "match": hits[0][1], "found": {"how": "original-download" if own else "known-record", "at": str(row.get("first_seen") or "")}}
-    if own and len(entries) == 1:
+    if own and len(entries) == 1 and not _master(entries[0]):       # a master's HDR and Dolby Vision were made here
         quality = Quality.from_release(parse_release(name), source_from="name")
         _fill_unknown(quality, entries[0].quality)
         link["quality"] = asdict(quality)

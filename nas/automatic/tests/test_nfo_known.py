@@ -3,7 +3,7 @@ release name to the film, the season or the episode it belongs to. Made-up names
 import unittest
 
 from automatic.nfo import search
-from automatic.nfo.doc import (Episode, Link, MadeFrom, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version, derive)
+from automatic.nfo.doc import (Episode, Found, Link, MadeFrom, MovieDoc, Quality, Season, ShowDoc, UniqueId, Version, derive)
 from automatic.nfo.release import parse_release
 from test_nfo_runners import FakeCtx, ago, hx
 from test_nfo_search import FakeSonarr
@@ -88,7 +88,8 @@ class Films(Fixture):
 
     def test_a_master_that_kept_a_plain_name_is_still_this_film(self):
         self.film("Example.Film.2017.HDR.2160p.WEB.h265-GRP HDR10 DV upscaled.mkv")
-        self.assertEqual(self.place("Example Film 2017 HDR 2160p WEB H265-GRP"), ([(FILM, "known-record", "movie", "", "stand-in")], ""))
+        self.assertEqual(self.place("Example Film 2017 HDR 2160p WEB H265-GRP"), ([(FILM, "original-download", "movie", "", "stand-in")], ""))
+        self.assertEqual(self.place("Example Film 2017 2160p WEB H265-ABC"), ([(FILM, "known-record", "movie", "", "stand-in")], ""))
         self.refused("Example Film 2009 HDR 2160p WEB H265-GRP", "year")
         name = "Example.Film.2017.1080p.WEB-DL.DDP5.1.H.264-GRP"
         d = self.ctx.docs[FILM]
@@ -96,6 +97,12 @@ class Films(Fixture):
                    Link(id="L2", kind="movie", name="Other.Film.2017.1080p.WEB-DL.DDP5.1.H.264-GRP", infohash=hx(2), match="stand-in")]
         derive(d)
         self.assertEqual(d.versions[0].covered_by, "L1", "and the link covers it")
+
+    def test_a_plain_web_record_is_kept_for_a_web_dl(self):
+        self.film("Example Film (2017) [2160p WEB-DL HDR10+ DV HEVC 10bit DDP 5.1 Atmos]-GRP.mkv")
+        self.assertEqual(self.place("Example.Film.2017.HDR.2160P.WEB.H265-ABC"), ([(FILM, "known-record", "movie", "", "exact")], ""))
+        self.film("Example Film (2017) [2160p UHD BluRay HDR10 HEVC 10bit DDP 5.1]-GRP.mkv")
+        self.refused("Example.Film.2017.HDR.2160P.WEB.H265-ABC", "source")
 
     def test_one_already_there_or_dropped_is_left_alone(self):
         name = "Example.Film.2017.1080p.WEB-DL.DDP5.1.H.264-ABC"
@@ -130,9 +137,35 @@ class Shows(Fixture):
         self.show(f"Example.Show.S01E01.The.Pier.{WEB}.mkv", "Example.Show.S01E02.1080p.WEB-DL.DDP5.1.H.264-ABC.mkv")
         self.assertEqual(self.place(f"Example.Show.S01.{WEB}")[0][0][:4], (SHOW, "known-record", "season-pack", "S01"))
 
-    def test_a_master_is_linked_to_its_source_never_as_its_download(self):
-        self.show(f"Example.Show.S01E01.{WEB} HDR10 DV upscaled.mkv")
-        self.assertEqual(self.place(f"Example.Show.S01E01.{WEB}")[0][0][1], "known-record")
+    def test_a_master_named_as_its_source_was_made_from_it(self):
+        # nine records of the library's, under made-up names (the hub, 12-23)
+        self.show("Example.Show.S01E01.The.Pier.2160p.AMZN.WEB-DL.DDP5.1.x265-GRP HDR10 DV upscaled.mkv",
+                  "Example Show - S01E02 - The Pier WEBDL-2160p HDR10 DV upscaled.mkv",
+                  "Example.Show.S01E03.2160p.WEB.x265-GRP[EZTVx.to] HDR10 DV upscaled.mkv",
+                  "Example Show - S01E04 - The Pier WEBDL-2160p.mkv")
+        for name, how, unit, match in (
+                ("Example Show S01E01 1080p WEB x264-abcdef", "known-record", "S01E01", "stand-in"),
+                ("Example.SHOW.S01E01.iNTERNAL.1080p.WEB.H264-ABC[rartv]", "known-record", "S01E01", "stand-in"),
+                ("example.show.s01e01.internal.720p.web.h264-abcde[eztv].mkv[eztvx.to]", "known-record", "S01E01", "stand-in"),
+                ("Example Show S01E02 1080p WEB H264-ABCDE", "known-record", "S01E02", "stand-in"),
+                ("Example Show S01E02 The Pier 1080p WEB", "known-record", "S01E02", "stand-in"),
+                ("Example.Show.S01E03.1080p.WEB.h264-GRP[EZTVx.to].mkv", "original-download", "S01E03", "stand-in"),
+                ("Example Show S01E04 2160p WEB H265-ABCD", "known-record", "S01E04", "exact")):
+            self.assertEqual(self.place(name), ([(SHOW, how, "episode", unit, match)], ""), name)
+        for name in ("Example.Show.S01E01.The.Pier.1080p.AMZN.WEBRip.DDP5.1.x264-GRP[rartv]", "Example Show S01E01 1080p HDTV x264-ABC"):
+            self.refused(name, "source")
+
+    def test_a_link_to_what_a_master_was_made_from_covers_it_and_takes_nothing_from_it(self):
+        self.show("Example.Show.S01E01.2160p.WEB.x265-GRP HDR10 DV upscaled.mkv")
+        [(_, link)], _ = search.known_links(self.ctx, rec("Example.Show.S01E01.1080p.WEB.h264-GRP"), search.known_index(self.ctx.docs.items()))
+        self.assertNotIn("quality", link, "its HDR and Dolby Vision were made here")
+        d = self.ctx.docs[SHOW]
+        d.links = [Link(id="L1", kind="episode", covers="S01E01", name=link["name"], infohash=hx(1), match=link["match"], found=Found(how=link["found"]["how"]),
+                        quality=Quality.from_release(parse_release(link["name"]), source_from="name"))]
+        derive(d)
+        self.assertEqual(d.seasons[0].episodes[0].covered_by, "L1")
+
+    def test_a_file_made_here_by_other_means_is_no_download(self):
         self.show(f"Example.Show.S01E01.{WEB}.mkv")
         self.ctx.docs[SHOW].seasons[0].episodes[0].made_from = MadeFrom(release="", by="ai")
         self.assertEqual(self.place(f"Example.Show.S01E01.{WEB}")[0][0][1], "known-record")

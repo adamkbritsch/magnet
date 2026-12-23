@@ -260,13 +260,14 @@ class Match(unittest.TestCase):
         self.assertIsNone(match(NAS, parse_release(SAME.format("GRP").replace("Quiet", "Loud")), None, None))
         self.assertIsNone(match(NAS, parse_release(SAME.format("GRP").replace("2015", "2017")), None, None))
 
-    def test_a_nas_web_needs_web_dl_and_a_candidate_web_counts_as_webrip(self):
+    def test_a_nas_web_needs_web_dl_and_a_candidate_web_may_be_one(self):
         web = parse_release("Quiet Bay (2015) [1080p WEB x264 AAC 2.0].mkv")
-        self.assertIsNone(match(web, parse_release("Quiet.Bay.2015.1080p.WEB.x264.AAC2.0-X"), None, None))
+        self.assertEqual(match(web, parse_release("Quiet.Bay.2015.1080p.WEB.x264.AAC2.0-X"), None, None), "exact")
+        self.assertIsNone(match(web, parse_release("Quiet.Bay.2015.1080p.WEBRip.x264.AAC2.0-X"), None, None))
         self.assertEqual(match(web, parse_release("Quiet.Bay.2015.1080p.WEB-DL.x264.AAC2.0-X"), None, None),
                          "better")
         webdl = parse_release("Quiet Bay (2015) [1080p WEB-DL x264 AAC 2.0].mkv")
-        self.assertIsNone(match(webdl, parse_release("Quiet.Bay.2015.1080p.WEB.x264.AAC2.0-X"), None, None))
+        self.assertEqual(match(webdl, parse_release("Quiet.Bay.2015.1080p.WEB.x264.AAC2.0-X"), None, None), "exact")
 
     def test_a_candidate_silent_on_a_feature_the_nas_has_is_unconfirmed(self):
         nas = parse_release("Quiet Bay (2015) [1080p BluRay x264 DTS 5.1].mkv")

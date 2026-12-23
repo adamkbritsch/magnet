@@ -27,7 +27,7 @@ _UHD_DISC = {"UHD BluRay REMUX", "UHD BluRay"}
 
 # The rules' version, saved with each search and with each link a search found. Raise it with every change to what
 # matches: whatever older rules judged is then due again at once (search._items), not after its wait (the hub, 12-22).
-RULES = 2
+RULES = 3
 
 
 def _key(s):
@@ -47,6 +47,7 @@ def _high_fps(r, name=None):
 
 FLOOR_ATTRS = ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos")
 STATES = ("stated", "evidenced", "inferred", "unknown")
+WEB_DL_MBPS, WEB_DL_MBPS_4K = 5, 18     # a WEB this fast is a WEB-DL: step1._source's steps for our own files
 BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runtime: half its bitrate) is worse
 RUNTIME_SPREAD = 1.5    # a set's summed runtime, at most this times its episodes' listed total (recaps, credits)
 HEALTHY_SEEDERS = 5     # the hub's P2: within a tier, links with fewer seeders go after those with this many
@@ -425,11 +426,35 @@ def _values(cand, cand_name, evidence, learned):
     return out
 
 
+def _mbps(nas, cand, size, runtime, files):
+    """A candidate's rate in Mbit/s, None while unknown: its size over its own runtime; else over our file's, for the
+    same film or episode; else that of its episodes' files over ours, for the episodes we have."""
+    if runtime or _same_cover(nas, cand):
+        seconds = runtime or (nas.lengths[0][1] if len(nas.lengths) == 1 else None)
+    else:
+        ours = dict(nas.lengths)
+        held = [(s, ours[key]) for key, s in _episode_files(files) if key in ours and isinstance(s, int)]
+        size, seconds = sum(s for s, _ in held), sum(t for _, t in held)
+    return size * 8 / seconds / 1e6 if size and seconds else None
+
+
+def _plain_web(nas, cand, resolution, mbps):
+    """(value, state) of the source a plain "WEB" has, where a WEB-DL is needed or our own file says WEB too (the hub,
+    12-23). The scene writes WEB for untouched, others for anything, so it is unknown. Our file's own group saying it
+    of the same resolution means the same thing by it, and one as fast as our own WEB-DLs are is taken for one."""
+    if (nas.source == "WEB" and nas.group and nas.group.lower() == (cand.group or "").lower()
+            and resolution and resolution == nas.resolution):
+        return "WEB", "stated"
+    if resolution and mbps and mbps >= (WEB_DL_MBPS_4K if resolution == "2160p" else WEB_DL_MBPS):
+        return nas.source, "inferred"
+    return None, "unknown"
+
+
 def _source_ok(nas, cand):
-    """(passes, equal). A NAS WEB needs WEB-DL or better; a candidate's WEB counts as WEBRip."""
+    """(passes, equal). A NAS WEB needs WEB-DL or better, or what _plain_web found to be the same."""
     need = SOURCE_RANK["WEB-DL"] if nas == "WEB" else SOURCE_RANK.get(nas, 0)
     have = SOURCE_RANK.get(cand, 0)
-    return have >= need, nas == cand or (nas != "WEB" and have == need)
+    return have >= need or nas == cand, nas == cand or (nas != "WEB" and have == need)
 
 
 def _same_cover(nas, cand):
@@ -482,19 +507,23 @@ def _season_floor(nas, cand, season, cand_size, cand_runtime, cand_files, states
 _SAMPLE = re.compile(r"(^|[\\/._ -])sample([\\/._ -]|$)", re.I)
 
 
-def _files_clear(mine, files) -> bool:
-    """A set against a per-episode season, file by file (the hub, 12-22): each of its episode files holding an
-    episode the NAS has on a file of its own is at least BITRATE_FLOOR x RUNTIME_SPREAD of that file's size,
-    and at least one does. Its other files are coverage, checked apart; its samples and text are no episodes."""
-    have, seen = dict(mine), 0
+def _episode_files(files):
+    """(key, size) of each file a torrent lists that names its episodes; its samples and text are none."""
     for name, size in files or ():
         name = str(name or "")
         if not name.lower().endswith(VIDEO_EXTS) or _SAMPLE.search(name):
             continue
         r = parse_release(name.rsplit("/", 1)[-1])
-        if r.season is None or not r.episodes:
-            continue
-        key = f"S{r.season:02d}E{r.episodes[0]:02d}" + (f"-E{r.episodes[-1]:02d}" if len(r.episodes) > 1 else "")
+        if r.season is not None and r.episodes:
+            yield f"S{r.season:02d}E{r.episodes[0]:02d}" + (f"-E{r.episodes[-1]:02d}" if len(r.episodes) > 1 else ""), size
+
+
+def _files_clear(mine, files) -> bool:
+    """A set against a per-episode season, file by file (the hub, 12-22): each of its episode files holding an
+    episode the NAS has on a file of its own is at least BITRATE_FLOOR x RUNTIME_SPREAD of that file's size,
+    and at least one does. Its other files are coverage, checked apart; its samples and text are no episodes."""
+    have, seen = dict(mine), 0
+    for key, size in _episode_files(files):
         if key not in have:
             continue
         if not (isinstance(size, int) and have[key] and size >= RUNTIME_SPREAD * BITRATE_FLOOR * have[key]):
@@ -609,6 +638,8 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
         if got is not None and not (got == "HDR10" and nas.hdr == "HDR10+"):
             vals["hdr"] = (got, "evidenced")
     _best_track(nas, cand, vals)
+    if cand.source == "WEB" and nas.source in ("WEB", "WEB-DL") and not cinema_copy(nas):
+        vals["source"] = _plain_web(nas, cand, vals["resolution"][0], _mbps(nas, cand, cand_size, cand_runtime, cand_files))
     if stand_in:
         if nas.source is not None:
             v, states["source"] = vals["source"]

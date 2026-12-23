@@ -231,19 +231,38 @@ def _fixed(r):
     return {s for s in r.specials if s in ("REPACK", "PROPER")}
 
 
+# What Visionary changes in a name, besides the words it adds at the end.
+_REMADE = re.compile(r'(?<![a-z0-9])(?:((?:2160|1440|1080|720|576|540|480)p|4k)|[hx][\s._]?26[45]|hevc|avc|xvid)(?![a-z0-9])', re.I)
+
+
+def _unmade(text):
+    """A name with any resolution and any codec in their places."""
+    return _REMADE.sub(lambda m: "resolution" if m[1] else "codec", text)
+
+
 def own_release(name, file):
     """Is a past download's name the release this file came as? "name": the file still has that name, or is one
     episode of the season pack so named (the pack's name less the episode's key and title). "said": the file was
     renamed ("Title (Year) [tokens]-GRP"), and everything both names say agrees, the group and the resolution
-    among them. Else "". A master was made here: never a download."""
+    among them. Else "". A Visionary master's is what it was made from: "name" when only the resolution, the codec
+    and the words at its end tell the two apart (the hub, 12-23)."""
     file = (file or "").rsplit("/", 1)[-1]
     ours, theirs = _less_tags(file), _less_tags(name)
-    if is_visionary_master(file) or _NO_VIDEO.search(theirs) or not (QUALITY_RE.search(ours) and QUALITY_RE.search(theirs)):
+    if _NO_VIDEO.search(theirs) or not (QUALITY_RE.search(ours) and QUALITY_RE.search(theirs)):
         return ""
+    f, r = parse_release(file), parse_release(name or "")
+    if master := is_visionary_master(file):
+        from .step1 import VISIONARY_SUFFIX
+        ours = _less_tags(VISIONARY_SUFFIX.sub("", ours))
+        if not f.resolution or not r.resolution or int(r.resolution[:-1]) > int(f.resolution[:-1]):
+            return ""                       # it never makes a file smaller
     renamed = bool(CANONICAL.match(ours))
+    if master:
+        if renamed:
+            return ""
+        ours, theirs = _unmade(ours), _unmade(theirs)
     if not renamed and _folded(ours) == _folded(theirs):
         return "name"
-    f, r = parse_release(file), parse_release(name or "")
     if r.pack == "season-pack":
         key, term = EP_KEY.search(ours) or DAILY.search(ours), SEASONS.search(theirs)
         same = (key and term and r.resolution and f.season == r.season and re.search(r'-\s?[\w.]+$', theirs)

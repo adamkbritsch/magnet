@@ -36,6 +36,7 @@ class Release:
     version: str = ""                   # a NAS show's special version ("Superfan Episodes"), from its .nfo; "" the usual one
     also: str = ""                      # a NAS show's folder's name when Plex calls the show something else
     country: str = ""                   # a NAS show's, when only Sonarr's or Plex's title says it ("us")
+    lengths: tuple = ()                 # a NAS copy's files: ((key, "" for a film; seconds), ...), from Plex
     tags: str = field(default="", compare=False, repr=False)    # the words after the year or key, less the group
 
 
@@ -51,7 +52,7 @@ AUDIO = ("TrueHD", "DTS-HD MA", "DTS-HD", "DTS-X", "DTS", "DDP", "AC3", "AAC", "
 CHANNELS = ("7.1", "5.1", "5.0", "2.0", "1.0")
 SPECIALS_ORDER = ("AI-Enhanced", "60fps", "RIFE", "OpenMatte", "Remastered", "REPACK", "PROPER", "IMAX",
                   "Extended", "Final Cut", "Directors Cut", "Collectors Cut", "Theatrical", "Unrated")
-# Best first. A NAS WEB needs WEB-DL or better; a candidate's WEB counts as WEBRip.
+# Best first. A NAS WEB needs WEB-DL or better; a candidate's WEB ranks as a WEBRip until match._plain_web says more.
 SOURCE_RANK = {"UHD BluRay REMUX": 90, "BluRay REMUX": 80, "REMUX": 80, "UHD BluRay": 70, "BluRay": 60,
                "WEB-DL": 50, "WEBRip": 40, "WEB": 40, "HDTV": 30, "DVD": 20, "DVDRip": 10}
 

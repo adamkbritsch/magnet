@@ -5,9 +5,10 @@ An outcome is "refuse", "unknown" (kept, but something is unconfirmed: ranked la
 import unittest
 from dataclasses import replace
 
-from automatic.nfo.match import match_detail, name_numbers, show_title, unconfirmed
+from automatic.nfo.match import match_detail, name_numbers, rank, show_title, unconfirmed
 from automatic.nfo.names import other_name, own_release
 from automatic.nfo.release import parse_release
+from automatic.nfo.types import Candidate
 
 GB = 10 ** 9
 FILM = "A Film (2019) [1080p BluRay x264 DTS 5.1].mkv"
@@ -305,9 +306,75 @@ class OwnRelease(unittest.TestCase):
         self.own("", fixed, "A.Film.2019.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
         self.own("", fixed.replace(" REPACK", ""), "A.Film.2019.REPACK.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
 
-    def test_a_master_is_no_download(self):
-        self.own("", "Example.Show.S01E05.2160p.WEB.x265-GRP HDR10 DV upscaled.mkv", "Example.Show.S01E05.2160p.WEB.x265-GRP")
+    def test_a_master_by_its_name_with_visionarys_changes_taken_back(self):
+        # the resolution, the codec and the added words, nothing else (the hub, 12-23)
+        file = "Example.Show.S01E05.2160p.WEB.x265-GRP[EZTVx.to] HDR10 DV upscaled.mkv"
+        self.own("name", file, "Example.Show.S01E05.1080p.WEB.h264-GRP[EZTVx.to].mkv", "Example Show S01E05 720p WEB H 264-GRP",
+                 "Example.Show.S01E05.2160p.WEB.x265-GRP")
+        self.own("", file, "Example.Show.S01E05.1080p.WEB.h264-ABC", "Example.Show.S01E05.1080p.WEBRip.h264-GRP", "Example.Show.S01E05.WEB.h264-GRP",
+                 "Example.Show.S01E05.REPACK.1080p.WEB.h264-GRP", "Example.Show.S01E06.1080p.WEB.h264-GRP")
+        sdr = "Example.Show.S02E03.The.Pier.1080p.AMZN.WEB-DL.DDP5.1.x265-GRP SDR upscaled.mkv"
+        self.own("name", sdr, "Example.Show.S02E03.The.Pier.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP", "Example.Show.S02.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
+        self.own("", sdr, "Example.Show.S02E03.The.Pier.2160p.AMZN.WEB-DL.DDP5.1.H.265-GRP", "Example.Show.S02.2160p.AMZN.WEB-DL.DDP5.1.H.265-GRP",
+                 "Example.Show.S02.720p.WEB-DL.DDP5.1.H.264-GRP", "Example.Show.S03.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
         self.own("", "A Film (2019) [2160p WEB-DL x265 DDP 5.1]-GRP HDR10 DV upscaled.mkv", "A.Film.2019.2160p.WEB-DL.DDP5.1.x265-GRP")
+
+
+class PlainWeb(Case):
+    """A release that says only WEB (the hub, 12-23): untouched or re-encoded, its name is no proof of either."""
+    DL = "A Film (2019) [2160p WEB-DL HEVC DDP 5.1]-GRP.mkv"
+    SAID = "A Film (2019) [1080p WEB x264 DDP 5.1]-GRP.mkv"
+    UHD, HD = "A.Film.2019.2160p.WEB.DDP5.1.H.265-ABC", "A.Film.2019.1080p.WEB.DDP5.1.H.264-ABC"
+
+    def source(self, nas, name, minutes=None, **kw):
+        nas = replace(parse_release(nas), lengths=(("", 60 * minutes),) if minutes else ())
+        kind, states = match_detail(nas, parse_release(name), cand_name=name, **kw)
+        return (kind, states["source"]) if kind else states["refused"]
+
+    def test_it_is_unknown_where_a_web_dl_is_needed(self):
+        self.assertEqual(self.source(self.DL, self.UHD), ("exact", "unknown"))
+        self.assertEqual(self.source(self.SAID, self.HD), ("exact", "unknown"))
+        self.outcomes(self.DL, "unknown", self.UHD)
+        self.assertEqual(self.source(self.DL.replace("]-GRP", "]-GRP HDR10 DV upscaled"), self.HD, stand_in=True), ("stand-in", "unknown"))
+
+    def test_the_same_group_and_resolution_saying_it_too_is_the_same_source(self):
+        self.assertEqual(self.source(self.SAID, self.HD.replace("ABC", "grp")), ("exact", "stated"))
+        self.assertEqual(self.source(self.SAID, self.UHD.replace("ABC", "GRP")), ("better", "unknown"))
+        self.assertEqual(self.source(self.SAID.replace("-GRP", ""), self.HD.replace("-ABC", "")), ("exact", "unknown"))
+        self.assertEqual(self.source(self.SAID, self.HD.replace("WEB", "WEB-DL")), ("better", "stated"))
+
+    def test_its_size_per_minute_makes_it_a_web_dl(self):
+        # 100 minutes: 13.5 GB is 18 Mbit/s, 3.75 GB is 5
+        for nas, name, step in ((self.DL, self.UHD, 13_500_000_000), (self.SAID, self.HD, 3_750_000_000)):
+            self.assertEqual(self.source(nas, name, 100, cand_size=step), ("exact", "inferred"))
+            self.assertEqual(self.source(nas, name, 100, cand_size=step - 10 ** 7), ("exact", "unknown"))
+            self.assertEqual(self.source(nas, name, cand_size=step), ("exact", "unknown"), "no length to go by")
+            self.assertEqual(self.source(nas, name, 100, cand_size=step, evidence={"runtime": "12000"}), ("exact", "unknown"), "its own length first")
+        self.assertEqual(self.source(self.DL, "A.Film.2019.WEB.DDP5.1.H.265-ABC", 100, cand_size=9 ** 11), ("exact", "unknown"), "no resolution, no step")
+
+    def test_a_season_goes_by_its_episodes_files(self):
+        nas = replace(parse_release("Example.Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP"), lengths=(("S01E01", 2400), ("S01E02", 2400)))
+        name = "Example.Show.S01.1080p.WEB.DDP5.1.H.264-ABC"
+
+        def got(*sizes, **kw):
+            files = [[f"{name}/Example.Show.S01E0{n}.1080p.WEB.DDP5.1.H.264-ABC.mkv", s] for n, s in enumerate(sizes, 1)]
+            return match_detail(nas, parse_release(name), cand_name=name, cand_size=9 * GB, cand_files=files or None, **kw)[1]["source"]
+        self.assertEqual(got(1_500_000_000, 1_500_000_000, 10 ** 8), "inferred", "one more than we have says nothing")
+        self.assertEqual(got(1_500_000_000, 1_000_000_000), "unknown")
+        self.assertEqual(got(), "unknown", "the pack's size says nothing while its episodes are unknown")
+
+    def test_what_stays_out(self):
+        self.assertEqual(self.source(self.DL, self.UHD.replace("WEB", "WEBRip")), "source")
+        self.assertEqual(self.source(self.SAID, self.HD.replace("WEB", "WEBRip")), "source")
+        self.assertEqual(self.source(FILM, "A.Film.2019.1080p.WEB.DTS.5.1.H.264-GRP", 100, cand_size=50 * GB), "source")
+        self.assertEqual(self.source(self.DL, "A.Film.2019.2160p.WEB.DDP5.1.x265-SML", 100, nas_size=20 * GB, cand_size=9 * GB), "size")
+        self.assertEqual(self.source(self.SAID.replace("WEB", "WEBRip"), self.HD), ("exact", "stated"), "a WEBRip needs no more")
+
+    def test_a_stated_web_dl_comes_first(self):
+        def c(n, name, seeders):
+            return Candidate(name, f"{n:040d}", None, seeders, 0, 20 * GB, None, "site")
+        best = rank(parse_release(self.DL), None, [c(1, self.UHD, 900), c(2, self.UHD.replace("WEB", "WEB-DL"), 9)])
+        self.assertEqual([x.infohash[-1] for x in best], ["2", "1"])
 
 
 class Quality(Case):
