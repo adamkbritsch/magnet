@@ -4,7 +4,7 @@ import os
 import urllib.error
 import urllib.parse
 
-from automatic.posters import Posters
+from automatic.posters import PAGE, Posters
 from automatic.titles import Titles
 from test_titles import BAY, FILMS, SHOW, SHOWS, Served, a_film, a_show
 
@@ -30,7 +30,9 @@ class Plex:
             raise OSError("no answer")
         if path == "/library/sections":
             return {"Directory": self.sections}
-        return {"Metadata": self.items[path.split("/")[3]]}
+        q = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
+        start = int(q["X-Plex-Container-Start"])
+        return {"Metadata": self.items[path.split("/")[3]][start:start + int(q["X-Plex-Container-Size"])]}
 
     def fetch(self, path):
         self.asked.append(path)
@@ -59,6 +61,21 @@ class Which(Base):
         self.assertEqual({r["title"]: (r["poster"], r["since"]) for r in self.titles.rows()},
                          {"Quiet Bay": ("15-1700000000", 1690000015), "Made Up Show": ("111-1700000000", 1690000111)})
         self.assertFalse([p for p in self.plex.asked if "/sections/9/" in p], "music has no title here")
+
+    def test_a_long_list_is_read_in_pages_and_episodes_never(self):
+        self.plex.items["2"] = [Plex.item(n, f"imdb://tt{n:07d}") for n in range(1000, 1000 + 2 * PAGE)] + [Plex.item(15, "imdb://tt0000015")]
+        self.posters.look()
+        self.assertEqual(self.got("poster"), ("15-1700000000",), "on the third page")
+        self.assertEqual(len([p for p in self.plex.asked if "/sections/2/" in p]), 3)
+        self.assertFalse([p for p in self.plex.asked if "type=" in p or "Leaves" in p])
+
+    def test_half_a_list_changes_nothing(self):
+        self.posters.look()
+        real = self.plex.get
+        self.plex.items["2"] = [Plex.item(n, f"imdb://tt{n:07d}") for n in range(1000, 1000 + PAGE)]
+        self.plex.get = lambda path: real(path) if f"Start={PAGE}" not in path else real("/library/sections/none/all")
+        self.posters.look()
+        self.assertEqual(self.got("poster"), ("15-1700000000",))
 
     def test_a_film_and_a_show_with_one_id_are_told_apart(self):
         self.plex.items = {"2": [], "4": [Plex.item(7, "imdb://tt0000015")]}

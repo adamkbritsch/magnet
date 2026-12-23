@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 
@@ -91,26 +92,33 @@ class Titles:
         self.ctx, self.store, self.posters, self.mover, self.today = ctx, ctx.store, posters, mover, today
         self._read, self._lock = {}, threading.Lock()       # {folder: ((mtime, size), Summary)}
 
-    def warm(self):
-        """Reads every .nfo once, so the first question doesn't wait for it."""
+    def warm(self, wait=lambda: time.sleep(60)):
+        """Reads every .nfo once, so the first question doesn't have to; not one while somebody streams, as the volumes are spinning disks."""
         try:
-            self.rows()
+            for item in self.store.nfo_items():
+                while self.ctx.streaming():
+                    wait()
+                self._known(item)
         except Exception as e:                              # the next question tries again
             self.ctx.log(f"titles: {type(e).__name__}: {e}")
 
+    def _known(self, item):
+        """The Summary of one row of the index."""
+        with self._lock:
+            stamp, had = (item["mtime"], item["size"]), self._read.get(item["path"])
+            if not had or had[0] != stamp:
+                try:
+                    doc = self.ctx.read(item["path"])
+                except (NfoUnreadable, OSError):
+                    doc = None
+                had = self._read[item["path"]] = stamp, _summary(doc, item["path"])
+            return had[1]
+
     def _summaries(self):
         """[(the index's row, its Summary)]"""
-        out, items = [], self.store.nfo_items()
+        items = self.store.nfo_items()
+        out = [(item, self._known(item)) for item in items]
         with self._lock:
-            for item in items:
-                stamp, had = (item["mtime"], item["size"]), self._read.get(item["path"])
-                if not had or had[0] != stamp:
-                    try:
-                        doc = self.ctx.read(item["path"])
-                    except (NfoUnreadable, OSError):
-                        doc = None
-                    had = self._read[item["path"]] = stamp, _summary(doc, item["path"])
-                out.append((item, had[1]))
             for folder in self._read.keys() - {item["path"] for item in items}:
                 del self._read[folder]
         return out

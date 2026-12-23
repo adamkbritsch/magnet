@@ -7,6 +7,7 @@ import time
 import urllib.parse
 
 LOOK_S = 600
+PAGE = 200                              # titles in one answer of Plex's: a whole library at once takes too much memory
 WIDTHS = (160, 320, 640)                # what the screens need, small and large, at two pixels a point
 _THUMB = re.compile(r"/library/metadata/(\d+)/thumb/(\d+)")
 KINDS = ("movie", "show")
@@ -32,8 +33,7 @@ class Posters:
             for section in self.plex.get("/library/sections").get("Directory") or []:
                 if section.get("type") not in KINDS:
                     continue
-                items = self.plex.get(f"/library/sections/{section['key']}/all?includeGuids=1&excludeFields=summary,tagline")
-                for item in items.get("Metadata") or []:
+                for item in self._listed(section["key"]):
                     m = _THUMB.fullmatch(item.get("thumb") or "")
                     key = f"{m[1]}-{m[2]}" if m else ""
                     if key:
@@ -50,6 +50,17 @@ class Posters:
             return
         self._of, self._keys, self._silent = of, keys, False
         self._tidy(keys)
+
+    def _listed(self, section):
+        """Every film or show of a section, never its episodes."""
+        start = 0
+        while True:
+            page = self.plex.get(f"/library/sections/{section}/all?includeGuids=1&excludeFields=summary,tagline"
+                                 f"&X-Plex-Container-Start={start}&X-Plex-Container-Size={PAGE}").get("Metadata") or []
+            yield from page
+            if len(page) < PAGE:
+                return
+            start += PAGE
 
     def _find(self, kind, ids, edition):
         """What Plex says of a title. It may not know an edition by its name."""

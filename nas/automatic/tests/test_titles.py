@@ -144,6 +144,22 @@ class Rows(Library):
         self.assertEqual(self.got("size"), (30 * GB,))
         self.assertEqual(self.read, [folder] * 2)
 
+    def test_the_first_read_waits_before_each_title_while_somebody_streams(self):
+        for name in "ABC":
+            self.add(f"{FILMS}/{name}", a_film(title=name, imdb=""))
+        watching, waited = [False, True, True, False, False], []
+        self.ctx.streaming = lambda: watching.pop(0)
+        self.titles.warm(wait=lambda: waited.append(len(self.read)))
+        self.assertEqual((waited, len(self.read), watching), ([1, 1], 3, []))
+        self.titles.rows()
+        self.assertEqual(len(self.read), 3, "the first question finds them read")
+
+    def test_a_question_is_answered_while_the_first_read_waits(self):
+        self.add(f"{FILMS}/{BAY}", a_film())
+        self.ctx.streaming = lambda: not self.read
+        self.titles.warm(wait=lambda: self.assertEqual(self.got("title"), ("Quiet Bay",)))
+        self.assertEqual(len(self.read), 1, "and that read counts")
+
     def test_a_folder_that_is_gone_is_forgotten(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())
         self.titles.rows()
