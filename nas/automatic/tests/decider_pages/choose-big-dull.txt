@@ -1,0 +1,73 @@
+# Today
+
+Sunday, 17 October 2027. Autumn. Coming up: Halloween in 2 weeks, Thanksgiving in 5 weeks.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.
+- Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.
+- Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.
+- Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season.
+
+# Room
+
+shelf | full | goal | free for arrivals | must leave
+A | 92% | 90% | 0 GB | 440 GB
+B | 88% | 90% | 440 GB | 0 GB
+
+Places this week: 3 films and 1 show. Up to 440 GB may leave this week.
+
+# Your record
+
+Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.
+
+# May go
+
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
+3 | A Fox in the Ledger | 1965 | film | comedy, crime | 17 GB | A | 3 years | viewer | 2x | 13 months | 23 | 79 |
+15 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
+7 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
+14 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
+4 | Bright Engines | 2018 | film | action, science fiction | 44 GB | A | 2 years | viewer | 2x | 14 months | 25 | 83 |
+13 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
+8 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
+5 | Mister Halloway's Map | 2009 | film | comedy, adventure | 19 GB | A | 4 years | viewer | 2x | 14 months | 25 | 84 |
+16 | Emperors of the Delta | 2010 | show | history, drama | 470 GB | A | 14 months | viewer | 3 of 60 | 13 months | 27 | 97 | stopped at 5%, 13 months ago
+19 | The Salt Cartographer | 1994 | film | adventure | 31 GB | A | 3 years | viewer | 2x | 16 months | 24 | 80 |
+11 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
+9 | The Brass Meridian | 1968 | film | adventure, history | 29 GB | A | 2 years | viewer | 2x | 15 months | 22 | 81 |
+2 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
+17 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
+
+# New
+
+id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
+20 | Gravel Crossing | 1984 | film | history | 119 min | 30 GB | 6.7 | 440 | history, 1980s | ? | "Nobody in town says a word." |
+6 | Thistle Hill | 1966 | film | drama | 120 min | 25 GB | 6.4 | 1,000 | drama, 1960s | ? | "Nobody in town says a word." |
+21 | Cobble Crossing | 1981 | film | romance | 124 min | 33 GB | 6.7 | 882 | romance, 1980s | ? | "Nobody in town says a word." |
+10 | The Orchard Thief | 1959 | film | comedy | 91 min | 14 GB | 7.8 | 8,900 | comedy, 1950s, film | H. Sands | "A thief, an orchard, a very long night." |
+1 | Quiet Orbit | 2019 | film | science fiction | 104 min | 28 GB | 7.3 | 22,800 | like Signal from Ostra, which they finished 9 days ago | Ines Tavo | "Two crews share one lifeboat." |
+18 | Linden Letters | 2022 | film | action | 118 min | 34 GB | 6.6 | 424 | action, 2020s | ? | "Nobody in town says a word." |
+12 | Canal Garden | 1988 | film | drama | 92 min | 36 GB | 6.6 | 942 | drama, 1980s | ? | "Nobody in town says a word." |
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "bring_in": [{"title": "...", "id": 44, "why": "...", "codes": ["like_finished"]}], "note": ""}
+
+- `let_go`: ids from "May go", the easiest to miss first. Up to 20.
+- `keep_longer`: ids from "May go", only when something they said or did speaks for it. Up to 5. `weeks`, counted from today, is 2, 4, 6, 8, 12, 16, 20 or 26.
+- `bring_in`: ids from "New" or "Offloaded", the best first. Up to 8.
+- Any of them may be empty: [].
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `keep_longer`: own_words, time_of_year, played_again.
+- Codes for `bring_in`: own_words, like_finished, like_played_again, same_makers, next_in_set, new_season, time_of_year, played_before, good_scores, surprise, smaller.

@@ -1,0 +1,64 @@
+# Today
+
+Sunday, 20 June 2027. Summer. Coming up: nothing special.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.
+- Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.
+- Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.
+- Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season.
+
+# Room
+
+shelf | full | goal | free for arrivals | must leave
+A | 88% | 90% | 440 GB | 0 GB
+B | 87% | 90% | 660 GB | 0 GB
+
+Places this week: 3 films and 1 show. There is room for 500 GB of arrivals.
+
+# Your record
+
+Arrivals in the last 8 weeks: 12. Finished 7, started 3, never played 2. Long shows this month: 1.
+
+# Offloaded
+
+id | title | year | kind | genres | size | gone | played | last played | keep | way back | note
+10 | Mister Halloway's Map | 2009 | film | comedy, adventure | 19 GB | 5 months | 3x | 10 months | 44 | 97 |
+3 | Outpost Merrin | 2017 | show | science fiction | 96 GB | 7 months | 20 of 20 | 9 months | 52 | 97 | season 3 starts in 4 weeks
+
+# New
+
+id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
+6 | Beacon House | 1967 | film | history | 115 min | 13 GB | 6.7 | 553 | history, 1960s | ? | "Nobody in town says a word." |
+5 | The Salt Cartographer | 1994 | film | adventure | 112 min | 31 GB | 7.6 | 14,200 | like The Brass Meridian, which they finished 4 days ago | Yusuf Arden | "A mapmaker hunts for an island that moves." |
+1 | Gravel Affair | 1987 | film | romance | 91 min | 14 GB | 6.7 | 492 | romance, 1980s | ? | "Nobody in town says a word." |
+11 | Ember Road | 1997 | film | comedy | 106 min | 25 GB | 6.4 | 541 | comedy, 1990s | ? | "Nobody in town says a word." |
+8 | Ember Market | 2002 | film | history | 91 min | 30 GB | 6.6 | 401 | history, 2000s | ? | "Nobody in town says a word." |
+4 | Gravel Hill | 1965 | film | history | 101 min | 13 GB | 6.3 | 1,156 | history, 1960s | ? | "Nobody in town says a word." |
+2 | Low Harbour Radio | 2019 | show | comedy | 2 seasons, 25 min | 30 GB | 7.9 | 18,000 | like The Supper Shift, which they finished 3 weeks ago | G. Marsh | "A tiny station that nobody turns off." |
+9 | Juniper Season | 1997 | film | romance | 99 min | 15 GB | 6.6 | 1,608 | romance, 1990s | ? | "Nobody in town says a word." |
+
+# Against a rule
+
+id | title | year | kind | genres | length | size | score | votes | found by | makers | about | rule
+7 | Sister Lightning | 2012 | film | action | 118 min | 52 GB | 5.9 | 3,100 | action, 2010s, film | B. Rourke | "Two sisters, one storm." | a score of 5.9, and nothing here is like it
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "bring_in": [{"title": "...", "id": 44, "why": "...", "codes": ["like_finished"]}], "note": ""}
+
+- `bring_in`: ids from "New" or "Offloaded", the best first. Up to 8.
+- `bring_in` may hold one id from "Against a rule", when something in its row outweighs that rule.
+- Any of them may be empty: [].
+- Codes for `bring_in`: own_words, like_finished, like_played_again, same_makers, next_in_set, new_season, time_of_year, played_before, good_scores, surprise, smaller.

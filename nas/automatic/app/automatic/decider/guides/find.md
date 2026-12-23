@@ -1,6 +1,6 @@
 # Finding new titles
 
-On Friday you name up to six searches. Magnet runs them in a film database, takes out what the viewer already has, and checks that good copies exist. On Sunday you choose from what is left. So cast a wide net here. The strict choice comes on Sunday.
+On Friday you name up to six searches and up to six titles of your own. Magnet runs the searches in a list of films and shows, takes out what the viewer already has, and checks that good copies exist. On Sunday you choose from what is left. So cast a wide net here. The strict choice comes on Sunday.
 
 Most of Sunday's places are for films. Make four or five searches for films, and one or two for shows.
 
@@ -17,14 +17,17 @@ Go down this list. Leave a line out when the page has nothing for it.
 
 When the viewer's own words ask for something, search for that first, with the code `own_words`. It takes the place of the weakest line above.
 
-## Four ways to search
+## Three ways to search
 
 - `like`: titles similar to one on the page. Put its `id` in `from`. Best when they clearly enjoyed it.
 - `makers`: other work by its director or creator. Put its `id` in `from`.
 - `genre`: a genre and a decade. Good for the time of year and for a step outside. The genre `holiday` finds titles about the next holiday under "Today" that is at least a week away.
-- `title`: one title and its year, from your own memory. This is the only place where your memory helps: Magnet looks the title up, and drops it when it doesn't exist. Use it for two searches at most.
 
-Fields a search doesn't use get `0`, `none`, `any` or an empty text.
+Fields a search doesn't use get `0`, `none` or `any`.
+
+## Titles you know yourself
+
+`titles` is the one place where your memory helps. Name films or shows this viewer would love, each with its year. Think like a friend with a good eye: what do people who finished these titles watch next, and what do they often miss? Magnet looks each one up and drops it when it doesn't exist or is here already. `why` names the title on the page it goes with.
 
 ## What to learn from
 
@@ -33,3 +36,4 @@ Fields a search doesn't use get `0`, `none`, `any` or an empty text.
 - Never repeat a search from "Searches of the last 4 weeks".
 - Never start two searches from the same title.
 - A new viewer has a short history. Then make fewer searches, and use genres with good, well-known titles.
+- "Kept for good" shows what they never want to lose. More like it is a good search.

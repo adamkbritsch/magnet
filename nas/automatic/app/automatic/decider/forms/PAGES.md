@@ -24,8 +24,9 @@ hub's test bench, not the service's code.
 ## Rules for every page
 
 - A list is a table: one line of column names, then one line per title, with ` | ` between the columns.
-- At most 40 lines per list. When there are more: "May go" keeps the lowest `keep`, "Offloaded" the highest, "New" the
-  best score within each search, "Tagged" the soonest end. Tonight's row is split (see Rows).
+- At most 40 lines per list. When there are more: "May go" and "Protected" keep the lowest `keep`, "Offloaded" the
+  highest, "New" the best score within each search. "Staying" has at most 10 lines, the biggest first, and "Against a
+  rule" at most 5. Tonight's row is split (see Rows).
 - `id` is a whole number from 1 up, over all lists of the page together, given out again for each request. So an id can
   never belong to the wrong list.
 - The lines are shuffled for each request.
@@ -33,7 +34,7 @@ hub's test bench, not the service's code.
 - Genres: at most three, lower case, in the words of `forms/look.json`.
 - Sizes in whole GB. Times in days under 2 weeks, then weeks, and "never", "today".
 - Text from the internet (titles, makers, `about`) becomes one line: no control characters, `|` turned into `/`, cut at
-  140 characters at the end of a word. `about` stands in quotes.
+  120 characters at the end of a word. `about` stands in quotes.
 - Dates are worked out by the service, never by the AI.
 - No paths, file names, links, names of other people or volume names. Volumes are shelf A, B and C.
 - A section without lines is left out.
@@ -48,7 +49,11 @@ days" under 2 weeks, then whole weeks, rounded down. The list is a setting. By d
 Valentine's Day, Easter, Halloween, Thanksgiving, Christmas.
 
 `# Who is watching`: `forms/viewer.md`, with the viewer's own lines and the counted lines filled in. A part without
-lines says "Nothing yet."
+lines says "Nothing yet." The counted line "Two weeks ago to now: ..." stands on every page, Rows included.
+
+`# Kept for good` (Look and Choose, right after it): what lies in the viewer's own folders, for knowledge only. One
+counted line, "812 films and 131 shows. Genres: drama 210, action 160. Decades: 2010s 220, 2000s 190." (at most 8 genres
+and 6 decades), then at most 40 titles: title, year, kind, genres, played. No ids, so nothing can name one.
 
 ## Look
 
@@ -69,17 +74,21 @@ lines says "Nothing yet."
 ## Choose
 
 - `# Room`: shelf, full, goal, free for arrivals, must leave. Under it one line made by the service, from these:
-  - "Places this week: 3 films and 1 show." (always; the numbers are settings)
+  - "Places this week: 3 films and 1 show." (always; the numbers are settings. When the viewer has played at least 7 of
+    the last 10 arrivals, it is "5 films and 2 shows".)
   - "There is room for 480 GB of arrivals."
   - "Up to 500 GB may leave this week."
   - "Nothing can come in until enough has left."
 - `# Your record`: one line. "Arrivals in the last 8 weeks: 14. Finished 4, started 2, never played 8. Long shows this
   month: 0."
-- `# May go`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, others, keep, way
-  back, note.
-- `# Tagged`: id, title, year, kind, genres, tag ends, tagged because, played, last played, note.
+- `# May go`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, keep, way back, note.
+- `# Protected`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, keep, way back, rule.
+  Only on the second question (see below).
+- `# Staying`: id, title, year, kind, genres, size, shelf, here, stays because, played, last played, keep, note. Only the
+  titles the viewer may be asked about this week, and only while a shelf needs room.
 - `# Offloaded`: id, title, year, kind, genres, size, gone, played, last played, keep, way back, note.
 - `# New`: id, title, year, kind, genres, length, size, score, votes, found by, makers, about, note.
+- `# Against a rule`: id, title, year, kind, genres, length, size, score, votes, found by, makers, about, rule.
 
 What the columns hold:
 - `here`: how long the title has been in the library. `gone`: how long ago it left.
@@ -87,20 +96,77 @@ What the columns hold:
 - `played`: a film's finished plays ("2x", or "0"). A show's episodes: "34 of 62", and when they were played again
   "62 of 62, 3x" (plays divided by episodes).
 - `length`: "101 min", or for a show "3 seasons, 45 min".
-- `others`: how many other people played it in the last year.
 - `keep`: the keep score (master plan L3, section 2). `way back`: the big number.
-- `found by`: the search that found it, in words: "like The Copper Tide, which they finished 2 weeks ago".
+- `stays because`: "watching it" or "kept".
+- `found by`: the search that found it, in words: "like The Copper Tide, which they finished 2 weeks ago", "makers of The
+  Copper Tide", "crime, 1970s, film", or "their own words: trains" for a search the viewer's own words asked for.
+- `rule`: the words of the rule from the table below. Two rules are joined with "; ", and a note that says something else
+  comes last.
 - `note`: facts only, in fixed sentences:
   - "season 4 starts in 5 weeks";
   - "part 2 of 3; part 1 finished" / "part 1 not seen, not here" / "part 1 not seen, on the shelf";
-  - "part 2 of 3; the other parts stay" / "part 2 of 3; all parts may go" (for "May go");
-  - "the last western here";
+  - "part 2 of 3; all parts may go" (for "May go");
   - "holiday title: Christmas";
   - "stopped at 15%, 7 months ago";
   - "like Nine Winters, also here, keep 71" (for the weaker of two alike);
   - "seasons 1 to 3 of 5 may go".
-- "May go" holds only titles from shelves that need room. When a lever has no list on the page, its part of the form goes
-  too: out of the shape, the example and the lines of `forms/choose.md` that name it. In the form, an entry that starts with `@` stands for the ids of that list.
+- "May go", "Protected" and "Staying" hold only titles from shelves that need room. When a lever has no list on the page,
+  its part of the form goes too: out of the shape, the example and the lines of `forms/choose.md` that name it. So does a
+  line there that names a list in quotes which this page doesn't have ("Protected", "Against a rule"). In the form, an entry that
+  starts with `@` stands for the ids of that list.
+
+### Rules, and what they give way to
+
+The owner, 2026-12-23: every rule for Visiting can bend to something more important, except what stays. So a rule is never a
+plain no. It has a code, its words for the page, and what it gives way to:
+A = the viewer asked for it, by hand or in their own words. B = new episodes of a show that is here. C = the volume is over
+95%. D = an idea of the AI's own.
+
+| Code | It speaks for a title that would leave | Its words (`rule`) | Gives way to |
+|---|---|---|---|
+| `month` | The viewer added it to Visiting, or brought it back, at most 30 days ago | the viewer added it 12 days ago | A, B |
+| `others_90` | Someone else in the house played it in the last 90 days | someone else in the house played it lately | A, B |
+| `set` | Its set stays: other parts of it are here and may not go | part 2 of 3; the other parts stay | A, B, C |
+| `comfort` | Played 3 times or more, the last time within a year | a comfort title: 4 times | A, B, C |
+| `new_season` | A season starts within 3 months, or its newest one is still coming out | season 4 starts in 5 weeks | A, B, C |
+| `season_of_year` | Its holiday is within 6 weeks, or it is played every year at this time | a Christmas title, and Christmas is in 5 weeks | A, B, C |
+| `last_of_kind` | The last one of its main genre, and it was played | the last western here | A, B, C |
+| `own_183` | The viewer added it at most 183 days ago and hasn't seen it | the viewer added it 3 months ago and hasn't seen it yet | A, B, C |
+| `partway` | Somebody stopped in the middle of it at most 183 days ago | someone stopped in the middle of it 7 weeks ago | A, B, C |
+| `own_arrival_28` | Magnet brought it in less than 28 days ago, and nobody played it | you brought it in 2 weeks ago | A, B, C |
+| `kept_longer` | The AI gave it more time itself (`keep_longer`), and that isn't over | you kept it longer, until 14 March | A, B, C |
+| `played_90` | The viewer played it in the last 90 days | the viewer played it 5 weeks ago | A, B, C, D |
+
+| Code | It speaks against a title that would come | Its words (`rule`) | Gives way to |
+|---|---|---|---|
+| `low_score` | Under 6.3, and not found by "like", "makers of" or the viewer's own words | a score of 5.9, and nothing here is like it | A; D: one film a week |
+| `never_finish` | All of its genres that were counted: 3 or more started, none finished | horror: they never finish one | A; D: one film a week |
+| `out_of_season` | A holiday title, unless its day is 1 to 6 weeks away | a Christmas title, out of its season | A; D: one film a week |
+| `part_before` | The part before it was neither seen nor is it here | part 2 of 3; part 1 not seen, not here | A; D: one film a week |
+| `long_show` | More than 3 seasons, and another long show came this month | a second long show this month | A |
+| `dropped` | The viewer dropped it | stopped at 20% | A |
+
+What never gives way isn't in the table, and such a title is on no list: it stays (in the viewer's own folders, or tagged because
+they are watching it), somebody is watching it now, its way back isn't sure (no link, unchecked, unverified, fading, made here),
+Visionary works on it, or its facts can't be read.
+
+- **The first question** has only titles without a rule in "May go", "Offloaded" and "New". "Against a rule" gets the films from the
+  search that exactly one rule keeps out and D may bend: the best score first, at most 5. One pick from it counts, as one of the
+  week's films. The second is dropped.
+- **The second question** comes only when the picks don't make the room for something that waits, and only when a title is
+  kept by nothing but rules that give way to it. One question for each thing that waits, A first, then B, C and D. Its page has
+  no "Your record", "Offloaded", "New", "Against a rule" or "Staying". "May go" holds what is left there, and "Protected" the
+  titles whose rules all give way to it. `must leave` is what is still missing, and the line under "Room" is one of these, followed by "Your first picks are
+  already counted.":
+  - A: "This room is for something the viewer asked for."
+  - B: "This room is for new episodes of shows that are here."
+  - C: "This shelf is nearly full."
+  - D: "This room is for your own picks."
+  The form keeps `what_matters`, `let_go` and `note`. When it frees too little as well, what waits goes on waiting, and Magnet says so.
+- The 500 GB a week count only what leaves for D. What leaves for A, B or C is not held up by them, nor by the week's day.
+- The page, the list of what leaves and Activity show "Leaves early" with the line of why. The viewer's "Keep" beats it.
+- Every bent rule is counted by its code: how often, and whether the viewer kept, missed or played the title. A rule that
+  bends often is a wrong rule.
 
 ## Rows
 
@@ -111,6 +177,9 @@ One request per row (films, shows).
   part 1 not seen". `up front` = "0 of 7" to "7 of 7".
 - More than 40 titles: parts of at most 40, one request each. The first ten of each part meet in a last request. The
   rest follows in the plain order.
+- Not on the page, but behind the others in the plain order: a part whose earlier part isn't seen, a title that stood in front on
+  5 or more of the last 7 nights, and a genre the viewer never finishes. Of one main genre at most two stand among the first
+  six; Magnet moves the third one back by itself.
 
 ## Checking an answer
 
@@ -129,7 +198,12 @@ Small repairs that change nothing: a line of why over 120 characters is cut at t
 on the list is left out.
 
 Look drops a search when `from` is missing for "like" or "makers", when the genre is missing for "genre", when it
-repeats one from the last 4 weeks, when two start from the same title (the first one stays), and the third "title".
+repeats one from the last 4 weeks, when two start from the same title (the first one stays), and the seventh "title". A genre
+of which the viewer finished fewer than one in three (3 or more started) needs the code own_words. When no search is for a
+show, Magnet adds one itself: `like` the first show under "Finished lately", else under "Loved before".
+
+Choose: titles found by the viewer's own words go to the front of `bring_in`. A set goes whole or not at all. Picks beyond the
+room that is needed don't count.
 
 Rows is stricter about ids and easier about words. An unknown id, a title that doesn't fit its id, or an id used twice
 refuses the whole answer. A blank line of why costs nothing, because only the order counts. When `first` holds more than
@@ -142,5 +216,5 @@ ten, the rest moves to the front of `next`. Titles that aren't named follow in t
 - `weeks`: the middle one of three, the smaller one of two.
 - The line of why comes from the answer where the pick stood highest.
 - The service then goes down each list until the week's places, the week's 500 GB or the room are used up.
-- When the picks free too little, it asks once more for `let_go` alone, with a line under "Room": "Your picks free 320 of
-  500 GB. Name more, or stop here."
+- When the picks free too little, the second question follows (see "Rules, and what they give way to"). It is asked three times
+  as well, and a pick counts when two have it.

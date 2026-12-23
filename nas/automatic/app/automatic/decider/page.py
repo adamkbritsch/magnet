@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CELL, OWN_LINE = 140, 500
+CELL, OWN_LINE = 120, 500
 OLD_DAYS = 60
 APOSTROPHES = dict.fromkeys(map(ord, "’‘ʼʻ´`′"))         # None: left out
 GENRES = 3
@@ -47,20 +47,60 @@ def plain(title):
 
 
 # ---- what the hub's files say ----
+PAGES = _read("forms/PAGES.md")
+KEPT_HEAD, KEPT_JOBS, KEPT_COLUMNS = re.search(r"^`# (.+)` \((.+), right after it\)[^`]*? titles: ([^.]+)\.", PAGES, re.M).groups()
+
+
+def _names(text):
+    names = re.sub(r"\([^)]*\)", "", text.replace("\n", " ")).split(".")[0]
+    return [" ".join(name.split()) for name in names.split(",")]
+
+
 def _all_columns():
-    found = {}
-    for entry in re.findall(r"^- `# (.+(?:\n(?!- |\n).*)*)", _read("forms/PAGES.md"), re.M):
+    found = {KEPT_HEAD: _names(KEPT_COLUMNS)}
+    for entry in re.findall(r"^- `# (.+(?:\n(?!- |\n).*)*)", PAGES, re.M):
         head, colon, names = entry.partition("`: ")
         if colon:
-            names = re.sub(r"\([^)]*\)", "", names.replace("\n", " ")).split(".")[0]
-            found[head] = [" ".join(name.split()) for name in names.split(",")]
+            found[head] = _names(names)
     return found
 
 
+def _all_heads(job):
+    """The sections of a job's page, in their order."""
+    block = re.search(rf"^## {job.capitalize()}\n(.*?)(?=^## )", PAGES, re.M | re.S)[1]
+    return [KEPT_HEAD] * (job.capitalize() in KEPT_JOBS) + re.findall(r"^- `# ([^`]+)`", block, re.M)
+
+
+def _the_form(job):
+    return json.loads(_read(f"forms/{job}.json"))
+
+
+def _lists_in(node):
+    """The "@name" of every list a part of the form takes its ids from."""
+    if isinstance(node, dict):
+        node = list(node.values())
+    return [name for one in node for name in _lists_in(one)] if isinstance(node, list) else [node[1:]] if isinstance(node, str) and node[:1] == "@" else []
+
+
+def _all_lists(job):
+    """{the form's name of a list: its heading}. A list that was renamed in one file only is found here, not at night."""
+    out = {}
+    for name in _lists_in(_the_form(job)):
+        out[name], = [head for head in HEADS[job] if head.lower().replace(" ", "_").startswith(name)]
+    return out
+
+
 COLUMNS = _all_columns()
-GUIDES = {job: re.findall(r"`(\w+)\.md`", names) for job, names in re.findall(r"^\| (\w+) \| (`.*`) \|$", _read("forms/PAGES.md"), re.M)}
-WORDS = json.loads(_read("forms/look.json"))["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
-TITLE = json.loads(_read("forms/rows.json"))["properties"]["first"]["items"]["properties"]["title"]["maxLength"]     # a longer one couldn't be given back
+GUIDES = {job: re.findall(r"`(\w+)\.md`", names) for job, names in re.findall(r"^\| (\w+) \| (`.*`) \|$", PAGES, re.M)}
+HEADS = {job: _all_heads(job) for job in GUIDES}
+LISTS = {job: _all_lists(job) for job in GUIDES}
+# A line of the form's words that names one of these goes when that list isn't on the page.
+ONLY_AT_TIMES = re.findall(r'"([^"]+)"', re.search(r"which\s+this\s+page\s+doesn't\s+have\s+\(([^)]+)\)", PAGES)[1])
+# The sentence of the second question, for what waits: A to D.
+WAITS = {why: f"{words} " + " ".join(re.search(r'followed by "([^"]+)"', PAGES)[1].split())
+         for why, words in re.findall(r'^  - ([A-D]): "(.+)"$', PAGES, re.M)}
+WORDS = _the_form("look")["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
+TITLE = _the_form("rows")["properties"]["first"]["items"]["properties"]["title"]["maxLength"]     # a longer one couldn't be given back
 
 
 def columns(head):
@@ -77,11 +117,12 @@ def genres(names):
 
 
 # ---- the request ----
-def numbered(titles, rng):
-    """The titles in a new order, each with a new id from 1 up."""
-    ids = rng.sample(range(1, len(titles) + 1), len(titles))
-    out = [{**title, "id": i} for title, i in zip(titles, ids)]
-    rng.shuffle(out)
+def numbered(lists, rng):
+    """Every list in a new order, each title with a new id: from 1 up, over all lists together."""
+    ids = iter(rng.sample(range(1, sum(map(len, lists.values())) + 1), sum(map(len, lists.values()))))
+    out = {name: [{**title, "id": next(ids)} for title in titles] for name, titles in lists.items()}
+    for titles in out.values():
+        rng.shuffle(titles)
     return out
 
 
@@ -122,27 +163,92 @@ def rows_cells(title, now, fronts):
             "up front": f"{fronts} of 7", "note": one_line(title.get("note") or "")}
 
 
+def _cell(column, row):
+    value = row.get(column)
+    if value is None:
+        return "" if column == "note" else "?"
+    if type(value) is int and column in ("size", "free for arrivals", "must leave"):
+        return f"{value} GB"
+    if type(value) is int and column == "votes":
+        return f"{value:,}"
+    text = one_line(value)
+    return '"' + text.strip('"') + '"' if column == "about" and text != "?" else text
+
+
 def table(head, rows):
     cols = columns(head)
-    return "\n".join([f"# {head}", "", " | ".join(cols), *(" | ".join(str(row[c]) for c in cols).rstrip() for row in rows)])
+    return "\n".join([" | ".join(cols), *(" | ".join(_cell(c, row) for c in cols).rstrip() for row in rows)])
+
+
+def _known(job, lists):
+    if odd := set(lists) - set(LISTS[job]):
+        raise ValueError(f"the {job} form has no list {sorted(odd)[0]}")
+
+
+def _ids(node, lists):
+    """What each part of the form that takes ids may hold on this page: "@name" stands for a list."""
+    if not isinstance(node, dict):
+        return []
+    own = [[i for i in node["enum"] if not _lists_in([i]) or lists.get(i[1:])]] if _lists_in(node.get("enum")) else []
+    return own + [found for one in node.values() for found in _ids(one, lists)]
+
+
+def _levers(job, lists, only=None):
+    """{a part of the form that takes ids: whether it is on this page}: not without its lists."""
+    return {lever: all(_ids(node, lists)) and (only is None or lever in only)
+            for lever, node in _the_form(job)["properties"].items() if _lists_in(node)}
+
+
+def _form_words(job, lists, only):
+    levers, out = _levers(job, lists, only), []
+    absent = [head for name, head in LISTS[job].items() if head in ONLY_AT_TIMES and not lists.get(name)]
+    for line in _read(f"forms/{job}.md").strip().split("\n"):
+        if line.startswith("{"):
+            line = json.dumps({k: v for k, v in json.loads(line).items() if levers.get(k, True)}, ensure_ascii=False)
+        elif any(f"`{lever}`" in line for lever, here in levers.items() if not here) or any(f'"{head}"' in line for head in absent):
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def page(job, today, viewer, lists, parts=None, only=None):
+    """today: today_line; viewer: (the owner's own lines, the counted ones); lists: {the form's name: numbered rows}; parts: {heading of any
+    other section: text, rows, or several of those}. What is empty is left out. only: the parts of the form that take ids and stay."""
+    _known(job, lists)
+    parts = {**(parts or {}), **{LISTS[job][name]: rows for name, rows in lists.items()}}
+    if odd := set(parts) - set(HEADS[job]):
+        raise ValueError(f"the {job} page has no section {sorted(odd)[0]}")
+    said = {name: "\n".join(f"- {one_line(line, OWN_LINE)}" for line in lines) or "Nothing yet." for name, lines in zip(("words", "counted"), viewer)}
+    out = [f"# Today\n\n{today}", re.sub(r"\{(words|counted)\}", lambda m: said[m[1]], _read("forms/viewer.md")).strip()]
+    for head in HEADS[job]:
+        some = parts.get(head) or ""
+        texts = [table(head, one) if isinstance(one, list) else one for one in (some if isinstance(some, tuple) else (some,)) if one]
+        out += ["\n\n".join([f"# {head}", *texts])] if texts else []
+    return "\n\n".join([*out, _form_words(job, lists, only)]) + "\n"
 
 
 def rows_page(today, viewer, lately, tonight):
-    """today: today_line; viewer: (the owner's own lines, the counted ones); lately, tonight: rows of cells."""
-    parts = {name: "\n".join(f"- {one_line(line, OWN_LINE)}" for line in lines) or "Nothing yet." for name, lines in zip(("words", "counted"), viewer)}
-    who = re.sub(r"\{(words|counted)\}", lambda m: parts[m[1]], _read("forms/viewer.md")).strip()
-    return "\n\n".join([f"# Today\n\n{today}", who, *([table("The last two weeks", lately)] if lately else []), table("Tonight's list", tonight),
-                        _read("forms/rows.md").strip()]) + "\n"
+    return page("rows", today, viewer, {"tonight": tonight}, {"The last two weeks": lately})
 
 
-def form_for(job, tonight):
-    ids = sorted(row["id"] for row in tonight)
+def form_for(job, lists, only=None):
+    """The form with this page's ids. A part whose lists aren't on the page is gone."""
+    _known(job, lists)
 
     def fill(node):
         if isinstance(node, dict):
             return {k: fill(v) for k, v in node.items()}
-        return ids if node == ["@tonight"] else node
-    return fill(json.loads(_read(f"forms/{job}.json")))
+        if isinstance(node, list):
+            return [i for one in node for i in (sorted(row["id"] for row in lists.get(one[1:], ())) if _lists_in(one) else [fill(one)])]
+        return node
+    form = _the_form(job)
+    for lever, here in _levers(job, lists, only).items():
+        if not here:
+            del form["properties"][lever]
+            form["required"].remove(lever)
+    if job == "look" and not any(lists.values()):
+        form["properties"]["searches"]["items"]["properties"]["how"]["enum"] = ["genre"]        # the other two start from a title
+    return fill(form)
 
 
 # ---- the part that is the same every night ----

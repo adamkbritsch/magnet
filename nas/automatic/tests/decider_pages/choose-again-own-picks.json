@@ -1,0 +1,168 @@
+{
+ "job": "choose",
+ "today": "Sunday, 22 August 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "again": "D",
+ "room": {
+  "shelves": [
+   [
+    "A",
+    "91%",
+    "90%",
+    0,
+    58
+   ]
+  ]
+ },
+ "lists": {
+  "protected": [
+   {
+    "id": 4,
+    "title": "Quiet Orbit",
+    "year": "2019",
+    "kind": "film",
+    "genres": "science fiction",
+    "size": "28 GB",
+    "shelf": "A",
+    "here": "3 weeks",
+    "put here by": "you",
+    "played": "1x",
+    "last played": "6 days",
+    "keep": "21",
+    "way back": "96",
+    "rule": "the viewer played it 6 days ago"
+   },
+   {
+    "id": 1,
+    "title": "Vale of Tin",
+    "year": "1997",
+    "kind": "film",
+    "genres": "drama",
+    "size": "14 GB",
+    "shelf": "A",
+    "here": "7 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "8 weeks",
+    "keep": "17",
+    "way back": "95",
+    "rule": "the viewer played it 8 weeks ago"
+   },
+   {
+    "id": 3,
+    "title": "Grey Harvest",
+    "year": "2013",
+    "kind": "film",
+    "genres": "drama",
+    "size": "12 GB",
+    "shelf": "A",
+    "here": "6 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "9 weeks",
+    "keep": "15",
+    "way back": "95",
+    "rule": "the viewer played it 9 weeks ago"
+   },
+   {
+    "id": 2,
+    "title": "Cinder Road",
+    "year": "2003",
+    "kind": "film",
+    "genres": "crime",
+    "size": "62 GB",
+    "shelf": "A",
+    "here": "11 weeks",
+    "put here by": "you",
+    "played": "1x",
+    "last played": "10 weeks",
+    "keep": "24",
+    "way back": "95",
+    "rule": "the viewer played it 10 weeks ago"
+   }
+  ]
+ },
+ "off": {
+  "The Supper Shift": "someone else in the house played it lately; the viewer played it 6 weeks ago; a comfort title: 4 times"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "let_go",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "let_go": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        3,
+        4
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "never_played",
+         "finished",
+         "dropped",
+         "weaker_of_two",
+         "low_keep",
+         "out_of_season",
+         "easy_to_get_back",
+         "frees_much"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

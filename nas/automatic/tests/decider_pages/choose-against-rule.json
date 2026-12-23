@@ -1,0 +1,336 @@
+{
+ "job": "choose",
+ "today": "Sunday, 20 June 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [
+   "2027-06-14: \"no hospital shows please\""
+  ],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "room": {
+  "shelves": [
+   [
+    "A",
+    "88%",
+    "90%",
+    440,
+    0
+   ],
+   [
+    "B",
+    "87%",
+    "90%",
+    660,
+    0
+   ]
+  ],
+  "line": "Places this week: 3 films and 1 show. There is room for 500 GB of arrivals."
+ },
+ "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
+ "lists": {
+  "new": [
+   {
+    "id": 10,
+    "title": "Quiet Orbit",
+    "year": "2019",
+    "kind": "film",
+    "genres": "science fiction",
+    "length": "104 min",
+    "size": "28 GB",
+    "score": "7.3",
+    "votes": "22,800",
+    "found by": "like Signal from Ostra, which they finished 9 days ago",
+    "makers": "Ines Tavo",
+    "about": "Two crews share one lifeboat.",
+    "note": ""
+   },
+   {
+    "id": 8,
+    "title": "Beacon House",
+    "year": 1967,
+    "kind": "film",
+    "genres": "history",
+    "length": "115 min",
+    "size": 13,
+    "score": 6.7,
+    "votes": 553,
+    "found by": "history, 1960s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 4,
+    "title": "Ember Road",
+    "year": 1997,
+    "kind": "film",
+    "genres": "comedy",
+    "length": "106 min",
+    "size": 25,
+    "score": 6.4,
+    "votes": 541,
+    "found by": "comedy, 1990s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 2,
+    "title": "The Ninth Ward",
+    "year": "2016",
+    "kind": "show",
+    "genres": "drama",
+    "length": "3 seasons, 45 min",
+    "size": "110 GB",
+    "score": "8.9",
+    "votes": "212,000",
+    "found by": "drama, 2010s, show",
+    "makers": "L. Osei",
+    "about": "Doctors and nurses fight for every life in a city hospital.",
+    "note": ""
+   },
+   {
+    "id": 5,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "kind": "film",
+    "genres": "romance",
+    "length": "91 min",
+    "size": 14,
+    "score": 6.7,
+    "votes": 492,
+    "found by": "romance, 1980s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 3,
+    "title": "The Salt Cartographer",
+    "year": "1994",
+    "kind": "film",
+    "genres": "adventure",
+    "length": "112 min",
+    "size": "31 GB",
+    "score": "7.6",
+    "votes": "14,200",
+    "found by": "like The Brass Meridian, which they finished 4 days ago",
+    "makers": "Yusuf Arden",
+    "about": "A mapmaker hunts for an island that moves.",
+    "note": ""
+   },
+   {
+    "id": 12,
+    "title": "Gravel Hill",
+    "year": 1965,
+    "kind": "film",
+    "genres": "history",
+    "length": "101 min",
+    "size": 13,
+    "score": 6.3,
+    "votes": 1156,
+    "found by": "history, 1960s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 6,
+    "title": "Juniper Season",
+    "year": 1997,
+    "kind": "film",
+    "genres": "romance",
+    "length": "99 min",
+    "size": 15,
+    "score": 6.6,
+    "votes": 1608,
+    "found by": "romance, 1990s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 9,
+    "title": "Ember Market",
+    "year": 2002,
+    "kind": "film",
+    "genres": "history",
+    "length": "91 min",
+    "size": 30,
+    "score": 6.6,
+    "votes": 401,
+    "found by": "history, 2000s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   }
+  ],
+  "against": [
+   {
+    "id": 1,
+    "title": "The Reindeer Wire",
+    "year": "1990",
+    "kind": "film",
+    "genres": "family, comedy",
+    "length": "97 min",
+    "size": "18 GB",
+    "score": "8.1",
+    "votes": "46,000",
+    "found by": "comedy, 1990s, film",
+    "makers": "S. Lark",
+    "about": "A telegraph line to the North Pole.",
+    "rule": "a Christmas title, out of its season"
+   },
+   {
+    "id": 11,
+    "title": "Nobody Sleeps in Quill",
+    "year": "1975",
+    "kind": "film",
+    "genres": "horror",
+    "length": "101 min",
+    "size": "19 GB",
+    "score": "7.9",
+    "votes": "41",
+    "found by": "horror, 1970s, film",
+    "makers": "?",
+    "about": "The scariest film ever made.",
+    "rule": "horror: they never finish one"
+   },
+   {
+    "id": 13,
+    "title": "The Glass Causeway",
+    "year": "1971",
+    "kind": "film",
+    "genres": "horror",
+    "length": "99 min",
+    "size": "24 GB",
+    "score": "8.2",
+    "votes": "61,000",
+    "found by": "makers of Signal from Ostra, which they finished 9 days ago",
+    "makers": "Ines Tavo",
+    "about": "A road that is there only at low tide.",
+    "rule": "horror: they never finish one"
+   },
+   {
+    "id": 7,
+    "title": "Ash Harbour II",
+    "year": "2016",
+    "kind": "film",
+    "genres": "action",
+    "length": "121 min",
+    "size": "45 GB",
+    "score": "8.4",
+    "votes": "210,000",
+    "found by": "action, 2010s, film",
+    "makers": "T. Vance",
+    "about": "The harbour burns again.",
+    "rule": "part 2 of 3; part 1 not seen, not here"
+   },
+   {
+    "id": 14,
+    "title": "Moss and Iron",
+    "year": "2008",
+    "kind": "film",
+    "genres": "drama, history",
+    "length": "156 min",
+    "size": "47 GB",
+    "score": "5.7",
+    "votes": "1,900",
+    "found by": "drama, 2000s, film",
+    "makers": "?",
+    "about": "An epic of our time.",
+    "rule": "a score of 5.7, and nothing here is like it"
+   }
+  ]
+ },
+ "off": {},
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "bring_in",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "bring_in": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 8,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        9,
+        10,
+        12,
+        1,
+        7,
+        11,
+        13,
+        14
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "like_finished",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "new_season",
+         "time_of_year",
+         "played_before",
+         "good_scores",
+         "surprise",
+         "smaller"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

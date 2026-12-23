@@ -1,0 +1,627 @@
+{
+ "job": "choose",
+ "today": "Sunday, 29 August 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season.",
+   "Two weeks ago to now: The Iron Fen, Part One and Part Two (fantasy), Harrow Street (crime, 1978)."
+  ]
+ },
+ "room": {
+  "shelves": [
+   [
+    "A",
+    "95%",
+    "90%",
+    0,
+    500
+   ],
+   [
+    "B",
+    "88%",
+    "90%",
+    440,
+    0
+   ],
+   [
+    "C",
+    "91%",
+    "90%",
+    0,
+    220
+   ]
+  ],
+  "line": "Places this week: 3 films and 1 show. Up to 500 GB may leave this week."
+ },
+ "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
+ "lists": {
+  "may_go": [
+   {
+    "id": 18,
+    "title": "Saffron Line",
+    "year": 1965,
+    "kind": "film",
+    "genres": "history",
+    "size": 26,
+    "shelf": "A",
+    "here": "5 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "4 months",
+    "keep": 50,
+    "way back": 90,
+    "note": null
+   },
+   {
+    "id": 4,
+    "title": "Crown of Ash",
+    "year": "2003",
+    "kind": "film",
+    "genres": "adventure",
+    "size": "37 GB",
+    "shelf": "C",
+    "here": "3 years",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "25 months",
+    "keep": "17",
+    "way back": "95",
+    "note": "part 3 of 3; all parts may go"
+   },
+   {
+    "id": 3,
+    "title": "Crown of Reeds",
+    "year": "1998",
+    "kind": "film",
+    "genres": "adventure",
+    "size": "34 GB",
+    "shelf": "C",
+    "here": "3 years",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "26 months",
+    "keep": "16",
+    "way back": "95",
+    "note": "part 1 of 3; all parts may go"
+   },
+   {
+    "id": 7,
+    "title": "Juniper Season",
+    "year": 1997,
+    "kind": "film",
+    "genres": "romance",
+    "size": 18,
+    "shelf": "A",
+    "here": "9 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "5 months",
+    "keep": 49,
+    "way back": 91,
+    "note": null
+   },
+   {
+    "id": 9,
+    "title": "Crown of Salt",
+    "year": "2000",
+    "kind": "film",
+    "genres": "adventure",
+    "size": "36 GB",
+    "shelf": "C",
+    "here": "3 years",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "26 months",
+    "keep": "14",
+    "way back": "95",
+    "note": "part 2 of 3; all parts may go"
+   },
+   {
+    "id": 19,
+    "title": "Cold Ledger",
+    "year": "2020",
+    "kind": "show",
+    "genres": "crime, drama",
+    "size": "92 GB",
+    "shelf": "C",
+    "here": "7 months",
+    "put here by": "viewer",
+    "played": "2 of 8",
+    "last played": "6 months",
+    "keep": "12",
+    "way back": "98",
+    "note": "stopped at 25%, 6 months ago"
+   },
+   {
+    "id": 8,
+    "title": "Thistle Hill",
+    "year": 1966,
+    "kind": "film",
+    "genres": "drama",
+    "size": 38,
+    "shelf": "A",
+    "here": "11 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "8 months",
+    "keep": 48,
+    "way back": 92,
+    "note": null
+   },
+   {
+    "id": 15,
+    "title": "Saffron House",
+    "year": 1964,
+    "kind": "film",
+    "genres": "drama",
+    "size": 38,
+    "shelf": "A",
+    "here": "9 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "7 months",
+    "keep": 45,
+    "way back": 91,
+    "note": null
+   },
+   {
+    "id": 13,
+    "title": "Saffron Crossing",
+    "year": 1966,
+    "kind": "film",
+    "genres": "history",
+    "size": 51,
+    "shelf": "A",
+    "here": "8 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "4 months",
+    "keep": 53,
+    "way back": 96,
+    "note": null
+   },
+   {
+    "id": 11,
+    "title": "Ember Road",
+    "year": 1997,
+    "kind": "film",
+    "genres": "comedy",
+    "size": 38,
+    "shelf": "A",
+    "here": "9 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "6 months",
+    "keep": 55,
+    "way back": 91,
+    "note": null
+   },
+   {
+    "id": 22,
+    "title": "Heron Company",
+    "year": 1991,
+    "kind": "film",
+    "genres": "history",
+    "size": 35,
+    "shelf": "A",
+    "here": "12 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "7 months",
+    "keep": 45,
+    "way back": 92,
+    "note": null
+   },
+   {
+    "id": 2,
+    "title": "Cobble Winter",
+    "year": 1977,
+    "kind": "film",
+    "genres": "drama",
+    "size": 31,
+    "shelf": "A",
+    "here": "16 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "8 months",
+    "keep": 48,
+    "way back": 97,
+    "note": null
+   },
+   {
+    "id": 5,
+    "title": "Eleven Quiet Dogs",
+    "year": "2015",
+    "kind": "film",
+    "genres": "drama",
+    "size": "48 GB",
+    "shelf": "A",
+    "here": "9 weeks",
+    "put here by": "you",
+    "played": "0",
+    "last played": "never",
+    "keep": "7",
+    "way back": "97",
+    "note": ""
+   },
+   {
+    "id": 16,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "kind": "film",
+    "genres": "romance",
+    "size": 16,
+    "shelf": "A",
+    "here": "6 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "4 months",
+    "keep": 49,
+    "way back": 90,
+    "note": null
+   }
+  ],
+  "new": [
+   {
+    "id": 10,
+    "title": "Linden Letters",
+    "year": 2022,
+    "kind": "film",
+    "genres": "action",
+    "length": "118 min",
+    "size": 34,
+    "score": 6.6,
+    "votes": 424,
+    "found by": "action, 2020s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 17,
+    "title": "Cobble Crossing",
+    "year": 1981,
+    "kind": "film",
+    "genres": "romance",
+    "length": "124 min",
+    "size": 33,
+    "score": 6.7,
+    "votes": 882,
+    "found by": "romance, 1980s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 1,
+    "title": "Quiet Orbit",
+    "year": "2019",
+    "kind": "film",
+    "genres": "science fiction",
+    "length": "104 min",
+    "size": "28 GB",
+    "score": "7.3",
+    "votes": "22,800",
+    "found by": "like Signal from Ostra, which they finished 9 days ago",
+    "makers": "Ines Tavo",
+    "about": "Two crews share one lifeboat.",
+    "note": ""
+   },
+   {
+    "id": 12,
+    "title": "The Iron Fen, Part Three",
+    "year": "2011",
+    "kind": "film",
+    "genres": "fantasy",
+    "length": "138 min",
+    "size": "40 GB",
+    "score": "7.4",
+    "votes": "61,000",
+    "found by": "like The Iron Fen, Part Two, which they finished 6 days ago",
+    "makers": "Edda Morrow",
+    "about": "The marsh takes back the road.",
+    "note": "part 3 of 3; parts 1 and 2 finished"
+   },
+   {
+    "id": 14,
+    "title": "The Orchard Thief",
+    "year": "1959",
+    "kind": "film",
+    "genres": "comedy",
+    "length": "91 min",
+    "size": "14 GB",
+    "score": "7.8",
+    "votes": "8,900",
+    "found by": "comedy, 1950s, film",
+    "makers": "H. Sands",
+    "about": "A thief, an orchard, a very long night.",
+    "note": ""
+   },
+   {
+    "id": 20,
+    "title": "Gravel Crossing",
+    "year": 1984,
+    "kind": "film",
+    "genres": "history",
+    "length": "119 min",
+    "size": 30,
+    "score": 6.7,
+    "votes": 440,
+    "found by": "history, 1980s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 23,
+    "title": "Pewter Line",
+    "year": 1964,
+    "kind": "film",
+    "genres": "romance",
+    "length": "92 min",
+    "size": 36,
+    "score": 6.6,
+    "votes": 942,
+    "found by": "romance, 1960s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 6,
+    "title": "Cobble Line",
+    "year": 2018,
+    "kind": "film",
+    "genres": "romance",
+    "length": "110 min",
+    "size": 12,
+    "score": 6.8,
+    "votes": 1027,
+    "found by": "romance, 2010s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   }
+  ],
+  "against": [
+   {
+    "id": 21,
+    "title": "Ash Harbour II",
+    "year": "2016",
+    "kind": "film",
+    "genres": "action",
+    "length": "121 min",
+    "size": "45 GB",
+    "score": "8.4",
+    "votes": "210,000",
+    "found by": "action, 2010s, film",
+    "makers": "T. Vance",
+    "about": "The harbour burns again.",
+    "rule": "part 2 of 3; part 1 not seen, not here"
+   }
+  ]
+ },
+ "off": {
+  "The Long Tally, Book Two": "part 2 of 3; the other parts stay",
+  "Low Tide Detectives": "a tagged title stays by itself"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "let_go",
+   "keep_longer",
+   "bring_in",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "let_go": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        2,
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        11,
+        13,
+        15,
+        16,
+        18,
+        19,
+        22
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "never_played",
+         "finished",
+         "dropped",
+         "weaker_of_two",
+         "low_keep",
+         "out_of_season",
+         "easy_to_get_back",
+         "frees_much"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "keep_longer": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 5,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "weeks",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        2,
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        11,
+        13,
+        15,
+        16,
+        18,
+        19,
+        22
+       ]
+      },
+      "weeks": {
+       "type": "integer",
+       "enum": [
+        2,
+        4,
+        6,
+        8,
+        12,
+        16,
+        20,
+        26
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "time_of_year",
+         "played_again"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "bring_in": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 8,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        6,
+        10,
+        12,
+        14,
+        17,
+        20,
+        23,
+        21
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "like_finished",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "new_season",
+         "time_of_year",
+         "played_before",
+         "good_scores",
+         "surprise",
+         "smaller"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

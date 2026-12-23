@@ -1,0 +1,62 @@
+# Today
+
+Friday, 25 June 2027. Summer. Coming up: nothing special.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 3 films and 4 episodes. In the last two weeks: 5 films and 2 episodes.
+- Films by genre, finished of started: comedy 11 of 12, crime 8 of 9, documentary 1 of 5, war 0 of 3.
+
+# Finished lately
+
+id | title | year | kind | genres | makers | finished | how
+2 | A Fox in the Ledger | 1965 | film | comedy, crime | H. Sands | 2 days | in one evening
+5 | Harrow Street | 1978 | film | crime | Lena Vasko | 3 weeks | in one evening
+1 | The Orchard Thief | 1959 | film | comedy | H. Sands | 8 days | in one evening
+
+# Loved before
+
+id | title | year | kind | genres | makers | times | last played
+4 | The Dry Fork Gang | 1961 | film | western, comedy | T. Reyes | 4 | 8 months
+3 | Winter at Corvane | 1987 | film | drama | Petra Holm | 2 | 12 months
+
+# Dropped
+
+title | year | kind | genres | stopped at
+Seven Days at Orlo | 1998 | film | war, drama | 30%
+The Tin Regiment | 1970 | film | war | 15%
+Bridgehead North | 2011 | show | war, history | 1 of 10 episodes
+
+# Your last 8 weeks
+
+title | kind | genres | came | what happened
+Glaciers of the Interior | film | documentary | 7 weeks | gone, never played
+The Salt Mines | film | documentary | 5 weeks | never played
+Cinder Road | film | crime | 4 weeks | finished
+Parsons & Vale | show | comedy | 3 weeks | finished
+
+# Searches of the last 4 weeks
+
+like Winter at Corvane
+like Harrow Street
+comedy, 1960s, film
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "searches": [{"why": "...", "codes": ["finished_lately"], "how": "like", "kind": "film", "from": 3, "genre": "none", "decade": "any"}, {"why": "...", "codes": ["time_of_year"], "how": "genre", "kind": "film", "from": 0, "genre": "mystery", "decade": "1970s"}], "titles": [{"why": "...", "codes": ["finished_lately"], "kind": "film", "title": "...", "year": 1971}], "note": ""}
+
+- `searches`: up to six, the best idea first.
+- `how` "like" and "makers" need an `id` from the page in `from`. "genre" needs `genre`, and a `decade` or "any"; the genre "holiday" means the next holiday that is at least a week away.
+- `titles`: up to six titles you know yourself, each with its year.
+- `kind`: "film" or "show", what you want to find.
+- Codes: own_words (the viewer asked for it), finished_lately, same_makers, loved_before, time_of_year, outside_usual (one step away from their habits).

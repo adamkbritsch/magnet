@@ -1,0 +1,59 @@
+# Today
+
+Friday, 1 October 2027. Autumn. Coming up: Halloween in 4 weeks, Thanksgiving in 7 weeks.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 1 film and 6 episodes. In the last two weeks: 2 films and 5 episodes.
+- Films by genre, finished of started: thriller 8 of 9, horror 5 of 6, comedy 6 of 8, action 2 of 6.
+
+# Finished lately
+
+id | title | year | kind | genres | makers | finished | how
+2 | The Marble Swimmer | 1972 | film | thriller | Otto Lindqvist | 6 days | in one evening
+5 | Night Shift at Pallas | 1983 | film | science fiction, horror | Ravi Okell | 5 weeks | in 2 days
+1 | The Supper Shift | 2006 | show | comedy | G. Marsh | 3 weeks | over 4 weeks
+
+# Loved before
+
+id | title | year | kind | genres | makers | times | last played
+4 | Hollow Acre | 1981 | film | horror | Ravi Okell | 3 | 11 months
+3 | A Fox in the Ledger | 1965 | film | comedy, crime | H. Sands | 2 | 8 months
+
+# Dropped
+
+title | year | kind | genres | stopped at
+Bright Engines | 2018 | film | action, science fiction | 25%
+Sister Lightning | 2012 | film | action | 15%
+
+# Your last 8 weeks
+
+title | kind | genres | came | what happened
+Harrow Street | film | crime | 7 weeks | finished
+The Velvet Index | film | drama | 5 weeks | stopped at 40%
+Quiet Orbit | film | science fiction | 3 weeks | never played
+
+# Searches of the last 4 weeks
+
+thriller, 1990s, film
+like The Supper Shift
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "searches": [{"why": "...", "codes": ["finished_lately"], "how": "like", "kind": "film", "from": 3, "genre": "none", "decade": "any"}, {"why": "...", "codes": ["time_of_year"], "how": "genre", "kind": "film", "from": 0, "genre": "mystery", "decade": "1970s"}], "titles": [{"why": "...", "codes": ["finished_lately"], "kind": "film", "title": "...", "year": 1971}], "note": ""}
+
+- `searches`: up to six, the best idea first.
+- `how` "like" and "makers" need an `id` from the page in `from`. "genre" needs `genre`, and a `decade` or "any"; the genre "holiday" means the next holiday that is at least a week away.
+- `titles`: up to six titles you know yourself, each with its year.
+- `kind`: "film" or "show", what you want to find.
+- Codes: own_words (the viewer asked for it), finished_lately, same_makers, loved_before, time_of_year, outside_usual (one step away from their habits).

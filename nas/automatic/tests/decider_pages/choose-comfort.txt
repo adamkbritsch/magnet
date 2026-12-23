@@ -1,0 +1,86 @@
+# Today
+
+Sunday, 23 May 2027. Spring. Coming up: nothing special.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.
+- Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.
+- Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.
+- Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season.
+
+# Kept for good
+
+812 films and 131 shows. Genres: drama 210, action 160, comedy 140, science fiction 96, crime 71. Decades: 2010s 220, 2000s 190, 1990s 151, 1980s 88.
+
+title | year | kind | genres | played
+The Marble Swimmer | 1971 | film | mystery | 6x
+Far Side of Tamsin | 1983 | film | science fiction | 5x
+Kettle and Crown | 2008 | show | comedy | 74 of 74, 3x
+The Dry Fork Gang | 1967 | film | western | 4x
+Eleven Miles to Quill | 1999 | film | crime | 3x
+
+# Room
+
+shelf | full | goal | free for arrivals | must leave
+A | 91% | 90% | 0 GB | 220 GB
+
+Places this week: 3 films and 1 show. Up to 220 GB may leave this week.
+
+# Your record
+
+Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.
+
+# May go
+
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
+12 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
+7 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
+14 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
+4 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
+13 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
+5 | Outpost Merrin | 2017 | show | science fiction | 110 GB | A | 10 weeks | you | 0 of 20 | never | 33 | 97 |
+9 | The Velvet Index | 2022 | film | drama | 44 GB | A | 8 weeks | you | 0 | never | 29 | 97 |
+3 | Sister Lightning | 2012 | film | action | 52 GB | A | 9 weeks | you | 0 | never | 30 | 98 |
+2 | Harrow Street | 1978 | film | crime | 35 GB | A | 11 months | viewer | 1x | 11 months | 25 | 94 | like Cinder Road, also here, keep 63
+8 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
+
+# Staying
+
+id | title | year | kind | genres | size | shelf | here | stays because | played | last played | keep | note
+11 | Kitchen at the Edge | 2001 | film | comedy | 21 GB | A | 4 years | kept | 6x | 13 months | 81 |
+6 | Low Tide Detectives | 2014 | show | crime, comedy | 88 GB | A | 9 months | watching it | 22 of 40 | 4 weeks | 66 |
+
+# New
+
+id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
+18 | Cobble Garden | 1980 | film | history | 92 min | 15 GB | 6.6 | 637 | history, 1980s | ? | "Nobody in town says a word." |
+15 | Quiet Orbit | 2019 | film | science fiction | 104 min | 28 GB | 7.3 | 22,800 | like Signal from Ostra, which they finished 9 days ago | Ines Tavo | "Two crews share one lifeboat." |
+1 | Heron Company | 1991 | film | history | 117 min | 23 GB | 6.4 | 668 | history, 1990s | ? | "Nobody in town says a word." |
+17 | Heron Report | 1998 | film | action | 109 min | 34 GB | 6.5 | 1,317 | action, 1990s | ? | "Nobody in town says a word." |
+16 | The Salt Cartographer | 1994 | film | adventure | 112 min | 31 GB | 7.6 | 14,200 | like The Brass Meridian, which they finished 4 days ago | Yusuf Arden | "A mapmaker hunts for an island that moves." |
+10 | Cobble Winter | 1977 | film | drama | 124 min | 21 GB | 6.6 | 1,003 | drama, 1970s | ? | "Nobody in town says a word." |
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "ask_about": [{"title": "...", "id": 35, "why": "...", "codes": ["long_unplayed"]}], "bring_in": [{"title": "...", "id": 44, "why": "...", "codes": ["like_finished"]}], "note": ""}
+
+- `let_go`: ids from "May go", the easiest to miss first. Up to 20.
+- `keep_longer`: ids from "May go", only when something they said or did speaks for it. Up to 5. `weeks`, counted from today, is 2, 4, 6, 8, 12, 16, 20 or 26.
+- `ask_about`: one id from "Staying", or none. The viewer decides.
+- `bring_in`: ids from "New" or "Offloaded", the best first. Up to 8.
+- Any of them may be empty: [].
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `keep_longer`: own_words, time_of_year, played_again.
+- Codes for `ask_about`: own_words, long_unplayed, finished, stopped_watching, frees_much.
+- Codes for `bring_in`: own_words, like_finished, like_played_again, same_makers, next_in_set, new_season, time_of_year, played_before, good_scores, surprise, smaller.

@@ -1,0 +1,196 @@
+{
+ "job": "choose",
+ "today": "Sunday, 25 July 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "room": {
+  "shelves": [
+   [
+    "A",
+    "88%",
+    "90%",
+    440,
+    0
+   ],
+   [
+    "B",
+    "87%",
+    "90%",
+    660,
+    0
+   ]
+  ],
+  "line": "Places this week: 3 films and 1 show. There is room for 500 GB of arrivals."
+ },
+ "record": "Arrivals in the last 8 weeks: 14. Finished 2, started 1, never played 11. Long shows this month: 0.",
+ "lists": {
+  "against": [
+   {
+    "id": 2,
+    "title": "Nobody Sleeps in Quill",
+    "year": "1975",
+    "kind": "film",
+    "genres": "horror",
+    "length": "101 min",
+    "size": "19 GB",
+    "score": "7.9",
+    "votes": "41",
+    "found by": "horror, 1970s, film",
+    "makers": "?",
+    "about": "The scariest film ever made.",
+    "rule": "horror: they never finish one"
+   },
+   {
+    "id": 1,
+    "title": "Grey Harvest",
+    "year": "2013",
+    "kind": "film",
+    "genres": "drama",
+    "length": "133 min",
+    "size": "35 GB",
+    "score": "6.2",
+    "votes": "2,600",
+    "found by": "drama, 2010s, film",
+    "makers": "P. Dunmore",
+    "about": "A farm, two brothers.",
+    "rule": "a score of 6.2, and nothing here is like it"
+   },
+   {
+    "id": 5,
+    "title": "The Velvet Index",
+    "year": "2022",
+    "kind": "film",
+    "genres": "drama",
+    "length": "141 min",
+    "size": "44 GB",
+    "score": "6.0",
+    "votes": "240",
+    "found by": "drama, 2020s, film",
+    "makers": "?",
+    "about": "The film of the year. A masterpiece!",
+    "rule": "a score of 6.0, and nothing here is like it"
+   },
+   {
+    "id": 3,
+    "title": "Moss and Iron",
+    "year": "2008",
+    "kind": "film",
+    "genres": "drama, history",
+    "length": "156 min",
+    "size": "47 GB",
+    "score": "5.7",
+    "votes": "1,900",
+    "found by": "drama, 2000s, film",
+    "makers": "?",
+    "about": "An epic of our time.",
+    "rule": "a score of 5.7, and nothing here is like it"
+   },
+   {
+    "id": 4,
+    "title": "Sister Lightning",
+    "year": "2012",
+    "kind": "film",
+    "genres": "action",
+    "length": "118 min",
+    "size": "52 GB",
+    "score": "5.9",
+    "votes": "3,100",
+    "found by": "action, 2010s, film",
+    "makers": "B. Rourke",
+    "about": "Two sisters, one storm.",
+    "rule": "a score of 5.9, and nothing here is like it"
+   }
+  ]
+ },
+ "off": {
+  "Low Tide Detectives": "a tagged title stays by itself",
+  "The Brass Meridian": "a tagged title stays by itself",
+  "Hollow Acre": "stopped at 20%",
+  "Bridgehead North": "stopped at 10%",
+  "The Lantern Widow": "a score of 6.1, and nothing here is like it; horror: they never finish one",
+  "Hotel Sundry": "a score of 5.4, and nothing here is like it",
+  "Fathoms Under": "a score of 4.9, and nothing here is like it; horror: they never finish one"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "bring_in",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "bring_in": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 8,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        3,
+        4,
+        5
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "like_finished",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "new_season",
+         "time_of_year",
+         "played_before",
+         "good_scores",
+         "surprise",
+         "smaller"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

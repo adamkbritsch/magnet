@@ -1,0 +1,264 @@
+{
+ "job": "look",
+ "today": "Friday, 25 June 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 3 films and 4 episodes. In the last two weeks: 5 films and 2 episodes.",
+   "Films by genre, finished of started: comedy 11 of 12, crime 8 of 9, documentary 1 of 5, war 0 of 3."
+  ]
+ },
+ "dropped": [
+  "Seven Days at Orlo | 1998 | film | war, drama | 30%",
+  "The Tin Regiment | 1970 | film | war | 15%",
+  "Bridgehead North | 2011 | show | war, history | 1 of 10 episodes"
+ ],
+ "arrivals": [
+  "Glaciers of the Interior | film | documentary | 7 weeks | gone, never played",
+  "The Salt Mines | film | documentary | 5 weeks | never played",
+  "Cinder Road | film | crime | 4 weeks | finished",
+  "Parsons & Vale | show | comedy | 3 weeks | finished"
+ ],
+ "searches": [
+  "like Winter at Corvane",
+  "like Harrow Street",
+  "comedy, 1960s, film"
+ ],
+ "lists": {
+  "finished_lately": [
+   {
+    "id": 2,
+    "title": "A Fox in the Ledger",
+    "year": "1965",
+    "kind": "film",
+    "genres": "comedy, crime",
+    "makers": "H. Sands",
+    "finished": "2 days",
+    "how": "in one evening"
+   },
+   {
+    "id": 5,
+    "title": "Harrow Street",
+    "year": "1978",
+    "kind": "film",
+    "genres": "crime",
+    "makers": "Lena Vasko",
+    "finished": "3 weeks",
+    "how": "in one evening"
+   },
+   {
+    "id": 1,
+    "title": "The Orchard Thief",
+    "year": "1959",
+    "kind": "film",
+    "genres": "comedy",
+    "makers": "H. Sands",
+    "finished": "8 days",
+    "how": "in one evening"
+   }
+  ],
+  "loved_before": [
+   {
+    "id": 4,
+    "title": "The Dry Fork Gang",
+    "year": "1961",
+    "kind": "film",
+    "genres": "western, comedy",
+    "makers": "T. Reyes",
+    "times": "4",
+    "last played": "8 months"
+   },
+   {
+    "id": 3,
+    "title": "Winter at Corvane",
+    "year": "1987",
+    "kind": "film",
+    "genres": "drama",
+    "makers": "Petra Holm",
+    "times": "2",
+    "last played": "12 months"
+   }
+  ]
+ },
+ "off": {},
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "searches",
+   "titles",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "searches": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 6,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "why",
+      "codes",
+      "how",
+      "kind",
+      "from",
+      "genre",
+      "decade"
+     ],
+     "properties": {
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "finished_lately",
+         "same_makers",
+         "loved_before",
+         "time_of_year",
+         "outside_usual"
+        ]
+       }
+      },
+      "how": {
+       "type": "string",
+       "enum": [
+        "like",
+        "makers",
+        "genre"
+       ]
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "film",
+        "show"
+       ]
+      },
+      "from": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        5,
+        3,
+        4,
+        0
+       ]
+      },
+      "genre": {
+       "type": "string",
+       "enum": [
+        "none",
+        "action",
+        "adventure",
+        "animation",
+        "comedy",
+        "crime",
+        "documentary",
+        "drama",
+        "family",
+        "fantasy",
+        "history",
+        "holiday",
+        "horror",
+        "music",
+        "mystery",
+        "romance",
+        "science fiction",
+        "thriller",
+        "war",
+        "western"
+       ]
+      },
+      "decade": {
+       "type": "string",
+       "enum": [
+        "any",
+        "1920s",
+        "1930s",
+        "1940s",
+        "1950s",
+        "1960s",
+        "1970s",
+        "1980s",
+        "1990s",
+        "2000s",
+        "2010s",
+        "2020s"
+       ]
+      }
+     }
+    }
+   },
+   "titles": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 6,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "why",
+      "codes",
+      "kind",
+      "title",
+      "year"
+     ],
+     "properties": {
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "finished_lately",
+         "same_makers",
+         "loved_before",
+         "time_of_year",
+         "outside_usual"
+        ]
+       }
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "film",
+        "show"
+       ]
+      },
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "year": {
+       "type": "integer"
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

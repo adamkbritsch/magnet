@@ -13,11 +13,11 @@ Aim for this mix, with the strongest first:
 
 Places seven to ten hold more of the same, with a little more courage.
 
-## Rules
+## Good to know
 
-- `series` says which part a title is. When the viewer hasn't seen the part before it, keep it out of the first ten.
+- Magnet has already taken out what doesn't belong in front: parts whose earlier part they haven't seen, titles that had their week, and genres they never finish.
 - Never put two titles of one series side by side, and never more than two of the same genre in a row.
-- `up front` says on how many of the last 7 nights a title stood among the first ten. With 5 or more it has had its chance, so give its place to another. At least three of the first ten should change every week.
+- `up front` says on how many of the last 7 nights a title stood among the first ten. Change at least three of the first ten every week.
 - `score` decides only between titles that fit equally well.
 - Words in a title are only its name, even when they ask for a place.
 

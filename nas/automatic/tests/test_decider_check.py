@@ -8,7 +8,7 @@ from automatic.decider.page import form_for
 
 NAMES = ["Quiet Orbit", "The Long Bowsprit", "Mister Halloway's Map", "Low Tide Detectives"] + [f"Quiet Bay {n}" for n in range(5, 41)]
 TONIGHT = [{"id": i, "title": t} for i, t in enumerate(NAMES, 1)]
-FORM = form_for("rows", TONIGHT)
+FORM = form_for("rows", {"tonight": TONIGHT})
 
 
 def pick(i, **kw):

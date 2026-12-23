@@ -1,52 +1,231 @@
 {
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["what_matters", "let_go", "keep_longer", "bring_in", "note"],
-  "properties": {
-    "what_matters": {"type": "string", "maxLength": 400},
-    "let_go": {
-      "type": "array", "minItems": 0, "maxItems": 20,
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "what_matters",
+  "let_go",
+  "keep_longer",
+  "ask_about",
+  "bring_in",
+  "note"
+ ],
+ "properties": {
+  "what_matters": {
+   "type": "string",
+   "maxLength": 400
+  },
+  "let_go": {
+   "type": "array",
+   "minItems": 0,
+   "maxItems": 20,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "title",
+     "id",
+     "why",
+     "codes"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "id": {
+      "type": "integer",
+      "enum": [
+       "@may_go",
+       "@protected"
+      ]
+     },
+     "why": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "codes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["title", "id", "why", "codes"],
-        "properties": {
-          "title": {"type": "string", "maxLength": 120},
-          "id": {"type": "integer", "enum": ["@may_go"]},
-          "why": {"type": "string", "maxLength": 120},
-          "codes": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "enum": ["own_words", "never_played", "finished", "dropped", "weaker_of_two", "low_keep", "out_of_season", "easy_to_get_back", "frees_much"]}}
-        }
+       "type": "string",
+       "enum": [
+        "own_words",
+        "never_played",
+        "finished",
+        "dropped",
+        "weaker_of_two",
+        "low_keep",
+        "out_of_season",
+        "easy_to_get_back",
+        "frees_much"
+       ]
       }
-    },
-    "keep_longer": {
-      "type": "array", "minItems": 0, "maxItems": 5,
+     }
+    }
+   }
+  },
+  "keep_longer": {
+   "type": "array",
+   "minItems": 0,
+   "maxItems": 5,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "title",
+     "id",
+     "weeks",
+     "why",
+     "codes"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "id": {
+      "type": "integer",
+      "enum": [
+       "@may_go"
+      ]
+     },
+     "weeks": {
+      "type": "integer",
+      "enum": [
+       2,
+       4,
+       6,
+       8,
+       12,
+       16,
+       20,
+       26
+      ]
+     },
+     "why": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "codes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["title", "id", "weeks", "why", "codes"],
-        "properties": {
-          "title": {"type": "string", "maxLength": 120},
-          "id": {"type": "integer", "enum": ["@may_go", "@tagged"]},
-          "weeks": {"type": "integer", "enum": [2, 4, 6, 8, 12, 16, 20, 26]},
-          "why": {"type": "string", "maxLength": 120},
-          "codes": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "enum": ["own_words", "new_season", "time_of_year", "partway_through_set"]}}
-        }
+       "type": "string",
+       "enum": [
+        "own_words",
+        "time_of_year",
+        "played_again"
+       ]
       }
-    },
-    "bring_in": {
-      "type": "array", "minItems": 0, "maxItems": 8,
+     }
+    }
+   }
+  },
+  "ask_about": {
+   "type": "array",
+   "minItems": 0,
+   "maxItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "title",
+     "id",
+     "why",
+     "codes"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "id": {
+      "type": "integer",
+      "enum": [
+       "@staying"
+      ]
+     },
+     "why": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "codes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["title", "id", "why", "codes"],
-        "properties": {
-          "title": {"type": "string", "maxLength": 120},
-          "id": {"type": "integer", "enum": ["@new", "@offloaded"]},
-          "why": {"type": "string", "maxLength": 120},
-          "codes": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "enum": ["own_words", "like_finished", "like_played_again", "same_makers", "next_in_set", "new_season", "time_of_year", "played_before", "good_scores", "surprise", "smaller"]}}
-        }
+       "type": "string",
+       "enum": [
+        "own_words",
+        "long_unplayed",
+        "finished",
+        "stopped_watching",
+        "frees_much"
+       ]
       }
-    },
-    "note": {"type": "string", "maxLength": 300}
+     }
+    }
+   }
+  },
+  "bring_in": {
+   "type": "array",
+   "minItems": 0,
+   "maxItems": 8,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "title",
+     "id",
+     "why",
+     "codes"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "id": {
+      "type": "integer",
+      "enum": [
+       "@new",
+       "@offloaded",
+       "@against"
+      ]
+     },
+     "why": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "codes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+       "type": "string",
+       "enum": [
+        "own_words",
+        "like_finished",
+        "like_played_again",
+        "same_makers",
+        "next_in_set",
+        "new_season",
+        "time_of_year",
+        "played_before",
+        "good_scores",
+        "surprise",
+        "smaller"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "note": {
+   "type": "string",
+   "maxLength": 300
   }
+ }
 }

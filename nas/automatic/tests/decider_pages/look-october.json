@@ -1,0 +1,261 @@
+{
+ "job": "look",
+ "today": "Friday, 1 October 2027. Autumn. Coming up: Halloween in 4 weeks, Thanksgiving in 7 weeks.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 1 film and 6 episodes. In the last two weeks: 2 films and 5 episodes.",
+   "Films by genre, finished of started: thriller 8 of 9, horror 5 of 6, comedy 6 of 8, action 2 of 6."
+  ]
+ },
+ "dropped": [
+  "Bright Engines | 2018 | film | action, science fiction | 25%",
+  "Sister Lightning | 2012 | film | action | 15%"
+ ],
+ "arrivals": [
+  "Harrow Street | film | crime | 7 weeks | finished",
+  "The Velvet Index | film | drama | 5 weeks | stopped at 40%",
+  "Quiet Orbit | film | science fiction | 3 weeks | never played"
+ ],
+ "searches": [
+  "thriller, 1990s, film",
+  "like The Supper Shift"
+ ],
+ "lists": {
+  "finished_lately": [
+   {
+    "id": 2,
+    "title": "The Marble Swimmer",
+    "year": "1972",
+    "kind": "film",
+    "genres": "thriller",
+    "makers": "Otto Lindqvist",
+    "finished": "6 days",
+    "how": "in one evening"
+   },
+   {
+    "id": 5,
+    "title": "Night Shift at Pallas",
+    "year": "1983",
+    "kind": "film",
+    "genres": "science fiction, horror",
+    "makers": "Ravi Okell",
+    "finished": "5 weeks",
+    "how": "in 2 days"
+   },
+   {
+    "id": 1,
+    "title": "The Supper Shift",
+    "year": "2006",
+    "kind": "show",
+    "genres": "comedy",
+    "makers": "G. Marsh",
+    "finished": "3 weeks",
+    "how": "over 4 weeks"
+   }
+  ],
+  "loved_before": [
+   {
+    "id": 4,
+    "title": "Hollow Acre",
+    "year": "1981",
+    "kind": "film",
+    "genres": "horror",
+    "makers": "Ravi Okell",
+    "times": "3",
+    "last played": "11 months"
+   },
+   {
+    "id": 3,
+    "title": "A Fox in the Ledger",
+    "year": "1965",
+    "kind": "film",
+    "genres": "comedy, crime",
+    "makers": "H. Sands",
+    "times": "2",
+    "last played": "8 months"
+   }
+  ]
+ },
+ "off": {},
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "searches",
+   "titles",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "searches": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 6,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "why",
+      "codes",
+      "how",
+      "kind",
+      "from",
+      "genre",
+      "decade"
+     ],
+     "properties": {
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "finished_lately",
+         "same_makers",
+         "loved_before",
+         "time_of_year",
+         "outside_usual"
+        ]
+       }
+      },
+      "how": {
+       "type": "string",
+       "enum": [
+        "like",
+        "makers",
+        "genre"
+       ]
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "film",
+        "show"
+       ]
+      },
+      "from": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        5,
+        3,
+        4,
+        0
+       ]
+      },
+      "genre": {
+       "type": "string",
+       "enum": [
+        "none",
+        "action",
+        "adventure",
+        "animation",
+        "comedy",
+        "crime",
+        "documentary",
+        "drama",
+        "family",
+        "fantasy",
+        "history",
+        "holiday",
+        "horror",
+        "music",
+        "mystery",
+        "romance",
+        "science fiction",
+        "thriller",
+        "war",
+        "western"
+       ]
+      },
+      "decade": {
+       "type": "string",
+       "enum": [
+        "any",
+        "1920s",
+        "1930s",
+        "1940s",
+        "1950s",
+        "1960s",
+        "1970s",
+        "1980s",
+        "1990s",
+        "2000s",
+        "2010s",
+        "2020s"
+       ]
+      }
+     }
+    }
+   },
+   "titles": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 6,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "why",
+      "codes",
+      "kind",
+      "title",
+      "year"
+     ],
+     "properties": {
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "finished_lately",
+         "same_makers",
+         "loved_before",
+         "time_of_year",
+         "outside_usual"
+        ]
+       }
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "film",
+        "show"
+       ]
+      },
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "year": {
+       "type": "integer"
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

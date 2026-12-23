@@ -25,23 +25,19 @@ Low Tide Detectives | 2014 | crime, comedy | watching
 # Tonight's list
 
 id | title | year | genres | length | came | score | played | series | up front | note
-8 | The Dry Fork Gang | 1961 | western, comedy | 98 min | older | 8.1 | 0 | - | 5 of 7 |
-6 | The Orchard Thief | 1959 | comedy | 91 min | older | 7.1 | 0 | - | 3 of 7 |
-17 | Vale of Tin | 1997 | drama | 115 min | older | 8.3 | 0 | - | 5 of 7 |
-12 | Night Shift at Pallas | 1983 | science fiction | 101 min | older | 7.4 | 0 | - | 1 of 7 |
-15 | Mister Halloway's Map | 2009 | comedy, adventure | 94 min | older | 6.9 | 4x | - | 1 of 7 |
-10 | The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.2 | 1x | - | 0 of 7 |
-2 | The Last Ferry to Aldune | 1992 | drama | 108 min | older | 7.9 | 0 | - | 7 of 7 |
-16 | Three Mules to Carrizo | 1956 | western | 89 min | older | 7.0 | 0 | - | 1 of 7 |
-11 | Sister Lightning | 2012 | action | 118 min | older | 6.8 | 0 | - | 0 of 7 |
-9 | Harrow Street | 1978 | crime | 97 min | older | 7.1 | 0 | - | 0 of 7 |
-1 | A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7 |
-5 | Cinder Road | 2003 | crime | 106 min | older | 8.2 | 0 | - | 7 of 7 |
-13 | Eleven Quiet Dogs | 2015 | drama | 104 min | older | 7.8 | 0 | - | 6 of 7 |
-3 | The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 6 of 7 |
-14 | Bright Engines | 2018 | action, science fiction | 109 min | older | 7.0 | 2x | - | 1 of 7 |
-7 | The Salt Cartographer | 1994 | adventure | 112 min | 11 days | 7.3 | 0 | - | 2 of 7 |
-4 | Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 0 of 7 |
+1 | Bright Engines | 2018 | action, science fiction | 119 min | older | 6.9 | 2x | - | 0 of 7 |
+5 | The Orchard Thief | 1959 | comedy | 91 min | older | 7.7 | 0 | - | 4 of 7 |
+11 | Harrow Street | 1978 | crime | 104 min | older | 7.6 | 0 | - | 4 of 7 |
+6 | Night Shift at Pallas | 2020 | science fiction | 107 min | older | 7.1 | 0 | - | 0 of 7 |
+10 | The Salt Cartographer | 1994 | adventure | 112 min | older | 7.8 | 0 | - | 4 of 7 |
+8 | Three Mules to Carrizo | 1956 | western | 96 min | older | 7.6 | 0 | - | 4 of 7 |
+2 | The Brass Meridian | 1968 | adventure, history | 131 min | older | 7.8 | 1x | - | 4 of 7 |
+4 | Port Selwyn | 1974 | mystery | 103 min | older | 7.5 | 0 | - | 4 of 7 |
+9 | The Glass Causeway | 1971 | mystery, science fiction | 99 min | older | 6.8 | 0 | - | 0 of 7 |
+12 | Rust Children | 2014 | science fiction, family | 99 min | older | 7.0 | 0 | - | 0 of 7 |
+13 | Far Side of Tamsin | 1983 | science fiction | 116 min | older | 6.9 | 0 | - | 1 of 7 |
+7 | Mister Halloway's Map | 2009 | comedy, adventure | 101 min | older | 7.5 | 4x | - | 4 of 7 |
+3 | A Fox in the Ledger | 1965 | comedy, crime | 98 min | older | 7.9 | 0 | - | 4 of 7 |
 
 # Your form
 

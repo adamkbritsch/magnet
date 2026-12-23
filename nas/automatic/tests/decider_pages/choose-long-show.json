@@ -1,0 +1,290 @@
+{
+ "job": "choose",
+ "today": "Sunday, 20 June 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8, horror 0 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "room": {
+  "shelves": [
+   [
+    "A",
+    "88%",
+    "90%",
+    440,
+    0
+   ],
+   [
+    "B",
+    "87%",
+    "90%",
+    660,
+    0
+   ]
+  ],
+  "line": "Places this week: 3 films and 1 show. There is room for 500 GB of arrivals."
+ },
+ "record": "Arrivals in the last 8 weeks: 12. Finished 7, started 3, never played 2. Long shows this month: 1.",
+ "lists": {
+  "offloaded": [
+   {
+    "id": 10,
+    "title": "Mister Halloway's Map",
+    "year": "2009",
+    "kind": "film",
+    "genres": "comedy, adventure",
+    "size": "19 GB",
+    "gone": "5 months",
+    "played": "3x",
+    "last played": "10 months",
+    "keep": "44",
+    "way back": "97",
+    "note": ""
+   },
+   {
+    "id": 3,
+    "title": "Outpost Merrin",
+    "year": "2017",
+    "kind": "show",
+    "genres": "science fiction",
+    "size": "96 GB",
+    "gone": "7 months",
+    "played": "20 of 20",
+    "last played": "9 months",
+    "keep": "52",
+    "way back": "97",
+    "note": "season 3 starts in 4 weeks"
+   }
+  ],
+  "new": [
+   {
+    "id": 6,
+    "title": "Beacon House",
+    "year": 1967,
+    "kind": "film",
+    "genres": "history",
+    "length": "115 min",
+    "size": 13,
+    "score": 6.7,
+    "votes": 553,
+    "found by": "history, 1960s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 5,
+    "title": "The Salt Cartographer",
+    "year": "1994",
+    "kind": "film",
+    "genres": "adventure",
+    "length": "112 min",
+    "size": "31 GB",
+    "score": "7.6",
+    "votes": "14,200",
+    "found by": "like The Brass Meridian, which they finished 4 days ago",
+    "makers": "Yusuf Arden",
+    "about": "A mapmaker hunts for an island that moves.",
+    "note": ""
+   },
+   {
+    "id": 1,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "kind": "film",
+    "genres": "romance",
+    "length": "91 min",
+    "size": 14,
+    "score": 6.7,
+    "votes": 492,
+    "found by": "romance, 1980s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 11,
+    "title": "Ember Road",
+    "year": 1997,
+    "kind": "film",
+    "genres": "comedy",
+    "length": "106 min",
+    "size": 25,
+    "score": 6.4,
+    "votes": 541,
+    "found by": "comedy, 1990s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 8,
+    "title": "Ember Market",
+    "year": 2002,
+    "kind": "film",
+    "genres": "history",
+    "length": "91 min",
+    "size": 30,
+    "score": 6.6,
+    "votes": 401,
+    "found by": "history, 2000s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 4,
+    "title": "Gravel Hill",
+    "year": 1965,
+    "kind": "film",
+    "genres": "history",
+    "length": "101 min",
+    "size": 13,
+    "score": 6.3,
+    "votes": 1156,
+    "found by": "history, 1960s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   },
+   {
+    "id": 2,
+    "title": "Low Harbour Radio",
+    "year": "2019",
+    "kind": "show",
+    "genres": "comedy",
+    "length": "2 seasons, 25 min",
+    "size": "30 GB",
+    "score": "7.9",
+    "votes": "18,000",
+    "found by": "like The Supper Shift, which they finished 3 weeks ago",
+    "makers": "G. Marsh",
+    "about": "A tiny station that nobody turns off.",
+    "note": ""
+   },
+   {
+    "id": 9,
+    "title": "Juniper Season",
+    "year": 1997,
+    "kind": "film",
+    "genres": "romance",
+    "length": "99 min",
+    "size": 15,
+    "score": 6.6,
+    "votes": 1608,
+    "found by": "romance, 1990s",
+    "makers": "?",
+    "about": "Nobody in town says a word.",
+    "note": null
+   }
+  ],
+  "against": [
+   {
+    "id": 7,
+    "title": "Sister Lightning",
+    "year": "2012",
+    "kind": "film",
+    "genres": "action",
+    "length": "118 min",
+    "size": "52 GB",
+    "score": "5.9",
+    "votes": "3,100",
+    "found by": "action, 2010s, film",
+    "makers": "B. Rourke",
+    "about": "Two sisters, one storm.",
+    "rule": "a score of 5.9, and nothing here is like it"
+   }
+  ]
+ },
+ "off": {
+  "Low Tide Detectives": "a tagged title stays by itself",
+  "The Brass Meridian": "a tagged title stays by itself",
+  "Tall Grass County": "a second long show this month"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "bring_in",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "bring_in": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 8,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        4,
+        5,
+        6,
+        8,
+        9,
+        11,
+        3,
+        10,
+        7
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "like_finished",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "new_season",
+         "time_of_year",
+         "played_before",
+         "good_scores",
+         "surprise",
+         "smaller"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
+  }
+ }
+}

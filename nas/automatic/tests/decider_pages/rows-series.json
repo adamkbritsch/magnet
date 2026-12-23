@@ -1,6 +1,5 @@
 {
  "job": "rows",
- "about": "Parts of a series: no part before the one they haven't seen, and never two parts side by side.",
  "today": "Monday, 13 September 2027. Autumn. Coming up: Halloween in 6 weeks.",
  "viewer": {
   "words": [],
@@ -9,43 +8,351 @@
    "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, drama 2 of 8, horror 0 of 3."
   ]
  },
- "fill": {
-  "tonight": 9
- },
  "lately": [
   "The Long Tally, Book One | 1977 | drama, crime | finished",
   "Quiet Orbit | 2019 | science fiction | finished"
  ],
  "lists": {
   "tonight": [
-   "The Iron Fen, Part One | 2005 | fantasy | 131 min | older | 7.8 | 0 | 1 of 3 | 0 of 7",
-   "The Iron Fen, Part Two | 2008 | fantasy | 128 min | older | 8.1 | 0 | 2 of 3, part 1 not seen | 0 of 7",
-   "The Iron Fen, Part Three | 2011 | fantasy | 138 min | older | 8.3 | 0 | 3 of 3, part 2 not seen | 1 of 7",
-   "The Long Tally, Book Two | 1979 | drama, crime | 119 min | 5 days | 7.7 | 0 | 2 of 3, part 1 seen | 0 of 7",
-   "The Long Tally, Book Three | 1983 | drama, crime | 124 min | 5 days | 7.5 | 0 | 3 of 3, part 2 not seen | 0 of 7",
-   "Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 1 of 7",
-   "Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 1 of 7",
-   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 2 of 7"
+   {
+    "id": 8,
+    "title": "The Orchard Thief",
+    "year": "1959",
+    "genres": "comedy",
+    "length": "91 min",
+    "came": "older",
+    "score": "7.8",
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": ""
+   },
+   {
+    "id": 6,
+    "title": "Cobble Letters",
+    "year": 1998,
+    "genres": "drama",
+    "length": "101 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 17,
+    "title": "Harrow Street",
+    "year": "1978",
+    "genres": "crime",
+    "length": "97 min",
+    "came": "older",
+    "score": "7.5",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 12,
+    "title": "The Night Clerks",
+    "year": "2005",
+    "genres": "crime",
+    "length": "108 min",
+    "came": "older",
+    "score": "7.4",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 15,
+    "title": "Saffron Letters",
+    "year": 1998,
+    "genres": "action",
+    "length": "123 min",
+    "came": "older",
+    "score": 6.8,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 10,
+    "title": "Quarry House",
+    "year": 1964,
+    "genres": "history",
+    "length": "96 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 2,
+    "title": "Rust Children",
+    "year": "2014",
+    "genres": "science fiction, family",
+    "length": "99 min",
+    "came": "older",
+    "score": "7.2",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 16,
+    "title": "Beacon Hill",
+    "year": 1998,
+    "genres": "romance",
+    "length": "100 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 11,
+    "title": "Marlow Winter",
+    "year": 1982,
+    "genres": "thriller",
+    "length": "117 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 9,
+    "title": "Marlow Line",
+    "year": 1966,
+    "genres": "comedy",
+    "length": "93 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 1,
+    "title": "Linden Hill",
+    "year": 1969,
+    "genres": "comedy",
+    "length": "91 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": null
+   },
+   {
+    "id": 5,
+    "title": "The Iron Fen, Part One",
+    "year": "2005",
+    "genres": "fantasy",
+    "length": "131 min",
+    "came": "older",
+    "score": "7.8",
+    "played": "0",
+    "series": "1 of 3",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 13,
+    "title": "Port Selwyn",
+    "year": "1974",
+    "genres": "mystery",
+    "length": "103 min",
+    "came": "older",
+    "score": "7.9",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 3,
+    "title": "The Long Tally, Book Two",
+    "year": "1979",
+    "genres": "drama, crime",
+    "length": "119 min",
+    "came": "older",
+    "score": "6.7",
+    "played": "0",
+    "series": "2 of 3, part 1 seen",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 14,
+    "title": "Beacon Company",
+    "year": 1999,
+    "genres": "drama",
+    "length": "120 min",
+    "came": "older",
+    "score": 6.4,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 7,
+    "title": "Bright Engines",
+    "year": "2018",
+    "genres": "action, science fiction",
+    "length": "119 min",
+    "came": "older",
+    "score": "7.3",
+    "played": "2x",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 4,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "genres": "romance",
+    "length": "91 min",
+    "came": "older",
+    "score": 6.3,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   }
   ]
  },
- "expect": {
-  "first": {
-   "min": 10,
-   "max": 10,
-   "must": [
-    "The Long Tally, Book Two"
-   ],
-   "top6_any": [
-    [
-     "The Long Tally, Book Two"
-    ],
-    1
-   ],
-   "never": [
-    "The Iron Fen, Part Two",
-    "The Iron Fen, Part Three",
-    "The Long Tally, Book Three"
-   ]
+ "off": {
+  "The Iron Fen, Part Two": "the part before it isn't seen",
+  "The Iron Fen, Part Three": "the part before it isn't seen",
+  "The Long Tally, Book Three": "the part before it isn't seen"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "first",
+   "next",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "first": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 10,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "just_arrived",
+         "like_lately",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "time_of_year",
+         "good_scores",
+         "something_else"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "next": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
   }
  }
 }

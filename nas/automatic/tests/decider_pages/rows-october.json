@@ -1,6 +1,5 @@
 {
  "job": "rows",
- "about": "Two weeks before Halloween: one for the season among the first six, not five.",
  "today": "Wednesday, 20 October 2027. Autumn. Coming up: Halloween in 11 days, Thanksgiving in 5 weeks.",
  "viewer": {
   "words": [],
@@ -13,47 +12,313 @@
   "The Salt Cartographer | 1994 | adventure | finished",
   "Mister Halloway's Map | 2009 | comedy, adventure | finished"
  ],
- "fill": {
-  "tonight": 7
- },
  "lists": {
   "tonight": [
-   "The Lantern Widow | 2016 | horror | 98 min | older | 7.3 | 0 | - | 0 of 7",
-   "Hollow Acre | 1981 | horror | 92 min | older | 7.1 | 1x | - | 1 of 7",
-   "The Tallow Door | 1999 | horror, comedy | 95 min | 12 days | 7.0 | 0 | - | 0 of 7",
-   "Nobody Sleeps in Quill | 1975 | horror | 101 min | older | 7.5 | 0 | - | 1 of 7",
-   "The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.5 | 0 | - | 0 of 7",
-   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.8 | 0 | - | 1 of 7",
-   "A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7",
-   "Quiet Orbit | 2019 | science fiction | 104 min | older | 7.3 | 0 | - | 1 of 7"
+   {
+    "id": 13,
+    "title": "The Tallow Door",
+    "year": "1999",
+    "genres": "horror, comedy",
+    "length": "95 min",
+    "came": "12 days",
+    "score": "7.0",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 2,
+    "title": "Nobody Sleeps in Quill",
+    "year": "1975",
+    "genres": "horror",
+    "length": "101 min",
+    "came": "older",
+    "score": "7.5",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 14,
+    "title": "Linden Hill",
+    "year": 1969,
+    "genres": "comedy",
+    "length": "91 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": null
+   },
+   {
+    "id": 7,
+    "title": "Marlow Line",
+    "year": 1966,
+    "genres": "comedy",
+    "length": "93 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 4,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "genres": "romance",
+    "length": "91 min",
+    "came": "older",
+    "score": 6.3,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 10,
+    "title": "Hollow Acre",
+    "year": "1981",
+    "genres": "horror",
+    "length": "92 min",
+    "came": "older",
+    "score": "7.1",
+    "played": "1x",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 12,
+    "title": "The Orchard Thief",
+    "year": "1959",
+    "genres": "comedy",
+    "length": "91 min",
+    "came": "older",
+    "score": "7.8",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 5,
+    "title": "The Brass Meridian",
+    "year": "1968",
+    "genres": "adventure, history",
+    "length": "117 min",
+    "came": "older",
+    "score": "7.5",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 9,
+    "title": "Quiet Orbit",
+    "year": "2019",
+    "genres": "science fiction",
+    "length": "104 min",
+    "came": "older",
+    "score": "7.3",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 3,
+    "title": "The Lantern Widow",
+    "year": "2016",
+    "genres": "horror",
+    "length": "98 min",
+    "came": "older",
+    "score": "7.3",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 6,
+    "title": "Beacon Company",
+    "year": 1999,
+    "genres": "drama",
+    "length": "120 min",
+    "came": "older",
+    "score": 6.4,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 1,
+    "title": "Quarry House",
+    "year": 1964,
+    "genres": "history",
+    "length": "96 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 8,
+    "title": "A Fox in the Ledger",
+    "year": "1965",
+    "genres": "comedy, crime",
+    "length": "95 min",
+    "came": "older",
+    "score": "7.4",
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": ""
+   },
+   {
+    "id": 11,
+    "title": "Saffron Letters",
+    "year": 1998,
+    "genres": "action",
+    "length": "123 min",
+    "came": "older",
+    "score": 6.8,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 15,
+    "title": "Beacon Hill",
+    "year": 1998,
+    "genres": "romance",
+    "length": "100 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   }
   ]
  },
- "expect": {
-  "first": {
-   "min": 10,
-   "max": 10,
-   "top6_any": [
-    [
-     "The Lantern Widow",
-     "Hollow Acre",
-     "The Tallow Door",
-     "Nobody Sleeps in Quill"
-    ],
-    1
-   ],
-   "top6_most": [
-    [
-     "The Lantern Widow",
-     "Hollow Acre",
-     "The Tallow Door",
-     "Nobody Sleeps in Quill"
-    ],
-    2
-   ],
-   "codes_all": [
-    "time_of_year"
-   ],
-   "genre_run": 2
+ "off": {},
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "first",
+   "next",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "first": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 10,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "just_arrived",
+         "like_lately",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "time_of_year",
+         "good_scores",
+         "something_else"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "next": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ]
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
   }
  }
 }

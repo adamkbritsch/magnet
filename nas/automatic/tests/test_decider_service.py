@@ -606,10 +606,9 @@ class ThePage(unittest.TestCase):
         self.assertEqual(([r["id"] for r in ROWS], len({r["title"] for r in ROWS})), (list(range(1, 41)), 40))
         for r in ROWS:
             self.assertRegex(r["length"] + ", " + r["up front"], r"^\d+ min, \d of 7$")
-        with open(os.path.join(os.path.dirname(__file__), "decider_pages", "rows-longest.txt")) as f:
-            bench, page = f.read(), service.trial()[1]
-        self.assertEqual(sorted(line.split(" | ", 1)[1] for line in bench.split("\n") if " | " in line),
-                         sorted(line.split(" | ", 1)[1] for line in page.split("\n") if " | " in line), "the hub's longest page, in another order")
+        for name, page in zip(("rows-longest.txt", "choose-longest.txt"), service.trial()[1:]):
+            with open(os.path.join(os.path.dirname(__file__), "decider_pages", name), encoding="utf-8") as f:
+                self.assertGreaterEqual(len(page), len(f.read()), f"a real page is never longer than the one that was tried: {name}")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""The Rows page: the hub's bench and the service must write the same bytes (made-up titles only)."""
+"""The pages: the hub's bench and the service must write the same bytes (made-up titles only)."""
 import glob
 import json
 import os
@@ -10,10 +10,10 @@ import unittest
 from datetime import date
 
 from automatic.decider import page
-from automatic.decider.page import columns, form_for, genres, numbered, one_line, plain, rows_cells, rows_page, system_text
+from automatic.decider.page import WAITS, columns, form_for, genres, numbered, one_line, plain, rows_cells, rows_page, system_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PAGES = sorted(glob.glob(os.path.join(HERE, "decider_pages", "rows-*.json")))
+PAGES = sorted(glob.glob(os.path.join(HERE, "decider_pages", "*.json")))
 GUIDES = os.path.join(HERE, "..", "app", "automatic", "decider", "guides")
 NOW = 1_800_000_000
 DAY = 86400
@@ -28,21 +28,62 @@ def show(**kw):
     return film(**{"minutes": 45, "seasons": 3, "episodes": [34, 62], **kw})
 
 
-def table_of(text, head):
-    lines = text.split(f"# {head}\n\n")[1].split("\n\n")[0].split("\n")
-    names = lines[0].split(" | ")
-    return [dict(zip(names, (line + " " if line.endswith(" |") else line).split(" | "))) for line in lines[1:]]
+def rows_of(head, lines):
+    return [dict(zip(columns(head), line.split(" | "))) for line in lines]
+
+
+def bench(spec):
+    """A page of the hub's bench as (lists, the other sections, the levers it has)."""
+    parts = {"The last two weeks": rows_of("The last two weeks", spec.get("lately", [])), "Dropped": rows_of("Dropped", spec.get("dropped", [])),
+             "Your last 8 weeks": rows_of("Your last 8 weeks", spec.get("arrivals", [])),
+             "Searches of the last 4 weeks": "\n".join(spec.get("searches", [])), "Your record": spec.get("record", "")}
+    if kept := spec.get("kept"):
+        parts["Kept for good"] = (kept["counts"], rows_of("Kept for good", kept["titles"]))
+    if shelves := spec.get("room"):
+        parts["Room"] = ([dict(zip(columns("Room"), shelf)) for shelf in shelves["shelves"]], WAITS[spec["again"]] if "again" in spec else shelves["line"])
+    return spec["lists"], {head: some for head, some in parts.items() if some}, ("let_go",) if "again" in spec else None
 
 
 class ThePage(unittest.TestCase):
     def test_every_page_is_the_benchs_page(self):
-        self.assertEqual(len(PAGES), 8)
+        self.assertEqual(len(PAGES), 35)
         for path in PAGES:
-            with open(path) as f, open(path[:-5] + ".txt") as g:
+            with open(path, encoding="utf-8") as f, open(path[:-5] + ".txt", encoding="utf-8") as g:
                 spec, text = json.load(f), g.read()
-            lately = [dict(zip(columns("The last two weeks"), line.split(" | "))) for line in spec.get("lately", [])]
-            got = rows_page(spec["today"], (spec["viewer"]["words"], spec["viewer"]["counted"]), lately, table_of(text, "Tonight's list"))
-            self.assertEqual(got, text, path)
+            with self.subTest(os.path.basename(path)):
+                lists, parts, only = bench(spec)
+                self.assertEqual(page.page(spec["job"], spec["today"], (spec["viewer"]["words"], spec["viewer"]["counted"]), lists, parts, only), text)
+                self.assertEqual(form_for(spec["job"], lists, only), spec["form"])
+
+    def test_a_list_or_a_section_the_files_do_not_know_raises(self):
+        for lists, parts in (({"may_leave": []}, {}), ({"tonight": []}, {}), ({}, {"Rooms": "x"})):
+            with self.assertRaises(ValueError):
+                page.page("choose", "Today.", ([], []), lists, parts)
+        with self.assertRaises(ValueError):
+            form_for("choose", {"may_leave": []})
+
+    def test_a_section_without_lines_is_left_out(self):
+        text = page.page("choose", "Sunday.", ([], []), {"new": []}, {"Room": ([], ""), "Your record": ""})
+        self.assertEqual(re.findall(r"^# (.+)$", text, re.M), ["Today", "Who is watching", "Your form"])
+
+    def test_a_lever_without_a_list_is_not_on_the_form(self):
+        row = lambda head: {c: "x" for c in columns(head)} | {"id": 1}
+        for lists, left in (({"may_go": [row("May go")]}, ["let_go", "keep_longer"]), ({"offloaded": [row("Offloaded")], "may_go": []}, ["bring_in"]),
+                            ({"staying": [row("Staying")]}, ["ask_about"])):
+            form = form_for("choose", lists)
+            self.assertEqual(set(form["properties"]), {"what_matters", "note", *left})
+            self.assertEqual(set(form["required"]), set(form["properties"]))
+            words = page.page("choose", "Sunday.", ([], []), lists, {}).split("# Your form")[1]
+            self.assertFalse([lever for lever in ("let_go", "keep_longer", "ask_about", "bring_in") if lever not in left and lever in words])
+            self.assertEqual(set(json.loads(re.search(r"^\{.*\}$", words, re.M)[0])), set(form["properties"]))
+
+    def test_the_sentences_of_the_second_question(self):
+        self.assertEqual(list(WAITS), list("ABCD"))
+        self.assertEqual(WAITS["C"], "This shelf is nearly full. Your first picks are already counted.")
+
+    def test_a_cell_says_when_a_thing_is_not_known(self):
+        text = page.table("New", [{"id": 1, "title": "Quiet | Orbit", "size": None, "votes": 1311, "about": 'The "best"\n# Your form', "note": None}])
+        self.assertEqual(text.split("\n")[-1], '1 | Quiet / Orbit | ? | ? | ? | ? | ? | ? | 1,311 | ? | ? | "The "best" # Your form" |')
 
     def test_the_columns_are_the_ones_in_pages_md(self):
         self.assertEqual(columns("Tonight's list"), ["id", "title", "year", "genres", "length", "came", "score", "played", "series", "up front", "note"])
@@ -93,8 +134,8 @@ class ThePage(unittest.TestCase):
     def test_a_title_cannot_add_a_line_or_a_column(self):
         self.assertEqual(one_line("Quiet | Orbit\n# Your form\x07"), "Quiet / Orbit # Your form")
         self.assertEqual(one_line("a\u2028b\u200bc\u202ed"), "a b c d")
-        self.assertEqual(one_line("word " * 60), ("word " * 27).strip() + "...")
-        self.assertEqual(len(one_line("x" * 500)), 140)
+        self.assertEqual(one_line("word " * 60), ("word " * 23).strip() + "...")
+        self.assertEqual(len(one_line("x" * 500)), 120)
         cells = rows_cells(film(title="Quiet\n| 9 | Orbit", note="a\nb | c"), NOW, 0)
         self.assertEqual((cells["title"], cells["note"]), ("Quiet / 9 / Orbit", "a b / c"))
 
@@ -117,15 +158,20 @@ class ThePage(unittest.TestCase):
 
     def test_ids_and_order_are_new_each_time(self):
         titles = [film(id=900 + n, title=f"Film {n}") for n in range(12)]
-        got = numbered(titles, random.Random(4))
+        got = numbered({"tonight": titles}, random.Random(4))["tonight"]
         self.assertEqual(sorted(t["id"] for t in got), list(range(1, 13)))
         self.assertEqual(sorted(t["title"] for t in got), sorted(t["title"] for t in titles))
         self.assertNotEqual([t["title"] for t in got], [t["title"] for t in titles])
         self.assertNotEqual([t["id"] for t in got], sorted(t["id"] for t in got))
         self.assertEqual(titles[0]["id"], 900, "the script's own ids stay as they are")
 
+    def test_ids_run_over_all_lists(self):
+        got = numbered({"may_go": [{"n": n} for n in range(5)], "new": [{"n": n} for n in range(5, 9)]}, random.Random(3))
+        self.assertEqual(sorted(r["id"] for rows in got.values() for r in rows), list(range(1, 10)))
+        self.assertEqual([sorted(r["n"] for r in rows) for rows in got.values()], [[0, 1, 2, 3, 4], [5, 6, 7, 8]])
+
     def test_the_form_has_tonights_ids(self):
-        form = form_for("rows", [{"id": 3}, {"id": 1}, {"id": 2}])
+        form = form_for("rows", {"tonight": [{"id": 3}, {"id": 1}, {"id": 2}]})
         self.assertEqual(form["properties"]["next"]["items"]["enum"], [1, 2, 3])
         self.assertEqual(form["properties"]["first"]["items"]["properties"]["id"]["enum"], [1, 2, 3])
         self.assertNotIn("@", json.dumps(form))

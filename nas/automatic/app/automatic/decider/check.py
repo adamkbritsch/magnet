@@ -23,7 +23,7 @@ def fits(text, form):
 
 def check_rows(answer, tonight):
     """(what counts of an answer that fits, [what was left out]) or (None, [why]). tonight: the page's rows."""
-    form = form_for("rows", tonight)["properties"]
+    form = form_for("rows", {"tonight": tonight})["properties"]
     pick, names, used = form["first"]["items"], {row["id"]: row["title"] for row in tonight}, set()
 
     def bad_id(i):
@@ -59,7 +59,7 @@ def check_rows(answer, tonight):
 
 def rows_check(tonight):
     """The check an Asker takes, for one page."""
-    form = form_for("rows", tonight)
+    form = form_for("rows", {"tonight": tonight})
 
     def check(text):
         answer, why = fits(text, form)

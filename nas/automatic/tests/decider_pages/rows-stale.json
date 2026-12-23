@@ -1,6 +1,5 @@
 {
  "job": "rows",
- "about": "Six good titles stood in front all week and weren't played. They make place, whatever their score is.",
  "today": "Thursday, 15 July 2027. Summer. Coming up: nothing special.",
  "viewer": {
   "words": [],
@@ -16,37 +15,288 @@
  ],
  "lists": {
   "tonight": [
-   "Cinder Road | 2003 | crime | 106 min | older | 8.2 | 0 | - | 7 of 7",
-   "The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 6 of 7",
-   "Vale of Tin | 1997 | drama | 115 min | older | 8.3 | 0 | - | 5 of 7",
-   "The Last Ferry to Aldune | 1992 | drama | 108 min | older | 7.9 | 0 | - | 7 of 7",
-   "The Dry Fork Gang | 1961 | western, comedy | 98 min | older | 8.1 | 0 | - | 5 of 7",
-   "Eleven Quiet Dogs | 2015 | drama | 104 min | older | 7.8 | 0 | - | 6 of 7",
-   "Night Shift at Pallas | 1983 | science fiction | 101 min | older | 7.4 | 0 | - | 1 of 7",
-   "The Salt Cartographer | 1994 | adventure | 112 min | 11 days | 7.3 | 0 | - | 2 of 7",
-   "Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 0 of 7",
-   "Bright Engines | 2018 | action, science fiction | 109 min | older | 7.0 | 2x | - | 1 of 7",
-   "Harrow Street | 1978 | crime | 97 min | older | 7.1 | 0 | - | 0 of 7",
-   "A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7",
-   "The Brass Meridian | 1968 | adventure, history | 117 min | older | 7.2 | 1x | - | 0 of 7",
-   "Mister Halloway's Map | 2009 | comedy, adventure | 94 min | older | 6.9 | 4x | - | 1 of 7",
-   "Three Mules to Carrizo | 1956 | western | 89 min | older | 7.0 | 0 | - | 1 of 7",
-   "The Orchard Thief | 1959 | comedy | 91 min | older | 7.1 | 0 | - | 3 of 7",
-   "Sister Lightning | 2012 | action | 118 min | older | 6.8 | 0 | - | 0 of 7"
+   {
+    "id": 1,
+    "title": "Bright Engines",
+    "year": "2018",
+    "genres": "action, science fiction",
+    "length": "119 min",
+    "came": "older",
+    "score": "6.9",
+    "played": "2x",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 5,
+    "title": "The Orchard Thief",
+    "year": "1959",
+    "genres": "comedy",
+    "length": "91 min",
+    "came": "older",
+    "score": "7.7",
+    "played": "0",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 11,
+    "title": "Harrow Street",
+    "year": "1978",
+    "genres": "crime",
+    "length": "104 min",
+    "came": "older",
+    "score": "7.6",
+    "played": "0",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 6,
+    "title": "Night Shift at Pallas",
+    "year": "2020",
+    "genres": "science fiction",
+    "length": "107 min",
+    "came": "older",
+    "score": "7.1",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 10,
+    "title": "The Salt Cartographer",
+    "year": "1994",
+    "genres": "adventure",
+    "length": "112 min",
+    "came": "older",
+    "score": "7.8",
+    "played": "0",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 8,
+    "title": "Three Mules to Carrizo",
+    "year": "1956",
+    "genres": "western",
+    "length": "96 min",
+    "came": "older",
+    "score": "7.6",
+    "played": "0",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 2,
+    "title": "The Brass Meridian",
+    "year": "1968",
+    "genres": "adventure, history",
+    "length": "131 min",
+    "came": "older",
+    "score": "7.8",
+    "played": "1x",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 4,
+    "title": "Port Selwyn",
+    "year": "1974",
+    "genres": "mystery",
+    "length": "103 min",
+    "came": "older",
+    "score": "7.5",
+    "played": "0",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 9,
+    "title": "The Glass Causeway",
+    "year": "1971",
+    "genres": "mystery, science fiction",
+    "length": "99 min",
+    "came": "older",
+    "score": "6.8",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 12,
+    "title": "Rust Children",
+    "year": "2014",
+    "genres": "science fiction, family",
+    "length": "99 min",
+    "came": "older",
+    "score": "7.0",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 13,
+    "title": "Far Side of Tamsin",
+    "year": "1983",
+    "genres": "science fiction",
+    "length": "116 min",
+    "came": "older",
+    "score": "6.9",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 7,
+    "title": "Mister Halloway's Map",
+    "year": "2009",
+    "genres": "comedy, adventure",
+    "length": "101 min",
+    "came": "older",
+    "score": "7.5",
+    "played": "4x",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   },
+   {
+    "id": 3,
+    "title": "A Fox in the Ledger",
+    "year": "1965",
+    "genres": "comedy, crime",
+    "length": "98 min",
+    "came": "older",
+    "score": "7.9",
+    "played": "0",
+    "series": "-",
+    "up front": "4 of 7",
+    "note": ""
+   }
   ]
  },
- "expect": {
-  "first": {
-   "min": 10,
-   "max": 10,
-   "never": [
-    "Cinder Road",
-    "The Marble Swimmer",
-    "Vale of Tin",
-    "The Last Ferry to Aldune",
-    "The Dry Fork Gang",
-    "Eleven Quiet Dogs"
-   ]
+ "off": {
+  "Cinder Road": "it has had its week in front",
+  "The Marble Swimmer": "it has had its week in front",
+  "Vale of Tin": "it has had its week in front",
+  "The Last Ferry to Aldune": "it has had its week in front",
+  "The Dry Fork Gang": "it has had its week in front",
+  "Eleven Quiet Dogs": "it has had its week in front"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "first",
+   "next",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "first": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 10,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "just_arrived",
+         "like_lately",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "time_of_year",
+         "good_scores",
+         "something_else"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "next": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+     ]
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
   }
  }
 }

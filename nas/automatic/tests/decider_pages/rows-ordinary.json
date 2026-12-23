@@ -1,6 +1,5 @@
 {
  "job": "rows",
- "about": "A new title that fits goes near the front; a stale one and an unseen part two stay out of the first ten.",
  "today": "Tuesday, 20 April 2027. Spring. Coming up: nothing special.",
  "viewer": {
   "words": [],
@@ -14,39 +13,436 @@
   "Quiet Orbit | 2019 | science fiction | finished",
   "Low Tide Detectives | 2014 | crime, comedy | watching"
  ],
- "fill": {
-  "tonight": 14
- },
  "lists": {
   "tonight": [
-   "Night Shift at Pallas | 1983 | science fiction | 101 min | 3 days | 7.7 | 0 | - | 0 of 7",
-   "The Salt Cartographer | 1994 | adventure | 112 min | 6 days | 7.6 | 0 | - | 1 of 7",
-   "Rust Children | 2014 | science fiction, family | 99 min | older | 7.2 | 0 | - | 1 of 7",
-   "Bright Engines | 2018 | action, science fiction | 109 min | older | 7.0 | 2x | - | 2 of 7",
-   "Harrow Street | 1978 | crime | 97 min | older | 7.5 | 0 | - | 1 of 7",
-   "A Fox in the Ledger | 1965 | comedy, crime | 95 min | older | 7.4 | 0 | - | 2 of 7",
-   "The Marble Swimmer | 1972 | thriller | 103 min | older | 8.0 | 0 | - | 6 of 7",
-   "Ash Harbour II | 2016 | action | 121 min | older | 8.4 | 0 | 2 of 3, part 1 not seen | 0 of 7"
+   {
+    "id": 1,
+    "title": "Saffron Letters",
+    "year": 1998,
+    "genres": "action",
+    "length": "123 min",
+    "came": "older",
+    "score": 6.8,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 12,
+    "title": "Cobble Letters",
+    "year": 1998,
+    "genres": "drama",
+    "length": "101 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 4,
+    "title": "Harrow Street",
+    "year": "1978",
+    "genres": "crime",
+    "length": "97 min",
+    "came": "older",
+    "score": "7.5",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 8,
+    "title": "Quarry House",
+    "year": 1964,
+    "genres": "history",
+    "length": "96 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 16,
+    "title": "A Fox in the Ledger",
+    "year": "1965",
+    "genres": "comedy, crime",
+    "length": "95 min",
+    "came": "older",
+    "score": "7.4",
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": ""
+   },
+   {
+    "id": 19,
+    "title": "The Salt Cartographer",
+    "year": "1994",
+    "genres": "adventure",
+    "length": "112 min",
+    "came": "6 days",
+    "score": "7.6",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 3,
+    "title": "Rust Children",
+    "year": "2014",
+    "genres": "science fiction, family",
+    "length": "99 min",
+    "came": "older",
+    "score": "6.9",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 21,
+    "title": "Gravel Crossing",
+    "year": 1984,
+    "genres": "history",
+    "length": "119 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": null
+   },
+   {
+    "id": 7,
+    "title": "Gravel Affair",
+    "year": 1987,
+    "genres": "romance",
+    "length": "91 min",
+    "came": "older",
+    "score": 6.3,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 18,
+    "title": "Fennimore Row",
+    "year": "1984",
+    "genres": "drama",
+    "length": "121 min",
+    "came": "older",
+    "score": "8.1",
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": ""
+   },
+   {
+    "id": 9,
+    "title": "Bright Engines",
+    "year": "2018",
+    "genres": "action, science fiction",
+    "length": "109 min",
+    "came": "older",
+    "score": "6.9",
+    "played": "2x",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": ""
+   },
+   {
+    "id": 11,
+    "title": "The Lantern Widow",
+    "year": "1948",
+    "genres": "mystery",
+    "length": "88 min",
+    "came": "older",
+    "score": "7.8",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 20,
+    "title": "Heron Affair",
+    "year": 2006,
+    "genres": "comedy",
+    "length": "93 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 22,
+    "title": "Marlow Line",
+    "year": 1966,
+    "genres": "comedy",
+    "length": "93 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 14,
+    "title": "Beacon Hill",
+    "year": 1998,
+    "genres": "romance",
+    "length": "100 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "2 of 7",
+    "note": null
+   },
+   {
+    "id": 15,
+    "title": "Three Mules to Carrizo",
+    "year": "1956",
+    "genres": "western",
+    "length": "96 min",
+    "came": "older",
+    "score": "7.9",
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": ""
+   },
+   {
+    "id": 2,
+    "title": "Linden Hill",
+    "year": 1969,
+    "genres": "comedy",
+    "length": "91 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": null
+   },
+   {
+    "id": 10,
+    "title": "Pewter Company",
+    "year": 2008,
+    "genres": "thriller",
+    "length": "106 min",
+    "came": "older",
+    "score": 6.7,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 23,
+    "title": "Marlow Winter",
+    "year": 1982,
+    "genres": "thriller",
+    "length": "117 min",
+    "came": "older",
+    "score": 6.5,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   },
+   {
+    "id": 17,
+    "title": "Beacon Report",
+    "year": 1988,
+    "genres": "comedy",
+    "length": "109 min",
+    "came": "older",
+    "score": 6.4,
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": null
+   },
+   {
+    "id": 6,
+    "title": "Marlow Road",
+    "year": 2004,
+    "genres": "drama",
+    "length": "123 min",
+    "came": "older",
+    "score": 6.6,
+    "played": "0",
+    "series": "-",
+    "up front": "1 of 7",
+    "note": null
+   },
+   {
+    "id": 5,
+    "title": "Night Shift at Pallas",
+    "year": "1983",
+    "genres": "science fiction",
+    "length": "101 min",
+    "came": "3 days",
+    "score": "7.0",
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": ""
+   },
+   {
+    "id": 13,
+    "title": "Beacon Company",
+    "year": 1999,
+    "genres": "drama",
+    "length": "120 min",
+    "came": "older",
+    "score": 6.4,
+    "played": "0",
+    "series": "-",
+    "up front": "0 of 7",
+    "note": null
+   }
   ]
  },
- "expect": {
-  "first": {
-   "min": 10,
-   "max": 10,
-   "must": [
-    "Night Shift at Pallas"
-   ],
-   "top6_any": [
-    [
-     "Night Shift at Pallas"
-    ],
-    1
-   ],
-   "never": [
-    "The Marble Swimmer",
-    "Ash Harbour II"
-   ],
-   "genre_run": 2
+ "off": {
+  "The Marble Swimmer": "it has had its week in front",
+  "Ash Harbour II": "the part before it isn't seen"
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "first",
+   "next",
+   "note"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "first": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 10,
+    "items": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "title",
+      "id",
+      "why",
+      "codes"
+     ],
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "id": {
+       "type": "integer",
+       "enum": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+       ]
+      },
+      "why": {
+       "type": "string",
+       "maxLength": 120
+      },
+      "codes": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 3,
+       "items": {
+        "type": "string",
+        "enum": [
+         "own_words",
+         "just_arrived",
+         "like_lately",
+         "like_played_again",
+         "same_makers",
+         "next_in_set",
+         "time_of_year",
+         "good_scores",
+         "something_else"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "next": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 20,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+     ]
+    }
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 300
+   }
   }
  }
 }

@@ -227,9 +227,9 @@ class RowsJob:
     def _ask(self, run, part, titles, fronts):
         """The script's ids of one page's answer, the best first, or None."""
         now = self.clock.clock()
-        numbers = numbered([{**t, "key": t["id"]} for t in titles], self.rng)
+        numbers = numbered({"tonight": [{**t, "key": t["id"]} for t in titles]}, self.rng)["tonight"]
         tonight = [{"id": t["id"], **rows_cells(t, now, sum(t["key"] in ids for ids in fronts))} for t in numbers]
-        got = run.ai.ask("rows", part, run.system[0], run.page(tonight), form_for("rows", tonight), rows_check(tonight), run.system[1],
+        got = run.ai.ask("rows", part, run.system[0], run.page(tonight), form_for("rows", {"tonight": tonight}), rows_check(tonight), run.system[1],
                          until=run.until, least=LEAST_S)
         keys = {t["id"]: t["key"] for t in numbers}
         return got and [keys[i] for i in [*(p["id"] for p in got["first"]), *got["next"]]]

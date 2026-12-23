@@ -206,7 +206,7 @@ class Decider:
             start = time.monotonic()
         try:
             rows, page, long_page = trial()
-            settled, form, (system, versions) = conn, form_for("rows", rows), system_text("rows", self.private)
+            settled, form, (system, versions) = conn, form_for("rows", {"tonight": rows}), system_text("rows", self.private)
 
             def ask(one):
                 return self._ask(one, "form", page, form, rows_check(rows), system, versions)

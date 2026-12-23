@@ -12,7 +12,7 @@ Every pick needs `why`: one line of at most 120 characters that the viewer reads
 Good lines:
 - You finished The Copper Tide in 3 days. This has the same director.
 - Here for 9 weeks and never played, and easy to get back.
-- Season 4 starts in 5 weeks, so it stays until a month after that.
+- You finished it 6 weeks ago. It leaves early to make room for this week's episodes.
 - Halloween is in 4 weeks, and you played two ghost stories last month.
 
 Bad lines:

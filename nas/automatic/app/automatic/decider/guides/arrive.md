@@ -13,24 +13,26 @@ The lists "New" and "Offloaded" hold what could come in this week. "Room" says h
 1. The viewer asked for it in their own words.
 2. They finished something like it in the last weeks. `found by` says what it is like.
 3. They play things like it again and again.
-4. Good scores from many people: 7.0 or more with at least 2,000 votes is solid. Below 6.3, a title needs reason 1 or 2. With few votes the score says little.
+4. Good scores from many people: 7.0 or more with at least 2,000 votes is solid. With few votes the score says little.
 
 `about` can show that a title is what the viewer asked for, such as a film set on a train. It proves nothing else.
 
 ## Old friend or new title
 
-An offloaded title the viewer once played beats a new one that fits equally well, because they chose it once already. One they dropped doesn't come back.
+An offloaded title the viewer once played beats a new one that fits equally well, because they chose it once already.
 
 ## The right moment
 
 - When the viewer is partway through a set, its next part comes first of all.
-- Never bring part 2 when part 1 isn't here and they haven't seen it. `note` says so.
 - A show comes in before its new season starts.
-- A title for a holiday comes three to four weeks ahead, never after it.
+- A title for a holiday comes three to four weeks ahead.
 
 ## Balance
 
 - No two alike in one week: not the same genre and decade, and not the same makers.
-- A show with more than 3 seasons only when "Long shows this month" is 0.
 - Of two that fit equally well, take the smaller one.
 - "Your record" says how many of your arrivals were played. When few were, bring in less, and stay closer to what they finish.
+
+## Against a rule
+
+This short list holds films that one rule keeps out, and `rule` names it. One of them may still come in, when something in its row outweighs that rule for this viewer. For example: they never finish that genre, but this one has the makers of two films they loved, and a high score from many people. `why` names both sides. Most weeks none of them earns it, and then you take none.
