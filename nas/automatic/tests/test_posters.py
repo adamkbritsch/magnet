@@ -56,9 +56,9 @@ class Base(Served):
 class Which(Base):
     def test_a_title_has_plexs_picture_and_the_day_it_came(self):
         self.add(f"{SHOWS}/{SHOW}", a_show())
-        self.assertEqual([(r["poster"], r["since"]) for r in self.titles.rows()], [("", None)] * 2, "Plex wasn't asked yet, and nobody waits")
+        self.assertEqual([(r["poster"], r["since"]) for r in self.rows()], [("", None)] * 2, "Plex wasn't asked yet, and nobody waits")
         self.posters.look()
-        self.assertEqual({r["title"]: (r["poster"], r["since"]) for r in self.titles.rows()},
+        self.assertEqual({r["title"]: (r["poster"], r["since"]) for r in self.rows()},
                          {"Quiet Bay": ("15-1700000000", 1690000015), "Made Up Show": ("111-1700000000", 1690000111)})
         self.assertFalse([p for p in self.plex.asked if "/sections/9/" in p], "music has no title here")
 
@@ -86,7 +86,7 @@ class Which(Base):
         self.add(f"{FILMS}/{BAY} {{edition-Harbour Cut}}", a_film(edition="Harbour Cut"))
         self.plex.items["2"].append(Plex.item(16, "imdb://tt0000015", editionTitle="Harbour Cut"))
         self.posters.look()
-        self.assertEqual([r["poster"] for r in self.titles.rows()], ["15-1700000000", "16-1700000000"])
+        self.assertEqual([r["poster"] for r in self.rows()], ["15-1700000000", "16-1700000000"])
 
     def test_an_edition_plex_does_not_name_has_the_films_picture(self):
         self.add(self.bay, a_film(edition="Harbour Cut"))

@@ -36,7 +36,7 @@ class Films(Page):
         doc.versions.append(Version(file="other.mkv", size=9 * GB, quality=HD))
         folder = self.add(f"{FILMS}/{BAY}", doc)
         got = self.page(folder)
-        self.assertEqual({k: got[k] for k in self.titles.rows()[0]}, self.titles.rows()[0], "the same as in the list")
+        self.assertEqual({k: got[k] for k in self.rows()[0]}, self.rows()[0], "the same as in the list")
         self.assertEqual((got["format"], got["seasons"], got["next"]), ("4K Dolby Vision, WEB-DL", [], None))
         self.assertEqual(got["versions"], [{"file": f"{BAY}.mkv", "size": 20 * GB, "format": "4K Dolby Vision, WEB-DL"},
                                            {"file": "other.mkv", "size": 9 * GB, "format": "1080p, Blu-ray"}])
@@ -59,6 +59,15 @@ class Films(Page):
         self.add(f"{FILMS}/{BAY}", a_film())
         for query in ("", "?id=", "?id=/queue/Disk2/movies-automated", "?id=/etc"):
             self.assertEqual(self.get(f"/v1/title{query}")[0], 404, query)
+
+    def test_the_page_asked_for_is_read_during_a_stream_and_only_that(self):
+        folder = self.add(f"{FILMS}/{BAY}", a_film(quality=HD))
+        self.add(f"{FILMS}/Gullwing (2022)", a_film(title="Gullwing", year=2022, imdb="tt0000022"))
+        self.ctx.streaming = lambda: True
+        got = self.page(folder)
+        self.assertEqual((got["title"], got["format"], got["reading"], set(self.read)), ("Quiet Bay", "1080p, Blu-ray", True, {folder}))
+        self.ctx.streaming = lambda: False
+        self.assertFalse(self.page(folder)["reading"])
 
     def test_a_nfo_that_cannot_be_read_has_a_page_without_details(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())
@@ -122,7 +131,7 @@ class Played(Page):
         posters.look()
         self.assertEqual(self.page(film)["played"], {"times": 2, "seen": None, "of": None, "last": 1790000000})
         self.assertEqual(self.page(show)["played"], {"times": None, "seen": 3, "of": 4, "last": 1780000000})
-        self.assertNotIn("played", self.titles.rows()[0], "the list stays small")
+        self.assertNotIn("played", self.rows()[0], "the list stays small")
 
 
 class Levers(Page):

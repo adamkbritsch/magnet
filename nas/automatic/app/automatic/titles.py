@@ -91,6 +91,7 @@ class Titles:
         today: the owner's day."""
         self.ctx, self.store, self.posters, self.mover, self.today = ctx, ctx.store, posters, mover, today
         self._read, self._lock = {}, threading.Lock()       # {folder: ((mtime, size), Summary)}
+        self._all = False                                   # every .nfo was read once
 
     def warm(self, wait=lambda: time.sleep(60)):
         """Reads every .nfo once, so the first question doesn't have to; not one while somebody streams, as the volumes are spinning disks."""
@@ -99,6 +100,7 @@ class Titles:
                 while self.ctx.streaming():
                     wait()
                 self._known(item)
+            self._all = True
         except Exception as e:                              # the next question tries again
             self.ctx.log(f"titles: {type(e).__name__}: {e}")
 
@@ -115,19 +117,21 @@ class Titles:
             return had[1]
 
     def _summaries(self):
-        """[(the index's row, its Summary)]"""
+        """([(the index's row, its Summary)], whether some are still to be read). Until all were read once, none is while somebody streams."""
         items = self.store.nfo_items()
-        out = [(item, self._known(item)) for item in items]
+        out = [(item, self._known(item)) for item in items if self._all or item["path"] in self._read or not self.ctx.streaming()]
         with self._lock:
             for folder in self._read.keys() - {item["path"] for item in items}:
                 del self._read[folder]
-        return out
+        reading = len(out) < len(items)
+        self._all = self._all or not reading
+        return out, reading
 
     def _together(self):
-        """[[(item, Summary)]]: the folders of one title. They share an id, and films their edition too."""
+        """([[(item, Summary)]], as _summaries): the folders of one title. They share an id, and films their edition too."""
         by = {}                                             # {(kind, edition, id): its group}
-        groups = []
-        for item, s in self._summaries():
+        groups, (known, reading) = [], self._summaries()
+        for item, s in known:
             if not s.here:
                 continue
             keys, mine = [(item["kind"], s.edition, i) for i in s.ids], [(item, s)]
@@ -136,10 +140,13 @@ class Titles:
                 groups.remove(other)
             groups.append(mine)
             by.update({(i["kind"], x.edition, one): mine for i, x in mine for one in x.ids})
-        return groups
+        return groups, reading
 
-    def rows(self):
-        return sorted(map(self._row, self._together()), key=lambda r: (r["title"].casefold(), r["year"] or 0, r["edition"], r["id"]))
+    def listed(self):
+        """Every title by name. `reading`: more are to come, the .nfo files aren't all read yet."""
+        groups, reading = self._together()
+        return {"titles": sorted(map(self._row, groups), key=lambda r: (r["title"].casefold(), r["year"] or 0, r["edition"], r["id"])),
+                "reading": reading}
 
     def _row(self, group):
         group = sorted(group, key=lambda one: (_home(one[0]["path"]) != STAYING, one[0]["path"]))
@@ -156,7 +163,11 @@ class Titles:
     # -- one title -------------------------------------------------------------------------
     def page(self, folder):
         """Its row and what only its page shows, or None when the NAS has no title in that folder."""
-        group = next((g for g in self._together() if any(item["path"] == folder for item, _ in g)), None)
+        for item in self.store.nfo_items():
+            if item["path"] == folder:
+                self._known(item)                           # this one is read, stream or not
+        groups, reading = self._together()
+        group = next((g for g in groups if any(item["path"] == folder for item, _ in g)), None)
         if group is None:
             return None
         row, docs = self._row(group), []
@@ -171,7 +182,8 @@ class Titles:
         ids = [i for _, s in group for i in s.ids]
         return {**row, "format": _most(files), "versions": [{"file": v.file, "size": v.size, "format": _words(v.quality)} for v in films],
                 "seasons": self._seasons(docs) if seasons else [], "next": self._next(row, seasons),
-                "played": self.posters.played(row["kind"], ids, row["edition"]) if self.posters else None, "move": self._move(row)}
+                "played": self.posters.played(row["kind"], ids, row["edition"]) if self.posters else None, "move": self._move(row),
+                "reading": reading}
 
     @staticmethod
     def _seasons(docs):
@@ -219,7 +231,8 @@ class Titles:
         """What fills each volume, in bytes: the films and shows that stay, those that visit, and everything else; and the owner's goal for
         it, in percent. One that can't be read is left out, and so is a second path to the same disk."""
         filled, seen, out, goals = {}, set(), [], self.store.get(GOALS) or {}
-        for item, s in self._summaries():
+        known, reading = self._summaries()                  # what isn't read yet is among everything else
+        for item, s in known:
             shelf = "visiting" if _home(item["path"]) == VISITING else SHELVES[item["kind"]]
             by = filled.setdefault(_volume(item["path"]), {})
             by[shelf] = by.get(shelf, 0) + (s.size or 0)
@@ -234,4 +247,4 @@ class Titles:
             by = {k: filled.get(path, {}).get(k, 0) for k in ("movies", "shows", "visiting")}
             out.append({"path": path, "size": size, "free": free, "goal": goals.get(path, GOAL), **by,
                         "other": max(0, size - free - sum(by.values()))})
-        return out
+        return {"volumes": out, "reading": reading}

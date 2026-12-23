@@ -61,8 +61,14 @@ class Library(unittest.TestCase):
         self.store.nfo_index(folder, kind, None, "", st.st_size, st.st_mtime)
         return folder
 
+    def rows(self):
+        return self.titles.listed()["titles"]
+
+    def room(self):
+        return self.titles.room()["volumes"]
+
     def got(self, *keys):
-        rows = self.titles.rows()
+        rows = self.rows()
         self.assertEqual(len(rows), 1, rows)
         return tuple(rows[0][k] for k in keys)
 
@@ -105,12 +111,12 @@ class Rows(Library):
     def test_two_editions_of_a_film_are_two(self):
         self.add(f"{FILMS}/{BAY}", a_film())
         self.add(f"{FILMS}/{BAY} {{edition-Harbour Cut}}", a_film(edition="Harbour Cut"))
-        self.assertEqual([r["edition"] for r in self.titles.rows()], ["", "Harbour Cut"])
+        self.assertEqual([r["edition"] for r in self.rows()], ["", "Harbour Cut"])
 
     def test_titles_without_ids_are_never_taken_for_one(self):
         self.add(f"{FILMS}/{BAY}", a_film(imdb=""))
         self.add(f"{FILMS}/Gullwing (2022)", a_film(imdb="", title="Gullwing", year=2022))
-        self.assertEqual([r["title"] for r in self.titles.rows()], ["Gullwing", "Quiet Bay"], "by name")
+        self.assertEqual([r["title"] for r in self.rows()], ["Gullwing", "Quiet Bay"], "by name")
 
     def test_a_nfo_that_cannot_be_read_leaves_its_title_in_the_list(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())
@@ -120,7 +126,7 @@ class Rows(Library):
 
     def test_a_nfo_without_a_file_here_is_no_title_of_the_nas(self):
         self.add(f"{SHOWS}/{SHOW}", a_show(on_nas=False, file=""))
-        self.assertEqual(self.titles.rows(), [])
+        self.assertEqual(self.rows(), [])
 
     def test_one_the_owner_is_watching_says_until_when(self):
         doc = a_show()
@@ -138,7 +144,7 @@ class Rows(Library):
 
     def test_a_nfo_is_read_again_only_after_it_changed(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())
-        self.titles.rows(), self.titles.rows()
+        self.rows(), self.rows()
         self.assertEqual(self.read, [folder])
         self.add(folder, a_film(size=30 * GB, edition="Harbour Cut"))
         self.assertEqual(self.got("size"), (30 * GB,))
@@ -151,20 +157,42 @@ class Rows(Library):
         self.ctx.streaming = lambda: watching.pop(0)
         self.titles.warm(wait=lambda: waited.append(len(self.read)))
         self.assertEqual((waited, len(self.read), watching), ([1, 1], 3, []))
-        self.titles.rows()
+        self.rows()
         self.assertEqual(len(self.read), 3, "the first question finds them read")
 
-    def test_a_question_is_answered_while_the_first_read_waits(self):
+    def test_while_somebody_streams_a_question_gets_what_was_read_so_far(self):
+        for name in "ABC":
+            self.add(f"{FILMS}/{name}", a_film(title=name, imdb=""))
+        self.ctx.streaming, seen = lambda: len(self.read) == 1 and not seen, []
+        self.titles.warm(wait=lambda: seen.append((self.titles.listed(), self.titles.room())))
+        (listed, room), = seen
+        self.assertEqual(([r["title"] for r in listed["titles"]], listed["reading"], room["reading"]), (["A"], True, True))
+        listed = self.titles.listed()
+        self.assertEqual(([r["title"] for r in listed["titles"]], listed["reading"], self.titles.room()["reading"]), (["A", "B", "C"], False, False))
+
+    def test_a_question_reads_the_rest_itself_when_nobody_streams(self):
         self.add(f"{FILMS}/{BAY}", a_film())
-        self.ctx.streaming = lambda: not self.read
-        self.titles.warm(wait=lambda: self.assertEqual(self.got("title"), ("Quiet Bay",)))
-        self.assertEqual(len(self.read), 1, "and that read counts")
+        listed = self.titles.listed()
+        self.assertEqual((len(listed["titles"]), listed["reading"]), (1, False))
+
+    def test_once_all_was_read_a_change_is_read_during_a_stream_too(self):
+        folder = self.add(f"{FILMS}/{BAY}", a_film())
+        self.titles.warm()
+        self.ctx.streaming = lambda: True
+        self.add(folder, a_film(size=30 * GB, edition="Harbour Cut"))
+        self.assertEqual((self.got("size"), self.titles.listed()["reading"]), ((30 * GB,), False), "one file, not a thousand")
+
+    def test_once_all_was_read_a_new_title_is_read_during_a_stream_too(self):
+        self.titles.warm()
+        self.ctx.streaming = lambda: True
+        self.add(f"{FILMS}/{BAY}", a_film())
+        self.assertEqual((self.got("title"), self.titles.listed()["reading"]), (("Quiet Bay",), False))
 
     def test_a_folder_that_is_gone_is_forgotten(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())
-        self.titles.rows()
+        self.rows()
         self.store.nfo_unindex(folder)
-        self.assertEqual((self.titles.rows(), self.titles._read), ([], {}))
+        self.assertEqual((self.rows(), self.titles._read), ([], {}))
 
 
 class Room(Library):
@@ -179,24 +207,24 @@ class Room(Library):
         self.add(f"{OWN_FILMS}/{BAY}", a_film())
         self.add(f"{OWN_SHOWS}/{SHOW}", a_show())
         self.add(f"{FILMS}/Gullwing (2022)", a_film(title="Gullwing", year=2022, imdb="tt0000022", size=30 * GB))
-        self.assertEqual(self.titles.room(), [
+        self.assertEqual(self.room(), [
             {"path": "/queue/Disk2", "size": 1000 * GB, "free": 400 * GB, "goal": 90, "movies": 20 * GB, "shows": 8 * GB, "visiting": 30 * GB, "other": 542 * GB},
             {"path": "/queue/Disk3", "size": 500 * GB, "free": 500 * GB, "goal": 90, "movies": 0, "shows": 0, "visiting": 0, "other": 0}])
 
     def test_a_volume_has_the_goal_the_owner_set(self):
         Goals(self.store, self.disks, print).set("/queue/Disk3", 80)
-        self.assertEqual([v["goal"] for v in self.titles.room()], [90, 80])
+        self.assertEqual([v["goal"] for v in self.room()], [90, 80])
 
     def test_a_title_on_two_volumes_counts_on_each_for_what_lies_there(self):
         self.add(f"{SHOWS}/{SHOW}", a_show(seasons=(2,)))
         self.add(f"/queue/Disk3/TV-Shows/{SHOW}", a_show(seasons=(1,)))
         self.disks["/queue/Disk3"] = (2, 500 * GB, 400 * GB)
-        self.assertEqual([(v["shows"], v["visiting"]) for v in self.titles.room()], [(0, 4 * GB), (4 * GB, 0)])
+        self.assertEqual([(v["shows"], v["visiting"]) for v in self.room()], [(0, 4 * GB), (4 * GB, 0)])
 
     def test_a_disk_that_was_changed_just_now_never_shows_less_than_nothing(self):
         self.add(f"{OWN_FILMS}/{BAY}", a_film())
         self.disks["/queue/Disk2"] = (1, 1000 * GB, 990 * GB)
-        self.assertEqual(self.titles.room()[0]["other"], 0)
+        self.assertEqual(self.room()[0]["other"], 0)
 
     def test_a_volume_that_cannot_be_read_is_left_out(self):
         def disk(path):
@@ -204,15 +232,15 @@ class Room(Library):
                 raise OSError("not mounted")
             return self.disks[path]
         self.titles.disk = disk
-        self.assertEqual([v["path"] for v in self.titles.room()], ["/queue/Disk3"])
+        self.assertEqual([v["path"] for v in self.room()], ["/queue/Disk3"])
 
     def test_two_paths_on_one_disk_are_one_volume(self):
         self.disks["/queue/Disk3"] = self.disks["/queue/Disk2"]
-        self.assertEqual([v["path"] for v in self.titles.room()], ["/queue/Disk2"])
+        self.assertEqual([v["path"] for v in self.room()], ["/queue/Disk2"])
 
     def test_the_real_disk_is_asked_where_the_volume_is_seen_here(self):
         os.makedirs(self.paths.to_disk("/queue/Disk2"))
-        got = Titles(self.ctx).room()
+        got = Titles(self.ctx).room()["volumes"]
         self.assertEqual([v["path"] for v in got], ["/queue/Disk2"], "the other one isn't there")
         self.assertGreater(got[0]["size"], got[0]["free"])
 
