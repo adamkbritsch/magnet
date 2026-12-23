@@ -19,7 +19,7 @@ from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, SAFE_SCORE
 from .doc import Quality
 from .magnets import PUBLIC_TRACKERS, public_magnet
 from .match import (HEALTHY_SEEDERS, KIND_ORDER as MATCH_ORDER, RULES, SeasonFloor, _is_tv, alive, match, match_detail,
-                    our_file, rank, version_words)
+                    our_file, rank, show_title, version_words)
 from .names import SEASON_WORDS, country_off, only_extras, other_name, own_release, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
@@ -685,7 +685,6 @@ def look_up_title(store, sonarr, title, now, numbers=()):
     """Whether TVDB knows another show by this title (the hub's A35), from Sonarr's series lookup,
     kept TITLE_LOOKUP_DAYS per title: True, False, or None while nobody knows (Sonarr down, or TVDB
     knows no show by it). numbers: match.name_numbers of the show."""
-    from .match import show_title
     key = show_title(title, numbers)[0]
     seen = dict(store.get(TITLE_LOOKUP_KEY) or {})
     got = seen.get(key)
@@ -721,7 +720,6 @@ def _shared(got):
 def _shared_title(store, title, numbers=()):
     if store is None:
         return None
-    from .match import show_title
     return _shared((store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(title, numbers)[0]))
 
 
@@ -731,7 +729,6 @@ def _shared_names(store, target, doc):
     also = _also(target, doc)
     if store is None or not also:
         return _shared_title(store, doc.title, _numbers(target, doc))
-    from .match import show_title
     seen = store.get(TITLE_LOOKUP_KEY) or {}
     ids = [(seen.get(show_title(name, _numbers(target, doc))[0]) or {}).get("ids") for name in (doc.title, also)]
     own = {str(i.value) for i in getattr(doc, "ids", []) if i.type == "tvdb"}
@@ -748,7 +745,6 @@ def _country(store, target, doc):
     """The country Sonarr's title gives this show ("Example Show (US)"), by its TVDB id; "" while unknown."""
     if store is None:
         return ""
-    from .match import show_title
     got = (store.get(TITLE_LOOKUP_KEY) or {}).get(show_title(doc.title, _numbers(target, doc))[0]) or {}
     own = next((str(i.value) for i in getattr(doc, "ids", []) if i.type == "tvdb"), "")
     return (got.get("countries") or {}).get(own, "")
@@ -1013,6 +1009,65 @@ def _why_not(nas, c, size, stand_in, season, excluded) -> str:
         and states.get("identity") == "unknown" else ""
 
 
+# Words that make a release a package of the title rather than another title, as a person reads them.
+_PACKAGE = re.compile(r"(?i)(?<![^\W_])(?:(?:the|a)[\W_]+)?(complete|entire|full|duology|trilogy|quadrilogy|tetralogy|pentalogy"
+                      r"|hexalogy|anthology|collection|box(?:ed)?[\W_]*set|saga|pack|movies|films|series|seasons)(?![^\W_])")
+_VOLUME = re.compile(r"(?i)(?<![^\W_])(?:vol(?:ume)?|part|book|disc)[\W_]*\d{1,2}(?![^\W_])")
+_NUMBERS = re.compile(r"(?i)[\W_]+(?:1|i)(?:[\W_]+(?:\d|[ivx]{1,4}))+(?:[\W_]+(?:19|20)\d\d)?$")
+
+
+def _unpacked(nas, name, tv):
+    """A release's name read without its package words, when what is left is our title ("Title Trilogy", "Title 1-3 Box
+    Set", for a show "Title Volume 1"); None when it has none or names something else. A word of the title stays."""
+    ours = set(_norm(f"{nas.title} {nas.also}").lower().split())
+    bare = _PACKAGE.sub(lambda m: m[0] if m[1].lower() in ours else " ", name)
+    if tv:
+        bare = _VOLUME.sub(" ", bare)
+    if bare == name:
+        return None
+    r = parse_release(bare)
+    title = title_key(_NUMBERS.sub("", r.title or ""))
+    return r if title and title in {title_key(t) for t in (nas.title, nas.also) if t} else None
+
+
+def _left_open(judged, c, kind) -> str:
+    """Why no rule could settle this release for any unit it may hold ([(unit, _unit's answer)]), for the AI to judge
+    (the owner, 12-23): "coverage" for a show's that names no season or episode, "identity", "edition", "year" for our
+    title with another year (a season may carry its own), "title" for an odd package of ours. "" for one that is settled: a stated fact (another
+    episode, a cinema recording, 3D, a lower quality) keeps one out whatever else is odd about it."""
+    for unit, (nas, size, _, _, _, stand_in, season) in judged:
+        if kind != "movie" and _names_unit(c.name, unit) is False:
+            continue
+
+        def says(r):
+            return match_detail(nas, r, stand_in=stand_in, cand_name=c.name, nas_size=size, cand_size=c.size, season=season)
+        r = parse_release(c.name)
+        how, states = says(r)
+        why = states.get("refused", "")
+        if why == "title" and kind != "movie" and show_title(r.title)[0] in {show_title(t)[0] for t in (nas.title, nas.also) if t}:
+            why = "year"
+        elif why == "title":
+            r = _unpacked(nas, c.name, kind != "movie")
+        if how is None:
+            if why in ("title", "year") and r is not None and says(replace(r, title=nas.title, year=nas.year))[0]:
+                return why
+        elif kind != "movie":
+            if states.get("coverage") == "unknown" and not _claims(c.name):
+                return "coverage"
+        else:
+            unknown = [a for a in ("identity", "edition") if states.get(a) == "unknown"]
+            if unknown:
+                return unknown[0]
+    return ""
+
+
+def left_open(store, target, unit):
+    """What the last search for a unit (a film: its file; a whole show: WHOLE) left for the AI: {"at", "asked": {query:
+    how many came back}, "open": [[name, hash, size, people sharing, why], ...]}, the most shared first; None before
+    any. A new search replaces it; the Mac's answers and a film's shorter titles add to it."""
+    return store.get(f"{OPEN_PREFIX}{target}|{unit}")
+
+
 def _job_line(job_id, items, tally) -> str:
     """A saved search job in counts, for the log: its result file is deleted next, and nothing else keeps what
     each site said or why candidates were refused. No titles."""
@@ -1189,9 +1244,17 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
             cands = found if kind == "movie" else [c for some in places.values() for c in some]
             why_not = [_why_not(nas, c, size, stand_in, season, excluded) for c in cands]
         matched = "" in why_not
+        judged = [(unit, info)] if kind != "show" else info
+        held = acc.setdefault(("open", f"{target}|{unit or file}"), {"asked": {}, "open": {}, "adds": True})
+        held["asked"][query] = held["asked"].get(query, 0) + len(found)
+        for c in found:
+            why = _left_open(judged, c, kind) if c.seeders and c.infohash not in excluded else ""
+            if why:
+                held["open"][c.infohash] = [c.name, c.infohash, c.size, c.seeders, why]
         short = (ctx.store.get(SHORT_KEY, {}) or {}).get(f"{target}|{file}") if kind == "movie" and not live else None
         if short and query not in short["asked"]:
             short = None
+        held["adds"] = held["adds"] and bool(live or short)
         if tally is not None:
             tally["units"]["matched" if matched else "not"] += 1
             if not matched:
@@ -1232,6 +1295,12 @@ def _flush(ctx, acc, now):
             _take(ctx, target, doc, unit, kind, info, held["found"], held["excluded"], now_iso)
         except Exception as e:
             ctx.log(f"nfo: the links found for {target} {unit} were not taken: {e}")
+    for key, held in [(k, acc.pop(k)) for k in list(acc) if k[0] == "open"]:
+        old = (ctx.store.get(OPEN_PREFIX + key[1]) if held["adds"] else None) or {"asked": {}, "open": []}
+        rows = {**{row[1]: row for row in old["open"]}, **held["open"]}
+        ctx.store.put(OPEN_PREFIX + key[1], {
+            "at": now_iso, "asked": {q: old["asked"].get(q, 0) + held["asked"].get(q, 0) for q in {**old["asked"], **held["asked"]}},
+            "open": sorted(rows.values(), key=lambda row: -row[3])[:OPEN_MAX]})
     shorts = {key: acc.pop((mark, key)) for mark, key in list(acc) if mark == "short"}
     if shorts:
         waiting = ctx.store.get(SHORT_KEY, {}) or {}
@@ -1335,6 +1404,8 @@ def _target_of(path):
 RECENT_KEY = "nfo.search.recent"     # {"target|unit": searched at}: recorded, not yet in the .nfo
 RECENT_HOLD_DAYS = 1
 OWN_PREFIX = "nfo.search.own:"       # + target: the episodes asked for by themselves since their season's last search
+OPEN_PREFIX = "nfo.search.open:"     # + target|unit (a film: its file): what its last search left open (left_open)
+OPEN_MAX = 40
 SHOW_PREFIX = "nfo.search.show:"     # + target: the last search for the whole show {"last", "result", "next", "rules"}
 
 
