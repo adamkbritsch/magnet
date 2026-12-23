@@ -1253,7 +1253,17 @@ class SearchRunnerTest(SearchFixture):
         search.tick(self.ctx)
         self.assertEqual(self.queries_out(), ["Example Show S01E02"])
 
+    def test_missing_episodes_are_searched_only_once_that_is_switched_on(self):
+        self.season_of_two()
+        self.ctx.docs[SHOW].seasons.append(Season(number=2, episodes=[
+            Episode(key="S02E05", on_nas=False, quality=Quality(resolution="1080p"))]))
+        for state, want in ((None, [[SHOW, "S01"]]), (True, [[SHOW, "S01"], [SHOW, "S02E05"]]), (False, [[SHOW, "S01"]])):
+            if state is not None:
+                self.ctx.store.put(search.SEARCH_MISSING_KEY, state)
+            self.assertEqual([t["where"][:2] for t in search._targets(self.ctx, NOW)], want, f"switch: {state}")
+
     def test_a_missing_episode_waits_for_its_seasons_search_and_is_asked_at_once_where_the_season_has_no_file(self):
+        self.ctx.store.put(search.SEARCH_MISSING_KEY, True)
         self.season_of_two()
         hd = Quality(resolution="1080p", source="WEB-DL")
         self.eps[1] = Episode(key="S01E02", on_nas=False, quality=hd)
@@ -1272,6 +1282,7 @@ class SearchRunnerTest(SearchFixture):
             self.assertEqual(self.queries_out(), [], f"asked again on day {days}")
 
     def test_missing_episodes_come_after_every_show_on_the_nas(self):
+        self.ctx.store.put(search.SEARCH_MISSING_KEY, True)
         self.season_of_two()
         first = "/queue/Disk2/TV-Shows/A Show"
         missing = [Episode(key=f"S01E0{n}", on_nas=False, quality=Quality(resolution="1080p")) for n in (1, 2)]
@@ -1283,6 +1294,7 @@ class SearchRunnerTest(SearchFixture):
                          [[SHOW, "S01"], [first, "S01E01"], [first, "S01E02"]])
 
     def test_while_only_missing_episodes_are_due_only_their_shows_are_read(self):
+        self.ctx.store.put(search.SEARCH_MISSING_KEY, True)
         self.season_of_two()
         for e in self.eps:
             e.covered_by, e.search = "L1", Search(last=ago(days=1), result="none", next=NOW.replace(year=NOW.year + 1).isoformat(), rules=RULES)

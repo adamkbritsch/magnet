@@ -527,6 +527,8 @@ SEARCH_JOBS_OUT = 3         # jobs waiting at the worker: enough to fill the 240
 SEARCH_JOBS_KEY = "nfo.search.jobs"
 SCAN_IDLE_KEY = "nfo.search.idle_until"
 SHOWS_WAIT_KEY = "nfo.search.shows_waiting"      # the shows that have no ids yet: they aren't searched
+# True once the owner has seen what is missing and wants links looked for; unset or false, no missing episode is searched.
+SEARCH_MISSING_KEY = "nfo.search.missing"
 MISSING_ONLY_KEY = "nfo.search.missing_only_until"      # the last whole scan found only missing episodes due
 SCAN_IDLE_S = 3600          # a full scan that found nothing due: the next scan waits an hour
 _KIND_LINK = {"movie": "movie", "season": "season-pack", "episode": "episode"}
@@ -1241,7 +1243,8 @@ def _targets(ctx, now, flying=frozenset()):
     unit searched in the last day whose result the .nfo doesn't show yet is left out, as is one whose job is
     still out (flying: their "where", as tuples). A show waits until its .nfo has ids (the hub, 12-22): its
     year, title and special version come with them. When only missing episodes are due, only their shows are read
-    for an hour: there can be thousands, and each job would read the whole library."""
+    for an hour: there can be thousands, and each job would read the whole library. They are left out until
+    SEARCH_MISSING_KEY is on."""
     from . import check
     idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
     if idle is not None and now < idle:
@@ -1253,8 +1256,9 @@ def _targets(ctx, now, flying=frozenset()):
                                  r.get("path") or ""))
     waits = ctx.store.get(SHOWS_WAIT_KEY, {}) or {}
     waiting = set(waits.get("shows") or ()) & {_target_of(r.get("path") or "") for r in rows}
+    absent = ctx.store.get(SEARCH_MISSING_KEY, False) is True
     until = _when(ctx.store.get(MISSING_ONLY_KEY, "") or "")
-    only = until is not None and now < until
+    only = absent and until is not None and now < until
     rows = [r for r in rows if not only or _lacks(r)]
     items, chosen = {}, []
     for r in rows:
@@ -1278,7 +1282,8 @@ def _targets(ctx, now, flying=frozenset()):
 
         def waits_for(it):
             return tuple(it["_where"]) in flying or any(f"{target}|{u}" in recent for u in _record_units(it, doc))
-        for it in _own_search(ctx, target, doc, _items(target, doc), waits_for, now):
+        due = [it for it in _items(target, doc) if absent or not it.get("missing")]
+        for it in _own_search(ctx, target, doc, due, waits_for, now):
             if waits_for(it):
                 continue
             items[it["id"]] = it

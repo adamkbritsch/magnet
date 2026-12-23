@@ -71,6 +71,7 @@ These come from the design and master plan as they stand now. Where an older lin
   source release, or anything Plex measured); every other entry keeps its quality.
 - Files whose names number no episode count as what Plex says they are; when Plex doesn't, the show is in doubt.
 - A `mark` row for a show with no file waits 30 days, then fails with a line in the log.
+- No missing episode is searched until the store's `nfo.search.missing` is true: the owner sees the numbers first.
 
 ## Review Focus
 
