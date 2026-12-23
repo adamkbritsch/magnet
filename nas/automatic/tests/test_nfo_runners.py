@@ -422,7 +422,7 @@ class CheckRunnerTest(unittest.TestCase):
         self.assertEqual(checker.queued, [(hx(1), uri(1), [], 2000)])   # W1's rank: same size, then the NAS group
         self.ctx.now = NOW + datetime.timedelta(hours=1)
         check.tick(self.ctx, checker=checker)
-        self.assertEqual(len(checker.queued), 1)                        # the target's links didn't change
+        self.assertEqual([q[0] for q in checker.queued], [hx(1), hx(2)])   # the backup now, the first one not again
 
     def test_checks_waiting_bring_the_next_tick_in_five_minutes(self):
         checker = FakeChecker()
@@ -549,6 +549,45 @@ class CheckRunnerTest(unittest.TestCase):
         self.ctx.now = NOW + datetime.timedelta(hours=1)
         check.tick(self.ctx, checker=checker)
         self.assertEqual([q[0] for q in checker.queued], [hx(1), hx(2)])
+
+    def backups(self):
+        """A film with a first link and two more, and a season's backup: the first ones read, nothing waiting."""
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 5), link_obj("L2", 2, "OTHER", 30), link_obj("L3", 3, "THIRD", 9)])
+        self.ctx.store.links = [row(SHOW, "L9", 9, covers="S01"), row(MOVIE, "L1", 1), row(MOVIE, "L2", 2),
+                                row(MOVIE, "L3", 3, status="no-seeders")]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[], links=[])
+        return FakeChecker()
+
+    def test_the_other_live_links_are_read_once_no_first_one_waits(self):
+        checker = self.backups()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual([q[0] for q in checker.queued], [hx(1)])                   # the first link alone
+        checker.wait = True
+        self.ctx.now += datetime.timedelta(hours=1)
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual([q[0] for q in checker.queued], [hx(1)])                   # still checks waiting
+        checker.wait = False
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"at": ago(days=0), "verdict": "ok", "files": [["a.mkv", 2000]]})
+        self.ctx.now += datetime.timedelta(hours=1)
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.queued[1:], [(hx(2), uri(2), [], 2000), (hx(9), uri(9), ["S01"], 2000)])    # films first
+        self.assertEqual((checker.firsts, checker.texts), ([], []))
+
+    def test_a_link_nobody_answered_for_is_asked_again_after_a_month(self):
+        checker = self.backups()
+        for days, asked in ((0, 1), (0.1, 3), (0.2, 3), (29, 3), (31, 6)):
+            self.ctx.now = NOW + datetime.timedelta(days=days)
+            check.tick(self.ctx, checker=checker)
+            self.assertEqual(len(checker.queued), asked, days)
+
+    def test_backups_are_queued_a_hundred_at_a_time(self):
+        self.ctx.store.links = [row(SHOW, f"L{n}", n, covers="S01") for n in range(1, 251)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[], links=[])
+        checker = FakeChecker()
+        for hours, asked in ((0, 0), (1, 100), (2, 200), (3, 250), (4, 250)):
+            self.ctx.now = NOW + datetime.timedelta(hours=hours)
+            check.tick(self.ctx, checker=checker)
+            self.assertEqual(len(checker.queued), asked, hours)
 
     def test_a_link_with_a_stored_file_list_is_not_checked_again(self):
         self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 3)])

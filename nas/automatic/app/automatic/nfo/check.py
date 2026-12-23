@@ -733,6 +733,8 @@ HEAD_JOBS_KEY = "nfo.head.jobs"         # {job id: {"at", "infohash"[, "saved", 
 META_FILES_PREFIX = "nfo.meta.files."   # + infohash: {"at", "verdict", "files"}, every check that got metadata
 META_SEEN_KEY = "nfo.meta.seen"         # {target: its index links' signature}, as last read for primaries
 META_SCAN_MAX = 100                     # targets with changed links read per tick
+META_ASKED_KEY = "nfo.meta.asked"       # {infohash: when its file list was asked for}, while there is none
+META_AGAIN_DAYS = 30                    # a living link nobody sent a file list for is asked again after this
 META_FIRST_KEY = "nfo.meta.first"       # [target, ...]: links that gate an action (a delete waits on them):
                                         # read every tick until checked, and checked before the rest
 _LIVE = ("alive", "unchecked")
@@ -1216,7 +1218,7 @@ def _first_record(ctx, checker) -> None:
     firsts = set(ctx.store.get(META_FIRST_KEY, []) or [])
     from .evidence import learned_rules
     learned = learned_rules(ctx.store)
-    looked = 0
+    looked, asked = 0, dict(ctx.store.get(META_ASKED_KEY, {}) or {})
     for target, rows in sorted(by.items(), key=lambda kv: kv[0] not in firsts):
         sig = _signature(rows)
         if seen.get(target) == sig and target not in firsts:
@@ -1275,10 +1277,33 @@ def _first_record(ctx, checker) -> None:
             try:
                 checker.queue(h, r.get("uri") or ln.uri, units_of(r.get("covers")), _expected_size(r),
                               first=target in firsts, text=text, probe=probe)
+                asked[h] = _iso(now_of(ctx))
             except ValueError as e:
                 ctx.log(f"nfo: the metadata check of {h} for {target} was not queued: {e}")
         seen[target] = sig
     ctx.store.put(META_SEEN_KEY, seen)
+    if not looked and not checker.waiting():
+        _read_backups(ctx, checker, [r for rows in by.values() for r in rows], asked)
+    ctx.store.put(META_ASKED_KEY, asked)
+
+
+def _read_backups(ctx, checker, rows, asked) -> None:
+    """The file lists of the links that are nobody's first choice, once every first one is read: until then a link
+    counts half (the hub, 12-23). Films first, META_SCAN_MAX at a time. asked is kept to what has no list yet."""
+    now, unread = now_of(ctx), {}
+    for r in sorted(rows, key=lambda r: bool(r.get("covers"))):
+        h = (r.get("infohash") or "").lower()
+        if h and r.get("status") in _LIVE and h not in unread and link_files(ctx.store, h) is None:
+            unread[h] = r
+    for h in [h for h in asked if h not in unread]:
+        del asked[h]
+    due = [h for h in unread if h not in asked or now - (_when(asked[h]) or _EPOCH) >= datetime.timedelta(days=META_AGAIN_DAYS)]
+    for h in due[:META_SCAN_MAX]:
+        asked[h] = _iso(now)
+        try:
+            checker.queue(h, unread[h].get("uri"), units_of(unread[h].get("covers")), _expected_size(unread[h]))
+        except ValueError as e:
+            ctx.log(f"nfo: the metadata check of {h} was not queued: {e}")
 
 
 def _wants_probe(ctx, doc, ln, got, learned, target, rows):
