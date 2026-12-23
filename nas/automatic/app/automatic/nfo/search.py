@@ -20,7 +20,7 @@ from .doc import Quality
 from .magnets import PUBLIC_TRACKERS, public_magnet
 from .match import (HEALTHY_SEEDERS, KIND_ORDER as MATCH_ORDER, RULES, SeasonFloor, _is_tv, alive, match, match_detail,
                     our_file, rank, show_title, version_words)
-from .names import SEASON_WORDS, country_off, only_extras, other_name, own_release, short_titles, title_key
+from .names import country_off, only_extras, other_name, own_release, seasons_said, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
 from .units import covers as unit_held, episode_key
@@ -239,8 +239,8 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
 
 def _whole_fit(seasons, c):
     """A release of a whole show against each season on the NAS its name may hold ([(unit, _unit's answer)]):
-    (the match kinds of those it is good enough for, else what refused it)."""
-    r, kinds, why = parse_release(c.name), [], ""
+    (the match kinds of those it is good enough for, else what refused it, whether it states its resolution)."""
+    r, kinds, why, told = parse_release(c.name), [], "", True
     for unit, (nas, size, _, _, _, stand_in, season) in seasons:
         if _names_unit(c.name, unit) is False:
             continue
@@ -250,15 +250,16 @@ def _whole_fit(seasons, c):
             why = why or states["refused"]
         else:
             kinds.append(kind)
-    return kinds, "" if kinds else why or "coverage"
+            told = told and states.get("resolution") != "unknown"
+    return kinds, "" if kinds else why or "coverage", told
 
 
 def pick_whole(seasons, existing: list[dict], cands: list[Candidate], excluded: set) -> Pick:
-    """pick for a whole show's own places: the release good enough for the most seasons first, then one whose name says
-    which it holds, one enough people share, an exact one."""
+    """pick for a whole show's own places: of those that state a quality the one good enough for the most seasons first,
+    then one whose name says which it holds, one enough people share, an exact one."""
     def place(c):
-        kinds = _whole_fit(seasons, c)[0]
-        return (-len(kinds), _claims(c.name) in ("", WHOLE), c.seeders < HEALTHY_SEEDERS, set(kinds) != {"exact"},
+        kinds, _, told = _whole_fit(seasons, c)
+        return (not told, -len(kinds), _claims(c.name) in ("", WHOLE), c.seeders < HEALTHY_SEEDERS, set(kinds) != {"exact"},
                 -c.seeders, c.infohash)
 
     held = {e["infohash"] for e in existing}
@@ -954,9 +955,9 @@ def _claims(name) -> str:
     kind, covers, silent = _link_units(name, True, "")
     if not silent:
         return covers
-    m = SEASON_WORDS.search(name)
-    if m is not None:
-        return f"S{int(m[1]):02d}" + (f"-S{int(m[2]):02d}" if m[2] else "")
+    said = seasons_said(name)
+    if said:
+        return f"S{said[0]:02d}" + (f"-S{said[1]:02d}" if said[1] > said[0] else "")
     return WHOLE if kind == "complete-series" else ""
 
 

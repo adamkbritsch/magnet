@@ -118,6 +118,18 @@ class Match(unittest.TestCase):
         other = "Example.Show.Returns.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"
         self.assertIsNone(match_detail(nas, parse_release(other), cand_name=other)[0], "another show's title")
 
+    def test_a_tv_title_ends_where_its_season_words_begin(self):
+        nas = replace(parse_release(EX_EP), year=2016)
+        for name in ("Example Show - Season 1 - Mp4 x264 AC3 1080p", "Example Show Season 1 2 3 - somebody", "Example Show Season 1. somebody",
+                     "Example Show - Season 1 (Complete) - Mp4 x264 AC3 1080p", "Example Show (Season 01) SomeStudio",
+                     "Example Show (2016) English SERVICE Season 1 Complete 1080p WEB DL x264 AAC", "[AbC] Example Show Season 1 [1080p;WEB-DL x264]"):
+            wanted = "English" not in name                      # words before the season are the title's
+            self.assertEqual(match_detail(nas, parse_release(name), cand_name=name)[0] is not None, wanted, name)
+        for name in ("Example Show Returns - Season 1 - Mp4 x264 AC3 1080p", "The Example Show Show Seasons 1-5 Complete",
+                     "Example Show (1985) - Season 1 - Mp4 x264 AC3 1080p", "Season 1 Example Show 1080p WEB-DL",
+                     "Example Show Redemption Season 1 1080p WEB-DL", "Example Show Redemption S01 1080p WEB-DL", "Example Show: Origins Seasons 1-2 1080p WEB-DL"):
+            self.assertIsNone(match_detail(nas, parse_release(name), cand_name=name)[0], name)
+
     def test_a_tv_year_on_both_sides_must_agree(self):
         nas = replace(parse_release(EX_EP), year=2016)
         old = "Example.Show.1985.S01.1080p.WEB-DL.DDP5.1.H.264-GRP"

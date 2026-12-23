@@ -105,6 +105,11 @@ class Seasons(SearchFixture):
         self.assertIs(_names_unit("Show.S01E05.The.Bonus.1080p.WEB.x264-GRP", "S01E05"), True, "an episode's title")
         self.assertIsNot(_names_unit("Show.Specials.1080p.WEB.x264-GRP", "S00"), False)
 
+    def test_seasons_named_one_after_the_other(self):
+        for name, says in (("Show Season 1 2 3 - somebody", "S01-S03"), ("Show Season 2 - 3 WEB", "S02-S03"), ("Show Season 4 5.1 1080p", "S04"),
+                           ("Show Season 1 3", "S01"), ("Show Season 1 2160p", "S01"), ("Show Season 9 10bit", "S09")):
+            self.assertEqual(search._claims(name), says, name)
+
     def test_a_name_that_says_no_season_is_unknown_until_its_files_are_read(self):
         nas = parse_release("Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv")
         states = lambda name: unconfirmed(match_detail(nas, parse_release(name), cand_name=name)[1])

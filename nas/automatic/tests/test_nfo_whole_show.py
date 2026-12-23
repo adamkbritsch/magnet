@@ -193,6 +193,12 @@ class Links(ShowFixture):
         self.assertEqual(set(self.found("all", "show", res(12, name("S01-S03", "ZZZ")), doc=three(links=whole))), {12})
         self.assertEqual([r[3]["infohash"] for r in self.ctx.kinds("abandon")], [hx(3)])
 
+    def test_one_that_states_no_quality_comes_after_those_that_do(self):
+        packs = [res(i, name("S01-S02", f"G{i}"), seeders=9) for i in range(1, MAX_LINKS + 1)]
+        self.assertEqual(set(self.found("all", "show", res(20, "Example.Show.S01-S03.x264-ZZZ", seeders=500), *packs)), {1, 2, 3, 4, 5})
+        self.assertEqual({n: x["covers"] for n, x in self.found("all", "show", res(20, "Example.Show.S01-S03.x264-ZZZ")).items()},
+                         {20: "S01-S03"}, "with nothing better it is taken, and its files are read")
+
     def test_five_in_all_the_best_of_every_question_that_found_some(self):
         search.tick(self.ctx)
         self.answer({COMPLETE: [res(i, name("COMPLETE", f"G{i}"), seeders=20 + i) for i in range(1, 7)],

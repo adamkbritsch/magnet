@@ -5,8 +5,8 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from .constants import ALIVE_MIN_SEEDERS, VIDEO_EXTS
-from .names import (REGULAR_FPS, bad_source, cinema_copy, country_off, cuts_of, dubbed, is_3d, names_no_unit, short_titles, title_key,
-                    title_words, tracks, upscaled, without_site)
+from .names import (REGULAR_FPS, SEASON_WORDS, bad_source, cinema_copy, country_off, cuts_of, dubbed, is_3d, names_no_unit,
+                    short_titles, title_key, title_words, tracks, upscaled, without_site)
 from .release import SOURCE_RANK, parse_release
 
 RESOLUTION_RANK = {"2160p": 5, "1080p": 4, "720p": 3, "576p": 2, "480p": 1}
@@ -134,6 +134,7 @@ def _language(nas, cand, states, evidence=None):
 
 _TV_TAIL = re.compile(r'(?i)[\s._-]*(?:complete(?:[\s._-]+series)?|seasons?[\s._-]*\d{1,2}'
                       r'(?:[\s._-]*(?:-|and|&|to)[\s._-]*\d{1,2})*|s\d{1,2}(?:[\s._-]*-[\s._-]*s?\d{1,2})?)$')
+_GROUP_TAG = re.compile(r"^\[?[^\[\]()]{1,30}\][\s._-]*(?=\S)")
 _TV_YEAR = re.compile(r'[\s._-]*\(?((?:19|20)\d{2})\)?$')
 
 
@@ -146,9 +147,12 @@ def name_numbers(titles, year):
 
 
 def _bare(title, numbers=()):
-    """(text, year): a show's title less the season words and the year it ends in. numbers: name_numbers of the show
-    it is compared with, which are no year."""
-    t, year = without_site(title).strip(), None
+    """(text, year): a show's title less the season words and the year it ends in, whatever follows a spelled-out
+    season ("Title - Season 3 - Mp4"), and a group's tag before it ("[Group] Title", "Group] Title" once parsed).
+    numbers: name_numbers of the show it is compared with, which are no year."""
+    t, year = _GROUP_TAG.sub("", without_site(title).strip()), None
+    if (m := SEASON_WORDS.search(t)) and t[:m.start()].strip(" ._-(["):
+        t = t[:m.start()].rstrip(" ._-([")
     while True:
         m = _TV_TAIL.search(t)
         if m and m.start() > 0:

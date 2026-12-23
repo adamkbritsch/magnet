@@ -162,9 +162,21 @@ def dubbed(r):
 # "Season 2", "Seasons 1-3", "Seasons 1 and 2": spelled out, which parse_release reads as no season at all.
 SEASON_WORDS = re.compile(r"(?<![a-z])seasons?[\s._-]{0,3}(\d{1,2})(?![\da-z])"
                           r"(?:[\s._]{0,3}(?:-|\u2013|&|and|to|thru|through)[\s._]{0,3}(\d{1,2})(?![\da-z]|\.\d\b))?", re.I)
+_NEXT_SEASON = re.compile(r"[\s._,]{1,3}(\d{1,2})(?![\da-z]|\.\d\b)", re.I)
 _EXTRAS = r"(?:extras?|bonus|featurettes?|specials|trailers?|interviews?|deleted scenes?|behind the scenes)\b"
 _ONLY_EXTRAS = re.compile(r"(?<= )" + _EXTRAS)
 _WITH_EXTRAS = re.compile(r"\b(?:and|with|plus|incl|includes|including)(?: \w+){0,2}? " + _EXTRAS)
+
+
+def seasons_said(name):
+    """(first, last) of the seasons a name spells out: "Season 2", "Seasons 1-3", "Season 1 2 3"; None when none."""
+    m = SEASON_WORDS.search(name or "")
+    if m is None:
+        return None
+    first, last, at = int(m[1]), int(m[2] or m[1]), m.end()
+    while not m[2] and (more := _NEXT_SEASON.match(name, at)) and int(more[1]) == last + 1:
+        last, at = last + 1, more.end()
+    return first, last
 
 
 def only_extras(r, name):
