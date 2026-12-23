@@ -1,0 +1,660 @@
+"""The organizer's run: batches, gates, the rollback file, the Plex check and Undo, on a made-up library with a Plex
+that scans it."""
+import errno
+import json
+import os
+import unittest
+
+from automatic.nfo import constants
+from automatic.nfo.organize_locks import NasLock, PipelineLock
+from automatic.nfo.organize_run import Runner
+from automatic.nfo.plexinfo import PatientPlex, PlexLibrary
+from automatic.nfo.writer import SKIP_KEY, attention_post
+from organize_base import BAY, FERRY, HOOK, ONE_TRACK, ROOT, SIGNAL, OrganizeBase, free
+
+
+class Notes:
+    """What the .nfo writer is told."""
+
+    def __init__(self):
+        self.told = []
+
+    def moved(self, src, dest, is_dir):
+        self.told.append((src, dest, is_dir))
+
+    def removed(self, folder):
+        self.told.append(("gone", folder))
+
+
+class RunBase(OrganizeBase):
+    def setUp(self):
+        super().setUp()
+        self.watching, self.copying, self.recorded, self.slept = False, "", [], 0
+        self.nas = os.path.join(self.tmp, "nas-lock.json")
+        self.pipeline = os.path.join(self.tmp, "maintenance.lock")
+        self.created = os.path.join(self.tmp, "nfo-created.jsonl")
+        self.hooks, self.renamed = Notes(), []
+        self.runner = self.make_runner()
+
+    def sleep(self, s):
+        self.now += s
+        self.slept += s
+
+    def make_runner(self, **kw):
+        plex = PatientPlex(self.plex, sleep=self.sleep, clock=lambda: self.now)
+        self.planner = self.make_planner()
+        self.planner.plex = PlexLibrary(plex, self.paths, clock=lambda: self.now)
+        options = dict(streaming=lambda: self.watching, copying=lambda paths: self.copying,
+                       record=lambda old, new: self.recorded.append((old, new)),
+                       data_dir=os.path.join(self.tmp, "organize"), holds_dir=os.path.join(self.tmp, "holds"),
+                       created_log=self.created, nas_lock=NasLock(self.nas, clock=lambda: self.now),
+                       pipeline_lock=PipelineLock(self.pipeline), log=lambda m: None, clock=lambda: self.now,
+                       sleep=self.sleep, rename=self.rename)
+        return Runner(self.store, self.paths, plex, self.hooks, self.planner, **{**options, **kw})
+
+    def rename(self, a, b):
+        self.renamed.append((os.path.basename(a), os.path.relpath(b, self.disk)))
+        os.rename(a, b)
+
+    def start(self, exclude=(), auto=False):
+        self.plan = self.planner.scan(ROOT)
+        self.run = self.runner.start(self.plan, frozenset(exclude), auto)
+        return self.run
+
+    def go(self, steps=20):
+        """The organizer's minutes, until the run has ended."""
+        for _ in range(steps):
+            self.runner.step(self.run.id)
+            if self.run.state in ("done", "halted", "undone"):
+                break
+            self.now += 60
+        return self.run
+
+    def organized(self, *films):
+        """A run of these loose films, done."""
+        for i, f in enumerate(films):
+            self.loose(20 + i, f)
+        self.start()
+        self.assertEqual(self.go().state, "done", self.run.halt)
+        return self.run
+
+    def attention(self):
+        return {k: v["detail"] for k, v in (self.store.get("attention.posted") or {}).items()}
+
+    def rollback(self):
+        with open(os.path.join(self.tmp, "organize", f"{self.run.id}.rollback.jsonl")) as f:
+            return [json.loads(line) for line in f]
+
+    def lock_state(self):
+        with open(self.nas) as f:
+            return json.load(f)
+
+    def assertLetGo(self):
+        """Nothing is left on hold once a run has ended well."""
+        self.assertTrue(self.plex.auto)
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "holds")), [])
+        self.assertEqual(self.store.get(SKIP_KEY) or [], [])
+        self.assertEqual(self.lock_state(), {})
+
+
+class Batches(RunBase):
+    def test_organize_constants(self):
+        self.assertEqual((constants.ORGANIZE_BATCH_MAX, constants.ORGANIZE_CHECK_WAIT_S, constants.ORGANIZE_CHECK_POLL_S),
+                         (50, 1800, 30))
+
+    def test_each_film_goes_into_its_folder_and_plex_follows(self):
+        self.loose(7, BAY)
+        self.put(f"{BAY}.en.srt")
+        self.loose(8, HOOK)
+        self.start()
+        run = self.go()
+        self.assertEqual((run.state, run.total, run.films_moved, run.batches_done, run.held), ("done", 2, 2, 1, []))
+        self.assertEqual(self.tree(), [f"{BAY}/{BAY}.en.srt", f"{BAY}/{BAY}.mkv", f"{HOOK}/{HOOK}.mkv"])
+        self.assertIn(f"/media/Movies/{BAY}/{BAY}.mkv", self.plex.items["7"]["files"])
+        self.assertLetGo()
+        self.assertEqual(self.attention(), {})
+
+    def test_batches_hold_at_most_fifty_films(self):
+        for i in range(120):
+            self.put(f"Film {i} (2001).mkv")
+        self.start()
+        sizes = []
+        while self.run.state != "done":
+            before = self.run.films_moved
+            self.runner.step(self.run.id)
+            sizes.append(self.run.films_moved - before)
+        self.assertEqual([s for s in sizes if s], [50, 50, 20])
+        self.assertEqual((self.run.batches, self.run.batches_done), (3, 3))
+
+    def test_the_films_left_out_stay(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+        out = next(e.id for e in self.planner.scan(ROOT).entries if e.title == "Sky-Hook")
+        self.start(exclude=[out])
+        self.assertEqual(self.go().total, 1)
+        self.assertEqual(self.tree(), [f"{BAY}/{BAY}.mkv", f"{HOOK}.mkv"])
+
+    def test_rollback_line_is_on_disk_before_each_mkdir_and_rename(self):
+        self.loose(7, BAY)
+        seen = []
+
+        def last():
+            return self.rollback()[-1]
+
+        def mkdir(path):
+            seen.append((last()["op"], last()["path"] == f"{ROOT}/{os.path.basename(path)}"))
+            os.mkdir(path)
+
+        def rename(a, b):
+            seen.append((last()["op"], last()["dst"] == f"{ROOT}/{BAY}/{os.path.basename(b)}"))
+            os.rename(a, b)
+        self.runner = self.make_runner(mkdir=mkdir, rename=rename)
+        self.start()
+        self.go()
+        self.assertEqual(seen, [("mkdir", True), ("mv", True)])
+
+    def test_renames_never_copy(self):
+        self.loose(7, BAY)
+        self.put(f"{BAY}.en.srt")
+
+        def rename(a, b):
+            if a.endswith(".srt"):
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            os.rename(a, b)
+        self.runner = self.make_runner(rename=rename)
+        self.start()
+        run = self.go()
+        self.assertEqual((run.state, run.halt["reason"], run.halt["film"]), ("halted", "move failed", "Quiet Bay"))
+        self.assertEqual((self.tree(), self.folders()), ([f"{BAY}.en.srt", f"{BAY}.mkv"], []), "put back whole")
+        self.assertIn("organize-halted", self.attention())
+
+    def test_nothing_is_ever_written_over(self):
+        self.loose(7, BAY)
+        self.start()
+        real = self.planner.recheck
+
+        def recheck(entry):
+            got = real(entry)
+            self.put(f"Movies/{BAY}/{BAY}.mkv", b"someone else's")     # after the last look
+            return got
+        self.planner.recheck = recheck
+        self.go()
+        with open(os.path.join(self.disk, "Movies", BAY, f"{BAY}.mkv"), "rb") as f:
+            self.assertEqual(f.read(), b"someone else's")
+        self.assertIn(f"{BAY}.mkv", self.tree())
+
+    def test_sidecars_move_only_after_their_video(self):
+        self.loose(7, BAY)
+        self.put(f"{BAY}.en.srt")
+        self.start()
+        self.go()
+        self.assertEqual([a for a, _ in self.renamed], [f"{BAY}.mkv", f"{BAY}.en.srt"])
+
+    def test_a_failing_mkdir_holds_the_film_not_the_run(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+
+        def mkdir(path):
+            if path.endswith(BAY):
+                raise OSError(errno.EACCES, "Permission denied")
+            os.mkdir(path)
+        self.runner = self.make_runner(mkdir=mkdir)
+        self.start()
+        run = self.go()
+        self.assertEqual((run.state, [h["reason"] for h in run.held]), ("done", ["mkdir-failed"]))
+        self.assertEqual(self.tree(), [f"{BAY}.mkv", f"{HOOK}/{HOOK}.mkv"])
+
+    def test_entry_changed_since_the_plan_is_held_not_moved(self):
+        for rk, f in ((7, BAY), (8, HOOK), (9, FERRY)):
+            self.loose(rk, f)
+        self.start()
+        self.put(f"{BAY}.mkv", b"another size")
+        os.makedirs(os.path.join(self.disk, "Movies", HOOK))
+        os.rename(os.path.join(self.disk, "Movies", f"{HOOK}.mkv"), os.path.join(self.disk, "Movies", HOOK, f"{HOOK}.mkv"))
+        run = self.go()
+        self.assertEqual({h["title"]: h["reason"] for h in run.held}, {"Quiet Bay": "changed", "Sky-Hook": "gone"})
+        self.assertEqual((run.state, run.films_moved), ("done", 1))
+
+    def test_a_file_that_changes_in_the_middle_of_its_batch_stays(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+
+        def rename(a, b):
+            os.rename(a, b)
+            if a.endswith(f"{BAY}.mkv"):
+                self.put(f"{HOOK}.mkv", b"another size")
+        self.runner = self.make_runner(rename=rename)
+        self.start()
+        run = self.go()
+        self.assertEqual((run.state, [h["reason"] for h in run.held]), ("done", ["changed"]))
+        self.assertEqual((self.tree(), self.folders()), ([f"{BAY}/{BAY}.mkv", f"{HOOK}.mkv"], [BAY]))
+
+    def test_what_moved_before_a_failed_rename_is_still_checked_and_kept(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+        self.loose(9, SIGNAL)
+
+        def rename(a, b):
+            if a.endswith(f"{BAY}.mkv"):
+                raise OSError(errno.EACCES, "Permission denied")
+            os.rename(a, b)
+        self.runner = self.make_runner(rename=rename)
+        self.start()
+        run = self.go()
+        self.assertEqual((run.halt["reason"], run.films_moved, len(run.todo)), ("move failed", 1, 1))
+        self.assertEqual([t[0] for t in self.hooks.told], [f"{ROOT}/{SIGNAL}.mkv"])
+        self.assertLetGo()
+
+    def test_something_nobody_foresaw_stops_the_run_after_three_tries(self):
+        self.loose(7, BAY)
+        self.start()
+        self.runner._check = lambda run, films: {}["no such key"]
+        for _ in range(2):
+            with self.assertRaises(KeyError):
+                self.runner.step(self.run.id)
+        self.runner.step(self.run.id)
+        self.assertEqual((self.run.state, self.run.halt["reason"]), ("halted", "error"))
+        self.assertEqual(self.lock_state(), {})
+
+    def test_each_move_is_in_the_rename_record(self):
+        self.loose(7, BAY)
+        self.put(f"{BAY}.en.srt")
+        self.start()
+        self.go()
+        self.assertEqual(self.recorded, [(f"{ROOT}/{n}", f"{ROOT}/{BAY}/{n}") for n in (f"{BAY}.mkv", f"{BAY}.en.srt")])
+
+    def test_a_move_that_cannot_be_recorded_is_not_made(self):
+        self.loose(7, BAY)
+
+        def record(old, new):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        self.runner = self.make_runner(record=record)
+        self.start()
+        self.assertEqual((self.go().state, self.run.halt["reason"], self.tree()), ("halted", "move failed", [f"{BAY}.mkv"]))
+
+    def test_refreshes_only_the_changed_folders(self):
+        self.loose(7, BAY)
+        self.put(f"Movies/Bay Set/{SIGNAL}/{SIGNAL}.mkv")
+        self.put(f"Movies/Bay Set/{HOOK}.mkv")
+        self.start()
+        self.go()
+        scans = [p for kind, p in self.plex.calls if kind == "scan"]
+        self.assertEqual(set(scans), {f"/media/Movies/{BAY}", f"/media/Movies/Bay Set/{HOOK}", "/media/Movies/Bay Set",
+                                      "/media/Movies"})
+        self.assertLess(scans.index(f"/media/Movies/{BAY}"), scans.index("/media/Movies"),
+                        "the new place before the old, so that Plex keeps the item")
+
+
+class Gates(RunBase):
+    def setUp(self):
+        super().setUp()
+        self.loose(7, BAY)
+
+    def assertWaits(self, says):
+        self.runner.step(self.run.id)
+        self.assertEqual(self.run.state, "waiting")
+        self.assertIn(says, self.run.note)
+        self.assertEqual(self.renamed, [])
+
+    def test_waits_while_plex_plays_and_moves_nothing(self):
+        self.start()
+        self.watching = True
+        self.assertWaits("Plex")
+        self.watching = False
+        self.assertEqual(self.go().state, "done")
+
+    def test_a_stream_that_starts_mid_batch_stops_it_after_the_film_being_moved(self):
+        self.loose(8, HOOK)
+
+        def rename(a, b):
+            os.rename(a, b)
+            self.watching = True
+        self.runner = self.make_runner(rename=rename)
+        self.start()
+        self.runner.step(self.run.id)
+        self.assertEqual((self.run.films_moved, self.run.state), (1, "waiting"))
+        self.watching = False
+        self.assertEqual((self.go().state, self.run.films_moved), ("done", 2))
+
+    def test_waits_while_a_copy_is_on_its_way_and_while_plex_scans(self):
+        self.start()
+        self.copying = "a copy into it or out of it is on its way"
+        self.assertWaits("copy")
+        self.copying, self.plex.activity = "", ["library.update.section"]
+        self.assertWaits("scanning")
+
+    def test_waits_for_the_maintenance_lock_and_holds_it_through_the_check(self):
+        other = PipelineLock(self.pipeline)
+        other.try_take()
+        self.start()
+        self.assertWaits("maintenance")
+        self.assertEqual(self.lock_state(), {}, "and lets go of the NAS lock meanwhile")
+        other.release()
+        held = []
+        self.plex.on_scan = lambda plex, path: held.append(other.try_take())
+        self.assertEqual(self.go().state, "done")
+        self.assertEqual(set(held), {False})
+        self.assertTrue(other.try_take())
+        other.release()
+
+    def test_takes_the_nas_lock_around_every_batch(self):
+        self.start()
+        seen = []
+        self.plex.on_scan = lambda plex, path: seen.append(self.lock_state())
+        self.go()
+        self.assertEqual({s["holder"] for s in seen}, {f"Magnet: Automatic: organizer batch 1 of run {self.run.id}"})
+        self.assertTrue(all(s["chat"] == "Magnet: Automatic" and s["expires"] for s in seen))
+        self.assertEqual(self.lock_state(), {})
+
+    def test_waits_while_another_chat_holds_the_nas_lock(self):
+        held = {"holder": "Magnet: Files: a move", "since": 1}
+        with open(self.nas, "w") as f:
+            json.dump(held, f)
+        self.start()
+        self.assertWaits("Magnet: Files: a move")
+        self.assertEqual(self.lock_state(), held)
+
+    def test_the_nas_lock_is_renewed_and_nothing_moves_once_it_is_lost(self):
+        self.loose(8, HOOK)
+
+        def rename(a, b):
+            os.rename(a, b)
+            self.now += 700
+            with open(self.nas, "w") as f:
+                json.dump({"holder": "Magnet: Files: a move", "since": 1}, f)
+        self.runner = self.make_runner(rename=rename)
+        self.start()
+        self.runner.step(self.run.id)
+        self.assertEqual(self.run.films_moved, 1)
+        self.assertEqual(self.lock_state()["holder"], "Magnet: Files: a move")
+
+    def test_open_poster_guard_item_refuses_the_next_batch(self):
+        attention_post(self.store, "poster-guard-1", "Posters", "3 posters changed")
+        self.start()
+        self.assertEqual((self.go().state, self.run.halt["reason"], self.renamed), ("halted", "poster-guard", []))
+
+    def test_stop_halts_before_the_next_batch(self):
+        self.start()
+        self.runner.stop(self.run.id)
+        self.assertEqual((self.go().state, self.run.halt["reason"], self.renamed), ("halted", "stopped", []))
+
+    def test_visionary_is_asked_again_before_each_batch(self):
+        self.start()
+        self.page = free(movies={"selected": {"items": [{"name": f"{BAY}.mkv"}]}})
+        self.assertEqual([h["reason"] for h in self.go().held], ["visionary-busy"])
+
+    def test_pending_pipeline_runs_are_reported_after_the_lock_is_released(self):
+        open(self.pipeline + ".rename", "w").close()
+        self.start()
+        self.go()
+        self.assertIn("organize-pipeline-pending", self.attention())
+        os.remove(self.pipeline + ".rename")
+        self.loose(8, HOOK)
+        self.start()
+        self.go()
+        self.assertEqual(self.attention(), {})
+
+
+class Check(RunBase):
+    """What Plex must still have after a batch."""
+
+    def setUp(self):
+        super().setUp()
+        self.loose(7, BAY, labels=["Keep"], views=2)
+
+    def after(self, path, change):
+        """Once Plex has scanned this folder, `change` it."""
+        def on_scan(plex, scanned):
+            if scanned == f"/media/Movies/{path}".rstrip("/"):
+                change(plex.items)
+        self.plex.on_scan = on_scan
+
+    def assertHalted(self, reason, says):
+        self.start()
+        run = self.go()
+        self.assertEqual((run.state, (run.halt or {}).get("reason")), ("halted", reason), run.halt)
+        self.assertIn(says, run.halt["detail"])
+        self.assertIn(says, self.attention()["organize-halted"])
+        self.assertIn("Undo", self.attention()["organize-halted"])
+        self.assertEqual(self.lock_state(), {})
+        self.assertFalse(self.plex.auto, "Plex's trash is not emptied while the loss can still be undone")
+        self.assertEqual(self.hooks.told, [])
+
+    def test_check_passes_and_notes_go_to_the_nfo_writer(self):
+        self.put(f"{BAY}.en.srt")
+        self.start()
+        self.plex.on_scan = lambda plex, path: self.assertEqual(
+            (self.hooks.told, self.store.get(SKIP_KEY)), ([], [f"{ROOT}/{BAY}"]), "the writer waits for the check")
+        self.go()
+        self.assertEqual(self.hooks.told, [(f"{ROOT}/{BAY}.mkv", f"{ROOT}/{BAY}/{BAY}.mkv", False)])
+
+    def test_recreated_item_halts_after_its_batch_with_an_attention_item(self):
+        self.plex.new_film_items = True
+        for i in range(50):
+            self.put(f"Sky Film {i} (2001).mkv")
+        self.assertHalted("recreated", "Quiet Bay became a new item")
+        self.assertEqual((self.run.batches_done, len(self.run.todo)), (0, 1), "the second batch never starts")
+        self.assertLess(self.slept, 600, "a new item stays new: no use waiting")
+
+    def test_lost_label_and_watch_state_halt(self):
+        self.after(BAY, lambda items: items["7"].update(views=0))
+        self.assertHalted("changed", "watched")
+
+    def test_not_scanned_after_the_wait_halts(self):
+        self.plex.scans = False
+        self.assertHalted("not scanned", "not listed")
+        self.assertGreaterEqual(self.slept, 1800)
+
+    def test_the_wait_for_plex_does_not_run_while_someone_watches(self):
+        self.plex.scans = False
+        self.start()
+        began = self.now
+
+        def streaming():
+            moved = os.path.isdir(os.path.join(self.disk, "Movies", BAY))
+            return moved and self.now < began + 7200
+        self.runner.streaming = streaming
+        self.go()
+        self.assertGreaterEqual(self.now - began, 7200 + 1700)
+
+    def test_a_picture_plex_changed_is_put_back_and_the_run_goes_on(self):
+        def swap(items):
+            items["7"]["images"].update(posters="metadata://posters/new", arts="")
+            items["7"]["offered"].update(posters=["metadata://posters/new", "metadata://posters/7"],
+                                         arts=["metadata://art/7"])
+            self.plex.on_scan = None
+        self.after(BAY, swap)
+        self.start()
+        self.assertEqual(self.go().state, "done", self.run.halt)
+        self.assertEqual(self.plex.items["7"]["images"], {"posters": "metadata://posters/7", "arts": "metadata://art/7"})
+
+    def test_a_picture_swapped_by_the_scan_of_the_old_folder_is_put_back_too(self):
+        def swap(items):
+            items["7"]["images"].update(arts="")
+            items["7"]["offered"].update(arts=["metadata://art/7"])
+            self.plex.on_scan = None
+        self.after("", swap)
+        self.start()
+        self.go()
+        self.assertEqual(self.plex.items["7"]["images"]["arts"], "metadata://art/7")
+
+    def test_plexs_own_pick_for_another_of_its_own_is_no_loss(self):
+        def swap(items):
+            items["7"]["images"]["arts"] = "metadata://art/new"
+            items["7"]["offered"]["arts"] = ["metadata://art/new"]
+        self.after(BAY, swap)
+        self.start()
+        self.assertEqual(self.go().state, "done", self.run.halt)
+
+    def test_a_chosen_picture_that_is_gone_halts(self):
+        self.plex.items["7"].update(images={"posters": "upload://posters/mine", "arts": "metadata://art/7"})
+
+        def swap(items):
+            items["7"]["images"]["posters"] = "metadata://posters/new"
+            items["7"]["offered"]["posters"] = ["metadata://posters/new"]
+        self.after(BAY, swap)
+        self.assertHalted("changed", "poster")
+
+    def test_a_locked_picture_that_is_gone_halts(self):
+        self.plex.items["7"].update(locks=["art"])
+
+        def swap(items):
+            items["7"]["images"]["arts"] = "metadata://art/new"
+            items["7"]["offered"]["arts"] = ["metadata://art/new"]
+        self.after(BAY, swap)
+        self.assertHalted("changed", "background")
+
+    def test_the_film_already_in_a_joined_folder_is_checked_too(self):
+        self.put(f"Movies/{HOOK}/{HOOK} [720p].mkv")
+        self.plex.film(8, "Sky-Hook", 2011, f"Movies/{HOOK}/{HOOK} [720p].mkv", f"Movies/{HOOK} [1080p].mkv", views=1)
+        self.put(f"{HOOK} [1080p].mkv")
+        self.after(HOOK, lambda items: items["8"].update(views=0))
+        self.assertHalted("changed", "Sky-Hook")
+
+    def test_a_subtitle_beside_the_film_is_looked_for_again(self):
+        self.put(f"{BAY}.idx", ONE_TRACK)
+        self.put(f"{BAY}.sub")
+        self.loose(8, HOOK)
+        self.start()
+        self.go()
+        alone = [p for kind, p in self.plex.calls if p in (f"/library/metadata/{n}?checkFiles=1" for n in (7, 8))]
+        self.assertEqual(alone, ["/library/metadata/7?checkFiles=1"], "once, and only for the film that has one")
+
+    def test_an_extra_that_moved_is_shown_to_plex_with_the_pictures_locked(self):
+        self.put(f"{BAY}-trailer.mkv")
+        self.start()
+        self.assertEqual(self.go().state, "done")
+        puts = [p for kind, p in self.plex.calls if kind == "put" and "prefs" not in p]
+        self.assertEqual([("locked" in p, "refresh" in p) for p in puts], [(True, False), (False, True)])
+
+    def test_a_film_plex_never_had_has_nothing_to_lose(self):
+        self.put(f"{HOOK}.mkv")
+        self.plex.scans = True
+        self.start()
+        self.assertEqual((self.go().state, self.run.films_moved), ("done", 2))
+
+    def test_other_films_in_plexs_trash_keep_it_from_being_emptied(self):
+        self.after("", lambda items: self.plex.trashed.append("99"))
+        self.start()
+        self.assertEqual(self.go().state, "done")
+        self.assertFalse(self.plex.auto)
+        self.assertIn("1 other", self.attention()["organize-trash"])
+        self.plex.on_scan = None
+        self.loose(8, HOOK)
+        self.start()
+        self.go()
+        self.assertLetGo()
+        self.assertEqual(self.attention(), {})
+
+    def test_plex_going_down_as_its_trash_is_let_go_is_said_and_ends_nothing(self):
+        self.start()
+        put = self.plex.put
+
+        def down(path):
+            if "autoEmptyTrash=1" in path:
+                raise OSError("refused")
+            put(path)
+        self.plex.put = down
+        self.assertEqual(self.go().state, "done")
+        self.assertIn("organize-trash", self.attention())
+        self.assertEqual(self.lock_state(), {})
+
+    def test_plex_down_before_anything_moved_leaves_nothing_on_hold(self):
+        self.start()
+        real = self.plex.get
+        self.plex.get = lambda path: (_ for _ in ()).throw(OSError("refused")) if "type=1" in path else real(path)
+        self.assertEqual((self.go().halt["reason"], self.renamed, self.plex.auto), ("plex", [], True))
+        self.assertNotIn("Undo", self.attention()["organize-plex"])
+
+    def test_plex_down_halts_with_organize_plex(self):
+        self.start()
+        real = self.plex.refresh
+
+        def refresh(section, path):
+            self.plex.get = lambda path: (_ for _ in ()).throw(OSError("refused"))
+            real(section, path)
+        self.plex.refresh = refresh
+        run = self.go()
+        self.assertEqual((run.state, run.halt["reason"]), ("halted", "plex"))
+        self.assertIn("organize-plex", self.attention())
+
+    def test_the_before_file_has_what_plex_had(self):
+        self.start()
+        self.go()
+        with open(os.path.join(self.tmp, "organize", f"{self.run.id}-b1-before.json")) as f:
+            before = json.load(f)
+        self.assertEqual([(i["rk"], i["images"]["posters"]) for i in before["items"]], [("7", "metadata://posters/7")])
+
+
+class Crash(Exception):
+    pass
+
+
+class Restart(RunBase):
+    def crash_at(self, n):
+        """A runner whose process dies at the n-th rename."""
+        def rename(a, b):
+            if len(self.renamed) == n:
+                raise Crash()
+            self.rename(a, b)
+        return self.make_runner(rename=rename)
+
+    def again(self):
+        """The service starts again: everything it knew is on disk."""
+        self.runner.pipeline_lock.release()
+        self.runner = self.make_runner()
+        self.run = self.runner.load(self.run.id)
+        return self.go()
+
+    def test_restart_mid_batch_puts_back_the_cut_off_film_and_checks_the_batch(self):
+        self.loose(7, BAY)
+        self.loose(8, HOOK)
+        self.put(f"{HOOK}.en.srt")
+        self.loose(9, SIGNAL)
+        self.runner = self.crash_at(3)          # films in name order: the third is Sky-Hook, its .srt never moves
+        self.start()
+        with self.assertRaises(Crash):
+            self.runner.step(self.run.id)
+        self.assertIn(f"{HOOK}/{HOOK}.mkv", self.tree())
+        run = self.again()
+        self.assertEqual((run.state, run.films_moved, [h["reason"] for h in run.held]), ("done", 2, ["interrupted"]))
+        self.assertEqual(self.tree(), [f"{SIGNAL}/{SIGNAL}.mkv", f"{BAY}/{BAY}.mkv", f"{HOOK}.en.srt", f"{HOOK}.mkv"])
+        self.assertNotIn(HOOK, self.folders())
+        self.assertLetGo()
+
+    def test_a_film_not_yet_started_goes_in_the_next_batch(self):
+        for i in range(3):
+            self.loose(7 + i, (BAY, HOOK, SIGNAL)[i])
+        self.runner = self.crash_at(1)
+        self.start()
+        with self.assertRaises(Crash):
+            self.runner.step(self.run.id)
+        run = self.again()
+        self.assertEqual((run.state, run.films_moved, run.held), ("done", 3, []))
+
+    def test_a_restart_in_the_check_checks_again(self):
+        self.loose(7, BAY)
+        self.start()
+        self.runner.sleep = lambda s: (_ for _ in ()).throw(Crash())
+        self.plex.scans = False
+        with self.assertRaises(Crash):
+            self.runner.step(self.run.id)
+        self.plex.scans = True
+        self.assertEqual((self.again().state, self.run.films_moved), ("done", 1))
+        self.assertLetGo()
+
+    def test_the_move_made_just_before_it_is_in_the_record_once(self):
+        self.loose(7, BAY)
+
+        def record(old, new):
+            raise Crash()
+        self.runner = self.make_runner(record=record)
+        self.start()
+        with self.assertRaises(Crash):
+            self.runner.step(self.run.id)
+        self.again()
+        self.assertEqual(self.recorded, [(f"{ROOT}/{BAY}.mkv", f"{ROOT}/{BAY}/{BAY}.mkv")])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -63,3 +63,5 @@ SETTLE_S = 15 * 60                      # a file that changed since may still be
 SIDECAR_SEPS = (".", "-", " ")          # what follows a video's name in its sidecar's
 NOT_SIDECAR_PREFIXES = ("._", ".plexify-", ".magnet-moving-")
 NOT_SIDECAR_SUFFIXES = (".part", ".tmp", ".magnet-tmp", ".ug-tmp")
+ORGANIZE_BATCH_MAX = RENAME_GUARD_MAX   # films moved before Plex is checked
+ORGANIZE_CHECK_WAIT_S, ORGANIZE_CHECK_POLL_S = 1800, 30
