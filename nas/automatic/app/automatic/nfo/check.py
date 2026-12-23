@@ -42,7 +42,7 @@ CHECK_FAST_S = 300          # while checks wait or run, the whole check tick com
 QB_BUSY = 10                # no new metadata check while the owner has this many torrents downloading
 BOX_TASKS_MAX = 125         # nor while the seedbox account runs more tasks (its cap is 150), by the worker's last
 BOX_FRESH_S = 1200          # count, unless that is older than this: it logs one every 5 to 9 minutes
-BOX_KEY = "nfo.check.box"   # {"at": read at, "tasks": n while over BOX_TASKS_MAX, else 0}
+BOX_KEY = "nfo.check.box"   # {"at": read at, "tasks": the account's tasks then, 0 when that isn't known}
 FULL_KEY = "nfo.check.full_at"      # when the last whole tick began; between two, only running checks are looked at
 METACHECK_KEY = "nfo.check.metacheck"
 TEXT_TIMEOUT_S = 900        # a text read (one .nfo or mediainfo .txt, a few KB) not downloaded by then is given up
@@ -795,7 +795,8 @@ def delete_worker_file(ctx, key: str, job_id, sub: str, ext: str = ".json") -> b
     "results", only an id of the right shape that this runner created: a result of a job saved under `key`,
     or the job or result file of a job dropped as stale (`key` + DROPPED_SUFFIX). ext ".head": a head job's
     copy (the hub, A39: the job's own output in results/), only in results and only for HEAD_JOBS_KEY. The
-    path is built here."""
+    path is built here. A 404 is an answer: the relay looks through a mount that doesn't show this folder, so
+    asking again never helps (12-23: every result, every tick). The worker clears its old results itself."""
     if sub not in ("jobs", "results"):
         ctx.log(f"nfo: refused to delete a worker file in {sub!r}: only jobs and results")
         return False
@@ -814,6 +815,8 @@ def delete_worker_file(ctx, key: str, job_id, sub: str, ext: str = ".json") -> b
     try:
         ctx.relay.call("POST", "v1/delete", body={"path": f"{WORKER_ROOT}/{sub}/{job_id}{ext}"})
     except Exception as e:
+        if str(e).startswith("POST v1/delete: 404"):
+            return True
         ctx.log(f"nfo: deleting the worker file {sub}/{job_id}{ext} failed: {e}")
         return False
     return True
@@ -1082,13 +1085,17 @@ def _held_episodes(name):
     return {(r.season, e) for e in range(r.episodes[0], r.episodes[-1] + 1)} if r.season is not None and r.episodes else set()
 
 
+def box_over(store) -> bool:
+    """Was the seedbox account over BOX_TASKS_MAX at the last count?"""
+    return ((store.get(BOX_KEY) or {}).get("tasks") or 0) > BOX_TASKS_MAX
+
+
 def _box_full(ctx, now) -> bool:
     """Is the seedbox account near its cap of tasks? By the last count in the worker's log, read at most every
     CHECK_FAST_S. One that is old or can't be read stops nothing: the worker's silence has its own attention."""
-    last = ctx.store.get(BOX_KEY) or {}
-    at = _when(last.get("at") or "")
+    at, was = _when((ctx.store.get(BOX_KEY) or {}).get("at") or ""), box_over(ctx.store)
     if at is not None and now - at < datetime.timedelta(seconds=CHECK_FAST_S):
-        return bool(last.get("tasks"))
+        return was
     tasks = 0
     try:
         lines = _BOX_LINE.findall(ctx.relay.fetch(WORKER_LOG, limit=WORKER_LOG_LIMIT).decode("utf-8", "replace"))
@@ -1097,12 +1104,12 @@ def _box_full(ctx, now) -> bool:
             tasks = int(lines[-1][1])
     except Exception:
         pass
-    tasks = tasks if tasks > BOX_TASKS_MAX else 0
-    if bool(tasks) != bool(last.get("tasks")):
-        ctx.log(f"nfo: no new link checks for now: the seedbox runs {tasks} tasks" if tasks
-                else "nfo: the seedbox has room again: link checks go on")
     ctx.store.put(BOX_KEY, {"at": _iso(now), "tasks": tasks})
-    return bool(tasks)
+    full = box_over(ctx.store)
+    if full != was:
+        ctx.log(f"nfo: no new link checks for now: the seedbox runs {tasks} tasks" if full
+                else "nfo: the seedbox has room again: link checks go on")
+    return full
 
 
 def _look(ctx, checker, now, new=True) -> bool:
@@ -1537,7 +1544,7 @@ def tick(ctx, checker=None) -> float:
         from . import redo
         pace = min(pace, redo.tick(ctx, checker) or pace)
     if any(not job.get("saved") for job in jobs.values()):
-        return pace                 # one scrape job in flight: a worker that is away never piles them up
+        return min(pace, CHECK_FAST_S)      # one scrape job in flight: a worker that is away never piles them up
     last = _when(ctx.store.get(LAST_SUBMIT_KEY, "") or "")
     if last is not None and now - last < datetime.timedelta(seconds=TICK_S):
         return pace                 # within the hour of the last scrape job: nothing sent yet
@@ -1555,6 +1562,7 @@ def tick(ctx, checker=None) -> float:
             due_rows.append(dict(r, infohash=h, trackers=trackers_of(r.get("uri"))))
     if _send_scrape(ctx, jobs, due_rows, now, "chk"):
         ctx.store.put(LAST_SUBMIT_KEY, _iso(now))
+        return min(pace, CHECK_FAST_S)
     return pace
 
 

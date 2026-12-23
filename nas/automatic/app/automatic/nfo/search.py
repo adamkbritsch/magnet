@@ -1099,6 +1099,13 @@ def _job_line(job_id, items, tally) -> str:
 SHORT_KEY = "nfo.search.short"
 
 
+def _failed(rows, query, doc) -> bool:
+    """Did a site leave this question unanswered? EZTV is only asked for a numbered episode of a show with an IMDb
+    id (the worker's _eztv_want): skipped for all else, it hasn't failed."""
+    carried = _imdb(doc) and re.search(r"\bS\d{1,2}E\d{1,3}\b", query, re.I)
+    return any(isinstance(r, dict) and r.get("error") and (carried or (r.get("site"), r["error"]) != ("eztv", "skipped")) for r in rows)
+
+
 def _ask_shorter(ctx, query, doc, row, now, errored) -> bool:
     """Note a film for one more search by its shorter titles. False when it has none, or they were just asked."""
     waiting = ctx.store.get(SHORT_KEY, {}) or {}
@@ -1220,7 +1227,6 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
         return
     found = candidates(rows)
     now_iso = now.isoformat(timespec="seconds")
-    errored = any(isinstance(r, dict) and r.get("error") for r in rows)
     for target, unit, kind, file in units:
         try:
             doc = ctx.read(target)
@@ -1233,6 +1239,7 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
         info = _asked(ctx, target, doc, unit, kind, file, listed) if doc is not None else None
         if info is None:
             continue
+        errored = _failed(rows, query, doc)
         dropped = _rejudge(ctx, target, doc, unit, now_iso)
         excluded = {(h.infohash or "").lower() for h in doc.history} | dropped
         places = {(unit, kind): found} if kind == "movie" else _places(unit, kind, found)

@@ -255,6 +255,8 @@ class FindNow(Levers):
         self.assertEqual(levers.ask(self.ctx, "find", SHOW, "S01")["waits"], "")
         self.ctx.store.put(check.BOX_KEY, {"at": ago(), "tasks": 130})
         self.assertEqual(levers.ask(self.ctx, "find", SHOW, "S02")["waits"], "worker", "the box is full")
+        self.ctx.store.put(check.BOX_KEY, {"at": ago(), "tasks": 107})
+        self.assertEqual(levers.ask(self.ctx, "find", SHOW, "S02")["waits"], "", "107 of 150 is room enough")
 
     def test_what_it_refuses(self):
         for target, unit in (("/queue/Vol/Movies/None (2000)", ""), (MOVIE, "S01"), (SHOW, "Season 1")):

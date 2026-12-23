@@ -192,7 +192,7 @@ class CheckRunnerTest(unittest.TestCase):
         self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8), u=uri(1, "udp://a.example.invalid:80")),
                                 row(MOVIE, "L2", 2, checked=ago(days=1)),
                                 row(OTHER, "L1", 1, checked="", covers="")]
-        self.assertEqual(check.tick(self.ctx), check.TICK_S)
+        self.assertEqual(check.tick(self.ctx), check.CHECK_FAST_S)
         uploads = [p for k, p in self.ctx.relay.calls if k == "upload"]
         self.assertEqual(len(uploads), 1)
         self.assertTrue(uploads[0].startswith(WORKER_ROOT + "/jobs/") and uploads[0].endswith(".json"))
@@ -256,6 +256,46 @@ class CheckRunnerTest(unittest.TestCase):
                          ("not-ours", "results"), ("chk-old", "results/../jobs"), (None, "jobs")):
             self.assertFalse(check.delete_worker_file(self.ctx, JOBS_KEY, jid, sub), (jid, sub))
         self.assertEqual(len(deletes()), 2)
+
+    def test_a_scrape_job_that_is_out_is_looked_for_every_five_minutes(self):
+        """The worker answers in a few minutes; an hour's wait held up every link after the first job's."""
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]])
+        self.assertEqual(check.tick(self.ctx), check.CHECK_FAST_S)
+        self.put_result("chk-1", [{"infohash": hx(1), "per_tracker": [pt(4)]}])
+        self.assertEqual(check.tick(self.ctx), check.TICK_S)
+
+    def relay_that_sees_nothing(self):
+        """The relay looks through a mount that doesn't show the worker's folder: every delete there is a 404."""
+        real, tried = self.ctx.relay.call, []
+
+        def call(method, path, params=None, body=None):
+            if path == "v1/delete":
+                tried.append(body["path"])
+                raise RelayError('POST v1/delete: 404 {"error": "no such item: %s"}' % body["path"])
+            return real(method, path, params, body)
+        self.ctx.relay.call = call
+        return tried
+
+    def test_a_result_that_is_not_there_is_not_deleted_again_and_again(self):
+        tried = self.relay_that_sees_nothing()
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]])
+        self.put_result("chk-1", [{"infohash": hx(1), "per_tracker": [pt(4)]}])
+        for hours in range(3):
+            self.ctx.now = NOW + datetime.timedelta(hours=hours)
+            check.tick(self.ctx)
+        self.assertEqual(tried, [f"{WORKER_ROOT}/results/chk-1.json"])
+        self.assertEqual(self.ctx.store.get(JOBS_KEY), {})
+        self.assertEqual([m for m in self.ctx.logs if "failed" in m], [])
+
+    def test_a_dropped_job_that_is_not_there_is_forgotten(self):
+        tried = self.relay_that_sees_nothing()
+        self.pending("chk-old", [], at=ago(days=2, minutes=1))
+        for hours in range(4):
+            self.ctx.now = NOW + datetime.timedelta(hours=hours)
+            check.tick(self.ctx)
+        self.assertEqual(tried, [f"{WORKER_ROOT}/jobs/chk-old.json", f"{WORKER_ROOT}/results/chk-old.json"])
+        self.assertEqual(self.ctx.store.get(JOBS_KEY + check.DROPPED_SUFFIX), {})
+        self.assertFalse(any("gave up" in m for m in self.ctx.logs))
 
     def test_a_dropped_job_whose_deletes_keep_failing_is_given_up(self):
         self.pending("chk-old", [], at=ago(days=2, minutes=1))
@@ -508,6 +548,7 @@ class CheckRunnerTest(unittest.TestCase):
         self.box(90, minutes=-4)
         check.tick(self.ctx, checker=checker)
         self.assertEqual(checker.new[-1], True)
+        self.assertEqual(self.ctx.store.get(check.BOX_KEY)["tasks"], 90, "the count itself, not only one that is too high")
 
     def test_a_qb_error_costs_five_minutes_and_not_an_hour(self):
         checker = self.running()
@@ -1137,6 +1178,32 @@ class SearchRunnerTest(SearchFixture):
         search.tick(self.ctx)
         [sr] = self.ctx.kinds("search")
         self.assertEqual((sr[3]["result"], sr[3]["next"]), ("no-match", "2026-12-22T12:00:00+00:00"))
+
+    def next_of(self, target, unit, kind, file, query, said):
+        """When the unit is searched again, after a question that found nothing and these words from its sites."""
+        self.pending("srch-1", {query: [[target, unit, kind, file]]})
+        self.put_result("srch-1", [{"query": query, "site": s, "error": said.get(s, ""), "results": []} for s in search.SITES])
+        search.tick(self.ctx)
+        [sr] = self.ctx.kinds("search")
+        return sr[3]["next"][:10]
+
+    def test_a_site_that_does_not_carry_a_kind_has_not_failed(self):
+        """EZTV answers for numbered episodes of a show with an IMDb id, and is skipped for all else."""
+        ep = Episode(key="S01E01", file="Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", on_nas=True, size=9)
+        month, day = "2027-01-20", "2026-12-22"
+        for target, unit, kind, query, ids, said, want in (
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped"}, month),
+                (SHOW, "S01", "season", "Example Show S01", "tt0000001", {"eztv": "skipped"}, month),
+                (SHOW, "S01E01", "episode", "Example Show S01E01", "", {"eztv": "skipped"}, month),
+                (SHOW, "S01E01", "episode", "Example Show S01E01", "tt0000001", {"eztv": "skipped"}, day),
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "network"}, day),
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "skipped"}, day),
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "rate-limited"}, day)):
+            with self.subTest(kind=kind, ids=ids, said=said):
+                self.setUp()
+                self.ctx.docs[SHOW] = ShowDoc(title="Example Show", year=2017, ids=[UniqueId("tvdb", "5")] + [UniqueId("imdb", ids)] * bool(ids),
+                                              seasons=[Season(number=1, episodes=[ep])])
+                self.assertEqual(self.next_of(target, unit, kind, WEB if kind == "movie" else "", query, said), want)
 
     def test_two_versions_record_one_search(self):
         uhd = "Example Film (2017) [2160p WEB-DL x265 DDP 5.1]-GRP.mkv"

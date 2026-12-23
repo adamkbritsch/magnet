@@ -204,7 +204,7 @@ def _waits(ctx) -> str:
         return not _within(now, iso, check.WORKER_STALE_S)
     out = [job for key in (check.JOBS_KEY, search.SEARCH_JOBS_KEY) for job in (ctx.store.get(key, {}) or {}).values() if not job.get("saved")]
     silent = old(ctx.store.get(check.LAST_RESULT_KEY)) and any(old(job.get("at")) for job in out)
-    return "worker" if silent or (ctx.store.get(check.BOX_KEY) or {}).get("tasks") else ""
+    return "worker" if silent or check.box_over(ctx.store) else ""
 
 
 def ask(ctx, kind, target, unit="") -> dict:
