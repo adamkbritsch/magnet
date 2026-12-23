@@ -1,6 +1,9 @@
 """What is known about each title of the libraries the owner named: Plex's list, the play log, the .nfo files and the tags, as of one
 moment. The .nfo files and Plex's list are always today's; plays, tags and arrivals after that moment are left out.
 
+Plex is asked for lists only, never for one title itself: that makes it look at a title whose folder is newer again, and it may change
+the title's pictures.
+
 The pool is what may ever leave: a title whose one folder is an automated one. Of everything else the owner's own folders hold,
 only counts and names are told, never a folder."""
 import os
@@ -16,6 +19,8 @@ from .taste import counts, was_finished
 
 DAY = 86400
 ASKED, FEW, NAMED = (OSError, ValueError, LookupError, AttributeError, TypeError), 5, 40
+PAGE = 200                  # titles in one answer of Plex's: a whole library at once takes too much memory
+SHORT = "excludeFields=summary,tagline&excludeElements=Genre,Role,Director,Writer,Country,Image,UltraBlurColors"
 
 
 class NotKnown(Exception):
@@ -124,7 +129,8 @@ def _units(doc):
 class Gatherer:
     def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, known, wait=lambda: None):
         """get(path): Plex's answer. libraries: plays.Libraries. paths, roots() and read(folder) -> doc: the .nfo files'. tags: tag.Tags.
-        owner: Plex's account number. known: known.Known. wait(): called before each title that is asked for; it takes its time while somebody watches."""
+        owner: Plex's account number. known: known.Known. wait(): called before each show whose episodes are asked for; it takes its time while
+        somebody watches."""
         self.store, self.get, self.libraries, self.paths, self.roots, self.read = store, get, libraries, paths, roots, read
         self.tags, self.owner, self.clock, self.known, self.wait = tags, owner, clock, known, wait
 
@@ -135,10 +141,10 @@ class Gatherer:
             sections = self.libraries.numbers()
             if not self.libraries.names or len(sections) < len(self.libraries.names):
                 raise NotKnown("a library that was named isn't in Plex")
-            items = [item for section in sorted(sections)
-                     for item in self.get(f"/library/sections/{section}/all?includeGuids=1&excludeFields=summary,tagline").get("Metadata") or []
+            items = [{**item, "section": section} for section in sorted(sections) for item in self._list(section, "includeGuids=1")
                      if item.get("type") in ("movie", "show") and item.get("guid") and item.get("title")]
             self._whole(items)
+            collections = self._collections(sections)
             told = self.known.many(map(imdb_of, items))
             everybodys = counts(self.store.plays(), sections, at)
             later = [p for p in self.store.plays(at) if p["at"] > at and p["account_id"] == self.owner and was_finished(p)]
@@ -153,15 +159,34 @@ class Gatherer:
                 if (item.get("addedAt") or 0) > at or guid in titles:
                     continue
                 one = told.get(imdb_of(item))
-                item, folders = self._where(item)
+                folders = self._where(item)
                 automated = [self._automated(f) for f in folders]
                 if any(f and not auto for f, auto in zip(folders, automated)):
                     manual.add(guid)
                 titles[guid] = self._title(item, one.genres if one else (), folders, automated == [True], tuple(tags.get(guid, ())),
+                                           tuple(collections.get(item["ratingKey"], ())),
                                            self._played(item, plays.get(guid, []), after.get(guid, []), log_began, at))
         except ASKED as e:
             raise NotKnown(f"Plex gave no answer that can be used ({type(e).__name__})") from e
         return Facts(at, titles, self._own([titles[g] for g in titles if g in manual]))
+
+    def _list(self, section, what):
+        """All of one of a library's lists."""
+        out = []
+        while True:
+            page = self.get(f"/library/sections/{section}/all?{what}&{SHORT}&X-Plex-Container-Start={len(out)}&X-Plex-Container-Size={PAGE}")
+            out += (page := page.get("Metadata") or [])
+            if len(page) < PAGE:
+                return out
+
+    def _collections(self, sections):
+        """{title's key in Plex: its collections}. The library's own list names only two of a title's."""
+        out = {}
+        for section in sorted(sections):
+            for one in self.get(f"/library/sections/{section}/collection").get("Directory") or []:
+                for item in self._list(section, f"collection={one['key']}"):
+                    out.setdefault(item["ratingKey"], []).append(one["title"])
+        return out
 
     def _whole(self, items):
         """While Plex starts, or reads a library in, its list is empty or short."""
@@ -182,23 +207,19 @@ class Gatherer:
         return any(_is_automated_folder(root) for root in (*roots.movies, *roots.tv) if folder.startswith(root + "/"))
 
     def _where(self, item):
-        """(the item, its folders). One that may be in the pool is asked for itself: a list cuts its collections short, and
-        doesn't say where a show is."""
+        """The title's folders. The list doesn't say where a show is: the .nfo files do, and for one that may be in the pool its episodes,
+        as one of its folders may have no .nfo."""
         kind = item["type"]
-        if kind == "movie":
-            folders = self._targets([self.paths.from_plex(os.path.dirname(p["file"])) for _, p in _parts(item)], kind)
-        else:
-            folders = [f for f in self._targets(self.store.nfo_ids_elsewhere([g["id"] for g in item.get("Guid") or []], ""), kind) if f]
-        if (folders or kind == "movie") and not any(map(self._automated, folders)):
-            return item, folders
-        self.wait()
-        whole = self.get(f"/library/metadata/{item['ratingKey']}?includeGuids=1")["Metadata"][0]
         if kind == "show":
-            folders = self._targets([self.paths.from_plex(loc["path"]) for loc in whole["Location"]], kind)
-        return {**item, **whole}, folders
+            folders = [f for f in self._targets(self.store.nfo_ids_elsewhere([g["id"] for g in item.get("Guid") or []], ""), kind) if f]
+            if folders and not any(map(self._automated, folders)):
+                return folders
+            self.wait()
+        files = [item] if kind == "movie" else self._list(item["section"], f"type=4&show.id={item['ratingKey']}")
+        return self._targets([self.paths.from_plex(os.path.dirname(p["file"])) for one in files for _, p in _parts(one)], kind)
 
     # -- what it is ------------------------------------------------------------------------
-    def _title(self, item, words, folders, pool, tags, played):
+    def _title(self, item, words, folders, pool, tags, collections, played):
         doc, minutes = None, item.get("duration")
         if pool:
             try:
@@ -207,13 +228,12 @@ class Gatherer:
                 pass                                    # no units: nothing is known, so it stays
         units = _units(doc) if doc else {}
         size = sum(u.bytes for u in units.values()) or sum(p.get("size") or 0 for _, p in _parts(item)) or None
-        names = lambda key: tuple(t["tag"] for t in item.get(key) or [])
         seasons = None
         if item["type"] == "show":
             seasons = sum(name != "S00" for name in units) if units else item.get("childCount")
         return Title(item["guid"], item["type"], item["title"], item.get("year"), words, round(minutes / 60000) if minutes else None,
                      folders[0] if len(folders) == 1 else "", pool, size, seasons, item.get("addedAt") or 0,
-                     item["userRating"] / 2 if item.get("userRating") else None, names("Collection"), tags, units, **played)
+                     item["userRating"] / 2 if item.get("userRating") else None, collections, tags, units, **played)
 
     def whole(self, title):
         """The same title with its units, also when it isn't in the pool: gather() reads the .nfo files of the pool alone."""

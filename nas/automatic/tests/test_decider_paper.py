@@ -179,13 +179,13 @@ class Nothing(Paper):
         self.assertEqual(self.plex.asked, [])
 
     def test_a_title_the_copy_says_too_little_about_stops_it(self):
-        """Never a guess: the lists name the second film, and nothing was asked about it."""
+        """Never a guess: the library's list names the show, and nothing was asked about its episodes."""
         self.old(11, "Example Film")
         path = os.path.join(self.data, "plex.json")
         paper.save(self.fresh().gatherer, path)
-        self.old(12, "Quiet Orbit")
+        self.show(21, "Example Show")
         with open(path) as f:
-            saved = {k: self.plex.get(k) if k.startswith("/library/sections/") else v for k, v in json.load(f).items()}
+            saved = {k: self.plex.get(k) if "/all?" in k else v for k, v in json.load(f).items()}
         with open(path, "w") as f:
             json.dump(saved, f)
         fresh = self.fresh()

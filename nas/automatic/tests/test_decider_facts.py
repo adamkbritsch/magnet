@@ -5,7 +5,10 @@ import tempfile
 import unittest
 from dataclasses import replace
 from datetime import datetime, timezone
+from unittest import mock
+from urllib.parse import parse_qsl, urlsplit
 
+from automatic.decider import facts as facts_module
 from automatic.decider.clock import OwnerClock
 from automatic.decider.facts import Gatherer, NotKnown
 from automatic.decider.known import Known
@@ -26,7 +29,8 @@ def film_doc(*versions, links=()):
 
 
 class Plex:
-    """Its answers, cut as Plex cuts them: a list names two collections of a title, and no folder of a show."""
+    """Its lists, cut as Plex cuts them: they name two collections of a title, and no folder of a show. A title that is asked for
+    itself is looked at again when its folder is newer, and may get other pictures: that is a failure here."""
 
     def __init__(self):
         self.items, self.asked, self.sections = {}, [], {"Movies": "2", "TV Shows": "4", "Home Videos": "15"}
@@ -36,11 +40,23 @@ class Plex:
 
     def get(self, path):
         self.asked.append(path)
-        if path.startswith("/library/sections/"):
-            section = path.split("/")[3]
-            return {"Metadata": [{k: v[:2] if k == "Collection" else v for k, v in item.items() if k not in ("section", "Location", "userRating")}
-                                 for item in self.items.values() if item["section"] == section]}
-        return {"Metadata": [self.items[path.split("/")[3].split("?")[0]]]}
+        url = urlsplit(path)
+        _, library, sections, section, what = url.path.split("/")
+        if (library, sections) != ("library", "sections"):
+            raise AssertionError(f"more than a list was asked for: {path}")
+        q, here = dict(parse_qsl(url.query)), [item for item in self.items.values() if item["section"] == section]
+        named = lambda item: [t["tag"] for t in item.get("Collection") or ()]
+        tags = {str(700 + n): name for n, name in enumerate(sorted({name for item in here for name in named(item)}))}
+        if what == "collection":
+            return {"Directory": [{"key": key, "title": name} for key, name in tags.items()]}
+        if q.get("type") == "4":
+            rows = [{"type": "episode", "Media": [{"Part": [{"file": f"{at['path']}/Season 01/{n}.mkv"}]}]}
+                    for n, at in enumerate(self.items[q["show.id"]]["Location"])]
+        else:
+            rows = [{k: v[:2] if k == "Collection" else v for k, v in item.items() if k not in ("section", "Location")}
+                    for item in here if "collection" not in q or tags[q["collection"]] in named(item)]
+        start = int(q["X-Plex-Container-Start"])
+        return {"Metadata": rows[start:start + int(q["X-Plex-Container-Size"])]}
 
 
 class Base(unittest.TestCase):
@@ -127,7 +143,7 @@ class WhatIsRead(Base):
         t = self.one(11)
         self.assertEqual((t.kind, t.title, t.year, t.minutes, t.folder, t.volume, t.pool, t.bytes, t.added),
                          ("movie", "Example Film", 2019, 100, folder, "/queue/Disk1", True, 20 * GB, NOW - 400 * DAY))
-        self.assertEqual((t.genres, t.collections, t.stars), (("crime", "thriller", "drama"), ("One", "Two", "Three"), 4.0))
+        self.assertEqual((t.genres, t.collections, t.stars), (("crime", "thriller", "drama"), ("One", "Three", "Two"), 4.0))
 
     def test_a_title_the_catalogue_does_not_know_has_no_genres(self):
         self.film(11, "Example Film")
@@ -144,7 +160,7 @@ class WhatIsRead(Base):
         self.assertEqual((facts.own.films, facts.own.shows), (1, 1))
         self.assertNotIn("/queue", repr(facts.own))
         self.assertNotIn("plex://", repr(facts.own))
-        self.assertEqual([p for p in self.plex.asked if p.startswith("/library/metadata")], [], "nothing more is asked about his own titles")
+        self.assertEqual([p for p in self.plex.asked if "show.id" in p], [], "nothing more is asked about his own titles")
 
     def test_a_show_that_lies_in_a_manual_folder_too_is_not_in_the_pool(self):
         self.show(21, "Example Show", places=[f"{SHOWS}/Example Show (2016)", f"{OWN_SHOWS}/Example Show (2016)"])
@@ -158,6 +174,18 @@ class WhatIsRead(Base):
             facts = self.gather()
             self.assertEqual([(t.pool, t.folder) for t in facts.titles.values()], [(False, "")], elsewhere)
             self.assertEqual(facts.own.films, 0, "nor is it one of his own")
+
+    def test_a_long_list_comes_in_pages(self):
+        for n in range(5):
+            self.film(10 + n, f"Film {n}", collections=("One", "Two", "Three"))
+        with mock.patch.object(facts_module, "PAGE", 2):
+            facts = self.gather()
+        self.assertEqual([t.collections for t in facts.titles.values()], [("One", "Three", "Two")] * 5)
+
+    def test_a_show_plex_lists_no_file_of_is_not_in_the_pool(self):
+        folder = self.show(21, "Example Show")
+        self.plex.items["21"]["Location"] = []
+        self.assertEqual((self.one(21).pool, self.one(21).folder), (False, ""), folder)
 
     def test_a_show_the_index_does_not_know_is_asked_for(self):
         folder = self.show(21, "Example Show")
@@ -196,9 +224,9 @@ class WhatIsRead(Base):
         self.assertNotIn(folder, repr(self.gather()))
 
     def test_somebody_who_starts_to_watch_is_waited_for(self):
-        self.film(11, "Example Film"), self.film(12, "Quiet Orbit")
+        self.show(21, "Example Show"), self.show(22, "Quiet Orbit")
         self.gather()
-        self.assertGreaterEqual(len(self.waited), 2, "before each title that is asked for")
+        self.assertGreaterEqual(len(self.waited), 2, "before each show whose episodes are asked for")
 
 
 class Units(Base):
