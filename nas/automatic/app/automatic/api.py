@@ -141,6 +141,7 @@ class API:
         if sorter is not None:
             # Automatic's own wait out their superseeding in Seeding once they are in the library.
             sorter.automatic_done = self._finished_with
+            sorter.streaming = self.streaming
         self.seasons = seasons    # Seasons, or None: Sonarr's own folder is kept
         self.nfo = None          # nfo.watch.NfoHooks: each import queued for its .nfo; None = off
         self.nfo_api = None      # nfo.service.Nfo: the /v1/nfo routes; None = off (they answer 404)

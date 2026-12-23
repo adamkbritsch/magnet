@@ -118,11 +118,13 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         from .library_move import LibraryMove, in_flight
         from .nfo.renames import record_rename
         from .nfo.visionary import Visionary
+        copies = in_flight(sorter.relay, api.mover)
         data = env("DATA_DIR", "/data")
         shared = os.environ.get("RENAMES_COPY", "").strip()
         api.library_move = LibraryMove(
             store, paths, roots, Plex(*px, timeout=60), hooks, sonarr=sonarr, streaming=api.streaming,
-            copying=in_flight(sorter.relay, api.mover), tidying=seasons.busy if seasons else lambda: (), log=log,
+            copying=lambda folders: copies(folders) or sorter.will_replace(folders),
+            tidying=seasons.busy if seasons else lambda: (), log=log,
             visionary=Visionary(store, os.environ.get("VISIONARY_URL", ""), os.environ.get("VISIONARY_KEY", ""),
                                 follows=bool(shared), log=log),
             record=lambda old, new: record_rename(data, old, new, "organizer", "folder", copy=shared),

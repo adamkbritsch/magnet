@@ -489,11 +489,14 @@ class Startup(unittest.TestCase):
 
             def start(self):
                 started.append((self.name, self.target, self.args))
-        sorter = types.SimpleNamespace(relay_map={}, plex_map={}, relay=object(), nfo=None, torrent_for=lambda s: None,
+        relay = types.SimpleNamespace(call=lambda *a, **k: {"active": self.jobs})
+        sorter = types.SimpleNamespace(relay_map={}, plex_map={}, relay=relay, nfo=None, torrent_for=lambda s: None,
+                                       will_replace=lambda paths: "a replace" if paths == [MOVIES + "/Quiet Bay (2015)"] else "",
                                        categories=lambda: [{"kind": "tv", "folders": [TV]},
                                                            {"kind": "movies", "folders": [MOVIES]}])
         api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None,
-                                    mover=types.SimpleNamespace(nfo=None))
+                                    mover=types.SimpleNamespace(nfo=None, view=lambda: {"jobs": []}))
+        self.jobs = []
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         with mock.patch.object(main.threading, "Thread", Thread), \
@@ -532,6 +535,23 @@ class Startup(unittest.TestCase):
                              (TV + "/Quiet Bay (2015) (2015)", TV + "/Quiet Bay (2015)", "organizer", "folder"))
         self._started({**on, "VISIONARY_URL": "", "RENAMES_COPY": ""}, plex=("http://127.0.0.1:9", "token"))
         self.assertFalse(self.api.library_move.visionary.status()["on"] or self.api.library_move.visionary.follows)
+
+    def test_the_library_move_waits_for_copies_and_for_replaces_and_the_nfo_only_for_copies(self):
+        _, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true"}, ("http://127.0.0.1:9", "token"))
+        writer = next(target for name, target, _ in started if name == "nfo").__self__
+        here = MOVIES + "/Quiet Bay (2015)"
+        self.assertEqual((self.api.library_move.copying([MOVIES]), self.api.library_move.copying([here]), writer.moving([here])),
+                         ("", "a replace", ""))
+        self.jobs.append({"src": here, "dest_dir": "/queue/Disk2/movies-automated"})
+        self.assertEqual({self.api.library_move.copying([here]), writer.moving([here])}, {"a copy into it or out of it is on its way"})
+
+    def test_the_sorter_can_ask_whether_someone_watches(self):
+        from automatic.api import API
+        sorter = types.SimpleNamespace()
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""), known={})
+            api = API(gate, None, Store(os.path.join(tmp, "s.db")), "tok", ("/a/", "/b/"), sorter=sorter)
+        self.assertEqual(sorter.streaming, api.streaming)
 
     def test_start_nfo_starts_the_checker_only_with_its_switch(self):
         """The searches and the link checks, each in its own thread."""

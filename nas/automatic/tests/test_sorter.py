@@ -1343,6 +1343,36 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         self.assertEqual(len(self.relay.jobs), 1, "copied once, not to Movies as well")
 
+    def test_nothing_is_replaced_while_someone_watches(self):
+        """The old file goes when the new one has landed, and it may be the one that plays."""
+        self.relay.files = {self.OLD}
+        h, watching = "9" * 40, [True]
+        self.s.streaming = lambda: watching[0]
+        self.torrent(h, "New Film 2011 2160p WEB", [("New.Film.2011.2160p.mkv", 20 * GB)], category="Movies")
+        self.torrent("8" * 40, "Other Film 2012 1080p", [("Other.Film.2012.1080p.mkv", 8 * GB)], category="Movies")
+        self.s.replace_when_done(h, self.OLD)
+        self.s.tick()
+        entry = self.store.get("sorter.torrents")[h]
+        self.assertEqual((entry["status"], entry["why"]), ("waiting", "someone is watching on Plex"))
+        self.assertEqual([j[1] for j in self.relay.jobs], ["/seedbox/downloads/Other Film 2012 1080p"], "a new title has nothing to wait for")
+        watching[0] = False
+        self.s.tick()
+        self.assertEqual(self.relay.replaces[2], self.OLD)
+
+    def test_a_folder_waits_for_the_download_that_will_replace_something_in_it(self):
+        self.relay.files = {self.OLD}
+        h, folder = "9" * 40, "/queue/Media/Movies"
+        self.assertEqual(self.s.will_replace([folder]), "")
+        self.torrent(h, "New Film 2011 2160p WEB", [("New.Film.2011.2160p.mkv", 20 * GB)], category="Movies", done=False)
+        self.s.replace_when_done(h, self.OLD)
+        why = "a download is on its way to replace something in it"
+        self.assertEqual([self.s.will_replace([p]) for p in (folder, self.OLD, "/queue/Media/Mov", "/queue/Disk2/Movies")], [why, why, "", ""])
+        for state, still in (({"status": "waiting"}, True), ({"status": "copying"}, True), ({"status": "held"}, True),
+                             ({"status": "failed", "tries": 2}, True), ({"status": "failed", "tries": 3}, False),
+                             ({"status": "refused"}, False), ({"status": "done"}, False), ({"status": "removed"}, False)):
+            self.store.put("sorter.torrents", {h: state})
+            self.assertEqual(self.s.will_replace([folder]), why if still else "", state)
+
     def test_a_folder_is_replaced_by_the_whole_torrent_not_its_category_copy(self):
         season = "/queue/Disk2/TV-Shows/Show (2020)/Season 01"
         self.relay.dirs.add(season)

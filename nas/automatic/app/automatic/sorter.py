@@ -278,6 +278,7 @@ REPLACE_TRIES = 5
 # While Magnet asks whether a torrent replaces a lookalike on the NAS, its own copy waits:
 # until it is answered, or this long.
 ASK_HOLD = 3600
+COPY_TRIES = 3      # how often a copy that failed is tried again
 MEDIA = VIDEO + SUBTITLES + (".mp3", ".m4a", ".m4b", ".flac", ".aac", ".ogg", ".epub", ".pdf", ".mobi", ".azw3")
 
 
@@ -445,6 +446,7 @@ class Sorter:
         # Whether Automatic is finished with one of its own (in the library), so it can
         # wait in Seeding. Set by the API; until then Automatic's stay in their category.
         self.automatic_done = lambda h: False
+        self.streaming = lambda: False      # whether someone is watching on Plex; set by the API
         # query -> [{title, seeders, url}]: the seedbox's search, for replacements.
         self.finder = None
         # plexmatch.PlexMatch: whether Plex will match a Movies or TV download, asked
@@ -864,6 +866,18 @@ class Sorter:
             self._tell_plex([parent])       # so Plex sees it moved rather than missing
         # A third item is the name it lands under (a film renamed so Plex matches it).
         return [(src, together, *named) for src, _, *named in plan]
+
+    def will_replace(self, paths):
+        """Why these folders stay where they are for now, or "": a torrent's place on the NAS is chosen
+        by its path, and a copy that hasn't begun yet would not find it after a move."""
+        state = self.store.get("sorter.torrents", {})
+        for h, r in self.store.get("sorter.replace", {}).items():
+            e, target = state.get(h) or {}, r["target"]
+            over = e.get("status") in ("done", "removed", "refused") \
+                or e.get("status") == "failed" and e.get("tries", 0) >= COPY_TRIES
+            if not over and any(target == p or target.startswith(p + "/") or p.startswith(target + "/") for p in paths):
+                return "a download is on its way to replace something in it"
+        return ""
 
     def replacements(self):
         """Every standing replace decision, for Magnet's new-torrent rows -- whatever made
@@ -1331,6 +1345,10 @@ class Sorter:
         replace = entry.get("replace")
         beside = entry.get("mode") == "beside"
         if entry["status"] in ("new", "waiting"):
+            if replace and self.streaming():
+                # The old one is deleted or moved in the end, and it may be what plays.
+                self._wait(entry, h, "someone is watching on Plex")
+                return
             if replace and beside:
                 plan = self.plan_beside(t, cat, replace, entry.get("together"))
             elif replace:
@@ -1401,7 +1419,7 @@ class Sorter:
                 self.qbit.delete([h])
                 entry.update(status="removed", at=self.now())
                 self.store.event("removed", h, f"{t.get('name')}: removed from the seedbox")
-        elif entry["status"] == "failed" and self.now() - entry.get("at", 0) > 30 * 60 and entry.get("tries", 0) < 3:
+        elif entry["status"] == "failed" and self.now() - entry.get("at", 0) > 30 * 60 and entry.get("tries", 0) < COPY_TRIES:
             entry.update(status="waiting", tries=entry.get("tries", 0) + 1)
 
     # -- superseeding -------------------------------------------------------------------------
