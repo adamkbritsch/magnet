@@ -1351,7 +1351,8 @@ class NfoWriter:
         mine = set(entry.covered_by.split())
         others = {i for e in _all_entries(so.doc) if e is not entry for i in e.covered_by.split()}
         if not getattr(entry, "key", ""):       # a film's chosen link goes with it, match or not
-            own = {ln.id for ln in so.doc.links if ln.infohash == getattr(entry, "chosen", "") or "movie" in chosen_units(ln)}
+            chosen = getattr(entry, "chosen", "")
+            own = {ln.id for ln in so.doc.links if chosen and ln.infohash == chosen or "movie" in chosen_units(ln)}
             mine |= own
             others |= own if len(getattr(so.doc, "versions", [])) > 1 else set()
         carried = [copy.deepcopy(ln) for ln in so.doc.links if ln.id in mine]

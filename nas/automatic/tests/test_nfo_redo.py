@@ -61,8 +61,8 @@ class Redo(SearchFixture):
         self.done.append(("add", h, category, "stopped" if paused else "running"))
         self.there[h] = {"hash": h, "category": category, "name": "x"}
 
-    def delete(self, hs):
-        self.done.append(("delete", *hs))
+    def delete(self, hs, files=True):
+        self.done.append(("delete" if files else "delete, its files stay", *hs))
         for h in hs:
             self.there.pop(h, None)
 
@@ -249,7 +249,8 @@ class Film(Redo):
         self.ctx.sorter.no = "Quiet Bay is not on the NAS"
         self.take_off()
         self.tick(2)
-        self.assertEqual(self.done, [("add", hx(2), "Movies", "stopped"), ("delete", hx(2))], "never started")
+        self.assertEqual(self.done, [("add", hx(2), "Movies", "stopped"), ("delete, its files stay", hx(2))],
+                         "it never started: what lies at its place is another torrent's")
         self.assertEqual((self.job()["state"], self.job()["why"]), ("stopped", "Quiet Bay is not on the NAS"))
         self.tick(3)
         self.assertEqual(len(self.done), 2)

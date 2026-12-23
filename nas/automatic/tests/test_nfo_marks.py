@@ -239,6 +239,23 @@ class Chosen(Marks):
         self.send(queue.moved(new, f"{FILM}/{HD_FILE}", f"{new}/{HD_FILE}", False))
         self.assertEqual((self.links(new), self.chosen(new)), ([H1, H2], {H2: "movie"}))
 
+    def test_a_copy_without_a_choice_takes_no_link_along_as_its_own(self):
+        """The record of what another copy was made from may have no hash, and no choice is no hash either."""
+        self.lib.answers[UHD_FILE] = streams()
+        self.arrive(f"{FILM}/{UHD_FILE}")
+        t = self.film()
+        doc = self.doc()
+        name = "Quiet.Bay.2015.480p.DVDRip.x264-OTHER"
+        doc.links.append(Link(id="L9", kind="movie", name=name, status="unchecked", found=Found(how="known-record"),
+                              quality=Quality.from_release(parse_release(name))))
+        with open(self.paths.to_host(f"{t}/movie.nfo"), "wb") as f:
+            f.write(render(doc))
+        new = f"{MOVIES}/Quiet Bay Again (2015)"
+        self.put(f"{new}/{HD_FILE}")
+        os.remove(self.paths.to_host(f"{FILM}/{HD_FILE}"))
+        self.send(queue.moved(new, f"{FILM}/{HD_FILE}", f"{new}/{HD_FILE}", False))
+        self.assertEqual((self.links(), self.links(new)), ([""], [H1]))
+
     def test_a_pasted_link_comes_with_the_choice_and_an_old_one_comes_back(self):
         t = self.film(H2)
         self.send(queue.abandon(t, H2, "displaced", AT, ""))

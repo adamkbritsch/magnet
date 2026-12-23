@@ -272,7 +272,7 @@ def _hand_over(ctx, job) -> None:
     try:
         ctx.sorter.replace_when_done(h, f"{job['target']}/{job['file']}")
     except ValueError as e:
-        ctx.qbit.delete([h])                    # added here a moment ago and never started
+        ctx.qbit.delete([h], files=False)       # it never started: what lies at its place is another torrent's
         job.update(state="stopped", why=str(e))
         return
     ctx.qbit.start([h])

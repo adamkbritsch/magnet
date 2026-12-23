@@ -217,8 +217,8 @@ class QBit:
         self.post("/api/v2/torrents/stop" if self.version() >= (2, 11) else "/api/v2/torrents/pause",
                   {"hashes": "|".join(hashes)})
 
-    def delete(self, hashes):
-        self.post("/api/v2/torrents/delete", {"hashes": "|".join(hashes), "deleteFiles": "true"})
+    def delete(self, hashes, files=True):
+        self.post("/api/v2/torrents/delete", {"hashes": "|".join(hashes), "deleteFiles": "true" if files else "false"})
 
     def torrents(self, category):
         return self.get_json("/api/v2/torrents/info", {"category": category})
