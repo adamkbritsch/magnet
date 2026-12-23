@@ -1,0 +1,80 @@
+"""The owner's clock. The container runs on UTC, but the night, the calendar and "today" are the owner's."""
+import time
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+US_DAYS = "Valentine's Day=02-14|Easter=easter|Halloween=10-31|Thanksgiving=11-thu-4|Christmas=12-25"
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+AHEAD_DAYS = 56
+
+
+class OwnerClock:
+    def __init__(self, zone="", clock=time.time):
+        """zone: a name like "Europe/Berlin"; "" is UTC."""
+        try:
+            self.zone = ZoneInfo(zone) if zone else timezone.utc
+        except (ZoneInfoNotFoundError, OSError) as e:
+            raise ValueError(f"no such time zone: {zone}") from e
+        self.clock = clock
+
+    def now(self) -> datetime:
+        return datetime.fromtimestamp(self.clock(), self.zone)
+
+    def month(self) -> str:
+        return self.now().strftime("%Y-%m")
+
+    def due(self, start: str, end: str, last: str) -> str:
+        """Today's date when the wall clock is in [start, end) and the last run wasn't today, else ""."""
+        now = self.now()
+        today = now.date().isoformat()
+        return today if start <= now.strftime("%H:%M") < end and last != today else ""
+
+    def at(self, hhmm: str) -> float:
+        """That time today, as an epoch."""
+        h, m = hhmm.split(":")
+        return self.now().replace(hour=int(h), minute=int(m), second=0, microsecond=0, fold=0).timestamp()
+
+
+def _easter(year):
+    """The anonymous Gregorian algorithm."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    month, day = divmod(h + m - 7 * n + 114, 31)
+    return date(year, month, day + 1)
+
+
+def _day(rule, year):
+    """A rule of the list in one year: "easter", "12-25", or "11-thu-4" (the fourth Thursday of November)."""
+    if rule == "easter":
+        return _easter(year)
+    parts = rule.split("-")
+    if len(parts) == 3 and parts[1] in WEEKDAYS:
+        first = date(year, int(parts[0]), 1)
+        return first + timedelta(days=(WEEKDAYS.index(parts[1]) - first.weekday()) % 7 + 7 * (int(parts[2]) - 1))
+    month, day = parts
+    return date(year, int(month), int(day))
+
+
+def _when(days):
+    if days < 2:
+        return ("today", "tomorrow")[days]
+    return f"in {days} days" if days < 14 else f"in {days // 7} weeks"
+
+
+def today_line(day: date, days: str = US_DAYS) -> str:
+    """The page's line about today, as PAGES.md has it. days: "Name=rule|Name=rule"."""
+    coming = []
+    for entry in days.split("|"):
+        name, _, rule = entry.partition("=")
+        for year in (day.year, day.year + 1):
+            left = (_day(rule.strip(), year) - day).days
+            if 0 <= left <= AHEAD_DAYS:
+                coming.append((left, name.strip()))
+    season = ("Winter", "Spring", "Summer", "Autumn")[day.month % 12 // 3]
+    ahead = ", ".join(f"{name} {_when(left)}" for left, name in sorted(coming)) or "nothing special"
+    return f"{day:%A}, {day.day} {day:%B} {day.year}. {season}. Coming up: {ahead}."
