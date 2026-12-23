@@ -32,8 +32,9 @@ RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once
 SCRAPE_JOB_MAX = 2000       # infohashes per I4 scrape job
 SIZE_TOLERANCE = 0.15       # a movie's largest video file vs the NAS copy
 # Metadata checks running at once (the hub, 2026-12-23: the first 1,700 in hours, not days). A dead one holds its
-# place for METADATA_TIMEOUT_S, so 16 make about 500 an hour. They are forced: none takes a slot of qB's queue.
-AT_ONCE = 16
+# place for METADATA_TIMEOUT_S: simulated at half a second a qB call, 24 do 1,700 in 2 to 3.7 hours with 15 to 50%
+# dead (16: up to 5.4). They are forced: none takes a slot of qB's queue.
+AT_ONCE = 24
 CHECK_POLL_S = 15           # while checks run, the runner looks at them this often
 CHECK_FAST_S = 300          # while checks wait or run, the whole check tick comes every 5 minutes
 QB_BUSY = 10                # no new metadata check while the owner has this many torrents downloading

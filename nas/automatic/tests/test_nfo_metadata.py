@@ -263,8 +263,8 @@ class MetadataCheckTest(unittest.TestCase):
         self.assertEqual([(a["forced"], a["stopCondition"]) for a in self.adds()], [("true", "MetadataReceived")])
         self.assertEqual(self.qb.actions("/api/v2/torrents/setForceStart"), [])
 
-    def test_sixteen_run_at_once_and_a_finished_one_makes_room(self):
-        self.assertEqual(AT_ONCE, 16)                                # the hub, 2026-12-23: in hours, not days
+    def test_twenty_four_run_at_once_and_a_finished_one_makes_room(self):
+        self.assertEqual(AT_ONCE, 24)                                # the hub, 2026-12-23: in hours, not days
         self.assertGreater(AT_ONCE, QB_BUSY)                         # its own checks are not the owner's load
         for n in range(AT_ONCE + 2):
             self.checker.queue(h(n), magnet(n), [], 1000)
