@@ -2,10 +2,9 @@
 keeps by what a title is. The rest comes from the journal: `before`, PlexItems' records from when it left."""
 import urllib.error
 
-from .plex_items import FIELDS, UNKNOWN, _parts, differences, lost_subtitles, same_guid
+from .plex_items import UNKNOWN, _parts, differences, lost_subtitles, same_guid
 
 TAGS = {"labels": "label", "collections": "collection"}
-LOCKED = {*FIELDS.values(), "addedAt"}                      # locked again with what is put back
 PLAYED = ("movie", "episode")       # a show's or a season's plays are the sum of these
 
 
@@ -82,7 +81,8 @@ def put_back(items, section, before, now):
         tags = {field: sorted({*b[t], *a[t]}) for t, field in TAGS.items()
                 if not set(b[t]) <= set(a[t]) or field in b["locks"] and field not in a["locks"]}
         edits = {f: v for f, v in b.get("edits", {}).items() if a["edits"].get(f) != v}
-        if b["added"] and a["added"] != b["added"]:     # else it comes up as a new arrival
+        if b["added"] and (a["added"] != b["added"]     # else it comes up as a new arrival
+                           or "addedAt" in b["locks"] and "addedAt" not in a["locks"]):
             edits["addedAt"] = b["added"]
         if tags or edits:
             items.edit(section, b, a["rk"], tags, edits)
@@ -103,7 +103,6 @@ def not_as_before(items, before, now, folder):
             continue
         if b["rk"] in new:
             was = {**b, "views": b["views"] and 1 if b["type"] in PLAYED else 0,
-                   "locks": [x for x in b["locks"] if x not in LOCKED],
                    **{t: a[t] for t in TAGS if set(b[t]) <= set(a[t])}}     # more of them is no loss
             out += [f"{b['title']}: {d}" for d in differences(was, a)]
             if b["added"] and a["added"] != b["added"]:

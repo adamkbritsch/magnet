@@ -825,6 +825,11 @@ class Pictures(Base):
         self.assertEqual(self.move()["state"], "moved")
         self.assertEqual([c for c in self.plex.calls if c[0] == "post" or c[0] == "put" and "autoEmpty" not in c[1]], [])
 
+    def test_a_lock_on_a_seasons_picture_that_is_not_recorded_undoes_the_move(self):
+        self.plex.items["11"]["locks"] = ["clearLogo"]
+        self.plex.on_scan = lambda plex, path: plex.items["11"].update(locks=[])
+        self.assertIn("Season 1: a locked field came unlocked", self.move()["error"] or "")
+
     def test_the_same_picture_under_another_name_is_no_change(self):
         self.change()
         self.plex.pictures[self.NEW] = b"metadata://posters/12"
@@ -934,6 +939,31 @@ class FilmMoves(Base):
         new = [k for k, i in self.plex.items.items() if k not in ("20", "21") and i["type"] == "movie"]
         self.assertEqual(sorted(self.plex.fetch(f"/library/metadata/{k}/art") for k in new),
                          [b"metadata://art/20", b"metadata://art/21"])
+
+    def test_a_film_plex_recreates_keeps_the_locks_on_its_pictures(self):
+        self.plex.new_film_items, self.plex.items["20"]["locks"] = True, ["thumb"]
+        add = self.plex.refresh
+
+        def without_locks(section, path):
+            had = set(self.plex.items)
+            add(section, path)
+            for k in self.plex.items.keys() - had:
+                self.plex.items[k]["locks"] = []
+        self.plex.refresh = without_locks
+        got = self.move()
+        self.assertEqual((got["state"], got["note"]), ("moved", None), got)
+        new = {i["images"]["posters"]: "thumb" in i["locks"] for k, i in self.plex.items.items()
+               if k not in ("20", "21") and i["type"] == "movie"}
+        self.assertEqual(new, {"metadata://posters/20": True, "metadata://posters/21": False})
+
+    def test_a_film_plex_recreates_without_another_lock_is_rolled_back(self):
+        self.plex.new_film_items, self.plex.items["20"]["locks"] = True, ["genre"]
+
+        def unlocked(plex, path):
+            for k, i in plex.items.items():
+                i["locks"] = [] if k not in ("20", "21") else i["locks"]
+        self.plex.on_scan = unlocked
+        self.assertIn("a locked field came unlocked", self.move()["error"])
 
     def test_two_editions_that_became_one_are_rolled_back(self):
         def one(plex, path):

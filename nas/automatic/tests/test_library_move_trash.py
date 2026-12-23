@@ -481,6 +481,67 @@ class BackHome(TrashBase):
         self.plex.items["20"]["locks"] = ["genre", "title", "label", "thumb"]
         self.assertIn("Example Film: a locked field came unlocked", self.back(self.away(self.film))["note"])
 
+    def test_a_picture_he_locked_stays_locked_when_plex_shows_the_same_by_itself(self):
+        logo = {"clearLogos": "metadata://clearLogos/20"}
+        self.plex.items["20"].update(locks=["clearLogo", "thumb"], images={**self.plex.items["20"]["images"], **logo})
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        film = self.item("Example Film")
+        self.assertNotEqual(film["rk"], "20")
+        self.assertEqual(film["images"], {"posters": "metadata://posters/20", "arts": "metadata://art/20", **logo})
+        self.assertEqual(film["locks"], ["addedAt", "clearLogo", "label", "thumb"], "and nothing he had not locked")
+
+    def test_pictures_locked_in_a_show_a_season_and_an_episode_stay_locked(self):
+        for rk, field in (("10", "art"), ("11", "thumb"), ("12", "thumb")):
+            self.plex.items[rk]["locks"] = [field]
+        self.assertIsNone(self.back(self.away())["note"])
+        self.assertEqual([[x for x in self.item(t)["locks"] if x in ("art", "thumb")] for t in ("Example Show", "Season 1", "One", "Two")],
+                         [["art"], ["thumb"], ["thumb"], []])
+
+    def test_a_lock_on_a_seasons_picture_that_is_not_recorded_is_told(self):
+        self.plex.items["11"]["locks"] = ["clearLogo"]
+        self.assertIn("Season 1: a locked field came unlocked", self.back(self.away())["note"] or "")
+
+    def test_a_picture_plex_changes_just_before_it_is_locked_is_put_back(self):
+        self.plex.items["20"]["locks"] = ["thumb"]
+        got, put, late = self.away(self.film), self.plex.put, [1]
+
+        def refreshed(path):
+            if "thumb.locked" in path and late:
+                late.pop()
+                self.item("Example Film")["images"]["posters"] = "metadata://posters/other"
+            put(path)
+        self.plex.put = refreshed
+        self.assertEqual((self.back(got)["note"], late), (None, []))
+        film = self.item("Example Film")
+        self.assertEqual(self.plex.fetch(f"/library/metadata/{film['rk']}/thumb"), b"metadata://posters/20")
+        self.assertIn("thumb", film["locks"])
+
+    def test_a_picture_lock_plex_does_not_take_is_told(self):
+        self.plex.items["20"]["locks"], self.plex.refuses = ["thumb"], ("thumb.locked",)
+        self.assertEqual(self.back(self.away(self.film))["note"], "Example Film: its poster is no longer locked")
+
+    def test_a_picture_lock_plex_does_not_take_costs_the_others_nothing(self):
+        self.plex.items["20"]["locks"], self.plex.refuses = ["art", "thumb"], ("art.locked",)
+        self.assertEqual(self.back(self.away(self.film))["note"], "Example Film: its background is no longer locked")
+        self.assertIn("thumb", self.item("Example Film")["locks"])
+
+    def test_a_picture_locked_away_stays_away_or_is_told(self):
+        for now, locked, note in (("", True, None), ("metadata://clearLogos/new", False, "Example Film: its logo is no longer locked")):
+            with self.subTest(now):
+                self.setUp()
+                self.plex.items["20"]["locks"] = ["clearLogo"]
+                got = self.away(self.film)
+                for known in self.plex.known.values():
+                    for film, _, _ in known:
+                        film["images"]["clearLogos"] = now
+                self.assertEqual(self.back(got)["note"], note)
+                self.assertEqual("clearLogo" in self.item("Example Film")["locks"], locked)
+
+    def test_the_date_he_locked_stays_locked_when_plex_gives_it_the_same(self):
+        self.plex.items["20"].update(labels=[], locks=["addedAt"], added=2000)
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        self.assertEqual(self.item("Example Film")["locks"], ["addedAt"])
+
     def test_an_extra_keeps_its_mark(self):
         self.put(f"tv-automated/{SHOW}/Season 1/Featurettes/Making It.mkv")
         self.plex.items["11"]["extras"] = [{"rk": "50", "title": "Making It", "views": 1, "offset": 0,

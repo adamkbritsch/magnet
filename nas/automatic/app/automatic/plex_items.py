@@ -228,11 +228,12 @@ def same_guid(a, b):
 
 
 def differences(before, after):
-    """What an item lost or changed, in words. More of something (a lock, a subtitle, a play) is no loss."""
+    """What an item lost or changed, in words. More of something (a lock, a subtitle, a play) is no loss. The
+    pictures it was recorded with, and their locks, are no matter of this: Pictures puts them back."""
     out = [] if same_guid(before["guid"], after["guid"]) else ["its guid changed"]
     out += [f"its {f} changed" for f in ("title", "index", "parent", "edition") if before[f] != after[f]]
     out += [f"its {f} changed" for f in ("labels", "collections") if before[f] != after[f]]
-    if not set(before["locks"]) <= set(after["locks"]):
+    if not set(before["locks"]) - {FIELDS[n] for n in before["images"]} <= set(after["locks"]):
         out.append("a locked field came unlocked")
     if after["views"] < before["views"]:
         out.append("its watched mark was lost")
