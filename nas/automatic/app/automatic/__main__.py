@@ -203,15 +203,16 @@ def choose_limit():
     return "off"
 
 
-def make_decider(store, data, plex):
-    """The owner's AI, if one is connected. plex: its client, or None."""
+def make_decider(store, data, plex, catalogue):
+    """The owner's AI, if one is connected. plex: its client, or None; catalogue: what its pages say of a title's genres and score."""
     from .decider.ask import Asker
     from .decider.connect import KeyFile
+    from .decider.known import Known
     from .decider.service import Decider
     clock, zone = owner_clock()
     keys, limit = KeyFile(data), choose_limit()
     return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log,
-                   private=os.path.join(data, "decider"), owner=owner_account(), limit=limit,
+                   private=os.path.join(data, "decider"), owner=owner_account(), known=Known(catalogue), limit=limit,
                    switches={**{job: os.environ.get(f"DECIDER_{job.upper()}", "").strip().lower() == "on" for job in ("rows", "links")},
                              "choose": limit != "off"})
 
@@ -409,7 +410,7 @@ def main():
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
     px = plex_access()
     item = Plex(*px, timeout=20) if px else None
-    api.decider = make_decider(store, data, item)
+    api.decider = make_decider(store, data, item, api.catalogue)
     if api.mover:
         from .decider.goal import Goals
         api.decider.goals = Goals(store, api.mover.roots, log)

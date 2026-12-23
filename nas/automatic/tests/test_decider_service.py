@@ -668,7 +668,7 @@ class Wiring(unittest.TestCase):
                 if name not in env:
                     os.environ.pop(name, None)
             plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
-            return make_decider(Store(os.path.join(tmp, "automatic.db")), tmp, plex)
+            return make_decider(Store(os.path.join(tmp, "automatic.db")), tmp, plex, None)
 
     def test_nothing_set_is_off(self):
         d = self.made()
@@ -716,7 +716,7 @@ class TheChooseJob(unittest.TestCase):
         self.nfo = types.SimpleNamespace(paths=paths, roots=lambda: Roots(["/queue/Disk1/movies-automated"], ["/queue/Disk1/tv-automated"]),
                                          read=lambda folder: doc, streaming=lambda: False, enqueue=lambda row: True, lists=None, plex=None,
                                          sonarr=types.SimpleNamespace(get=lambda what: [{"path": "/tv1/Example Show", "monitored": True}, {"monitored": True}]))
-        self.decider = make_decider(self.store, self.tmp, self.plex)
+        self.decider = make_decider(self.store, self.tmp, self.plex, None)
 
     def get(self, path):
         if path == "/library/sections":

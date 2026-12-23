@@ -12,17 +12,17 @@ import time
 import types
 import unittest
 import urllib.request
+from dataclasses import asdict
 from datetime import datetime
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from automatic import __main__ as service
 from automatic.api import API, make_handler
-from automatic.decider.known import Known
+from automatic.catalogue import FILE, Found
 from automatic.plays import PlayLog
 from automatic.store import Store
 from fake_ai import FakeAI
-from test_decider_known import Catalogue
 from test_decider_rows import read_order
 
 ZONE = ZoneInfo("Europe/Berlin")
@@ -60,8 +60,12 @@ class WholeNight(unittest.TestCase):
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
         plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}, {"title": "Shows", "key": "4"}]}
                                      if path == "/library/sections" else {"Metadata": [SHOW]})
-        self.decider = service.make_decider(self.store, self.tmp, plex)
-        self.decider.known = Known(Catalogue(tt500=(("drama",), 7.0, 10)))
+        with open(os.path.join(self.tmp, FILE), "w") as f:
+            json.dump({"loaded": 0, "asked": ["tt500"], "sets": [], "titles": [
+                asdict(Found("tt500", "show", "Example Show", "", 2016, None, ("drama",), 50, 1, 7.0, 10, ()))]}, f)
+        api = types.SimpleNamespace(streaming=lambda: False)
+        service.start_catalogue(self.store, api, self.tmp)
+        self.decider = service.make_decider(self.store, self.tmp, plex, api.catalogue)
         self.tags = service.make_tags(self.store, None, plex)
         self.decider.clock.clock = self.tags.clock.clock = lambda: self.now
         self.rows = service.make_rows(self.decider)
