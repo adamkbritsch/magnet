@@ -59,6 +59,9 @@ class FakeLibrary:
         name = os.path.basename(relay_file)
         return name not in self.absent and self.answers.get(name) is not None
 
+    def at_hand(self, relay_file, kind):
+        return False
+
     def find(self, relay_file, kind):
         self.calls.append(relay_file)
         a = self.answers.get(os.path.basename(relay_file))
@@ -506,6 +509,29 @@ class Writer(unittest.TestCase):
                         clock=lambda: self.now, paths=self.paths, batch_folders=1)
         self.assertEqual(one.tick(), 1)
         self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
+
+    def test_a_file_that_costs_plex_one_request_counts_a_fifth(self):
+        self.w.plex_calls = 2
+        for title, at_hand, looked_up in (("Example Show", False, 2), ("Third Show", True, 10)):
+            for n in range(1, 13):
+                name = f"{title} - S01E{n:02d} - One [1080p BluRay x264]-GRP.mkv"
+                self.lib.answers[name] = streams(plex_title="One")
+                self.arrive(f"{TV}/{title} (2016)/Season 01/{name}")
+            with mock.patch.object(FakeLibrary, "at_hand", lambda self, path, kind: at_hand):
+                self.w.tick()
+            self.assertEqual(sum(title in c for c in self.lib.calls), looked_up)
+            self.store._exec("DELETE FROM nfo_queue")
+
+    def test_a_lookup_that_fails_counts_in_full(self):
+        show = f"{TV}/Example Show (2016)"
+        for n in range(1, 13):
+            name = f"Example Show - S01E{n:02d} - One [1080p BluRay x264]-GRP.mkv"
+            self.lib.answers[name] = OSError("timed out")
+            self.arrive(f"{show}/Season 01/{name}")
+        with mock.patch.object(FakeLibrary, "at_hand", lambda self, path, kind: True):
+            self.w.plex_calls = 2
+            self.w.tick()
+        self.assertEqual(len(self.lib.calls), 2, "a Plex that is down is not asked ten times")
 
     def test_a_broken_row_fails_alone_and_the_other_folders_are_written(self):
         bad = f"{MOVIES}/Film A (2015)"

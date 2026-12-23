@@ -45,6 +45,7 @@ PLEX_KINDS = ("arrival", "process")
 SPLIT_SINCE_KEY = "nfo.split_since"     # {target: when its hold began}
 SPLIT_HOLD_S = 24 * 3600
 YEARS_APART = 1              # Plex's, Sonarr's and a folder's year for one show may differ by this much
+LOOKUP_COST = 5                # the requests one Plex lookup may take; one for a file the index has
 BACKLOG_REASONS = ("sweep", "backfill", "plex-listed", "again")    # process rows that wait while someone watches on Plex
 NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind}}: entries written from the name alone
 NAME_ONLY_EVERY_S = 3600            # how often Plex's index is asked about them (it is cached an hour)
@@ -365,7 +366,7 @@ class NfoWriter:
             return 0
         now = self.clock()
         self._prune_expect(now)
-        self._budget = self.plex_calls
+        self._budget = self.plex_calls * LOOKUP_COST
         self._gone = set()              # rows a move absorbed this tick: no other folder applies them
         self._refresh_name_only(now)
         folders = {}
@@ -721,11 +722,11 @@ class NfoWriter:
             return False
         if self.plex is None or len(names) < 2:
             return False
-        if self._budget < len(names):
+        if self._budget < len(names) * LOOKUP_COST:
             return None
         common = None
         for name in names:
-            self._budget -= 1
+            self._budget -= LOOKUP_COST
             try:
                 found = self.plex.find(target.rstrip("/") + "/" + name, "movie")
             except Exception as e:
@@ -874,10 +875,13 @@ class NfoWriter:
             if tries < len(READY_WAITS_MIN):
                 if self._budget <= 0:
                     raise _Defer("queued", 0)
-                self._budget -= 1
+                kind = "show" if is_show else "movie"
+                cost = 1 if self.plex.at_hand(path, kind) else LOOKUP_COST
+                self._budget -= cost
                 try:
-                    streams = self.plex.find(path, "show" if is_show else "movie")
+                    streams = self.plex.find(path, kind)
                 except Exception as e:
+                    self._budget -= LOOKUP_COST - cost      # a Plex that is down is not asked for long
                     self.log(f"nfo: Plex lookup for {path} failed: {e}")
                     streams = None
                 if streams is None and self._plex_had_its_chance(path, disk, is_show, now):

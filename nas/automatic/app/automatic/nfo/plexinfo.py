@@ -3,6 +3,7 @@
 Plex calls use the client's own timeout (the nfo thread builds its client with timeout=10).
 Errors from Plex propagate: the writer treats them like "not ready yet" and tries again later."""
 import time
+import urllib.error
 from dataclasses import dataclass
 
 PAGE = 50
@@ -136,10 +137,20 @@ class PlexLibrary:
             self.plex.refresh(section, plex_path)
 
     def find(self, relay_file, kind):
-        """The Plex item and streams for this file, or None when Plex does not list it. The
-        newest MAX_PAGES pages of its section first (new arrivals), then the section's full
+        """The Plex item and streams for this file, or None when Plex does not list it. The full index, when a
+        fresh one has it; else the newest MAX_PAGES pages of its section (new arrivals), then the section's full
         index (a backfill of old files)."""
         plex_path = self.paths.to_plex(relay_file)
+        rating_key = self._indexed(plex_path, kind)
+        if rating_key:
+            try:
+                found = self._streams(rating_key, plex_path)
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                found = None
+            if found:
+                return found                        # else it is another item since: looked for below
         section = self.section_for(plex_path)
         if not section:
             return None
@@ -154,6 +165,15 @@ class PlexLibrary:
                 return None
         rating_key = self._full_index(section, kind).get(plex_path)
         return self._streams(rating_key, plex_path) if rating_key else None
+
+    def _indexed(self, plex_path, kind):
+        """The file's item in a full index read within the hour, without asking Plex."""
+        return next((index[plex_path] for (_, k), (when, index) in self._index.items()
+                     if k == kind and self.clock() - when <= INDEX_TTL_S and plex_path in index), None)
+
+    def at_hand(self, relay_file, kind):
+        """True when find() costs Plex one request, not up to five. Asks Plex nothing."""
+        return bool(self._indexed(self.paths.to_plex(relay_file), kind))
 
     def known_absent(self, relay_file, kind):
         """True when the section's full index (at most an hour old) has no Part for this file:

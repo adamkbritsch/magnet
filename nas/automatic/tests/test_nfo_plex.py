@@ -1,5 +1,7 @@
 """Where a file's .nfo lives, path mapping, and reading Plex (made-up paths and titles only)."""
 import unittest
+import urllib.error
+from unittest import mock
 
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.plexinfo import PlexLibrary
@@ -125,9 +127,9 @@ class Library(unittest.TestCase):
     FILE = f"{MOVIES}/Quiet Bay (2015)/Quiet Bay (2015) {{edition-IMAX}} [2160p].mkv"
     PLEX_FILE = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) {edition-IMAX} [2160p].mkv"
 
-    def lib(self, data):
+    def lib(self, data, clock=lambda: 1000.0):
         self.plex = StubPlex(data)
-        return PlexLibrary(self.plex, Paths(RELAY, PLEX, None), clock=lambda: 1000.0)
+        return PlexLibrary(self.plex, Paths(RELAY, PLEX, None), clock=clock)
 
     def test_find_returns_the_part_with_this_file_among_two_versions(self):
         other = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"
@@ -219,6 +221,43 @@ class Library(unittest.TestCase):
         self.assertTrue(lib.listed(self.FILE, "movie"))
         self.assertEqual([lib.listed(f, "movie") for f in ("/queue/Elsewhere/x.mkv",)], [False],
                          "a file outside every section is not listed (nor known absent)")
+
+    def test_a_file_the_index_has_costs_one_request(self):
+        full = {"Metadata": [item(str(i), media(f"/data/disk2/Movies/{i}.mkv")) for i in range(50)]}
+        old = item("88", media(self.PLEX_FILE, 3840, "4k", "hevc"))
+        data = {listing("1", "movie", n): full for n in range(4)}
+        data[index_page("1", "movie", 0)] = {"Metadata": full["Metadata"] + [old]}
+        data["/library/metadata/88"] = {"Metadata": [old]}
+        now = [0.0]
+        lib = self.lib(data, lambda: now[0])
+        self.assertFalse(lib.at_hand(self.FILE, "movie"))
+        lib.find(self.FILE, "movie")
+        self.plex.calls.clear()
+        self.assertTrue(lib.at_hand(self.FILE, "movie"))
+        self.assertFalse(lib.at_hand(self.FILE, "show"))
+        self.assertEqual(self.plex.calls, [], "asking that costs nothing")
+        self.assertEqual(lib.find(self.FILE, "movie").rating_key, "88")
+        self.assertEqual(self.plex.calls, ["/library/metadata/88"])
+        now[0] = 3601.0
+        self.assertFalse(lib.at_hand(self.FILE, "movie"), "the index is an hour old at most")
+
+    def test_an_item_that_left_plex_since_the_index_is_looked_for_again(self):
+        old, new = item("88", media(self.PLEX_FILE)), item("99", media(self.PLEX_FILE))
+        full = {"Metadata": [item(str(i), media(f"/data/disk2/Movies/{i}.mkv")) for i in range(50)]}
+        data = {**{listing("1", "movie", n): full for n in range(4)}, index_page("1", "movie", 0): {"Metadata": [old]},
+                "/library/metadata/88": {"Metadata": [old]}}
+        lib = self.lib(data)
+        lib.find(self.FILE, "movie")
+        self.plex.data.update({"/library/metadata/88": {}, listing("1", "movie", 0): {"Metadata": [new]},
+                               "/library/metadata/99": {"Metadata": [new]}})
+        self.assertEqual(lib.find(self.FILE, "movie").rating_key, "99")
+        gone = urllib.error.HTTPError("http://plex.invalid", 404, "Not Found", {}, None)
+        with mock.patch.object(self.plex, "get", side_effect=lambda path, get=self.plex.get:
+                               (_ for _ in ()).throw(gone) if path.endswith("/88") else get(path)):
+            self.assertEqual(lib.find(self.FILE, "movie").rating_key, "99")
+        with mock.patch.object(self.plex, "get", side_effect=OSError("timed out")) as get:
+            self.assertRaises(OSError, lib.find, self.FILE, "movie")
+            self.assertEqual(get.call_count, 1, "Plex is not asked again when it does not answer")
 
     def test_a_short_page_ends_the_search(self):
         lib = self.lib({listing("1", "movie", 0): {"Metadata": [item("5", media("/data/disk2/Movies/a.mkv"))]}})
