@@ -228,9 +228,14 @@ class Store:
                    "AND state IN ('queued','waiting')) - 0.001) WHERE target=? AND kind=? AND hash=?",
                    (target, target, kind, hash))
 
-    def nfo_due(self, now, limit):
+    def nfo_due(self, now, limit, but=()):
+        """The rows to do now, oldest first. but: kinds, and reasons of `process` rows, to leave out; they don't
+        count towards the limit."""
+        marks = ",".join("?" * len(but))
         rows = self._rows("SELECT * FROM nfo_queue WHERE state IN ('queued','waiting') AND due <= ? "
-                          "ORDER BY created, id LIMIT ?", (now, limit))
+                          f"AND kind NOT IN ({marks}) AND NOT (kind='process' AND "
+                          f"COALESCE(json_extract(body,'$.reason'),'') IN ({marks})) "
+                          "ORDER BY created, id LIMIT ?", (now, *but, *but, limit))
         for r in rows:
             r["body"] = json.loads(r["body"])
         return rows

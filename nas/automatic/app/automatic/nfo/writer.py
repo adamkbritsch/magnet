@@ -370,10 +370,8 @@ class NfoWriter:
         self._gone = set()              # rows a move absorbed this tick: no other folder applies them
         self._refresh_name_only(now)
         folders = {}
-        quiet = self._streaming()
-        for row in self.store.nfo_due(now, self.batch_folders * 50):
-            if quiet and row["kind"] == "process" and row["body"].get("reason") in BACKLOG_REASONS:
-                continue                # each write makes Plex scan its folder: not during a stream
+        wait = BACKLOG_REASONS if self._streaming() else ()     # each write makes Plex scan its folder
+        for row in self.store.nfo_due(now, self.batch_folders * 50, but=wait):
             if row["target"] in folders or len(folders) < self.batch_folders:
                 folders.setdefault(row["target"], []).append(row)
         written = 0

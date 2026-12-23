@@ -1160,6 +1160,17 @@ class Writer(unittest.TestCase):
         self.w.tick()
         self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
 
+    def test_a_long_backlog_never_hides_an_arrival_during_a_stream(self):
+        self.w = NfoWriter(self.store, lambda: Roots([MOVIES], [TV]), self.lib, self.qb, self.events.append,
+                           clock=lambda: self.now, paths=self.paths, streaming=lambda: True, batch_folders=1)
+        for n in range(60):                            # more than one tick looks at
+            t = f"{MOVIES}/Sky-Hook {n} (2011)"
+            self.store.nfo_enqueue(*queue.process(t, f"{t}/a.mkv", ("sweep", "again")[n % 2]))
+        self.lib.answers[UHD_FILE] = UHD
+        new = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)
+        self.assertEqual(self.w.tick(), 1)
+        self.assertEqual({r["target"] for r in self.rows().values() if r["state"] == "written"}, {new})
+
     def test_a_new_nfo_is_listed_before_it_is_created(self):
         created = os.path.join(self.tmp, "nfo-created.jsonl")
         self.w = NfoWriter(self.store, lambda: Roots([MOVIES], [TV]), self.lib, self.qb, self.events.append,
