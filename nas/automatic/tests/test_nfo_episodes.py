@@ -517,6 +517,14 @@ class Apply(unittest.TestCase):
         apply_list(doc, aired("S01E01", "S01E02"), TODAY)
         self.assertEqual([e.quality for e in doc.seasons[0].episodes], [MEASURED, MEASURED])
 
+    def test_a_whole_show_that_was_removed_is_still_the_target_of_its_missing_episodes(self):
+        doc = show(ep("S01E01", replace(MEASURED), on_nas=False))
+        apply_list(doc, aired("S01E01", "S01E02", "S02E01"), TODAY)
+        for key in ("S01E02", "S02E01"):
+            q = self.entry(doc, key).quality
+            self.assertEqual((q.resolution, q.source), (MEASURED.resolution, MEASURED.source), key)
+            self.assertEqual((q.runtime, q.audio_languages), ("", ""), "only a file has been measured")
+
     def test_a_master_that_was_removed_keeps_what_it_was_made_from(self):
         made = MadeFrom(release="Example.Show.S01E02.1080p.WEB-DL-GRP", by="Visionary")
         doc = show(ep("S01E01"), ep("S01E02", WEB, on_nas=False, made_from=made))

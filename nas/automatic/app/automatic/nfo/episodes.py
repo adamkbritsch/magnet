@@ -434,7 +434,7 @@ def _apply(doc, lst, today, pins, others, carries):
     for s in doc.seasons:
         s.episodes = [e for e in s.episodes if stays(e)]
     off = [e for e in _entries(doc) if not e.on_nas]
-    shows = _target_quality([e for e in _entries(doc) if e.on_nas] or held)
+    shows = _target_quality([e for e in _entries(doc) if e.on_nas] or held or [e for e in off if not _made_here(e)])
     targets = {}
 
     def target(number):
