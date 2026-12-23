@@ -52,3 +52,14 @@ def is_extra_video(name):
     base = name.replace("\\", "/").rsplit("/", 1)[-1]
     stem = base.rsplit(".", 1)[0] if "." in base else base
     return bool(SAMPLE.search(base) or EXTRA_NAME.search(stem) or stem.lower() in EXTRA_WORDS)
+
+
+# ---- the organizer (organize_plan.py, organize_run.py) ------------------------------------------
+# Why a film stays where it is, the first that applies.
+HOLD_REASONS = ("visionary-master", "visionary-busy", "recent", "two-track-idx", "unidentified", "year-mismatch",
+                "name-shared", "folder-taken", "target-exists", "other-volume", "same-name-parent", "changed", "gone",
+                "mkdir-failed", "interrupted")
+SETTLE_S = 15 * 60                      # a file that changed since may still be being written
+SIDECAR_SEPS = (".", "-", " ")          # what follows a video's name in its sidecar's
+NOT_SIDECAR_PREFIXES = ("._", ".plexify-", ".magnet-moving-")
+NOT_SIDECAR_SUFFIXES = (".part", ".tmp", ".magnet-tmp", ".ug-tmp")
