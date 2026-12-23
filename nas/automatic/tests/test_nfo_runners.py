@@ -83,10 +83,9 @@ class FakeRelay:
 
     def call(self, method, path, params=None, body=None):
         self.calls.append((path, (body or params or {}).get("path")))
-        if path == "v1/rename":
-            src = body["path"]
-            self.files[src.rsplit("/", 1)[0] + "/" + body["new_name"]] = self.files.pop(src)
-        elif path == "v1/delete":
+        if path == "v1/rename":                             # the real one's words (guards.validate_rename)
+            raise RelayError('POST v1/rename: 400 {"error": "the seedbox is read-only -- transfer it and rename the copy"}')
+        if path == "v1/delete":
             self.files.pop(body["path"], None)
         return {}
 
@@ -189,16 +188,16 @@ class CheckRunnerTest(unittest.TestCase):
         self.assertEqual(search.tick(self.ctx), 60)
         self.assertEqual((self.ctx.relay.calls, self.ctx.rows), ([], []))
 
-    def test_due_links_go_up_as_part_files_then_renamed(self):
+    def test_due_links_go_up_as_a_job_under_its_own_name(self):
         self.ctx.store.links = [row(MOVIE, "L1", 1, checked=ago(days=8), u=uri(1, "udp://a.example.invalid:80")),
                                 row(MOVIE, "L2", 2, checked=ago(days=1)),
                                 row(OTHER, "L1", 1, checked="", covers="")]
         self.assertEqual(check.tick(self.ctx), check.TICK_S)
         uploads = [p for k, p in self.ctx.relay.calls if k == "upload"]
         self.assertEqual(len(uploads), 1)
-        self.assertTrue(uploads[0].startswith(WORKER_ROOT + "/jobs/") and uploads[0].endswith(".json.part"))
+        self.assertTrue(uploads[0].startswith(WORKER_ROOT + "/jobs/") and uploads[0].endswith(".json"))
         [(path, job)] = self.ctx.relay.job_files().items()
-        self.assertEqual(path, uploads[0][:-len(".part")])
+        self.assertEqual(path, uploads[0])
         self.assertEqual(job["kind"], "scrape")
         self.assertEqual(job["items"], [{"infohash": hx(1), "trackers": ["udp://a.example.invalid:80"]}])
         jobs = self.ctx.store.get(JOBS_KEY)

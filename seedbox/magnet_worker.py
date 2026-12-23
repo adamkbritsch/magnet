@@ -33,6 +33,7 @@ import urllib.request
 
 RUN_BUDGET_S = 240          # finish well inside the loop's `timeout 285`
 JOBS_WAIT = 75              # a run's exit code when jobs are left: the loop then rests 20 s, after any other 5 minutes
+HALF_S = 120                # a job younger than this that is no JSON yet is still being written
 TASKS_WAIT_ABOVE = 125      # the account's cap is 150 tasks (threads too): above this no job starts
 _TASK_FILES = ("/sys/fs/cgroup/pids.current", "/sys/fs/cgroup/pids/pids.current")
 LOG_NAME = "worker.log"     # where the loop appends each run's output
@@ -953,6 +954,14 @@ def _next_job(root, taken):
     return min(paths, key=order, default=None)
 
 
+def _still_coming(path):
+    """Is a job that can't be read a new one, or gone? It comes up under its own name: the next run looks again."""
+    try:
+        return time.time() - os.path.getmtime(path) < HALF_S
+    except OSError:
+        return True
+
+
 def _settle(path, state):
     """A job that is done: its file goes. One that can't be removed is remembered, so it never runs again, holds up no
     other job and is no work that waits; the next run tries to remove it again."""
@@ -1005,7 +1014,8 @@ def main(root, now=time.time):
                 if not isinstance(job, dict):
                     raise ValueError("job is not an object")
             except (OSError, ValueError):
-                os.replace(path, path + ".bad")
+                if not _still_coming(path):
+                    os.replace(path, path + ".bad")
                 continue
             job.setdefault("id", stem)
             _write_json(result, run_job(job, state, deadline, run, root))

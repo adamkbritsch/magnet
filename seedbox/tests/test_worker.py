@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -253,12 +254,26 @@ class JobLoopTest(unittest.TestCase):
     def test_bad_json_job_is_moved_aside(self):
         root = self.root
         write(root, "jobs/j2.json", None, raw="{not json")
+        old = time.time() - magnet_worker.HALF_S - 1
+        os.utime(os.path.join(root, "jobs/j2.json"), (old, old))
         write(root, "jobs/j3.json", {"id": "j3", "kind": "scrape", "items": []})
         magnet_worker.main(root)
         self.assertTrue(exists(root, "jobs/j2.json.bad"))
         self.assertFalse(exists(root, "jobs/j2.json"))
         self.assertFalse(exists(root, "results/j2.json"))
         self.assertTrue(exists(root, "results/j3.json"))
+
+    def test_a_job_still_being_written_waits_for_the_next_run(self):
+        """The relay can't rename on the seedbox, so a job comes up under its own name, and may be read half done."""
+        whole = json.dumps({"id": "j2", "kind": "scrape", "items": []})
+        write(self.root, "jobs/j2.json", None, raw=whole[:20])
+        write(self.root, "jobs/j3.json", {"id": "j3", "kind": "scrape", "items": []})
+        self.assertEqual(magnet_worker.main(self.root), magnet_worker.JOBS_WAIT, "it is looked at again soon")
+        self.assertTrue(exists(self.root, "jobs/j2.json"))
+        self.assertTrue(exists(self.root, "results/j3.json"), "the others don't wait for it")
+        write(self.root, "jobs/j2.json", None, raw=whole)
+        self.assertEqual(magnet_worker.main(self.root), 0)
+        self.assertTrue(exists(self.root, "results/j2.json"))
 
 
 H = "ab" * 20

@@ -767,10 +767,8 @@ def new_job_id(prefix):
 
 
 def put_job(ctx, job) -> None:
-    """Up as jobs/<id>.json.part, then renamed: the worker never reads half a file."""
-    part = f"{WORKER_ROOT}/jobs/{job['id']}.json.part"
-    ctx.relay.upload(part, json.dumps(job).encode())
-    ctx.relay.call("POST", "v1/rename", body={"path": part, "new_name": f"{job['id']}.json"})
+    """Up under its own name: the relay renames nothing on the seedbox. The worker leaves one it can't read yet."""
+    ctx.relay.upload(f"{WORKER_ROOT}/jobs/{job['id']}.json", json.dumps(job).encode())
 
 
 def fetch_result(ctx, job_id):
