@@ -1,0 +1,131 @@
+{
+ "today": "Sunday, 25 April 2027. Spring. Coming up: nothing special.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "record": [
+  "In front in the last 8 weeks: 171 titles. Finished 10, started 5, never played 156.",
+  "By main genre, played of put in front: drama 0 of 43, crime 5 of 32, comedy 4 of 27, action 2 of 23, adventure 2 of 18, science fiction 1 of 15, horror 0 of 6."
+ ],
+ "given": [
+  "Winter at Corvane | film | drama | 9 | never played",
+  "Eleven Quiet Dogs | film | drama | 8 | never played",
+  "Grey Harvest | film | drama | 8 | never played",
+  "Moss and Iron | film | drama, history | 7 | never played",
+  "Vale of Tin | film | drama | 6 | never played",
+  "Harrow Street | film | crime | 6 | finished",
+  "The Orchard Thief | film | comedy | 6 | finished",
+  "The Salt Cartographer | film | adventure | 5 | finished",
+  "Port Selwyn | film | mystery | 5 | finished",
+  "Bright Engines | film | action | 5 | never played",
+  "Tall Grass County | show | drama | 14 | never played",
+  "The Aldermen | show | drama, history | 13 | never played",
+  "Low Harbour Radio | show | mystery, drama | 12 | never played",
+  "Cold Ledger | show | crime, drama | 11 | never played",
+  "Outpost Merrin | show | science fiction | 11 | never played",
+  "Low Tide Detectives | show | crime, comedy | 10 | watching",
+  "The Supper Shift | show | comedy | 10 | finished",
+  "Harbour Nine | show | crime | 9 | never played",
+  "Parsons & Vale | show | comedy | 8 | stopped",
+  "Kestrel Yard | show | action | 8 | never played"
+ ],
+ "out": [],
+ "lists": {
+  "lately": [
+   {
+    "title": "Low Tide Detectives",
+    "year": "2014",
+    "genres": "crime, comedy",
+    "what they did": "watching",
+    "id": 2
+   },
+   {
+    "title": "Port Selwyn",
+    "year": "1974",
+    "genres": "mystery",
+    "what they did": "finished",
+    "id": 3
+   },
+   {
+    "title": "Signal from Ostra",
+    "year": "2021",
+    "genres": "science fiction",
+    "what they did": "finished",
+    "id": 1
+   }
+  ],
+  "messages": [
+   {
+    "when": "5 weeks ago",
+    "title": "Are dramas not your thing right now?",
+    "their answer": "closed it"
+   }
+  ]
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "send",
+   "title",
+   "text",
+   "titles",
+   "answers"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "send": {
+    "type": "string",
+    "enum": [
+     "nothing",
+     "a question"
+    ]
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "text": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "string",
+     "maxLength": 280
+    }
+   },
+   "titles": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3
+     ]
+    }
+   },
+   "answers": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 2,
+    "items": {
+     "type": "string",
+     "maxLength": 24
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,47 @@
+# Today
+
+Sunday, 19 September 2027. Autumn. Coming up: Halloween in 6 weeks.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+- 2027-04-11: "no horror please"
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.
+- Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 5 of 8, horror 3 of 3.
+- Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.
+- Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season.
+
+# What stands out
+
+- horror: they said no to it on 11 April. In the last two weeks they finished 3.
+
+# Your record
+
+In front in the last 8 weeks: 168 titles. Finished 11, started 5, never played 152.
+By main genre, played of put in front: drama 2 of 37, crime 4 of 31, comedy 3 of 26, action 2 of 24, adventure 2 of 19, science fiction 2 of 15, horror 0 of 7, western 0 of 5.
+
+# The last two weeks
+
+id | title | year | genres | what they did
+2 | What the Ferryman Saw | 2022 | horror, mystery | finished
+3 | Ash Lantern | 1981 | horror | finished
+1 | The Hollow Choir | 2018 | horror | finished
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "send": "a question", "title": "...", "text": ["..."], "titles": [], "answers": ["...", "..."]}
+
+- `send`: "nothing" or "a question".
+- `title`: at most 60 characters.
+- `text`: 1 to 3 paragraphs of at most 280 characters each, in full sentences.
+- `titles`: ids from the page, up to 3, only of titles your text names.
+- `answers`: two, at most 24 characters each.
+- To send nothing: {"what_matters": "...", "send": "nothing", "title": "", "text": [], "titles": [], "answers": []}

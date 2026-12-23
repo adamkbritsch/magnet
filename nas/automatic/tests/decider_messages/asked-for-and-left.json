@@ -1,0 +1,178 @@
+{
+ "today": "Sunday, 27 June 2027. Summer. Coming up: nothing special.",
+ "viewer": {
+  "words": [
+   "2027-04-18: \"more old westerns please\""
+  ],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 5 of 8.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "record": [
+  "In front in the last 8 weeks: 166 titles. Finished 10, started 5, never played 151.",
+  "By main genre, played of put in front: crime 4 of 30, drama 3 of 29, comedy 3 of 25, action 2 of 22, adventure 2 of 17, western 0 of 16, science fiction 1 of 13."
+ ],
+ "given": [
+  "Three Mules to Carrizo | film | western | 11 | never played",
+  "Long Shadow at Pell | film | western | 10 | never played",
+  "The Dry Fork Gang | film | western | 9 | never played",
+  "Wire Across the Mesa | film | western | 8 | never played",
+  "Six Miles to Pruitt | film | western | 7 | never played",
+  "The Orchard Thief | film | comedy | 8 | never played",
+  "Harrow Street | film | crime | 6 | finished",
+  "The Salt Cartographer | film | adventure | 5 | finished",
+  "Vale of Tin | film | drama | 5 | finished",
+  "Port Selwyn | film | mystery | 5 | finished",
+  "Outpost Merrin | show | science fiction | 14 | never played",
+  "Tall Grass County | show | drama | 13 | never played",
+  "The Supper Shift | show | comedy | 12 | never played",
+  "Harbour Nine | show | crime | 12 | never played",
+  "Low Tide Detectives | show | crime, comedy | 11 | watching",
+  "Cold Ledger | show | crime, drama | 10 | never played",
+  "Parsons & Vale | show | comedy | 9 | stopped",
+  "Low Harbour Radio | show | mystery, drama | 9 | never played",
+  "The Aldermen | show | drama, history | 8 | never played",
+  "Kestrel Yard | show | action | 8 | never played"
+ ],
+ "out": [
+  [
+   "western",
+   "western: they asked for it on 18 April. You put 16 titles in front in the last 8 weeks, and none was played."
+  ]
+ ],
+ "lists": {
+  "front": [
+   {
+    "title": "The Dry Fork Gang",
+    "kind": "film",
+    "genres": "western",
+    "nights in front": "9",
+    "what happened": "never played",
+    "id": 1
+   },
+   {
+    "title": "Six Miles to Pruitt",
+    "kind": "film",
+    "genres": "western",
+    "nights in front": "7",
+    "what happened": "never played",
+    "id": 6
+   },
+   {
+    "title": "Three Mules to Carrizo",
+    "kind": "film",
+    "genres": "western",
+    "nights in front": "11",
+    "what happened": "never played",
+    "id": 3
+   },
+   {
+    "title": "Long Shadow at Pell",
+    "kind": "film",
+    "genres": "western",
+    "nights in front": "10",
+    "what happened": "never played",
+    "id": 5
+   },
+   {
+    "title": "Wire Across the Mesa",
+    "kind": "film",
+    "genres": "western",
+    "nights in front": "8",
+    "what happened": "never played",
+    "id": 8
+   }
+  ],
+  "lately": [
+   {
+    "title": "Low Tide Detectives",
+    "year": "2014",
+    "genres": "crime, comedy",
+    "what they did": "watching",
+    "id": 4
+   },
+   {
+    "title": "Port Selwyn",
+    "year": "1974",
+    "genres": "mystery",
+    "what they did": "finished",
+    "id": 7
+   },
+   {
+    "title": "Signal from Ostra",
+    "year": "2021",
+    "genres": "science fiction",
+    "what they did": "finished",
+    "id": 2
+   }
+  ]
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "send",
+   "title",
+   "text",
+   "titles",
+   "answers"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "send": {
+    "type": "string",
+    "enum": [
+     "nothing",
+     "a question"
+    ]
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "text": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "string",
+     "maxLength": 280
+    }
+   },
+   "titles": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ]
+    }
+   },
+   "answers": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 2,
+    "items": {
+     "type": "string",
+     "maxLength": 24
+    }
+   }
+  }
+ }
+}

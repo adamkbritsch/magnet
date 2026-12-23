@@ -1,0 +1,218 @@
+{
+ "today": "Sunday, 26 September 2027. Autumn. Coming up: Halloween in 5 weeks.",
+ "viewer": {
+  "words": [
+   "2027-04-11: \"no horror please\""
+  ],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 5 of 8, horror 3 of 3.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "record": [
+  "In front in the last 8 weeks: 171 titles. Finished 10, started 5, never played 156.",
+  "By main genre, played of put in front: drama 0 of 43, crime 5 of 32, comedy 4 of 27, action 2 of 23, adventure 2 of 18, science fiction 1 of 15, horror 0 of 6."
+ ],
+ "given": [
+  "Winter at Corvane | film | drama | 9 | never played",
+  "Eleven Quiet Dogs | film | drama | 8 | never played",
+  "Grey Harvest | film | drama | 8 | never played",
+  "Moss and Iron | film | drama, history | 7 | never played",
+  "Vale of Tin | film | drama | 6 | never played",
+  "Harrow Street | film | crime | 6 | finished",
+  "The Orchard Thief | film | comedy | 6 | finished",
+  "The Salt Cartographer | film | adventure | 5 | finished",
+  "Port Selwyn | film | mystery | 5 | finished",
+  "Bright Engines | film | action | 5 | never played",
+  "Tall Grass County | show | drama | 14 | never played",
+  "The Aldermen | show | drama, history | 13 | never played",
+  "Low Harbour Radio | show | mystery, drama | 12 | never played",
+  "Cold Ledger | show | crime, drama | 11 | never played",
+  "Outpost Merrin | show | science fiction | 11 | never played",
+  "Low Tide Detectives | show | crime, comedy | 10 | watching",
+  "The Supper Shift | show | comedy | 10 | finished",
+  "Harbour Nine | show | crime | 9 | never played",
+  "Parsons & Vale | show | comedy | 8 | stopped",
+  "Kestrel Yard | show | action | 8 | never played"
+ ],
+ "out": [
+  [
+   "drama",
+   "drama: you put 43 titles in front in the last 8 weeks, and none was played. Of the other kinds they played 14."
+  ],
+  [
+   "horror",
+   "horror: they said no to it on 11 April. In the last two weeks they finished 3."
+  ]
+ ],
+ "lists": {
+  "front": [
+   {
+    "title": "Grey Harvest",
+    "kind": "film",
+    "genres": "drama",
+    "nights in front": "8",
+    "what happened": "never played",
+    "id": 2
+   },
+   {
+    "title": "Tall Grass County",
+    "kind": "show",
+    "genres": "drama",
+    "nights in front": "14",
+    "what happened": "never played",
+    "id": 4
+   },
+   {
+    "title": "Eleven Quiet Dogs",
+    "kind": "film",
+    "genres": "drama",
+    "nights in front": "8",
+    "what happened": "never played",
+    "id": 10
+   },
+   {
+    "title": "Low Harbour Radio",
+    "kind": "show",
+    "genres": "mystery, drama",
+    "nights in front": "12",
+    "what happened": "never played",
+    "id": 6
+   },
+   {
+    "title": "Cold Ledger",
+    "kind": "show",
+    "genres": "crime, drama",
+    "nights in front": "11",
+    "what happened": "never played",
+    "id": 9
+   },
+   {
+    "title": "Vale of Tin",
+    "kind": "film",
+    "genres": "drama",
+    "nights in front": "6",
+    "what happened": "never played",
+    "id": 11
+   },
+   {
+    "title": "Moss and Iron",
+    "kind": "film",
+    "genres": "drama, history",
+    "nights in front": "7",
+    "what happened": "never played",
+    "id": 5
+   },
+   {
+    "title": "The Aldermen",
+    "kind": "show",
+    "genres": "drama, history",
+    "nights in front": "13",
+    "what happened": "never played",
+    "id": 7
+   },
+   {
+    "title": "Winter at Corvane",
+    "kind": "film",
+    "genres": "drama",
+    "nights in front": "9",
+    "what happened": "never played",
+    "id": 3
+   }
+  ],
+  "lately": [
+   {
+    "title": "Ash Lantern",
+    "year": "1981",
+    "genres": "horror",
+    "what they did": "finished",
+    "id": 12
+   },
+   {
+    "title": "The Hollow Choir",
+    "year": "2018",
+    "genres": "horror",
+    "what they did": "finished",
+    "id": 1
+   },
+   {
+    "title": "What the Ferryman Saw",
+    "year": "2022",
+    "genres": "horror, mystery",
+    "what they did": "finished",
+    "id": 8
+   }
+  ]
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "send",
+   "title",
+   "text",
+   "titles",
+   "answers"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "send": {
+    "type": "string",
+    "enum": [
+     "nothing",
+     "a question"
+    ]
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "text": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "string",
+     "maxLength": 280
+    }
+   },
+   "titles": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ]
+    }
+   },
+   "answers": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 2,
+    "items": {
+     "type": "string",
+     "maxLength": 24
+    }
+   }
+  }
+ }
+}

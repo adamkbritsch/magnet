@@ -52,9 +52,10 @@ def _names(text):
     return [" ".join(name.split()) for name in names.split(",")]
 
 
-def _all_columns():
-    found = {KEPT_HEAD: _names(KEPT_COLUMNS)}
-    for entry in re.findall(r"^- `# (.+(?:\n(?!- |\n).*)*)", PAGES, re.M):
+def columns_in(text):
+    """{a section: its columns}, for each that one of the hub's texts gives any."""
+    found = {}
+    for entry in re.findall(r"^- `# (.+(?:\n(?!- |\n).*)*)", text, re.M):
         head, colon, names = entry.partition("`: ")
         if colon:
             found[head] = _names(names)
@@ -86,7 +87,7 @@ def _all_lists(job):
     return out
 
 
-COLUMNS = _all_columns()
+COLUMNS = {KEPT_HEAD: _names(KEPT_COLUMNS), **columns_in(PAGES)}
 GUIDES = {job: re.findall(r"`(\w+)\.md`", names) for job, names in re.findall(r"^\| (\w+) \| (`.*`) \|$", PAGES, re.M)}
 HEADS = {job: _all_heads(job) for job in GUIDES}
 LISTS = {job: _all_lists(job) for job in GUIDES}
@@ -183,9 +184,12 @@ def _cell(column, row):
     return one_line(value)
 
 
-def table(head, rows):
-    cols = columns(head)
+def table_of(cols, rows):
     return "\n".join([" | ".join(cols), *(" | ".join(_cell(c, row) for c in cols).rstrip() for row in rows)])
+
+
+def table(head, rows):
+    return table_of(columns(head), rows)
 
 
 def _known(job, lists):
@@ -219,6 +223,12 @@ def _form_words(job, lists, only):
     return "\n".join(out)
 
 
+def opening(today, viewer):
+    """The first sections of every page."""
+    said = {name: "\n".join(f"- {one_line(line, OWN_LINE)}" for line in lines) or "Nothing yet." for name, lines in zip(("words", "counted"), viewer)}
+    return [f"# Today\n\n{today}", re.sub(r"\{(words|counted)\}", lambda m: said[m[1]], _read("forms/viewer.md")).strip()]
+
+
 def page(job, today, viewer, lists, parts=None, only=None):
     """today: today_line; viewer: (the owner's own lines, the counted ones); lists: {the form's name: numbered rows}; parts: {heading of any
     other section: text, rows, or several of those}. What is empty is left out. only: the parts of the form that take ids and stay."""
@@ -226,8 +236,7 @@ def page(job, today, viewer, lists, parts=None, only=None):
     parts = {**(parts or {}), **{LISTS[job][name]: rows for name, rows in lists.items()}}
     if odd := set(parts) - set(HEADS[job]):
         raise ValueError(f"the {job} page has no section {sorted(odd)[0]}")
-    said = {name: "\n".join(f"- {one_line(line, OWN_LINE)}" for line in lines) or "Nothing yet." for name, lines in zip(("words", "counted"), viewer)}
-    out = [f"# Today\n\n{today}", re.sub(r"\{(words|counted)\}", lambda m: said[m[1]], _read("forms/viewer.md")).strip()]
+    out = opening(today, viewer)
     for head in HEADS[job]:
         some = parts.get(head) or ""
         texts = [table(head, one) if isinstance(one, list) else one for one in (some if isinstance(some, tuple) else (some,)) if one]

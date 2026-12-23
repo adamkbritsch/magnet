@@ -1,0 +1,13 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["what_matters", "send", "title", "text", "titles", "answers"],
+ "properties": {
+  "what_matters": {"type": "string", "maxLength": 400},
+  "send": {"type": "string", "enum": ["nothing", "a question"]},
+  "title": {"type": "string", "maxLength": 60},
+  "text": {"type": "array", "minItems": 0, "maxItems": 3, "items": {"type": "string", "maxLength": 280}},
+  "titles": {"type": "array", "minItems": 0, "maxItems": 3, "items": {"type": "integer", "enum": ["@titles"]}},
+  "answers": {"type": "array", "minItems": 0, "maxItems": 2, "items": {"type": "string", "maxLength": 24}}
+ }
+}

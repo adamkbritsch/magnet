@@ -1,0 +1,123 @@
+{
+ "today": "Sunday, 10 October 2027. Autumn. Coming up: Halloween in 3 weeks, Thanksgiving in 6 weeks.",
+ "viewer": {
+  "words": [],
+  "counted": [
+   "In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.",
+   "Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 5 of 8.",
+   "Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.",
+   "Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season."
+  ]
+ },
+ "record": [
+  "In front in the last 8 weeks: 62 titles. Finished 4, started 2, never played 56."
+ ],
+ "given": [
+  "The Hollow Choir | film | horror | 2 | never played",
+  "Ash Lantern | film | horror | 1 | never played",
+  "Cellar Song | film | horror, mystery | 1 | never played",
+  "What the Ferryman Saw | film | horror | 2 | never played",
+  "The Ninth Lodger | film | horror | 1 | never played",
+  "Harrow Street | film | crime | 3 | finished",
+  "Cinder Road | film | crime | 3 | never played",
+  "The Salt Cartographer | film | adventure | 2 | finished",
+  "Vale of Tin | film | drama | 2 | finished",
+  "The Quarry Line | film | adventure | 2 | never played",
+  "Outpost Merrin | show | science fiction | 4 | never played",
+  "Tall Grass County | show | drama | 4 | never played",
+  "The Supper Shift | show | comedy | 4 | never played",
+  "Harbour Nine | show | crime | 4 | never played",
+  "Low Tide Detectives | show | crime, comedy | 3 | watching",
+  "Cold Ledger | show | crime, drama | 3 | never played",
+  "Parsons & Vale | show | comedy | 3 | stopped",
+  "Low Harbour Radio | show | mystery, drama | 3 | never played",
+  "The Aldermen | show | drama, history | 2 | never played",
+  "Kestrel Yard | show | action | 2 | never played"
+ ],
+ "out": [],
+ "lists": {
+  "lately": [
+   {
+    "title": "Low Tide Detectives",
+    "year": "2014",
+    "genres": "crime, comedy",
+    "what they did": "watching",
+    "id": 2
+   },
+   {
+    "title": "Port Selwyn",
+    "year": "1974",
+    "genres": "mystery",
+    "what they did": "finished",
+    "id": 3
+   },
+   {
+    "title": "Signal from Ostra",
+    "year": "2021",
+    "genres": "science fiction",
+    "what they did": "finished",
+    "id": 1
+   }
+  ]
+ },
+ "form": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "what_matters",
+   "send",
+   "title",
+   "text",
+   "titles",
+   "answers"
+  ],
+  "properties": {
+   "what_matters": {
+    "type": "string",
+    "maxLength": 400
+   },
+   "send": {
+    "type": "string",
+    "enum": [
+     "nothing",
+     "a question"
+    ]
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "text": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "string",
+     "maxLength": 280
+    }
+   },
+   "titles": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 3,
+    "items": {
+     "type": "integer",
+     "enum": [
+      1,
+      2,
+      3
+     ]
+    }
+   },
+   "answers": {
+    "type": "array",
+    "minItems": 0,
+    "maxItems": 2,
+    "items": {
+     "type": "string",
+     "maxLength": 24
+    }
+   }
+  }
+ }
+}

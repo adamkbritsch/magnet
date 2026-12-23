@@ -1,0 +1,60 @@
+# Today
+
+Sunday, 14 March 2027. Spring. Coming up: Easter in 2 weeks.
+
+# Who is watching
+
+## In their own words
+
+The newest first. These win over everything below, and over the guides.
+
+Nothing yet.
+
+## What Magnet counted
+
+- In a normal week: 2 films and 8 episodes. In the last two weeks: 3 films and 10 episodes.
+- Films by genre, finished of started: adventure 12 of 13, science fiction 9 of 10, crime 7 of 9, comedy 6 of 8, drama 2 of 8.
+- Length: finishes 9 of 10 films under 2 hours, 4 of 10 over 2 hours 30.
+- Pace with a show: usually 5 episodes a week, and 6 of 10 shows reach a second season.
+
+# What stands out
+
+- drama: you put 43 titles in front in the last 8 weeks, and none was played. Of the other kinds they played 14.
+
+# What you put in front
+
+id | title | kind | genres | nights in front | what happened
+2 | Grey Harvest | film | drama | 8 | never played
+4 | Tall Grass County | show | drama | 14 | never played
+10 | Eleven Quiet Dogs | film | drama | 8 | never played
+6 | Low Harbour Radio | show | mystery, drama | 12 | never played
+9 | Cold Ledger | show | crime, drama | 11 | never played
+11 | Vale of Tin | film | drama | 6 | never played
+5 | Moss and Iron | film | drama, history | 7 | never played
+7 | The Aldermen | show | drama, history | 13 | never played
+3 | Winter at Corvane | film | drama | 9 | never played
+
+# Your record
+
+In front in the last 8 weeks: 171 titles. Finished 10, started 5, never played 156.
+By main genre, played of put in front: drama 0 of 43, crime 5 of 32, comedy 4 of 27, action 2 of 23, adventure 2 of 18, science fiction 1 of 15, horror 0 of 6.
+
+# The last two weeks
+
+id | title | year | genres | what they did
+12 | Port Selwyn | 1974 | mystery | finished
+1 | Signal from Ostra | 2021 | science fiction | finished
+8 | Low Tide Detectives | 2014 | crime, comedy | watching
+
+# Your form
+
+Answer with one JSON object in this shape, and nothing around it:
+
+{"what_matters": "...", "send": "a question", "title": "...", "text": ["..."], "titles": [], "answers": ["...", "..."]}
+
+- `send`: "nothing" or "a question".
+- `title`: at most 60 characters.
+- `text`: 1 to 3 paragraphs of at most 280 characters each, in full sentences.
+- `titles`: ids from the page, up to 3, only of titles your text names.
+- `answers`: two, at most 24 characters each.
+- To send nothing: {"what_matters": "...", "send": "nothing", "title": "", "text": [], "titles": [], "answers": []}
