@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from . import queue
+from . import levers, queue
 from .check import META_FIRST_KEY
 from .constants import NFO_MOVIE, NFO_SHOW
 from .doc import MovieDoc, read_doc
@@ -72,8 +72,9 @@ class NfoContext:
 class Nfo:
     """What the /v1/nfo endpoints do. Everything here queues rows; only the writer writes."""
 
-    def __init__(self, ctx, env_rename, hooks=None, series_imdb=None):
-        self.ctx, self.env_rename = ctx, bool(env_rename)
+    def __init__(self, ctx, env_rename, hooks=None, series_imdb=None, checks=False):
+        """checks: W4's searches and link checks run on this NAS (NFO_CHECK); without them nothing can be asked for now."""
+        self.ctx, self.env_rename, self.checks = ctx, bool(env_rename), bool(checks)
         self.hooks = hooks or NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
         self.series_imdb = series_imdb     # show folder -> "tt..." from Sonarr's series record, or None
 
@@ -273,6 +274,42 @@ class Nfo:
         except OSError:
             return None
         return st.f_bavail * st.f_frsize
+
+    # -- a title's links, by the owner's hand (nfo.levers) --------------------------------
+    def links(self, target):
+        return levers.links(self.ctx, self._folder(target))
+
+    def links_do(self, what, body):
+        """find, check, look, remove, put-back or choice; None for anything else."""
+        target, infohash, unit = body.get("target"), body.get("infohash"), str(body.get("unit") or "")
+        file, ctx = str(body.get("file") or ""), self.ctx
+        if what in ("find", "check", "look"):
+            if not self.checks:
+                raise levers.Refused("link checks are switched off")
+            target = self._folder(target)
+            return levers.look(ctx, target, unit, body.get("uri"), file=file) if what == "look" else levers.ask(ctx, what, target, unit)
+        if what not in ("remove", "put-back", "choice"):
+            return None
+        target = self._folder(target)
+        if what == "remove":
+            levers.remove(ctx, target, infohash)
+        elif what == "put-back":
+            levers.put_back(ctx, target, infohash)
+        elif infohash:
+            levers.use(ctx, target, unit, infohash, file=file, anyway=body.get("anyway") is True)
+        else:
+            levers.choose(ctx, target, unit, "", file=file)
+        return {"ok": True}
+
+    def links_seen(self, infohash):
+        return levers.seen(self.ctx, infohash)
+
+    def _folder(self, target):
+        """A title's folder on a volume this NAS has."""
+        target = target.rstrip("/") if isinstance(target, str) else ""
+        if ".." in target.split("/") or not target or not self.ctx.paths.to_disk(target):
+            raise ValueError("that is not a title's folder on the NAS")
+        return target
 
     # -- the Mac's live searches (W4's search module, W5's queue) ------------------------
     def _search(self):

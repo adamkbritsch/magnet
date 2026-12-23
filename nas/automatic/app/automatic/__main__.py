@@ -94,7 +94,7 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
     if seasons:
         seasons.nfo = hooks
     rename = os.environ.get("NFO_RENAME", "0").strip().lower() in ("1", "true", "yes")
-    api.nfo_api = Nfo(ctx, env_rename=rename, hooks=hooks, series_imdb=sonarr_imdb(sonarr, paths))
+    api.nfo_api = Nfo(ctx, env_rename=rename, hooks=hooks, series_imdb=sonarr_imdb(sonarr, paths), checks=nfo_check_enabled())
 
     def moving(folders):
         from .library_move import in_flight

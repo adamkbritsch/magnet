@@ -576,6 +576,12 @@ class Startup(unittest.TestCase):
                 target(*args, sleep=stop)
             self.assertEqual(ran, [({"nfo-check": "search", "nfo-links": "check"}[name], ctx)], name)
 
+    def test_the_endpoints_know_whether_the_checks_run(self):
+        for switch in ("", "true"):
+            with mock.patch("automatic.nfo.service.Nfo") as made:
+                self._started({"NFO_WRITE": "true", "NFO_CHECK": switch})
+            self.assertIs(made.call_args.kwargs["checks"], switch == "true")
+
     def test_the_episode_lists_ask_the_patient_sonarr_in_a_thread_of_their_own(self):
         slow = object()
         ctx, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": ""}, sonarr_slow=slow)

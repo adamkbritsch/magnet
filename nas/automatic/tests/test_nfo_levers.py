@@ -1,11 +1,15 @@
 """The owner's levers on a title's links: the list, remove, put back, use first (made-up titles only)."""
 import datetime
+import os
 import threading
 import unittest
+from urllib.parse import quote
 
+import test_nfo_api
 import test_nfo_whole_show as W
 from automatic.nfo import check, levers, search
 from automatic.nfo.doc import Found, Link, MovieDoc, Quality, Version
+from automatic.nfo.doc import render
 from automatic.nfo.release import parse_release
 from automatic.nfo.types import Check
 from test_nfo_runners import FakeChecker, MOVIE, NOW, OTHER, SearchFixture, ago, hx, pt, row, uri
@@ -340,6 +344,237 @@ class CheckNow(Levers):
         levers.ask(self.ctx, "check", MOVIE)
         check.tick(self.ctx, checker=checker)
         self.assertEqual([h for i, h in self.jobs().items() if i.startswith("now-")], [[hx(1)]])
+
+
+FILM = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-NEW"
+GB = 10 ** 9
+
+
+class PastedLink(Levers):
+    """A magnet he gives is read inside before anything changes."""
+    def setUp(self):
+        super().setUp()
+        self.ctx.docs[MOVIE], self.ctx.docs[SHOW] = film(film_link("L1", 1, BLURAY.format("A"))), W.three()
+
+    def look(self, target=MOVIE, unit="", n=7, name=FILM, files=(("a.mkv", 9 * GB),), verdict="ok", per_tracker=None, file=""):
+        """He looks at link n, both answers come back: what he is told."""
+        levers.look(self.ctx, target, unit, uri(n), file=file)
+        check.tick(self.ctx, checker=FakeChecker())
+        for jid in [j for j in self.ctx.store.get(check.JOBS_KEY, {}) if per_tracker is not None]:
+            self.ctx.relay.files[f"{check.WORKER_ROOT}/results/{jid}.json"] = check.json.dumps(
+                {"id": jid, "items": [{"infohash": hx(n), "per_tracker": per_tracker}], "finished": ago()}).encode()
+        done = {"infohash": hx(n), "verdict": verdict}
+        if files:
+            done.update(name=name, files=[list(f) for f in files])
+        check.tick(self.ctx, checker=FakeChecker([done]))
+        return levers.seen(self.ctx, hx(n))
+
+    def pack(self, *eps, season=1, name=None):
+        return dict(name=name or W.name(f"S{season:02d}"), files=[(f"Example.Show.S{season:02d}E{n:02d}.1080p.WEB-DL.x264-AAA.mkv", 2 * GB) for n in eps])
+
+    def test_it_is_read_first_and_the_nfo_stays_as_it_is(self):
+        self.assertEqual(levers.look(self.ctx, MOVIE, "", uri(7, "http://t.example.invalid/announce?passkey=secret")), {"infohash": hx(7), "waits": ""})
+        self.assertEqual(levers.seen(self.ctx, hx(7))["state"], "waiting")
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.firsts, [hx(7)])
+        self.assertNotIn("secret", checker.queued[0][1] + repr(self.ctx.relay.files) + repr(self.ctx.store.kv))
+        [job] = self.ctx.relay.job_files().values()
+        self.assertEqual((job["id"][:8], [it["infohash"] for it in job["items"]]), ("now-chk-", [hx(7)]))
+        self.assertEqual(levers.seen(self.ctx, hx(7))["state"], "reading")
+        got = self.look(per_tracker=[pt(41), pt(9)])
+        self.assertEqual({k: got[k] for k in ("state", "name", "title", "year", "size", "seeders", "videos", "fake", "doubts", "missing")},
+                         {"state": "ready", "name": FILM, "title": "Quiet Bay", "year": 2015, "size": 9 * GB, "seeders": 41, "videos": 1,
+                          "fake": "", "doubts": [], "missing": []})
+        self.assertEqual((got["quality"]["resolution"], got["quality"]["source"], got["quality"]["audio"]), ("1080p", "BluRay", "DTS"))
+        self.assertEqual(self.ctx.rows, [], "nothing for the writer")
+
+    def test_a_hash_by_itself_will_do_and_nothing_else(self):
+        self.assertEqual(levers.look(self.ctx, MOVIE, "", f" {hx(8).upper()} ")["infohash"], hx(8))
+        for bad in ("", "https://example.invalid/x.torrent", "magnet:?xt=urn:btih:zz", None, "Quiet Bay 2015"):
+            with self.assertRaisesRegex(ValueError, "magnet"):
+                levers.look(self.ctx, MOVIE, "", bad)
+        checker = FakeChecker()
+        levers.look(self.ctx, MOVIE, "", uri(9) + "\nhttp://example.invalid/other.torrent")
+        check.tick(self.ctx, checker=checker)
+        self.assertNotIn("other", repr(checker.queued), "one paste is one torrent")
+
+    def test_one_read_before_is_ready_at_once(self):
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(7), {"at": ago(days=1), "verdict": "ok", "files": [["a.mkv", 9 * GB]], "name": FILM})
+        levers.look(self.ctx, MOVIE, "", uri(7))
+        self.assertEqual(levers.seen(self.ctx, hx(7))["state"], "ready")
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual((checker.queued, len(self.ctx.relay.job_files())), ([], 1), "only its seeders are still asked for")
+
+    def test_one_nobody_sends_says_so_and_may_be_tried_again(self):
+        got = self.look(files=None, verdict="dead")
+        self.assertEqual(got["state"], "failed")
+        self.assertIn("nobody", got["why"])
+        levers.look(self.ctx, MOVIE, "", uri(7))
+        self.assertEqual(levers.seen(self.ctx, hx(7))["state"], "waiting")
+
+    def test_while_someone_streams_it_waits_and_says_so(self):
+        self.ctx.watching = True
+        self.assertEqual(levers.look(self.ctx, MOVIE, "", uri(7))["waits"], "stream")
+        check.tick(self.ctx, checker=FakeChecker())
+        self.assertEqual({k: levers.seen(self.ctx, hx(7))[k] for k in ("state", "waits")}, {"state": "waiting", "waits": "stream"})
+
+    def test_a_running_check_does_not_make_it_wait(self):
+        self.ctx.store.put(check.FULL_KEY, ago(minutes=1))
+        checker = FakeChecker()
+        checker.run = True
+        levers.look(self.ctx, MOVIE, "", uri(7))
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.firsts, [hx(7)])
+
+    def test_what_does_not_look_like_the_title_is_said_in_words(self):
+        for name, says in (("Other.Thing.2015.1080p.BluRay.x264.DTS-NEW", "another title"), ("Quiet.Bay.2015.720p.BluRay.x264.DTS-NEW", "resolution"),
+                           ("Quiet.Bay.2015.1080p.HDCAM.x264-NEW", "cinema"), ("Quiet.Bay.2015.3D.1080p.BluRay.x264.DTS-NEW", "3D")):
+            self.ctx.store.kv.clear()
+            [doubt] = self.look(name=name)["doubts"]
+            self.assertIn(says, doubt)
+
+    def test_a_fake_is_refused_whatever_he_says(self):
+        for files, says in (((("a.mkv", 9 * GB), ("Setup.exe", 5)), "program"), ((("a.7z", 9 * GB),), "7z"), ((("a.txt", 5),), "no video")):
+            self.ctx.store.kv.clear()
+            self.assertIn(says, self.look(files=files, verdict="wrong")["fake"])
+            with self.assertRaisesRegex(ValueError, says):
+                levers.use(self.ctx, MOVIE, "", hx(7), anyway=True)
+        self.assertEqual(self.ctx.rows, [])
+
+    def test_what_a_pack_holds_and_lacks(self):
+        got = self.look(SHOW, "S01", **self.pack(1, 2))
+        self.assertEqual({k: got[k] for k in ("holds", "missing", "doubts", "videos")}, {"holds": "S01", "missing": [], "doubts": [], "videos": 2})
+        got = self.look(SHOW, "S01", n=8, **self.pack(1))
+        self.assertEqual((got["holds"], got["missing"]), ("S01E01", ["S01E02"]))
+        self.assertIn("S01E02", got["doubts"][0])
+        got = self.look(SHOW, "S02", n=9, **self.pack(1, 2))
+        self.assertEqual(got["missing"], ["S02E01", "S02E02"])
+        self.assertIn("nothing of S02", got["doubts"][0])
+        got = self.look(SHOW, "all", n=10, name=W.name("S01-S03"), files=sum((self.pack(1, 2, season=n)["files"] for n in (1, 2, 3)), []))
+        self.assertEqual((got["holds"], got["missing"], got["doubts"]), ("S01-S03", [], []))
+
+    def test_using_it_gives_the_writer_the_link_and_the_choice(self):
+        self.look()
+        levers.use(self.ctx, MOVIE, "", hx(7), file=HD_FILE)
+        [r] = self.rows("choose")
+        self.assertEqual((r["unit"], r["infohash"], r["file"]), ("", hx(7), HD_FILE))
+        ln = r["link"]
+        self.assertEqual((ln["infohash"], ln["name"], ln["size"], ln["kind"], ln["covers"], ln["status"], ln["match"], ln["found"]["how"]),
+                         (hx(7), FILM, 9 * GB, "movie", "", "unchecked", "exact", "by-hand"))
+        self.ctx.rows.clear()
+        self.look(SHOW, "S01", n=8, **self.pack(1, 2))
+        levers.use(self.ctx, SHOW, "S01", hx(8))
+        ln = self.rows("choose")[0]["link"]
+        self.assertEqual((ln["kind"], ln["covers"], ln["covers_from"]), ("season-pack", "S01", "file-list"))
+
+    def test_one_with_doubts_only_when_he_says_so(self):
+        self.look(name="Quiet.Bay.2015.720p.BluRay.x264.DTS-NEW")
+        with self.assertRaises(levers.Doubts) as e:
+            levers.use(self.ctx, MOVIE, "", hx(7))
+        self.assertIn("resolution", e.exception.doubts[0])
+        self.assertEqual(self.ctx.rows, [])
+        levers.use(self.ctx, MOVIE, "", hx(7), anyway=True)
+        self.assertEqual(self.rows("choose")[0]["link"]["match"], "")
+
+    def test_one_nobody_looked_at_is_not_used(self):
+        with self.assertRaisesRegex(ValueError, "look"):
+            levers.use(self.ctx, MOVIE, "", hx(7))
+        levers.look(self.ctx, MOVIE, "", uri(7))
+        with self.assertRaisesRegex(ValueError, "look"):
+            levers.use(self.ctx, MOVIE, "", hx(7))
+        with self.assertRaises(ValueError):
+            levers.seen(self.ctx, hx(99))
+
+    def test_a_link_the_title_has_is_only_chosen(self):
+        levers.use(self.ctx, MOVIE, "", hx(1))
+        [r] = self.rows("choose")
+        self.assertEqual((r["infohash"], r["link"]), (hx(1), None))
+        self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"at": ago(days=1), "verdict": "wrong", "files": [["a.exe", 5]], "name": FILM})
+        with self.assertRaisesRegex(ValueError, "program"):
+            levers.use(self.ctx, MOVIE, "", hx(1), anyway=True)
+
+    def test_a_film_with_two_copies_is_judged_by_the_one_he_means(self):
+        self.ctx.docs[MOVIE] = film(files=(HD_FILE, UHD_FILE))
+        self.assertEqual(self.look()["doubts"], [], "it is good for one of them")
+        self.assertIn("resolution", self.look(n=8, file=UHD_FILE)["doubts"][0])
+
+    def test_a_file_of_exactly_our_size_is_our_file_whatever_its_name(self):
+        self.assertEqual(self.look(name="qb2015", files=(("a.mkv", 10 ** 10),))["doubts"], [])
+
+    def test_a_look_is_forgotten_after_a_day(self):
+        self.look()
+        self.ctx.now += datetime.timedelta(days=2)
+        levers.look(self.ctx, MOVIE, "", uri(8))
+        self.assertEqual(list(self.ctx.store.get(levers.LOOK_KEY)), [hx(8)])
+
+
+class Routes(unittest.TestCase):
+    """The same levers over HTTP, with the real store and a real .nfo."""
+    call = test_nfo_api.Endpoints.call
+
+    def setUp(self):
+        test_nfo_api.Endpoints.setUp(self)
+        self.target = "/queue/Disk2/Movies/Quiet Bay (2015)"
+        folder = os.path.join(self.disk, "Movies", "Quiet Bay (2015)")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "movie.nfo"), "wb") as f:
+            f.write(render(film(film_link("L1", 1, BLURAY.format("A")), film_link("L2", 2, BLURAY.format("B")),
+                                history=[film_link("L3", 3, BLURAY.format("C"), status="abandoned", reason="removed", removed=AT)])))
+        self.nfo.checks = True
+
+    def queued(self):
+        return [(r["kind"], r["hash"].rsplit(":", 1)[-1].split("@")[0]) for r in self.store.nfo_due(2e9, 100)]
+
+    def test_the_list(self):
+        code, got = self.call("GET", f"/v1/nfo/links?target={quote(self.target)}")
+        self.assertEqual((code, [r["id"] for r in got["links"]], got["units"][0]["order"]), (200, ["L1", "L2", "L3"], ["L1", "L2"]))
+
+    def test_remove_put_back_and_choose(self):
+        for method, path, body in (("POST", "remove", {"infohash": hx(1)}), ("POST", "put-back", {"infohash": hx(3)}),
+                                   ("PUT", "choice", {"infohash": hx(2)}), ("PUT", "choice", {"infohash": None})):
+            code, got = self.call(method, f"/v1/nfo/links/{path}", dict(body, target=self.target))
+            self.assertEqual((code, got), (200, {"ok": True}), path)
+        self.assertEqual([k for k, _ in self.queued()], ["remove_link", "put_back", "choose", "choose"])
+
+    def test_what_is_wrong_is_said_with_a_400(self):
+        for path, body in (("remove", {"infohash": hx(9)}), ("put-back", {"infohash": hx(1)}), ("find", {"unit": "S01"}), ("look", {"uri": "x"})):
+            code, got = self.call("POST", f"/v1/nfo/links/{path}", dict(body, target=self.target))
+            self.assertEqual(code, 400, path)
+            self.assertTrue(got["error"])
+        for target in ("/queue/Disk2/Movies/../Movies/Quiet Bay (2015)", "/queue/Disk9/Movies/X", "/etc", "", None):
+            code, _ = self.call("POST", "/v1/nfo/links/remove", {"target": target, "infohash": hx(1)})
+            self.assertEqual(code, 400, target)
+        self.assertEqual(self.queued(), [])
+        self.assertEqual(self.call("GET", "/v1/nfo/links/other")[0], 404)
+        self.assertEqual(self.call("GET", f"/v1/nfo/links?target={quote(self.target)}", token="")[0], 401)
+
+    def test_now_and_look(self):
+        self.assertEqual(self.call("POST", "/v1/nfo/links/find", {"target": self.target}), (200, {"queued": True, "waits": ""}))
+        self.assertEqual(self.call("POST", "/v1/nfo/links/check", {"target": self.target}), (200, {"queued": False, "waits": ""}), "nothing in the index yet")
+        self.assertEqual(self.call("POST", "/v1/nfo/links/look", {"target": self.target, "uri": uri(7)}), (200, {"infohash": hx(7), "waits": ""}))
+        code, got = self.call("GET", f"/v1/nfo/links/look?infohash={hx(7)}")
+        self.assertEqual((code, got["state"]), (200, "waiting"))
+
+    def test_a_link_with_doubts_is_a_409_with_them_until_he_says_anyway(self):
+        self.call("POST", "/v1/nfo/links/look", {"target": self.target, "uri": uri(7)})
+        self.store.put(check.META_FILES_PREFIX + hx(7), {"at": AT, "verdict": "ok", "files": [["a.mkv", 9 * GB]], "name": "Other.Thing.2015.1080p.BluRay.x264.DTS-NEW"})
+        body = {"target": self.target, "infohash": hx(7)}
+        code, got = self.call("PUT", "/v1/nfo/links/choice", body)
+        self.assertEqual((code, len(got["doubts"])), (409, 1))
+        self.assertEqual(self.call("PUT", "/v1/nfo/links/choice", dict(body, anyway="yes"))[0], 409, "only a true yes")
+        self.assertEqual(self.call("PUT", "/v1/nfo/links/choice", dict(body, anyway=True)), (200, {"ok": True}))
+        self.store.put(check.META_FILES_PREFIX + hx(7), {"at": AT, "verdict": "wrong", "files": [["a.exe", 9]], "name": FILM})
+        code, got = self.call("PUT", "/v1/nfo/links/choice", dict(body, anyway=True))
+        self.assertEqual((code, "doubts" in got), (409, False))
+
+    def test_with_the_checks_switched_off_nothing_is_asked_for(self):
+        self.nfo.checks = False
+        for path, body in (("find", {}), ("check", {}), ("look", {"uri": uri(7)})):
+            code, got = self.call("POST", f"/v1/nfo/links/{path}", dict(body, target=self.target))
+            self.assertEqual((code, got["error"]), (409, "link checks are switched off"))
+        self.assertEqual(self.call("POST", "/v1/nfo/links/remove", {"target": self.target, "infohash": hx(1)})[0], 200, "the marks work all the same")
 
 
 if __name__ == "__main__":

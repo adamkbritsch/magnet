@@ -949,6 +949,7 @@ def _save_scrape(ctx, job, result, checker, now):
     for it in result.get("items") or []:
         if isinstance(it, dict) and isinstance(it.get("infohash"), str):
             found[it["infohash"].lower()] = interpret(it.get("per_tracker") or [], at)
+    from .levers import look_counted
     from .score import link_odds
     rows = {(r["target"], r["link_id"]): r for r in ctx.store.nfo_links()}
     recent = ctx.store.get(RECENT_KEY, {}) or {}
@@ -972,6 +973,9 @@ def _save_scrape(ctx, job, result, checker, now):
         except Exception as e:
             ctx.log(f"nfo: the check of {infohash} for {target} {link_id} was skipped: {e}")
     ctx.store.put(RECENT_KEY, recent)
+    for h in job.get("looks") or []:
+        if h in found:
+            look_counted(ctx, h, found[h])
 
 
 def pack_covers(doc, files):
@@ -1138,6 +1142,9 @@ def _save_metadata(ctx, done, now) -> None:
                 got[k] = v if v is not None else old[k]     # read or tried: not fetched again
         ctx.store.put(META_FILES_PREFIX + h, got)
         detail.files_known(ctx, h, now)
+    else:
+        from .levers import look_failed
+        look_failed(ctx, h, done.get("verdict"))
     attrs = {}
     for said in (text, probe):
         if said is not None and not said.get("error"):
@@ -1492,8 +1499,8 @@ def tick(ctx, checker=None) -> float:
     if ctx.streaming():
         return STREAM_WAIT_S
     last = _when(ctx.store.get(FULL_KEY, "") or "")
-    from .levers import asked
-    if checker is not None and checker.running() and last is not None and not asked(ctx, "check") \
+    from .levers import asked, to_look
+    if checker is not None and checker.running() and last is not None and not asked(ctx, "check") and not to_look(ctx) \
             and now - last < datetime.timedelta(seconds=CHECK_FAST_S):
         if not _look(ctx, checker, now):
             return CHECK_FAST_S
@@ -1547,8 +1554,8 @@ def tick(ctx, checker=None) -> float:
     return pace
 
 
-def _send_scrape(ctx, jobs, rows, now, prefix) -> bool:
-    """The first scrape job of these index rows, sent and on record."""
+def _send_scrape(ctx, jobs, rows, now, prefix, looks=False) -> bool:
+    """The first scrape job of these index rows, sent and on record. looks: links the owner pasted, of no title yet."""
     rows = [dict(r, infohash=r["infohash"].lower(), trackers=trackers_of(r.get("uri"))) for r in rows]
     built = scrape_jobs(rows, lambda: new_job_id(prefix))
     if not built:
@@ -1557,7 +1564,9 @@ def _send_scrape(ctx, jobs, rows, now, prefix) -> bool:
     hashes = {it["infohash"] for it in job["items"]}
     put_job(ctx, job)
     jobs[job["id"]] = {"at": _iso(now), "links": [[r["target"], r["link_id"], r["infohash"], units_of(r.get("covers"))]
-                                                  for r in rows if r["infohash"] in hashes]}
+                                                  for r in rows if r["infohash"] in hashes and not looks]}
+    if looks:
+        jobs[job["id"]]["looks"] = sorted(hashes)
     ctx.store.put(JOBS_KEY, jobs)
     return True
 
@@ -1576,6 +1585,18 @@ def _send_asked(ctx, checker, jobs, now) -> None:
                 except ValueError as e:
                     ctx.log(f"nfo: the metadata check of {r['infohash']} was not queued: {e}")
         levers.answered(ctx, "check", ask)
+    looks = levers.to_look(ctx)
+    if not looks:
+        return
+    rows = [{"target": "", "link_id": "", "infohash": h, "uri": look["uri"], "covers": ""} for h, look in looks.items()]
+    _send_scrape(ctx, jobs, rows, now, levers.NOW + "chk", looks=True)
+    for h, look in looks.items():
+        if link_files(ctx.store, h) is None:
+            if checker is None:
+                levers.look_failed(ctx, h, "")
+            else:
+                checker.queue(h, look["uri"], "", None, first=True)
+        levers.look_sent(ctx, h)
 
 
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)

@@ -28,6 +28,7 @@ import urllib.request
 from . import match as matching
 from . import qbstate, rules
 from .qbit import AuthRejected, UpstreamError
+from .nfo.levers import Doubts, Refused
 from .nfo.service import WEAK_BELOW, NotBuilt
 from .nfo.writer import attention_clear, attention_post
 from .sonarr import SonarrError
@@ -1304,6 +1305,20 @@ def make_handler(api):
                         return self._json(200, n.weak(int(q.get("below") or WEAK_BELOW)))
                     if path == "/v1/nfo/missing" and method == "GET":
                         return self._json(200, n.missing())
+                    if path == "/v1/nfo/links" and method == "GET":
+                        return self._json(200, n.links(q.get("target")))
+                    if path == "/v1/nfo/links/look" and method == "GET":
+                        return self._json(200, n.links_seen(q.get("infohash")))
+                    what = path[len("/v1/nfo/links/"):] if path.startswith("/v1/nfo/links/") else ""
+                    if what and method == ("PUT" if what == "choice" else "POST"):
+                        try:
+                            got = n.links_do(what, body or {})
+                        except Doubts as e:         # his to decide: the same call with "anyway": true
+                            return self._json(409, {"error": str(e), "doubts": e.doubts})
+                        except Refused as e:
+                            return self._json(409, {"error": str(e)})
+                        if got is not None:
+                            return self._json(200, got)
                     try:
                         if path == "/v1/nfo/live/next" and method == "GET":
                             return self._json(200, n.live_next(str(q.get("site") or ""), int(q.get("limit") or 10)))
