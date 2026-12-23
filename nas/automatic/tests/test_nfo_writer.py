@@ -494,6 +494,109 @@ class Writer(WriterFixture):
                          (["Quiet Bay (2015).mkv"], [H1]))
         self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
 
+    # -- the watcher sees every new path, also that of a file that only moved -----------------
+    def move(self, src, dest):
+        os.makedirs(os.path.dirname(self.paths.to_host(dest)), exist_ok=True)
+        shutil.move(self.paths.to_host(src), self.paths.to_host(dest))
+
+    def seen(self, relay, reason="watcher"):
+        st = os.stat(self.paths.to_host(relay))
+        self.store.nfo_enqueue(*queue.process(Roots([MOVIES], [TV]).target(relay)[0], relay, reason, size=st.st_size, mtime=int(st.st_mtime)))
+
+    def listed_film(self):
+        """A film with its link, its .nfo carrying a mark that a new description would lose."""
+        self.lib.answers[HD_FILE] = streams()
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}", infohash=H1)
+        self.w.tick()
+        with open(self.nfo(t), encoding="utf-8") as f:
+            text = f.read()
+        self.lib.calls.clear()
+        return t, text
+
+    def test_the_watcher_brings_a_file_that_is_listed_as_it_is(self):
+        t, text = self.listed_film()
+        self.seen(f"{t}/{HD_FILE}")
+        self.w.tick()
+        with open(self.nfo(t), encoding="utf-8") as f:
+            self.assertEqual((self.lib.calls, f.read()), ([], text))
+        self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
+
+    def test_a_changed_file_or_another_reason_is_described_again(self):
+        t, _ = self.listed_film()
+        self.seen(f"{t}/{HD_FILE}", reason="manual")
+        self.w.tick()
+        self.assertEqual(len(self.lib.calls), 1)
+        self.put(f"{t}/{HD_FILE}", b"y" * 99)
+        self.seen(f"{t}/{HD_FILE}")
+        self.w.tick()
+        self.assertEqual((len(self.lib.calls), read_doc(self.nfo(t)).versions[0].size), (2, 99))
+
+    def test_a_file_moved_to_another_folder_is_there_once_whoever_says_it_first(self):
+        for first in ("the move", "the watcher"):
+            with self.subTest(first):
+                self.setUp()
+                a, _ = self.listed_film()
+                b = f"{MOVIES}/Quiet Bay Redux (2015)"
+                self.move(f"{a}/{HD_FILE}", f"{b}/{HD_FILE}")
+                told = [lambda: self.store.nfo_enqueue(*queue.moved(b, f"{a}/{HD_FILE}", f"{b}/{HD_FILE}", False)), lambda: self.seen(f"{b}/{HD_FILE}")]
+                for say in told if first == "the move" else told[::-1]:
+                    say()
+                    self.w.tick()
+                    self.now += 1
+                doc = read_doc(self.nfo(b))
+                self.assertEqual([(v.file, v.covered_by) for v in doc.versions], [(HD_FILE, "L1")])
+                self.assertEqual([ln.infohash for ln in doc.links], [H1])
+                self.assertEqual(len(self.lib.calls), 0 if first == "the move" else 1)
+
+    def test_a_moved_note_about_a_file_that_is_listed_asks_plex_nothing(self):
+        t, text = self.listed_film()
+        gone = f"{MOVIES}/Quiet Bay Redux (2015)/{HD_FILE}"             # a folder that never had a .nfo
+        self.store.nfo_enqueue(*queue.moved(t, gone, f"{t}/{HD_FILE}", False))
+        self.w.tick()
+        with open(self.nfo(t), encoding="utf-8") as f:
+            self.assertEqual((self.lib.calls, f.read()), ([], text))
+
+    def test_an_episode_put_into_its_season_folder_by_hand_keeps_its_entry(self):
+        self.tv_torrent()
+        show, e1 = f"{TV}/Example Show", "Example Show - S01E01 [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"
+        self.lib.answers[e1] = streams(audio="aac", ch=2)
+        self.arrive(f"{show}/{e1}", infohash=H1)
+        self.w.tick()
+        self.lib.calls.clear()
+        self.store.put("nfo.name_only", {f"{show}/{e1}": {"target": show, "kind": "show"}})
+        self.move(f"{show}/{e1}", f"{show}/Season 01/{e1}")
+        self.seen(f"{show}/Season 01/{e1}")
+        self.w.tick()
+        self.assertEqual(self.store.get("nfo.name_only"), {f"{show}/Season 01/{e1}": {"target": show, "kind": "show"}}, "still to be written again")
+        self.store.nfo_enqueue(*queue.moved(show, f"{show}/{e1}", f"{show}/Season 01/{e1}", False))
+        self.w.tick()
+        doc = read_doc(self.nfo(show, "tvshow.nfo"))
+        self.assertEqual([(s.number, s.folder, [(e.file, e.covered_by) for e in s.episodes]) for s in doc.seasons],
+                         [(1, "Season 01", [(f"Season 01/{e1}", "L1")])])
+        self.assertEqual(self.lib.calls, [])
+
+    def test_a_copy_in_the_same_folder_is_a_file_of_its_own(self):
+        self.tv_torrent()
+        show, e1 = f"{TV}/Example Show", "Example Show - S01E01 [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"
+        self.lib.answers[e1] = streams(audio="aac", ch=2)
+        self.arrive(f"{show}/{e1}")
+        self.w.tick()
+        os.makedirs(self.paths.to_host(f"{show}/Season 01"))
+        shutil.copy2(self.paths.to_host(f"{show}/{e1}"), self.paths.to_host(f"{show}/Season 01/{e1}"))
+        self.lib.calls.clear()
+        self.seen(f"{show}/Season 01/{e1}")
+        self.w.tick()
+        self.assertEqual(len(self.lib.calls), 1)
+
+    def test_a_download_that_is_listed_still_gets_its_link(self):
+        self.lib.answers[HD_FILE] = streams()
+        t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}")
+        self.w.tick()
+        self.store.nfo_enqueue(*queue.expect(t, "/seedbox/downloads/x/" + HD_FILE, t, HD_FILE, H1))
+        self.seen(f"{t}/{HD_FILE}")
+        self.w.tick()
+        self.assertEqual([ln.infohash for ln in read_doc(self.nfo(t)).links], [H1])
+
     def test_a_tick_keeps_to_its_folder_and_plex_limits(self):
         files = [f"{MOVIES}/Film {n} (2015)/Film {n} (2015).mkv" for n in "ABC"]
         for n in "ABC":
@@ -996,6 +1099,23 @@ class Writer(WriterFixture):
         self.w.tick()
         refresh = [r for r in self.rows().values() if json.loads(r["body"]).get("reason") == "plex-listed"]
         self.assertEqual(len(refresh), 1, "once")
+
+    def test_a_name_only_entry_is_still_rewritten_after_its_file_moved(self):
+        a, b = f"{MOVIES}/Quiet Bay (2015)", f"{MOVIES}/Quiet Bay Redux (2015)"
+        ways = {"a note": (f"{b}/{HD_FILE}", lambda: self.store.nfo_enqueue(*queue.moved(b, f"{a}/{HD_FILE}", f"{b}/{HD_FILE}", False))),
+                "its folder": (f"{b}/{HD_FILE}", lambda: self.store.nfo_enqueue(*queue.moved(a, a, b, True)))}
+        for way, (dest, say) in ways.items():
+            with self.subTest(way):
+                self.setUp()
+                self.lib.answers[HD_FILE] = streams()
+                self.arrive(f"{a}/{HD_FILE}")
+                self.w.tick()
+                self.store.put("nfo.name_only", {f"{a}/{HD_FILE}": {"target": a, "kind": "movie"}, f"{a} II/x.mkv": {"target": f"{a} II", "kind": "movie"}})
+                self.move(*((a, b) if way == "its folder" else (f"{a}/{HD_FILE}", dest)))
+                say()
+                self.w.tick()
+                target = Roots([MOVIES], [TV]).target(dest)[0]
+                self.assertEqual(self.store.get("nfo.name_only"), {dest: {"target": target, "kind": "movie"}, f"{a} II/x.mkv": {"target": f"{a} II", "kind": "movie"}})
 
     def test_a_name_only_entry_waits_while_plex_does_not_list_it(self):
         ep = "Example Show (2016) - S01E02 - Two [WEBDL-1080p][EAC3 5.1][h264]-GRP.mkv"

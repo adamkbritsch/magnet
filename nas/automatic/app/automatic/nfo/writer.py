@@ -678,6 +678,14 @@ class NfoWriter:
             return
         self.store.put(NAME_ONLY_KEY, waiting)
 
+    def _name_only_moved(self, src, dest):
+        """A file or folder went from src to dest: its entries from the name alone are still to be written again."""
+        waiting = self.store.get(NAME_ONLY_KEY, {}) or {}
+        now_at = {p: dest + p[len(src):] for p in waiting if p == src or p.startswith(src + "/")}
+        if now_at:
+            self.store.put(NAME_ONLY_KEY, {now_at.get(p, p): {**e, "target": (self.roots().target(now_at[p]) or [e["target"]])[0]}
+                                           if p in now_at else e for p, e in waiting.items()})
+
     def _plex_had_its_chance(self, path, disk, is_show, now):
         """A file on the NAS for more than a day that Plex's full index does not list: waiting
         longer would only delay its entry (a backfill's extras, episodes Plex never matched).
@@ -789,6 +797,7 @@ class NfoWriter:
         self.store.nfo_keep_move(src, dest)
         self.store.nfo_mark([row["id"]], "written")
         self.store.nfo_repath(src, dest, skip=row["id"])
+        self._name_only_moved(src, dest)
 
     # ---- rows --------------------------------------------------------------------------------
     def _apply(self, o, row, now):
@@ -798,6 +807,8 @@ class NfoWriter:
             if _base(path) in (NFO_MOVIE, NFO_SHOW):
                 return                          # our own write, seen by the watcher: the doc is the truth
             if not path.lower().endswith(VIDEO_EXTS):
+                return
+            if kind == "process" and b.get("reason") == "watcher" and not b.get("infohash") and self._only_moved(o, path):
                 return
             self._describe_into(o, row, path, now)
         elif kind == "moved":
@@ -1223,6 +1234,7 @@ class NfoWriter:
                     s.folder = new
             o.touched = True
             self.store.nfo_repath(src, dest, skip=row["id"])
+            self._name_only_moved(src, dest)
             return
         src_t, dest_t = self.roots().target(src), self.roots().target(dest)
         try:
@@ -1233,6 +1245,7 @@ class NfoWriter:
             if dest_t and dest.lower().endswith(VIDEO_EXTS):
                 self._arrive_moved(row, src, dest, dest_t, now)
             return
+        self._name_only_moved(src, dest)
         if dest_t and dest_t[0] == o.target and _dir(src) == _dir(dest):
             self._rename_in_place(o, _rel(o.target, src), _rel(o.target, dest))
         elif dest_t and src_t and dest_t[0] == src_t[0]:
@@ -1240,10 +1253,39 @@ class NfoWriter:
         else:
             self._move_across(src_t, dest_t, src, dest)
 
+    def _only_moved(self, o, path):
+        """The watcher brings every file at a new path. One that is listed as it is, or was under the same name at a place in this
+        folder where it no longer is, is no new file: its entry stays, with the new path. False: it has to be described."""
+        disk = self._disk(path)
+        if not disk or not os.path.isfile(disk) or self._expected(path):
+            return False
+        st, rel = os.stat(disk), _rel(o.target, path)
+        same = [e.file for e in _all_entries(o.doc) if e.file and _base(e.file) == _base(rel)
+                and (e.size, e.mtime) == (st.st_size, _iso_utc(st.st_mtime))]
+        if rel in same:
+            return True
+        gone = [f for f in same if not os.path.exists(self._disk(o.target + "/" + f) or "")]
+        if len(gone) != 1:
+            return False
+        self._name_only_moved(o.target + "/" + gone[0], path)
+        self._move_within(o, gone[0], rel)
+        return True
+
+    @staticmethod
+    def _at(doc, entry, rel):
+        """The entry is of the file at this path now. What was listed there goes: the watcher may have brought the file before the
+        move was told, and the entry that comes along knows more."""
+        for entries in [doc.versions] if isinstance(doc, MovieDoc) else [doc.extras, *(s.episodes for s in doc.seasons)]:
+            entries[:] = [e for e in entries if e is entry or e.file != rel]
+        entry.file = rel
+
     def _arrive_moved(self, row, src, dest, dest_t, now):
         """A file moved before its .nfo entry was made (Plex had not read it yet, or a loose movie
         was put in its folder): describe it at its new path, with the waiting arrival's magnet."""
         pending = [p for p in self.store.nfo_pending_for(src) if p["id"] != row["id"]]
+        if not any(p["body"].get("infohash") for p in pending) and self._only_moved(self._doc(dest_t[0]), dest):
+            self._absorbed.update(p["id"] for p in pending)
+            return
         body = {"file": dest, "via": "moved"}
         for p in pending:
             for k in ("infohash", "magnet", "release", "via"):
@@ -1264,7 +1306,7 @@ class NfoWriter:
                 setattr(entry.quality, f.name, getattr(named, f.name))
         if r.source:
             entry.quality.source_from = "name"
-        entry.file = new_rel
+        self._at(o.doc, entry, new_rel)
         if isinstance(entry, Version) and r.edition:
             entry.edition = r.edition
         if isinstance(entry, Episode) and (r.episodes or r.air_date):
@@ -1281,7 +1323,7 @@ class NfoWriter:
         entry = next((e for e in _all_entries(o.doc) if e.file == old_rel), None)
         if entry is None:
             return
-        entry.file = new_rel
+        self._at(o.doc, entry, new_rel)
         if isinstance(entry, Episode):
             for s in o.doc.seasons:
                 if entry in s.episodes:
@@ -1322,7 +1364,7 @@ class NfoWriter:
         if not dest_t or dest_t[1] != so.kind:
             return
         do = self._doc(dest_t[0])
-        entry.file = _rel(do.target, dest)
+        self._at(do.doc, entry, _rel(do.target, dest))
         if isinstance(do.doc, MovieDoc):
             do.doc.versions.append(entry)
             if not do.doc.title:
