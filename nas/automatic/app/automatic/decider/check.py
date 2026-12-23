@@ -1,11 +1,13 @@
 """What of an answer is taken. A provider's promise to keep the form is worth nothing here: every answer is checked."""
 import json
 import re
+from difflib import SequenceMatcher
 
 from .page import cut, form_for, one_line, plain
 
 LEAST, AGREE = 5, 2             # good lines a row needs; answers that must have the same pick
 OWN_WORDS = "their own words"
+SLIP = 0.6                      # so much of a title an answer has to get right
 KINDS = {"string": str, "array": list, "boolean": bool, "integer": int, "object": dict}
 
 
@@ -24,15 +26,22 @@ def fits(text, form):
     return None, "wrong shape"
 
 
-def _pick(p, titles, form, reason=True):
-    """(a pick as it counts, "") or (None, why it doesn't). titles: {id: title} of the lists it may be from. reason: it needs a line
-    of why."""
+def _meant(said, title, named):
+    """Whether the AI meant this title: it is that one, or a slip of it, with no other title the page names as close."""
+    said, title = plain(said), plain(title)
+    like = lambda other: SequenceMatcher(None, said, other, autojunk=False).ratio()
+    return said == title or like(title) >= SLIP and all(like(t) < like(title) for t in map(plain, named) if t != title)
+
+
+def _pick(p, titles, form, named, reason=True):
+    """(a pick as it counts, "") or (None, why it doesn't). titles: {id: title} of the lists it may be from. named: every title the page
+    names. reason: it needs a line of why."""
     if not isinstance(p, dict):
         return None, "not a pick"
     i, why, codes, more = p.get("id"), p.get("why"), p.get("codes"), {}
     if type(i) is not int or i not in titles:
         return None, "an id that isn't on its list"
-    if plain(p.get("title")) != plain(titles[i]):
+    if not _meant(p.get("title"), titles[i], named):
         return None, "a title that isn't that line's"
     if "weeks" in form:
         if type(p.get("weeks")) is not int or p["weeks"] not in form["weeks"]["enum"]:
@@ -53,7 +62,7 @@ def check_rows(answer, tonight):
     titles, most, first, after, out = {row["id"]: row["title"] for row in tonight}, form["first"]["maxItems"], [], [], []
     used = set()
     for p in answer["first"]:
-        pick, why = _pick(p, titles, form["first"]["items"]["properties"], reason=False)
+        pick, why = _pick(p, titles, form["first"]["items"]["properties"], titles.values(), reason=False)
         if pick and pick["id"] in used:
             pick, why = None, "there twice"
         if why:
@@ -92,11 +101,11 @@ def _true(code, row, words):
     return words if code == "own_words" else True
 
 
-def picks_check(job, lists, only, words):
+def picks_check(job, lists, only, words, others=()):
     """The check an Asker takes, for a page with these lists. A bad pick costs only itself. Each that counts has its title's guid.
-    words: the page has a line of the owner's own words."""
+    words: the page has a line of the owner's own words. others: the titles it names without an id."""
     form, rows = form_for(job, lists, only), {row["id"]: row for some in lists.values() for row in some}
-    against = {row["id"] for row in lists.get("against", ())}
+    against, named = {row["id"] for row in lists.get("against", ())}, [*(row["title"] for row in rows.values()), *others]
 
     def refused(lever, i, got, kept):
         if i in got:
@@ -118,7 +127,7 @@ def picks_check(job, lists, only, words):
             fields, got = part["items"]["properties"], {}
             titles = {i: rows[i]["title"] for i in fields["id"]["enum"]}
             for p in answer[lever]:
-                pick, why = _pick(p, titles, fields)
+                pick, why = _pick(p, titles, fields, named)
                 if pick and lever == "keep_longer":
                     pick["codes"] = [c for c in pick["codes"] if _true(c, rows[pick["id"]], words)]
                     if not pick["codes"]:

@@ -196,8 +196,9 @@ around the JSON included), or when a part of the form is missing or of the wrong
 
 Look and Choose drop a single pick, with a line in the log, and keep the rest:
 - a field is missing, or holds a value the form doesn't have;
-- its id isn't on the right list, or its title isn't that line's title (compared without case, accents and
-  punctuation);
+- its id isn't on the right list, or its title isn't that line's title. They are compared without case, accents and
+  punctuation. A slip ("Amber Relais") still counts as that line's title, when at least 0.6 of it is right and no other title the
+  page names is as close to what the AI wrote (`difflib.SequenceMatcher(None, said, title, autojunk=False).ratio()`);
 - it is there twice (the first one stays), or beyond the limit;
 - it has no line of why;
 - it is in `keep_longer` without a reason that is true: `played_again` needs a title that was played twice or more, `own_words`

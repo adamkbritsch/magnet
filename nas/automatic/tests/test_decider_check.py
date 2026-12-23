@@ -171,6 +171,24 @@ class Picks(unittest.TestCase):
             self.assertEqual(([p["title"] for p in kept["let_go"]], out), (["Leaves 0", "Leaves 3"], [f"left out: let_go: {why}"]))
         self.assertEqual(self.titles("let_go", []), [])
 
+    def test_a_slip_in_a_title_counts_when_no_other_title_is_as_close(self):
+        lists = {"may_go": [{"id": i, "title": t, "guid": t} for i, t in enumerate(("Amber Relay", "Borrowed Winter", "Umber Delay", "Cobalt Parish"), 1)],
+                 "protected": [{"id": 5, "title": "Eleven Quiet Dogs", "guid": "e"}]}
+        for said, there in (("Amber Relais", ["Amber Relay"]), ("AMBER RELAY!", ["Amber Relay"]), ("Ambr Rly", ["Amber Relay"]), ("Umber Delays", []),
+                            ("Umber Relay", []), ("Borrowed Winters", []), ("Something Else", []), ("", []), (None, []), (7, [])):
+            kept, out = self.kept(lists, ("let_go",), let_go=[line(1, said)])
+            self.assertEqual(([p["title"] for p in kept["let_go"]], len(out)), (there, 1 - len(there)), said)
+        self.assertEqual(self.titles("let_go", [line(5, "Eight Quiet Dogs")], lists=lists, only=("let_go",)), ["Eleven Quiet Dogs"])
+
+    def test_a_slip_as_close_to_a_title_of_another_list_does_not_count(self):
+        lists = {"may_go": [{"id": 1, "title": "Harbour One", "guid": "a"}], "new": [{"id": 2, "title": "Harbour Two", "guid": "b"}]}
+        self.assertEqual(self.titles("let_go", [line(1, "Harbour")], lists=lists), [])
+        self.assertEqual(self.titles("let_go", [line(1, "Harbour On")], lists=lists), ["Harbour One"])
+        answer = json.dumps({"what_matters": "", "let_go": [line(1, "Harbour On")], "note": ""})
+        for others, there in (((), ["Harbour One"]), (("Harbour On",), [])):
+            kept, _ = picks_check("choose", {"may_go": lists["may_go"]}, ("let_go",), True, others)(answer)
+            self.assertEqual([p["title"] for p in kept["let_go"]], there, "a title without an id can be the one that was meant")
+
     def test_weeks_the_form_does_not_have(self):
         for weeks in (5, "8", True, None, 8.0):
             self.assertEqual(self.titles("keep_longer", [line(1, "Leaves 0", weeks=weeks)]), [])
