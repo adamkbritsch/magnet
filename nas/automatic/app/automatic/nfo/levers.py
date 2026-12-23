@@ -34,12 +34,12 @@ def _doc(ctx, target):
 
 
 # ---- the list ----------------------------------------------------------------------------
-def _row(doc, ln):
+def row(doc, ln, used):
     last = ln.checks[0] if ln.checks else None
     files = [v.file for v in getattr(doc, "versions", ()) if v.chosen and v.chosen == ln.infohash]
     return {"id": ln.id, "infohash": ln.infohash, "name": ln.name, "size": ln.size, "seeders": last and last.seeders,
             "checked": last.at if last else "", "covers": ln.covers, "status": ln.status, "match": ln.match, "how": ln.found.how,
-            "original": ln.found.how == "original-download", "chosen": ", ".join(files) or ln.chosen, "removed": ln.removed}
+            "used": ln.id in used, "chosen": ", ".join(files) or ln.chosen, "removed": ln.removed}
 
 
 def _whole(doc, live):
@@ -58,8 +58,9 @@ def links(ctx, target) -> dict:
     units = [{"unit": unit, "file": file or "", "order": [ln.id for ln in check.in_order(doc, unit, kind, file, live, listed)[0]]}
              for unit, kind, file in check.units_with_links(doc, live)]
     whole = [] if isinstance(doc, MovieDoc) else [ln.id for ln in _whole(doc, live)]
+    used = {ln.id for ln in redo.in_use(ctx, doc).values()}
     return {"target": target, "kind": "movie" if isinstance(doc, MovieDoc) else "show", "title": doc.title, "year": doc.year,
-            "links": [_row(doc, ln) for ln in [*doc.links, *(h for h in doc.history if h.removed)]],
+            "links": [row(doc, ln, used) for ln in [*doc.links, *(h for h in doc.history if h.removed)]],
             "units": ([{"unit": "all", "file": "", "order": whole}] if whole else []) + units, "again": redo.of(ctx, target)}
 
 

@@ -342,6 +342,42 @@ class Film(Redo):
         self.assertEqual((self.done, levers.links(self.ctx, MOVIE)["again"]), ([], []))
 
 
+class InUse(Redo):
+    """The link whose files are the copy on the NAS, never for one that was made here from it."""
+    def came(self, n, at, **kw):
+        return film_link(f"L{n}", n, BLURAY.format(f"G{n}"), found=Found(how="original-download", at=at), **kw)
+
+    def used(self, target=MOVIE):
+        return [x["id"] for x in levers.links(self.ctx, target)["links"] if x["used"]]
+
+    def test_of_two_downloads_the_later_one_is_in_use(self):
+        self.nfo(self.came(1, "2026-12-01T10:00:00-07:00"), self.came(2, "2026-12-05T10:00:00-07:00"), film_link("L3", 3, NEW[:-4]))
+        self.assertEqual(self.used(), ["L2"])
+        self.assertEqual(self.take_off(1), {"again": [], "stays": "nothing on the NAS came from it"})
+        self.assertEqual(self.take_off(2)["again"], [HD_FILE])
+
+    def test_the_one_that_holds_our_very_file_is_whatever_the_dates_say(self):
+        self.nfo(self.came(1, "2026-12-01T10:00:00-07:00"), self.came(2, "2026-12-05T10:00:00-07:00"), film_link("L3", 3, NEW[:-4]))
+        self.read(1, ("Quiet Bay.mkv", 10 ** 10))
+        self.assertEqual(self.used(), ["L1"])
+        self.nfo(film_link("L3", 3, NEW[:-4]))
+        self.read(3, ("Quiet Bay.mkv", 10 ** 10))
+        self.assertEqual(self.used(), ["L3"], "found by a search, and the same file")
+
+    def test_none_is_for_an_upscale(self):
+        self.nfo(self.came(1, "2026-12-01T10:00:00-07:00"), files=("Quiet Bay (2015) [2160p BluRay HEVC 10bit DTS 5.1]-GRP HDR10 DV upscaled.mkv",))
+        self.assertEqual(self.used(), [])
+
+    def test_a_seasons_link_is_while_one_file_here_came_from_it(self):
+        pack = W.link("L1", 1, "S01", "season-pack", found=Found(how="original-download", at="2026-12-01T10:00:00-07:00"))
+        one = W.link("L2", 2, "S01E01", "episode", group="BBB", found=Found(how="original-download", at="2026-12-05T10:00:00-07:00"))
+        doc = W.three(links=[pack, one, W.link("L3", 3, "S01E02", "episode", group="CCC")])
+        self.nfo(target=SHOW, doc=doc)
+        self.assertEqual(self.used(SHOW), ["L1", "L2"])
+        doc.seasons[0].episodes = doc.seasons[0].episodes[:1]
+        self.assertEqual(self.used(SHOW), ["L2"])
+
+
 class Loop(Redo):
     """The check loop does the work."""
     def test_it_looks_every_minute_while_a_file_is_under_way_and_reads_its_links_first(self):

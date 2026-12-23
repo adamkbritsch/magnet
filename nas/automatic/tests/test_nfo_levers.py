@@ -54,8 +54,8 @@ class Listed(Levers):
         self.assertEqual(list(by), ["L1", "L2", "L3", "L4", "L5"], "an old one nobody removed is no choice")
         self.assertEqual(by["L2"], {"id": "L2", "infohash": hx(2), "name": BLURAY.format("TOP"), "size": 10 ** 10, "seeders": 90,
                                     "checked": ago(days=1), "covers": "", "status": "alive", "match": "exact", "how": "search",
-                                    "original": False, "chosen": "", "removed": ""})
-        self.assertEqual((by["L3"]["original"], by["L3"]["seeders"], by["L4"]["seeders"], by["L4"]["checked"]), (True, 0, None, ""))
+                                    "used": False, "chosen": "", "removed": ""})
+        self.assertEqual((by["L3"]["used"], by["L3"]["seeders"], by["L4"]["seeders"], by["L4"]["checked"]), (True, 0, None, ""))
         self.assertEqual((by["L5"]["removed"], by["L5"]["status"]), (AT, "abandoned"))
 
     def test_the_chosen_one_is_first_even_when_it_is_no_match(self):

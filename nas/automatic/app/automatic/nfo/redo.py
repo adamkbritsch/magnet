@@ -15,7 +15,7 @@ from .match import our_file
 from .names import upscaled
 from .release import parse_release
 from .search import _listed
-from .units import KEY, chosen_for, usable
+from .units import KEY, chosen_for, covers, usable
 
 REDO_KEY = "nfo.redo"       # {"target|file": {"target", "unit", "file", "was", "at", "state", "why", "infohash", "since", "no"}}
 TICK_S = 60                 # how often a file under way is looked at
@@ -40,25 +40,48 @@ def of(ctx, target) -> list:
             if job["target"] == target]
 
 
+def _made_here(entry) -> bool:
+    """An upscale or a master: no link has that version, only what it was made from."""
+    return search._master(entry) or upscaled(parse_release(entry.file.rsplit("/", 1)[-1]))
+
+
+def in_use(ctx, doc) -> dict:
+    """{(unit, file): the link that file on the NAS came from}: a download that holds our very file, else the last one
+    nobody has read yet, else any link with our very file, else the last download. A file made here, or that nobody can
+    say it of, isn't in it."""
+    film = isinstance(doc, MovieDoc)
+    there = [("", v) for v in doc.versions if v.on_nas] if film else [(e.key, e) for s in doc.seasons for e in s.episodes if e.on_nas]
+    files = {ln.id: (check.link_files(ctx.store, ln.infohash) or {}).get("files") for ln in doc.links}
+    out = {}
+    for unit, entry in there:
+        if _made_here(entry):
+            continue
+        mine = [ln for ln in doc.links if film or covers(ln.covers, unit)]
+        holds = [ln for ln in mine if our_file(entry.size, files[ln.id])]
+        came = [ln for ln in mine if ln.found.how == "original-download"
+                and (ln in holds or len(there) == 1 or not film or ln.id in entry.covered_by.split())]
+        best = [ln for ln in came if ln in holds] or [ln for ln in came if not files[ln.id]] or holds or came
+        if best:
+            out[unit, entry.file] = max(best, key=lambda ln: check._when(ln.found.at) or check._EPOCH)
+    return out
+
+
 def _came_from(ctx, doc, ln) -> tuple:
     """([(unit, file)], why none): the file on the NAS that came from this link, when just that file can be replaced."""
+    mine = [at for at, x in in_use(ctx, doc).items() if x is ln]
+    if len(mine) == 1 and (isinstance(doc, MovieDoc) or KEY.match(ln.covers)):
+        return mine, ""
+    if mine:
+        return [], "it holds more than one episode: the files stay"
     if ln.found.how != "original-download":
         return [], "nothing on the NAS came from it"
-    if isinstance(doc, MovieDoc):
-        there = [v for v in doc.versions if v.on_nas]
-        files = (check.link_files(ctx.store, ln.infohash) or {}).get("files")
-        mine = [v for v in there if our_file(v.size, files)] or [v for v in there if ln.id in v.covered_by.split()] \
-            or (there if len(there) == 1 else [])
-        unit = ""
-    else:
-        if not KEY.match(ln.covers):
-            return [], "it holds more than one episode: the files stay"
-        mine, unit = [e for s in doc.seasons for e in s.episodes if e.on_nas and e.key == ln.covers], ln.covers
-    if len(mine) != 1:
-        return [], "it isn't clear which copy came from it: the files stay"
-    if search._master(mine[0]) or upscaled(parse_release(mine[0].file.rsplit("/", 1)[-1])):
+    there = [v for v in doc.versions if v.on_nas] if isinstance(doc, MovieDoc) else [
+        e for s in doc.seasons for e in s.episodes if e.on_nas and covers(ln.covers, e.key)]
+    if there and all(map(_made_here, there)):
         return [], "that file was made here from it: it stays"
-    return [(unit, mine[0].file)], ""
+    if isinstance(doc, MovieDoc) and len(there) > 1 and not any(ln.id in v.covered_by.split() for v in there):
+        return [], "it isn't clear which copy came from it: the files stay"
+    return [], "nothing on the NAS came from it"
 
 
 def begin(ctx, target, doc, ln) -> dict:
