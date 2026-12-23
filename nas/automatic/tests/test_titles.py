@@ -176,13 +176,33 @@ class Rows(Library):
         listed = self.titles.listed()
         self.assertEqual(([r["title"] for r in listed["titles"]], listed["reading"], self.titles.room()["reading"]), (["A", "B", "C"], False, False))
 
-    def test_a_first_read_that_broke_off_leaves_the_rest_to_the_questions(self):
-        self.add(f"{FILMS}/{BAY}", a_film())
-        self.titles = Titles(self.ctx)
-        with mock.patch.object(self.store, "nfo_items", side_effect=RuntimeError("locked")), self.assertRaises(RuntimeError):
-            self.titles.warm()
-        listed = self.titles.listed()
-        self.assertEqual((len(listed["titles"]), listed["reading"]), (1, False), "never \"reading\" for good")
+    def test_a_first_read_that_breaks_off_goes_on_where_it_stopped(self):
+        for name in "ABC":
+            self.add(f"{FILMS}/{name}", a_film(title=name, imdb=""))
+        index, streams, asked, said, waits, listed = ["locked", "locked"], ["odd"], [], [], [], self.store.nfo_items
+
+        def items(kind=None):
+            if index and not kind:
+                raise RuntimeError(index.pop())
+            return listed(kind)
+
+        def streaming():
+            asked.append(len(self.read))
+            if len(self.read) == 1 and streams:
+                raise ValueError(streams.pop())
+            return False
+
+        def wait():
+            with mock.patch.object(self.store, "nfo_items", listed):
+                got = self.titles.listed()
+            waits.append((len(self.read), [r["title"] for r in got["titles"]], got["reading"]))
+        self.titles, self.ctx.streaming, self.ctx.log = Titles(self.ctx), streaming, said.append
+        with mock.patch.object(self.store, "nfo_items", items):
+            self.titles.warm(wait)
+        self.assertEqual(waits, [(0, [], True), (0, [], True), (1, ["A"], True)], "a question in between reads nothing")
+        self.assertEqual((len(self.read), asked), (3, [0, 1, 1, 2]), "each once, and what is read isn't gone through again")
+        self.assertEqual(["RuntimeError" in said[0], "ValueError" in said[-1], len(said)], [True, True, 2], "each trouble once")
+        self.assertEqual((len(self.rows()), self.titles.listed()["reading"]), (3, False))
 
     def test_one_odd_nfo_ends_neither_the_first_read_nor_the_list(self):
         for name in "ABC":

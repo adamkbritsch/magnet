@@ -95,13 +95,20 @@ class Titles:
 
     def warm(self, wait=lambda: time.sleep(60)):
         """Reads every .nfo once; not one while somebody streams, as the volumes are spinning disks. Until it is done a question reads none."""
-        try:
-            for item in self.store.nfo_items():
-                while self.ctx.streaming():
-                    wait()
-                self._known(item)
-        finally:
-            self._all = True                                # had it broken off, the questions would read the rest
+        told = ""
+        while not self._all:
+            try:
+                for item in self.store.nfo_items():
+                    if item["path"] in self._read:          # before it broke off
+                        continue
+                    while self.ctx.streaming():
+                        wait()
+                    self._known(item)
+                self._all = True
+            except Exception as e:                          # the index or the look at the streams: later it goes on from here
+                if told != (told := type(e).__name__):
+                    self.ctx.log(f"titles: the first read broke off and goes on later: {told}: {e}")
+                wait()
 
     def _known(self, item):
         """The Summary of one row of the index."""
