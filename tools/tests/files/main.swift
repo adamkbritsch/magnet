@@ -436,6 +436,20 @@ MainActor.assumeIsolated {
     tags.setLibrary(withAuto)
     check("Automatic's own folder is labelled with the manual TV category, whatever the order",
           tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.label == "TV")
+    var named = withAuto
+    for (i, label) in ["TV - Visiting", "TV - Staying", "Movies - Staying", "Movies - Visiting"].enumerated() {
+        named.categories[i].label = label
+    }
+    tags.setLibrary(named)
+    let shownTag = tags.tag(for: e("/queue/Disk3/movies-automated/Film (2020)"), on: .nas)
+    check("a tag says what its category is called, and keeps the category's own name",
+          shownTag?.label == "Movies - Visiting" && shownTag?.category?.name == "movies-automated")
+    check("so do a category's own folder, on both sides",
+          tags.tag(for: e("/queue/Disk3/Movies"), on: .nas)?.label == "Movies - Staying"
+              && tags.tag(for: e("/seedbox/downloads/tv-automated"), on: .seedbox)?.label == "TV - Visiting"
+              && tags.tag(for: e("/seedbox/downloads/tv-automated/Show.S01"), on: .seedbox)?.label == "TV - Visiting")
+    check("and Automatic's own", tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.label == "TV - Staying")
+    tags.setLibrary(withAuto)
     check("an automated folder is known, and what is inside it",
           tags.isAutomated("/queue/Disk3/movies-automated") && tags.isAutomated("/queue/Disk3/movies-automated/Film (2020)")
               && tags.isAutomated("/queue/Disk3/tv-automated/Show") && !tags.isAutomated("/queue/Disk3/Movies")

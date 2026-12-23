@@ -12,6 +12,7 @@ struct CategoriesTab: View {
     @State private var newName = ""
     @State private var picking: PickTarget?
     @State private var deleting: AutoCategory?
+    @ObservedObject private var names = CategoryNames.shared
 
     private struct PickTarget: Identifiable {
         let category: String
@@ -59,7 +60,7 @@ struct CategoriesTab: View {
                 change(["action": "update", "name": cat.name, "folders": cat.folders + [folder]])
             }
         }
-        .confirmationDialog("Delete the category \(deleting?.name ?? "")?",
+        .confirmationDialog("Delete the category \(names.shown(deleting?.name ?? ""))?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
             if let cat = deleting {
@@ -79,7 +80,8 @@ struct CategoriesTab: View {
     private func card(_ cat: AutoCategory, free: [String: Int64]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(cat.name).font(.system(size: 13, weight: .semibold))
+                Text(names.shown(cat.name)).font(.system(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if cat.kind == "custom" {
                     Button("Delete\u{2026}") { deleting = cat }.font(.system(size: 11))
@@ -157,9 +159,9 @@ struct CategoriesTab: View {
         if cat.automated == true {
             return cat.kind == "tv"
                 ? "Only given by hand. Each episode goes into its show\u{2019}s season folder in this category\u{2019}s own "
-                    + "folders; TV never places anything there."
+                    + "folders; \(names.shown("TV")) never places anything there."
                 : "Only given by hand. Each movie goes to this category\u{2019}s own folder with the most free space; "
-                    + "Movies never places anything there."
+                    + "\(names.shown("Movies")) never places anything there."
         }
         switch cat.kind {
         case "tv":
@@ -190,6 +192,7 @@ struct CategoriesTab: View {
         }
         do {
             data = try await client.categories()
+            names.take(data?.categories ?? [])
             error = nil
         } catch {
             self.error = "Could not read the categories from the NAS: \(error.localizedDescription)"
@@ -208,6 +211,7 @@ struct CategoriesTab: View {
         Task {
             do {
                 data = try await client.changeCategory(body)
+                names.take(data?.categories ?? [])
                 error = nil
                 // Files' Category column shows the change at once, not on its next look.
                 await FileTagsFeed.shared.load()
@@ -215,6 +219,33 @@ struct CategoriesTab: View {
                 self.error = error.localizedDescription
                 await load()
             }
+        }
+    }
+}
+
+extension CategoryNames {
+    func take(_ categories: [AutoCategory]) { take(categories.map { ($0.name, $0.label) }) }
+}
+
+/// Asks the NAS what the categories are called when Magnet opens and when it comes forward, at
+/// most once a minute, and hands the names to qBittorrent's page.
+struct CategoryNamesKeeper: ViewModifier {
+    let pane: QBPaneController
+    @State private var asked = Date.distantPast
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { ask() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in ask() }
+            .onReceive(CategoryNames.shared.$labels) { pane.setCategoryNames($0) }
+    }
+
+    private func ask() {
+        guard Date().timeIntervalSince(asked) > 60, let client = AutoClient.current() else { return }
+        asked = Date()
+        Task {
+            // Not answering: the names it gave last stay.
+            if let got = try? await client.categories() { CategoryNames.shared.take(got.categories) }
         }
     }
 }

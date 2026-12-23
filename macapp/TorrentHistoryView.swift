@@ -78,7 +78,7 @@ final class TorrentHistory: ObservableObject {
     /// qBittorrent's torrents as the new-torrent question last saw them.
     func observe(qb raw: [String: [String: Any]]) {
         var next = log
-        if next.observe(qb: raw, now: Date()) { commit(next) }
+        if next.observe(qb: raw, now: Date(), calling: { CategoryNames.shared.shown($0) }) { commit(next) }
     }
 
     private func sendFailed(name: String, why: String) {

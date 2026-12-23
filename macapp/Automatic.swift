@@ -224,6 +224,8 @@ struct AutoSeasonFormats: Codable, Hashable {
 /// A seedbox category and the NAS folders its finished torrents go to.
 struct AutoCategory: Codable, Hashable, Identifiable {
     let name: String
+    /// What to call it on screen ("Movies - Visiting"); nil: its name. Requests send the name.
+    var label: String?
     /// "tv", "movies" (both sort themselves) or "custom".
     let kind: String
     let folders: [String]
@@ -239,7 +241,7 @@ struct AutoCategory: Codable, Hashable, Identifiable {
     var superseedFor: Int { superseedSeconds ?? 7 * 86400 }
 
     enum CodingKeys: String, CodingKey {
-        case name, kind, folders
+        case name, label, kind, folders
         case removeAfter = "remove_after"
         case checkFiles = "check_files"
         case superseedSeconds = "superseed_seconds"

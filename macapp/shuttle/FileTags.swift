@@ -34,6 +34,9 @@ final class FileTags: ObservableObject {
         /// movies-automated or tv-automated: its folders are where the deciding mechanism
         /// adds and removes, so no Visionary master goes there.
         var automated = false
+        /// What to call it on screen ("Movies - Visiting"); nil: its name.
+        var label: String?
+        var shown: String { label ?? name }
         var id: String { name }
     }
 
@@ -202,7 +205,7 @@ final class FileTags: ObservableObject {
         }
         guard let c = lib.categories.first(where: { $0.name == rest[0] }) else { return nil }
         let tv = c.kind == "tv"
-        return Tag(label: c.name, kind: c.kind, category: c, place: place, inherited: inherited, automatic: false,
+        return Tag(label: c.shown, kind: c.kind, category: c, place: place, inherited: inherited, automatic: false,
                    show: tv ? Self.show(named: name, in: lib) : nil, showName: tv ? Self.showTitle(name) : nil,
                    showFolder: nil, status: inherited ? nil : t.flatMap { lib.copies[$0.hash] }.map(Self.describe),
                    torrent: t?.hash)
@@ -212,7 +215,7 @@ final class FileTags: ObservableObject {
     /// Seeding and Hidden (qBittorrent's, not the NAS's, so they have no category).
     private static func folderTag(_ name: String, at path: String, _ lib: Library) -> Tag? {
         if let c = lib.categories.first(where: { $0.name == name }) {
-            return Tag(label: c.name, kind: c.kind, category: c, place: path, inherited: false, automatic: false,
+            return Tag(label: c.shown, kind: c.kind, category: c, place: path, inherited: false, automatic: false,
                        show: nil, showName: nil, showFolder: nil, status: nil, folder: true)
         }
         if name == lib.automatic {
@@ -230,7 +233,7 @@ final class FileTags: ObservableObject {
     private func placeTag(_ e: Entry, _ lib: Library) -> Tag? {
         // A category's own folder, tagged where its volume (or parent) lists it.
         if let c = lib.categories.first(where: { $0.folders.contains(e.path) }) {
-            return Tag(label: c.name, kind: c.kind, category: c, place: e.path, inherited: false, automatic: false,
+            return Tag(label: c.shown, kind: c.kind, category: c, place: e.path, inherited: false, automatic: false,
                        show: nil, showName: nil, showFolder: nil, status: nil, folder: true)
         }
         for c in lib.categories {
@@ -240,7 +243,7 @@ final class FileTags: ObservableObject {
                 let tv = c.kind == "tv"
                 let folder = f + "/" + top
                 let show = tv ? lib.shows.first { $0.folder == folder } : nil
-                return Tag(label: c.name, kind: c.kind, category: c, place: f, inherited: rest.count > 1,
+                return Tag(label: c.shown, kind: c.kind, category: c, place: f, inherited: rest.count > 1,
                            automatic: false, show: show, showName: tv ? top : nil,
                            showFolder: tv ? folder : nil, status: nil)
             }
@@ -609,9 +612,9 @@ final class FileTags: ObservableObject {
         return Refusal(message: said.hasSuffix(masterRefused) ? said : "\(e.name): \(said)")
     }
 
-    /// The manual TV category's name, for Automatic's own folder and torrents.
+    /// What the manual TV category is called, for Automatic's own folder and torrents.
     static func tvName(_ lib: Library) -> String {
-        lib.categories.first { $0.kind == "tv" && !$0.automated }?.name ?? "TV"
+        lib.categories.first { $0.kind == "tv" && !$0.automated }?.shown ?? "TV"
     }
 
     /// How a NAS service from before movie folders refuses to place a movie.
@@ -644,11 +647,16 @@ struct CategoryPill: View {
             if tag.show?.following == true {
                 Image(systemName: "bell.fill").font(.system(size: 7.5, weight: .semibold))
             }
-            Text(tag.label).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
+            // A name the column is too narrow for goes on in a second line, never cut (a table
+            // gives its cells one line unless they say otherwise).
+            Text(tag.label).font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 6)
-        .frame(height: 16)
+        .padding(.horizontal, 6).padding(.vertical, 1)
+        .frame(minHeight: 16)
+        .layoutPriority(1)
         .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.16)))
         .opacity(tag.inherited ? 0.45 : 1)
     }

@@ -92,9 +92,11 @@ struct TorrentHistoryLog: Codable, Equatable {
     }
 
     /// qBittorrent's own view (sync/maindata's torrents, merged): names, finishes, and
-    /// errors before a torrent finished. Returns whether anything changed.
+    /// errors before a torrent finished. calling: what a category is called on screen. Returns
+    /// whether anything changed.
     @discardableResult
-    mutating func observe(qb torrents: [String: [String: Any]], now: Date) -> Bool {
+    mutating func observe(qb torrents: [String: [String: Any]], now: Date,
+                          calling: (String) -> String = { $0 }) -> Bool {
         let before = entries
         for (h0, f) in torrents {
             let h = h0.lowercased()
@@ -122,7 +124,7 @@ struct TorrentHistoryLog: Codable, Equatable {
                     var e = entry ?? Self.blank(h, name: name)
                     e.outcome = .done
                     // Seeding and Hidden are only where it waits or is out of sight, not where it belongs.
-                    let place = category.isEmpty || ["Seeding", "Hidden"].contains(category) ? "" : " in \(category)"
+                    let place = category.isEmpty || ["Seeding", "Hidden"].contains(category) ? "" : " in \(calling(category))"
                     e.text = "Downloaded to the seedbox" + place
                     e.at = Date(timeIntervalSince1970: completed)
                     e.strong = false

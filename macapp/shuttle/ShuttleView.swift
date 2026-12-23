@@ -965,12 +965,12 @@ struct ShuttleView: View {
                     return
                 }
                 guard await set(t.hash, c.name) else {
-                    store.show("qBittorrent did not take the category \(c.name)", isError: true)
+                    store.show("qBittorrent did not take the category \(c.shown)", isError: true)
                     return
                 }
                 let next = c.folders.isEmpty ? ""
                     : t.finished ? "; the NAS copies it from there next" : "; the NAS copies it once it finishes"
-                store.show("qBittorrent is moving \(t.name) into \(c.name)" + next, isError: false)
+                store.show("qBittorrent is moving \(t.name) into \(c.shown)" + next, isError: false)
                 await FileTags.shared.actions?.refresh()
             }
         case .nas:
@@ -998,7 +998,7 @@ struct ShuttleView: View {
                         local.send(src: m.entry.path, srcName: m.entry.name, destDir: m.dest, direction: .upload)
                     }
                     tab = .queued
-                    let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? c.name
+                    let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? c.shown
                     store.show("Sending \(Self.what(plan, from: e)) to \(into) on "
                                + FileTags.volumeName(plan.moves.first?.dest ?? folder), isError: false)
                 }
@@ -1063,7 +1063,7 @@ struct ShuttleView: View {
         if stuck > 0 {
             said.append("\(stuck) on another volume left where \(stuck == 1 ? "it is" : "they are") (\(stuckWhy))")
         }
-        let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.name
+        let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.shown
         store.show("\(into): " + said.joined(separator: ", "), isError: stuck > 0)
         await finishMove(moved: moved, pane: p.pane, tree: p.tree, folder: plan.moves.first?.dest ?? p.folder)
     }
@@ -2113,7 +2113,7 @@ enum RecategoryText {
                 + "The folder and everything else in it stay where they are. "
         }
         if whole, (category.kind == "tv" && category.checkFiles), let m = moves.first {
-            let show = plan.show.map { ($0 as NSString).lastPathComponent } ?? category.name
+            let show = plan.show.map { ($0 as NSString).lastPathComponent } ?? category.shown
             let away = FileTags.volume(m.dest) != FileTags.volume(entry.path)
             return "It goes into \(show) \u{203A} \((m.dest as NSString).lastPathComponent)"
                 + (away ? " on \(FileTags.volumeName(m.dest)), copied there; the original stays here. " : ". ")
@@ -2124,7 +2124,7 @@ enum RecategoryText {
         var text: String
         if (category.kind == "tv" && category.checkFiles) {
             let seasons = Set(moves.map { ($0.dest as NSString).lastPathComponent }).sorted()
-            let show = plan.show.map { ($0 as NSString).lastPathComponent } ?? category.name
+            let show = plan.show.map { ($0 as NSString).lastPathComponent } ?? category.shown
             text = "Only the \(videos.count) episode \(videos.count == 1 ? "file" : "files")"
                 + (subs > 0 ? " and \(subs) \(subs == 1 ? "subtitle" : "subtitles")" : "")
                 + " go, into \(show) \u{203A} \(seasons.joined(separator: ", ")). "
@@ -2184,7 +2184,7 @@ private struct FileTagsPrompts: ViewModifier {
                                     ($0.plan.moves.map(\.entry) == [$0.entry] ? "Move \u{201C}\($0.entry.name)\u{201D}"
                                         : ($0.category.kind == "tv" && $0.category.checkFiles) ? "Move the episodes in \u{201C}\($0.entry.name)\u{201D}"
                                         : "Move the movie in \u{201C}\($0.entry.name)\u{201D}")
-                                        + " into \($0.category.name)?" } ?? "",
+                                        + " into \($0.category.shown)?" } ?? "",
                                 isPresented: Binding(get: { recategorizing != nil },
                                                      set: { if !$0 { recategorizing = nil } }),
                                 titleVisibility: .visible, presenting: recategorizing) { p in

@@ -99,6 +99,7 @@ final class FileTagsFeed {
         do {
             let lib = try await client.library()
             guard client.base == Config.automaticBase else { return }
+            CategoryNames.shared.take(lib.categories)
             FileTags.shared.setLibrary(Self.library(lib))
         } catch is CancellationError {
         } catch {
@@ -112,7 +113,7 @@ final class FileTagsFeed {
             categories: l.categories.map {
                 FileTags.Category(name: $0.name, kind: $0.kind, folders: $0.folders, removeAfter: $0.removeAfter,
                                   checkFiles: $0.checks, superseedSeconds: $0.superseedFor,
-                                  automated: $0.automated ?? false)
+                                  automated: $0.automated ?? false, label: CategoryNames.shared.shown($0.name))
             },
             shows: l.shows.map {
                 FileTags.Show(id: $0.id, title: $0.title, year: $0.year, folder: $0.folder, following: $0.following,

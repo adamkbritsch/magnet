@@ -160,5 +160,25 @@ check("Keep Both on a loose film names the folder they move into",
 check("Keep Both on a film folder adds to it", filmFolder.keepBoth.contains("adds this to \u{201C}Film (2011)\u{201D}"))
 check("Keep Both on an episode puts it beside it in its season", episode.keepBoth.contains("\u{201C}Season 01\u{201D}"))
 
+// MARK: - What a category is called
+
+MainActor.assumeIsolated {
+    let suite = "magnet-category-names-\(getpid())"
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    let names = CategoryNames(defaults: store)
+    check("without word from the NAS a category goes by its own name", names.shown("movies-automated") == "movies-automated")
+    names.take([(name: "Movies", label: "Movies - Staying"), (name: "movies-automated", label: "Movies - Visiting"),
+                (name: "Audiobooks", label: nil), (name: "Games", label: " "), (name: "Books", label: "Books")])
+    check("then by the NAS's words", names.shown("movies-automated") == "Movies\u{00A0}- Visiting"
+          && names.shown("Movies") == "Movies\u{00A0}- Staying", names.shown("Movies"))
+    check("one it has no words for keeps its name", ["Audiobooks", "Games", "Books", "Seeding"].allSatisfy { names.shown($0) == $0 })
+    check("the names are there at the next launch, before the NAS answers",
+          CategoryNames(defaults: store).shown("Movies") == "Movies\u{00A0}- Staying")
+    names.take([(name: "Movies", label: "Movies")])
+    check("each answer is the whole list", names.shown("Movies") == "Movies" && names.shown("movies-automated") == "movies-automated"
+          && CategoryNames(defaults: store).labels.isEmpty)
+}
+
 print(failures == 0 ? "newtorrents: all passed" : "newtorrents: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

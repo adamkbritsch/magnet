@@ -506,6 +506,7 @@ final class NewTorrents: ObservableObject {
 /// column, does every ticked torrent at once.
 struct NewTorrentsCover: View {
     @ObservedObject var model: NewTorrents
+    @ObservedObject private var names = CategoryNames.shared
     /// Picks what a torrent replaces on the NAS. Given by the window, which has the NAS's
     /// files; without it the rows offer no replace.
     var picker: ((NewTorrentQueue.Row) -> AnyView)? = nil
@@ -634,7 +635,7 @@ struct NewTorrentsCover: View {
             Menu("Category") {
                 if model.categories.isEmpty { Text("qBittorrent has no categories yet") }
                 ForEach(model.categories, id: \.self) { name in
-                    Button(name) { model.apply(name, to: [r.hash]) }
+                    Button(names.shown(name)) { model.apply(name, to: [r.hash]) }
                 }
             }
         }
@@ -659,12 +660,14 @@ struct NewTorrentsCover: View {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 8.5, weight: .bold))
-                    Text(q.category)
+                    Text(names.shown(q.category))
                         .font(.system(size: 11.5, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .foregroundStyle(Color.primary.opacity(0.78))
-                .padding(.horizontal, 9)
-                .frame(height: 22)
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .frame(minHeight: 22)
+                .layoutPriority(1)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.pillFill))
                 .help("Its category. It isn\u{2019}t copied anywhere until you answer.")
             }
@@ -673,8 +676,8 @@ struct NewTorrentsCover: View {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 10, weight: .semibold))
                     Text(q.found.count == 1
-                         ? "Already on the NAS in \(q.category). Replace it with this?"
-                         : "\(q.found.count) like it already on the NAS in \(q.category). Replace one with this?")
+                         ? "Already on the NAS in \(names.shown(q.category)). Replace it with this?"
+                         : "\(q.found.count) like it already on the NAS in \(names.shown(q.category)). Replace one with this?")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(Theme.accent)
@@ -812,7 +815,7 @@ struct NewTorrentsCover: View {
                 Text("qBittorrent has no categories yet")
             }
             ForEach(model.categories, id: \.self) { name in
-                Button(name) { model.apply(name, to: hashes) }
+                Button(names.shown(name)) { model.apply(name, to: hashes) }
             }
         } label: {
             HStack(spacing: 4) {

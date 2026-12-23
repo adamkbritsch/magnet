@@ -151,6 +151,35 @@ Path_ = Annotated[str, Field(description="Relay path: /queue/<Volume>/... (NAS) 
 Hashes = Annotated[list[str], Field(description="Torrent info hashes", min_length=1)]
 
 
+# -- what a category is called -----------------------------------------------------------
+async def _labels() -> dict[str, str]:
+    """{category: what Magnet calls it}, for those with a label; {} when the NAS doesn't say."""
+    try:
+        got = await call("automatic", "GET", "v1/categories")
+    except ToolError:
+        return {}
+    return {c["name"]: c["label"] for c in got.get("categories", []) if c.get("label")}
+
+
+async def _category(name: str | None) -> str | None:
+    """A category's own name, for one given by what Magnet calls it: under the label, qBittorrent
+    would make a new category."""
+    if not name:
+        return name
+    labels = await _labels()
+    said = " ".join(name.lower().split())
+    return name if name in labels else next(
+        (own for own, label in labels.items() if " ".join(label.lower().split()) == said), name)
+
+
+async def _named(rows: list[dict]) -> None:
+    """Adds category_label to each row whose category is called something else."""
+    labels = await _labels() if any(r.get("category") for r in rows) else {}
+    for r in rows:
+        if r.get("category") in labels:
+            r["category_label"] = labels[r["category"]]
+
+
 # -- torrents (the seedbox's qBittorrent, through the NAS service) ----------------------
 @mcp.tool(annotations=READ)
 async def magnet_torrents_list(
@@ -160,10 +189,12 @@ async def magnet_torrents_list(
     search: Annotated[str | None, Field(description="Words that must all be in the name")] = None,
     limit: Annotated[int, Field(ge=1, le=1000)] = 100,
 ) -> dict:
-    """The seedbox's torrents, newest first: hash, name, state, progress (0-1), size, category,
-    content_path (qBittorrent's), seeds, speeds, eta."""
-    return await call("automatic", "GET", "v1/torrents",
-                      {"category": category, "state": state, "search": search, "limit": limit})
+    """The seedbox's torrents, newest first: hash, name, state, progress (0-1), size, category
+    (and category_label, what Magnet calls it), content_path (qBittorrent's), seeds, speeds, eta."""
+    got = await call("automatic", "GET", "v1/torrents",
+                     {"category": await _category(category), "state": state, "search": search, "limit": limit})
+    await _named(got.get("torrents", []))
+    return got
 
 
 @mcp.tool(annotations=READ)
@@ -194,7 +225,7 @@ async def magnet_torrents_add(
                                                      "with magnet_torrent_file_priority before downloading")] = False,
 ) -> dict:
     """Add torrents to the seedbox. A category puts the torrent in that category's folder."""
-    return await call("automatic", "POST", "v1/torrents/add", body={"urls": urls, "category": category,
+    return await call("automatic", "POST", "v1/torrents/add", body={"urls": urls, "category": await _category(category),
                                                                    "paused": paused,
                                                                    "metadata_only": metadata_only})
 
@@ -210,7 +241,7 @@ async def magnet_torrents_action(
     delete keeps the downloaded files; delete_with_files removes them from the seedbox for good.
     set_category also moves the torrent into that category's folder."""
     return await call("automatic", "POST", "v1/torrents/action",
-                      body={"hashes": hashes, "action": action, "category": category})
+                      body={"hashes": hashes, "action": action, "category": await _category(category)})
 
 
 @mcp.tool(annotations=READ)
@@ -234,7 +265,7 @@ async def magnet_torrents_grab(
     paused: bool = False,
 ) -> dict:
     """Send a search result to the seedbox."""
-    return await call("automatic", "POST", "v1/torrents/grab", body={"id": id, "category": category,
+    return await call("automatic", "POST", "v1/torrents/grab", body={"id": id, "category": await _category(category),
                                                                     "paused": paused}, timeout=120)
 
 
@@ -545,7 +576,8 @@ async def magnet_library() -> dict:
 
 @mcp.tool(annotations=READ)
 async def magnet_categories() -> dict:
-    """The download categories, their NAS folders and whether torrents leave the seedbox after."""
+    """The download categories, their NAS folders and whether torrents leave the seedbox after.
+    label is what Magnet calls one: say that to the user, and send its name."""
     return await call("automatic", "GET", "v1/categories")
 
 
@@ -561,7 +593,7 @@ async def magnet_category_change(
                                                                                "168, a week); removal waits for it")] = None,
 ) -> dict:
     """Add, change or delete a category (kept in step with qBittorrent's)."""
-    body: dict[str, Any] = {"action": action, "name": name}
+    body: dict[str, Any] = {"action": action, "name": await _category(name)}
     if folders is not None:
         body["folders"] = folders
     if remove_after is not None:
@@ -608,7 +640,9 @@ async def magnet_review() -> dict:
     """Category torrents held on the seedbox because they carry a program (.exe and the
     like): each item's key, name, category, the programs found, and status (held,
     replacing, unreplaced)."""
-    return await call("automatic", "GET", "v1/review")
+    got = await call("automatic", "GET", "v1/review")
+    await _named(got.get("items", []))
+    return got
 
 
 @mcp.tool(annotations=DESTROY)

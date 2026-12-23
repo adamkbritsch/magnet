@@ -118,7 +118,7 @@ struct HeldReviewSheet: View {
     private func row(_ item: AutoReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(item.name).font(.system(size: 13, weight: .semibold)).lineLimit(2).textSelection(.enabled)
-            Text([item.category, item.why].compactMap { $0 }.joined(separator: " \u{00B7} "))
+            Text([CategoryNames.shared.shown(item.category), item.why].compactMap { $0 }.joined(separator: " \u{00B7} "))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             if let files = item.files, !files.isEmpty, item.status == "held" {
                 VStack(alignment: .leading, spacing: 1) {

@@ -179,6 +179,99 @@ MainActor.assumeIsolated {
     let redir = run(QBPaneAuthScript.login, mode: "redir")
     check("a redirected sign-in is refused, not followed", redir == "blocked:login", redir)
 
+    // -- What a category is called, in a page that draws them the way qBittorrent 5.2 does --
+    let page = """
+    <!doctype html><title>qB</title><style>span.link :last-child, td { white-space: nowrap; overflow: hidden }</style>
+    <ul id="categoryFilterList"></ul><table><tbody id="rows"></tbody></table><ul id="contextCategoryList"></ul>
+    <script>
+    var cats = ["movies-automated", "Movies", "Books", "Books/Old"], sent = null;
+    function sidebar(n) {
+      var ul = document.getElementById('categoryFilterList'); ul.replaceChildren();
+      [["b4af0e4c", "All"]].concat(cats.map(function (c) { return [c, c.split('/').pop()]; })).forEach(function (c) {
+        var li = document.createElement('li'); li.id = c[0];
+        li.innerHTML = '<span class="link"><button></button><img><span></span></span>';
+        li.firstElementChild.lastElementChild.textContent = c[1] + ' (' + n + ')'; ul.appendChild(li); });
+    }
+    function menu() {
+      var ul = document.getElementById('contextCategoryList'); ul.replaceChildren();
+      cats.forEach(function (c) {
+        var a = document.createElement('a'); a.href = '#Category/' + c; a.textContent = c;
+        a.addEventListener('click', function () { sent = c; });
+        a.prepend(document.createElement('img'));
+        var li = document.createElement('li'); li.appendChild(a); ul.appendChild(li); });
+    }
+    var data = {h1: 'movies-automated', h2: 'Movies', h3: '', h4: 'Books'};
+    var torrentsTable = {
+      columns: {category: {getRowValue: function (r) { return data[r]; },
+                           updateTd: function (td, r) { var v = this.getRowValue(r); td.textContent = v; td.title = v; }}},
+      updateColumn: function (name) {
+        document.querySelectorAll('#rows tr').forEach(function (tr) {
+          torrentsTable.columns[name].updateTd(tr.firstElementChild, tr.dataset.rowId); }); }};
+    Object.keys(data).forEach(function (h) {
+      var tr = document.createElement('tr'); tr.dataset.rowId = h; tr.appendChild(document.createElement('td'));
+      document.getElementById('rows').appendChild(tr); });
+    sidebar(3); menu(); torrentsTable.updateColumn('category');
+    function dialog() {
+      var f = document.createElement('iframe'); f.id = 'add'; f.srcdoc = '<select id="categorySelect"></select>';
+      f.onload = function () { setTimeout(function () {       // a page of its own, filled once it is there
+        var d = f.contentDocument, s = d.getElementById('categorySelect');
+        cats.forEach(function (c) {
+          var o = d.createElement('option'); o.value = c; o.textContent = c; s.appendChild(o); }); }, 50); };
+      document.body.appendChild(f);
+    }
+    function shown() {
+      var q = function (s) { return [].map.call(document.querySelectorAll(s), function (x) {
+        return x.textContent.replace(/\\u00a0/g, '~'); }).join('|'); };
+      return [q('#categoryFilterList li'), q('#rows td'), q('#contextCategoryList a')].join(' ; ');
+    }
+    </script>
+    """
+    func js(_ code: String) -> String {
+        var out: String?
+        web.evaluateJavaScript(code) { v, e in out = (v as? String) ?? e.map { "error: \($0)" } ?? "\(v ?? "nil")" }
+        spin(until: { out != nil })
+        return out ?? "timeout"
+    }
+    func eventually(_ code: String, _ want: String) -> String {
+        var got = ""
+        spin(until: { got = js(code); return got == want }, seconds: 5)
+        return got
+    }
+    loader.done = false
+    web.loadHTMLString(page, baseURL: URL(string: "http://127.0.0.1:\(port)/m52/")!)
+    spin(until: { loader.done })
+    let own = "All (3)|movies-automated (3)|Movies (3)|Books (3)|Old (3) ; movies-automated|Movies||Books ; "
+        + "movies-automated|Movies|Books|Books/Old"
+    check("the page as qBittorrent draws it", js("shown()") == own, js("shown()"))
+    _ = js(QBCategoryNames.script(["Movies": "Movies\u{00A0}- Staying", "movies-automated": "Movies\u{00A0}- Visiting"]))
+    let ours = "All (3)|Movies~- Visiting (3)|Movies~- Staying (3)|Books (3)|Old (3) ; "
+        + "Movies~- Visiting|Movies~- Staying||Books ; Movies~- Visiting|Movies~- Staying|Books|Books/Old"
+    check("the sidebar, the list and the menu say what a category is called", js("shown()") == ours, js("shown()"))
+    _ = js("sidebar(4); menu(); data.h3 = 'Movies'; torrentsTable.updateColumn('category')")
+    let later = ours.replacingOccurrences(of: "(3)", with: "(4)").replacingOccurrences(of: "Staying||", with: "Staying|Movies~- Staying|")
+    let redrawn = eventually("shown()", later)
+    check("and still do when qBittorrent draws them again", redrawn == later, redrawn)
+    check("the picture beside a menu's name stays", js("document.querySelectorAll('#contextCategoryList img').length") == "4")
+    check("choosing one in the menu still sends its own name",
+          js("document.querySelector('#contextCategoryList a').click(); sent") == "movies-automated")
+    check("a name may take a second line, broken only between words",
+          js("(function(s){return s.whiteSpace+' '+s.overflowWrap})(getComputedStyle(document.querySelector('#rows td')))")
+              == "normal normal")
+    let bookStyle = "getComputedStyle(document.querySelector('#categoryFilterList li:nth-child(4) .link > :last-child')).whiteSpace"
+    check("in the sidebar every category's count may, also one that keeps its name", js(bookStyle) == "normal", js(bookStyle))
+    // The add dialog, in a frame of its own, sends the text of the option that is chosen.
+    _ = js("dialog()")
+    let options = "[].map.call(document.getElementById('add').contentDocument.querySelectorAll('option'), "
+        + "function (o) { return o.label.replace(/\\u00a0/g, '~') + '=' + o.textContent + '=' + o.value; }).join('|')"
+    let wantOptions = "Movies~- Visiting=movies-automated=movies-automated|Movies~- Staying=Movies=Movies|Books=Books=Books|"
+        + "Books/Old=Books/Old=Books/Old"
+    let gotOptions = eventually(options, wantOptions)
+    check("the add dialog shows the names, and sends the category's own", gotOptions == wantOptions, gotOptions)
+    _ = js(QBCategoryNames.script([:]))
+    let back = own.replacingOccurrences(of: "(3)", with: "(4)").replacingOccurrences(of: "Movies||", with: "Movies|Movies|")
+    check("without any words the page is qBittorrent's own again", js("shown()") == back, js("shown()"))
+    check("its one-line names too", js(bookStyle) == "nowrap", js(bookStyle))
+
     // Run against a page that is not the configured address: nothing may be sent.
     loader.done = false
     web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/m51/")!))

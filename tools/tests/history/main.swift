@@ -86,6 +86,10 @@ var q = TorrentHistoryLog()
 check("a finished torrent is noticed",
       q.observe(qb: ["11": qb("Some App", completed: 1_800_000_500, category: "Apps")], now: t0))
 check("as downloaded, in its category", entry(q, "11")?.text == "Downloaded to the seedbox in Apps", entry(q, "11")?.text ?? "nil")
+var named = TorrentHistoryLog()
+named.observe(qb: ["12": qb("Some Film", completed: 1_800_000_500, category: "Movies")], now: t0) { $0 + " - Staying" }
+check("a category goes by the name it is shown with",
+      entry(named, "12")?.text == "Downloaded to the seedbox in Movies - Staying", entry(named, "12")?.text ?? "nil")
 check("dated when it finished", entry(q, "11")?.at == Date(timeIntervalSince1970: 1_800_000_500))
 check("nothing changed is nothing changed",
       !q.observe(qb: ["11": qb("Some App", completed: 1_800_000_500, category: "Apps")], now: t0))

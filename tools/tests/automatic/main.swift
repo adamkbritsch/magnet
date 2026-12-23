@@ -163,6 +163,12 @@ do {
         "hasFile": false, "file": null, "betterUntil": null, "format": null, "formatState": "missing", "matching": false}]}
     """
     let s = try JSONDecoder().decode(AutoSeason.self, from: Data(season.utf8))
+    let cats = try JSONDecoder().decode([AutoCategory].self, from: Data("""
+        [{"name": "movies-automated", "label": "Movies - Visiting", "kind": "movies", "folders": [], "remove_after": true,
+          "automated": true}, {"name": "TV", "kind": "tv", "folders": [], "remove_after": true}]
+        """.utf8))
+    check("a category's label is read, and a NAS that sends none is fine",
+          cats.map(\.label) == ["Movies - Visiting", nil] && cats.map(\.name) == ["movies-automated", "TV"])
     check("a season's formats decode, biggest first", s.match?.target == "WEB 1080p H.264"
           && s.match?.groups.map(\.numbers) == [[1, 2], [10]])
     check("only the odd episode in the library is to replace, not the missing one",

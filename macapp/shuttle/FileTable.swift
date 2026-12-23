@@ -187,7 +187,7 @@ struct FileTable: View {
                 .customizationID("size")
 
                 TableColumn("Category") { e in categoryCell(e) }
-                    .width(min: 60, ideal: 110, max: 320)
+                    .width(min: 76, ideal: 120, max: 320)
                     .customizationID("category")
 
                 TableColumn("Filetype", sortUsing: KeyPathComparator(\Entry.sortKind)) { e in
@@ -549,25 +549,25 @@ struct FileTable: View {
         switch browse.kind {
         case .seedbox:
             guard let t = SeedboxLink.shared.torrent(owning: e.path) else {
-                return ("\(c.name): not part of a torrent", false)
+                return ("\(c.shown): not part of a torrent", false)
             }
-            guard !tags.copying(t.hash) else { return ("\(c.name): wait until its copy to the NAS finishes", false) }
+            guard !tags.copying(t.hash) else { return ("\(c.shown): wait until its copy to the NAS finishes", false) }
             guard !c.folders.isEmpty else {
-                return ("Move into \(c.name) (no NAS folder yet, so nothing is copied)", true)
+                return ("Move into \(c.shown) (no NAS folder yet, so nothing is copied)", true)
             }
             let then = !c.removeAfter ? ""
                 : c.superseedSeconds.map { ", then removes it from the seedbox after \(FileTags.span($0)) of superseeding" }
                     ?? ", then removes it from the seedbox"
-            return ("Move into \(c.name): " + (t.finished ? "copies to the NAS now" : "copies to the NAS when it finishes")
+            return ("Move into \(c.shown): " + (t.finished ? "copies to the NAS now" : "copies to the NAS when it finishes")
                     + then, true)
         case .nas:
             guard let f = FileTags.sameVolume(c, as: e.path) else {
-                return ("\(c.name) has no folder on \(FileTags.volumeName(e.path))", false)
+                return ("\(c.shown) has no folder on \(FileTags.volumeName(e.path))", false)
             }
-            return ("Move into \(c.name) on \(FileTags.volumeName(f))\u{2026}", true)
+            return ("Move into \(c.shown) on \(FileTags.volumeName(f))\u{2026}", true)
         case .mac:
-            guard let f = tags.roomiest(c) else { return ("\(c.name) has no NAS folder yet", false) }
-            return ("Send to the NAS\u{2019}s \(c.name) folder on \(FileTags.volumeName(f))", true)
+            guard let f = tags.roomiest(c) else { return ("\(c.shown) has no NAS folder yet", false) }
+            return ("Send to the NAS\u{2019}s \(c.shown) folder on \(FileTags.volumeName(f))", true)
         }
     }
 

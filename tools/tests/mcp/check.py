@@ -170,6 +170,55 @@ async def main():
           said.count("\n") == 1 and "not sent" in said and d + "/G (2020)/i.mkv" in said
           and "no such endpoint" in said, repr(said))
 
+    # What a category is called: shown beside its own name, which is what every request sends.
+    cats = {"categories": [{"name": "Movies", "label": "Movies - Staying", "kind": "movies"},
+                           {"name": "movies-automated", "label": "Movies - Visiting", "kind": "movies"},
+                           {"name": "Books", "kind": "custom"}]}
+    asked = []
+
+    async def cat_call(service, method, path, params=None, body=None, timeout=60):
+        asked.append((method, path, params, body))
+        if path == "v1/categories" and method == "GET":
+            if cats is None:
+                raise m.MagnetError("cannot reach the NAS service")
+            return cats
+        if path == "v1/torrents":
+            return {"torrents": [{"hash": "a", "category": "movies-automated"}, {"hash": "b", "category": "Books"},
+                                 {"hash": "c", "category": ""}]}
+        if path == "v1/review":
+            return {"items": [{"key": "a", "category": "Movies"}]}
+        return {"ok": True}
+
+    def last(key="category"):
+        _, _, params, body = next(a for a in reversed(asked) if a[1] != "v1/categories" or a[0] == "POST")
+        return (body or params)[key]
+
+    m.call = cat_call
+    got = await m.magnet_torrents_list(category="Movies - Visiting")
+    check("a torrent's category comes with what it is called",
+          [t.get("category_label") for t in got["torrents"]] == ["Movies - Visiting", None, None]
+          and [t["category"] for t in got["torrents"]] == ["movies-automated", "Books", ""], got)
+    check("and asking by that name asks for the category itself", last() == "movies-automated", asked)
+    got = await m.magnet_review()
+    check("a held torrent's too", got["items"][0]["category_label"] == "Movies - Staying", got)
+    await m.magnet_torrents_add(["magnet:?xt=urn:btih:" + "0" * 40], category="movies -\u00a0staying")
+    check("a torrent is never added under the shown name", last() == "Movies", asked)
+    await m.magnet_torrents_action(["a"], "set_category", category="Movies - Visiting")
+    check("nor given it", last() == "movies-automated", asked)
+    await m.magnet_torrents_grab("r1", category="Movies - Staying")
+    check("nor grabbed under it", last() == "Movies", asked)
+    await m.magnet_category_change("update", "Movies - Staying", remove_after=True)
+    check("a change is made to the category itself", last("name") == "Movies", asked)
+    await m.magnet_torrents_action(["a"], "set_category", category="")
+    check("clearing a category stays that", last() == "", asked)
+    await m.magnet_torrents_add(["magnet:?xt=urn:btih:" + "0" * 40], category="Movies")
+    check("a category's own name goes as it is", last() == "Movies", asked)
+    cats = None
+    await m.magnet_torrents_action(["a"], "set_category", category="Books")
+    got = await m.magnet_torrents_list()
+    check("without the names, everything works by the categories' own",
+          last("limit") == 100 and "category_label" not in got["torrents"][0], got)
+
 asyncio.run(main())
 print("\nmcp: all passed" if not failures else f"\nmcp: {failures} FAILED")
 sys.exit(1 if failures else 0)

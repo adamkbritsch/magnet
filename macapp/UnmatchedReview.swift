@@ -93,6 +93,7 @@ final class UnmatchedReview: ObservableObject {
 struct UnmatchedReviewSheet: View {
     @ObservedObject var review: UnmatchedReview
     @ObservedObject private var torrents = NewTorrents.shared
+    @ObservedObject private var names = CategoryNames.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -135,7 +136,7 @@ struct UnmatchedReviewSheet: View {
         let busy = review.working == item.key
         VStack(alignment: .leading, spacing: 7) {
             Text(item.name).font(.system(size: 13, weight: .semibold)).lineLimit(2).textSelection(.enabled)
-            Text("\(item.category) \u{00B7} \(item.why)")
+            Text("\(names.shown(item.category)) \u{00B7} \(item.why)")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -148,7 +149,7 @@ struct UnmatchedReviewSheet: View {
                     .disabled((review.drafts[item.key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
                 Menu("Change Category") {
                     ForEach(torrents.categories.filter { $0 != item.category }, id: \.self) { name in
-                        Button(name) { review.recategorize(item, name) }
+                        Button(names.shown(name)) { review.recategorize(item, name) }
                     }
                 }
                 .fixedSize()

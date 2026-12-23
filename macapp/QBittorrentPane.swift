@@ -11,6 +11,104 @@ import WebKit
 // pane reaches qBittorrent at the same address Magnet already sends magnets to
 // (Settings -> Torrent Client), with the same saved sign-in.
 
+/// Shows each category in qBittorrent's page by what Magnet calls it (checked against 5.2): in the
+/// sidebar, the list's Category column, the right-click menu and the add dialog. Only what is read
+/// changes. The page keeps each category's own name wherever it sends or compares one: in the
+/// sidebar's ids, in the list's data and in the menu's links. The add dialog sends the text of the
+/// chosen option, so there the option gets a label and its text stays.
+enum QBCategoryNames {
+    static func script(_ names: [String: String]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: names)) ?? Data("{}".utf8)
+        return "(function (names) {" + body + "})(\(String(decoding: data, as: UTF8.self)));"
+    }
+
+    private static let body = #"""
+
+      var own = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+      window.__magnetNames = names;
+      function set(node, text) { if (node && node.textContent !== text) node.textContent = text; }
+      // A name shown before and called nothing now gets its own back.
+      function called(el, name, plain) {
+        if (own(window.__magnetNames, name)) { el.classList.add('magnet-category'); return window.__magnetNames[name]; }
+        if (!el.classList.contains('magnet-category')) return null;
+        el.classList.remove('magnet-category');
+        return plain;
+      }
+      function sidebar() {
+        document.querySelectorAll('#categoryFilterList li').forEach(function (li) {
+          var span = li.firstElementChild && li.firstElementChild.lastElementChild;
+          var count = span && /\s*\(\d+\)$/.exec(span.textContent);
+          if (!count) return;
+          var text = called(span, li.id, li.id.split('/').pop());
+          if (text !== null) set(span, text + ' ' + count[0].trim());
+        });
+      }
+      function menu() {
+        document.querySelectorAll('#contextCategoryList a[href^="#Category/"]').forEach(function (a) {
+          var name = a.getAttribute('href').slice('#Category/'.length);
+          var text = called(a, name, name);
+          if (text !== null) set(a.lastChild, text);
+        });
+      }
+      function dialogs() {
+        document.querySelectorAll('iframe').forEach(function (f) {
+          var d = null;
+          try { d = f.contentDocument; } catch (e) {}
+          if (!d || !d.documentElement) return;
+          d.querySelectorAll('#categorySelect option').forEach(function (o) {
+            if (own(window.__magnetNames, o.value)) {
+              if (o.label !== window.__magnetNames[o.value]) o.label = window.__magnetNames[o.value];
+            } else if (o.hasAttribute('label')) { o.removeAttribute('label'); }
+          });
+          if (!f.__magnetNames) {
+            f.__magnetNames = true;
+            f.addEventListener('load', function () { window.__magnetNamesUpdate(); });
+          }
+          watch(d);
+        });
+      }
+      function watch(d) {
+        if (!d || !d.documentElement || d.__magnetNames) return;
+        d.__magnetNames = new MutationObserver(function () { window.__magnetNamesUpdate(); });
+        d.__magnetNames.observe(d.documentElement, {subtree: true, childList: true});
+      }
+      // The list draws a row again only when its data changes, so its own drawing says the name.
+      function list() {
+        var t = window.torrentsTable, c = t && t.columns && t.columns.category;
+        if (!c || typeof c.updateTd !== 'function') return false;
+        if (!c.__magnetNames) {
+          c.__magnetNames = true;
+          var draw = c.updateTd;
+          c.updateTd = function (td, row) {
+            draw.call(this, td, row);
+            var name = td.textContent;
+            td.classList.toggle('magnet-category', own(window.__magnetNames, name));
+            if (own(window.__magnetNames, name)) { td.textContent = td.title = window.__magnetNames[name]; }
+          };
+        }
+        return true;
+      }
+      if (!document.getElementById('magnet-names')) {
+        var s = document.createElement('style');
+        s.id = 'magnet-names';
+        // Too narrow for a name: it goes on in a second line, broken between words and never cut.
+        s.textContent = '.magnet-category, .magnet-names #categoryFilterList .link > :last-child { '
+          + 'white-space: normal !important; overflow-wrap: normal !important; '
+          + 'text-overflow: clip !important; line-height: 1.1 }';
+        (document.head || document.documentElement).appendChild(s);
+      }
+      document.documentElement.classList.toggle('magnet-names', Object.keys(names).length > 0);
+      var hooked = false;
+      window.__magnetNamesUpdate = function () {
+        if (!hooked && list()) { hooked = true; try { window.torrentsTable.updateColumn('category', true); } catch (e) {} }
+        sidebar(); menu(); dialogs();
+      };
+      window.__magnetNamesUpdate();
+      watch(document);
+
+    """#
+}
+
 /// WKWebView that does not eat the first click.
 ///
 /// By default an NSView returns false for `acceptsFirstMouse`, so when the window is not
@@ -161,6 +259,22 @@ final class QBPaneController: NSObject, ObservableObject {
                 NSLog("Magnet: no category list in qBittorrent's page, so Seeding and Hidden torrents show under All")
             }
         }
+    }
+
+    // MARK: - What a category is called
+
+    /// The words to show for each category, by its own name. Kept, so a reload shows them again.
+    private var categoryNames: [String: String] = [:]
+
+    func setCategoryNames(_ names: [String: String]) {
+        guard names != categoryNames else { return }
+        categoryNames = names
+        applyCategoryNames()
+    }
+
+    private func applyCategoryNames() {
+        guard started else { return }
+        webView.evaluateJavaScript(QBCategoryNames.script(categoryNames), completionHandler: nil)
     }
 
     // MARK: - Showing and hiding
@@ -535,6 +649,7 @@ extension QBPaneController: WKNavigationDelegate {
         failure = nil
         attemptSignIn()
         applyApart()
+        applyCategoryNames()
         checkNotBlank(generation)
     }
 
