@@ -519,6 +519,7 @@ def take_live_results(store) -> list[dict]:
 # The search runner (Task 16). One search job in flight: the next goes up as soon as the last is saved.
 # Search jobs reach only the search sites (through the seedbox worker), never trackers.
 SEARCH_TICK_S = 300
+SEARCH_BACK_S = 60          # while a job is out: the worker does about three a run, and rests long if none is left
 SEARCH_JOBS_OUT = 3         # jobs waiting at the worker: enough to fill the 240 s of a run (a job takes about 100 s, at
                             # one query a site every 3 s); what a run leaves unasked is due again
 SEARCH_JOBS_KEY = "nfo.search.jobs"
@@ -1360,7 +1361,7 @@ def tick(ctx) -> float:
     if back or all(j.get("saved") for j in jobs.values()):
         while sum(1 for j in jobs.values() if not j.get("saved")) < SEARCH_JOBS_OUT and _send_next(ctx, jobs, now):
             pass
-    return SEARCH_TICK_S
+    return SEARCH_BACK_S if any(not j.get("saved") for j in jobs.values()) else SEARCH_TICK_S
 
 
 def run(ctx, sleep=None, tick_fn=None) -> None:

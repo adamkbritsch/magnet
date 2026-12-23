@@ -820,6 +820,15 @@ class SearchFixture(unittest.TestCase):
 
 
 class SearchRunnerTest(SearchFixture):
+    def test_the_library_is_looked_at_every_minute_while_a_job_is_out(self):
+        # the worker does about three jobs in one run: with a look every 5 minutes it would find none left, and rest
+        self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": None}]
+        self.assertEqual(search.tick(self.ctx), 60, "it just sent one")
+        [jid] = self.ctx.store.get(search.SEARCH_JOBS_KEY)
+        self.assertEqual(search.tick(self.ctx), 60, "still out")
+        self.put_result(jid, self.site_rows([]))
+        self.assertEqual(search.tick(self.ctx), search.SEARCH_TICK_S, "back, and nothing more is due")
+
     def test_a_master_with_an_unknown_source_gets_a_stand_in_link(self):
         master = "Example Film (2017) [2160p BluRay HEVC 10bit DTS-HD MA 5.1]-GRP HDR10 DV upscaled.mkv"
         self.ctx.docs[MOVIE] = MovieDoc(title="Example Film", year=2017, ids=[UniqueId("imdb", "tt0000001")],

@@ -76,6 +76,23 @@ class JobLoopTest(unittest.TestCase):
             magnet_worker.main(self.root)
         self.assertEqual((exists(self.root, "results/j1.json"), exists(self.root, "jobs/j2.json")), (True, True))
 
+    def test_a_run_that_leaves_work_says_so_and_a_busy_box_gets_its_long_rest(self):
+        # the loop rests 20 s on this code and 5 minutes on any other, so the loop itself never changes again
+        self.assertEqual(magnet_worker.JOBS_WAIT, 75)
+        job = lambda n: write(self.root, f"jobs/j{n}.json", {"id": f"j{n}", "kind": "scrape", "items": []})
+        real = magnet_worker.run_job
+
+        def one_comes_meanwhile(*a):
+            job(2)
+            return real(*a)
+
+        job(1)
+        with mock.patch.object(magnet_worker, "run_job", one_comes_meanwhile):
+            self.assertEqual(magnet_worker.main(self.root), 75, "a job that came during the run waits")
+        with mock.patch.object(magnet_worker, "_tasks", return_value=126):
+            self.assertEqual(magnet_worker.main(self.root), 0, "the box is busy: no hurry")
+        self.assertEqual(magnet_worker.main(self.root), 0, "nothing left")
+
     def test_an_unreadable_task_count_does_not_block(self):
         write(self.root, "jobs/j1.json", {"id": "j1", "kind": "scrape", "items": []})
         with mock.patch.object(magnet_worker, "_tasks", return_value=None):
@@ -152,7 +169,7 @@ class JobLoopTest(unittest.TestCase):
             return res
 
         with mock.patch.object(magnet_worker, "run_job", run_job):
-            self.assertEqual(magnet_worker.main(root, now=lambda: clock[0]), 0)
+            self.assertEqual(magnet_worker.main(root, now=lambda: clock[0]), magnet_worker.JOBS_WAIT)
         self.assertTrue(exists(root, "results/b-old.json"))
         self.assertFalse(exists(root, "results/a-new.json"))
         self.assertTrue(exists(root, "jobs/a-new.json"))

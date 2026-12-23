@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 
 RUN_BUDGET_S = 240          # finish well inside the loop's `timeout 285`
+JOBS_WAIT = 75              # a run's exit code when jobs are left: the loop then rests 20 s, after any other 5 minutes
 TASKS_WAIT_ABOVE = 125      # the account's cap is 150 tasks (threads too): above this no job starts
 _TASK_FILES = ("/sys/fs/cgroup/pids.current", "/sys/fs/cgroup/pids/pids.current")
 LOG_NAME = "worker.log"     # where the loop appends each run's output
@@ -981,7 +982,7 @@ def main(root, now=time.time):
         left = len(glob.glob(os.path.join(root, JOB_GLOB)))
         waited = f", waited at {busy} tasks" if busy is not None else ""
         _log(f"{_iso(now())} jobs done {done}, left {left}, tasks {_tasks()}{waited}")
-        return 0
+        return JOBS_WAIT if left and busy is None else 0    # a busy box gets the long rest
     finally:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         lock.close()
