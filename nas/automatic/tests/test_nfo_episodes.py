@@ -253,6 +253,18 @@ class Align(unittest.TestCase):
         got = align(listing(*rows), [on_nas("S01E15", "Long Night", "1988-02-08", named="10110111")])
         self.assertEqual(self.keys(got), [("S01E15", "S01E14", True), ("1988-02-08", "S01E15", False)])
 
+    def test_a_year_right_after_the_title_in_a_name_is_not_part_of_it(self):
+        rows = (row("S00E01", "The Short One", "2007-11-27", "special"), row("S00E02", "Harbour Day", "2007-11-27", "special"))
+        got = align(listing(*rows), [on_nas("S00E01", "The Short One", "2007-11-27", file="Specials/Example.Show.S00E01.Harbour.Day.2007.1080p.WEB-DL.mkv")])
+        self.assertEqual(self.keys(got), [("2007-11-27", "S00E01", False), ("S00E01", "S00E02", True)])
+
+    def test_a_title_that_ends_with_a_year_or_is_one_keeps_it(self):
+        rows = (row("S01E01", "Harbour", "2010-01-04"), row("S01E02", "Harbour 1999", "2010-01-11"), row("S01E03", "1893", "2010-01-18"),
+                row("S01E04", "Bravo", "2010-01-25"))
+        got = align(listing(*rows), [on_nas("S01E01", named="Harbour 1999"), on_nas("S01E04", named="1893")])
+        self.assertEqual([(e.title, e.key) for e in got.episodes if e.listed and e.confirmed], [("Harbour 1999", "S01E01")])
+        self.assertEqual({e.title: e.key for e in got.episodes}["1893"], "S01E03", "four digits alone are no title")
+
     def test_two_files_named_after_one_episode_place_only_the_first(self):
         rows = (row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-11"))
         got = align(listing(*rows), [on_nas("S01E01", named="Alpha"), on_nas("S01E02", named="Alpha")])
@@ -269,6 +281,7 @@ class Align(unittest.TestCase):
                             ("Example Show S06E04 Harbour Day Part 2 HDTV", "Harbour Day Part 2"),
                             ("Example Show (2005) - S07E22 - Cloud Kings HDR10 DV upscaled", "Cloud Kings"),
                             ("Example Show - S01E15 - 10110111 [1080p]", "10110111"),
+                            ("Example Show - S01E02 - Harbour Day{edition-First Order} [1080p]", "Harbour Day"),
                             ("Example Show - S01E02 [1080p]", ""), ("Example Show S01E02 1080p WEB-DL", ""), ("Example Show", ""),
                             ("Example Show - 2011-01-03 - Monday", "Monday")):
             with self.subTest(name):

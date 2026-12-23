@@ -35,9 +35,10 @@ AIRED_S = 2 * 86400     # an air date this far back is over everywhere; the cloc
 # and ends at a bracket that says more than which part it is, or at a release's first tag.
 NUMBERED = (re.compile(r"(?i)\b(?:s\d{1,2} ?e\d{1,3}(?:-?e?\d{1,3})*|\d{1,2}x\d{2,3}|\d{4}[- ]\d\d[- ]\d\d) "),
             re.compile(r"^\d{1,3} "))
-TITLE_ENDS = re.compile(r"(?i)\[|\((?!(?:part |pt )?(?:\d{1,2}|[ivx]+)\))|\b(?:\d{3,4}[pi]|web|web-?dl|web-?rip|blu-?ray|"
+TITLE_ENDS = re.compile(r"(?i)[\[{]|\((?!(?:part |pt )?(?:\d{1,2}|[ivx]+)\))|\b(?:\d{3,4}[pi]|web|web-?dl|web-?rip|blu-?ray|"
                         r"bdrip|brrip|dvd|dvdrip|hdtv|remux|amzn|nf|dsnp|hulu|hmax|atvp|remastered|repack|proper|"
                         r"upscaled|hdr\d*|dv|[xh] ?26[45]|hevc)\b")
+YEAR_LAST = re.compile(r"(?<=\S) (?:19|20)\d\d$")       # the title's own, or the release's
 
 
 class ListUnavailable(Exception):
@@ -284,7 +285,8 @@ def align(lst, held):
             record.setdefault(r.file, []).append(i)
     placed = set()                                      # (file, key) of what its own name or Sonarr's record places
     for h in held:
-        fits = by_title.get(_plain(named_title(h.file)), ()) if len(files[h.file]) == 1 else ()
+        title = named_title(h.file) if len(files[h.file]) == 1 else ""
+        fits = by_title.get(_plain(title)) or by_title.get(_plain(YEAR_LAST.sub("", title)), ())
         if len(fits) == 1 and free(fits[0], h):
             at[fits[0]] = h.key
             placed.add((h.file, h.key))
