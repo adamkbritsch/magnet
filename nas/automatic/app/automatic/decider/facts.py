@@ -170,12 +170,17 @@ class Gatherer:
             raise NotKnown(f"Plex gave no answer that can be used ({type(e).__name__})") from e
         return Facts(at, titles, self._own([titles[g] for g in titles if g in manual]))
 
-    def _list(self, section, what):
-        """All of one of a library's lists."""
+    def _list(self, section, what, show=None):
+        """All of one of a library's lists. show: the key of the one whose episodes these are; with another's among them, there are none."""
         out = []
         while True:
             page = self.get(f"/library/sections/{section}/all?{what}&{SHORT}&X-Plex-Container-Start={len(out)}&X-Plex-Container-Size={PAGE}")
-            out += (page := page.get("Metadata") or [])
+            page = page.get("Metadata") or []
+            if len(page) > PAGE:
+                raise NotKnown("Plex gave more titles than it was asked for")
+            if show and any(one.get("grandparentRatingKey") != show for one in page):
+                return []
+            out += page
             if len(page) < PAGE:
                 return out
 
@@ -215,7 +220,7 @@ class Gatherer:
             if folders and not any(map(self._automated, folders)):
                 return folders
             self.wait()
-        files = [item] if kind == "movie" else self._list(item["section"], f"type=4&show.id={item['ratingKey']}")
+        files = [item] if kind == "movie" else self._list(item["section"], f"type=4&show.id={item['ratingKey']}", item["ratingKey"])
         return self._targets([self.paths.from_plex(os.path.dirname(p["file"])) for one in files for _, p in _parts(one)], kind)
 
     # -- what it is ------------------------------------------------------------------------

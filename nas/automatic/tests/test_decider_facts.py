@@ -34,6 +34,7 @@ class Plex:
 
     def __init__(self):
         self.items, self.asked, self.sections = {}, [], {"Movies": "2", "TV Shows": "4", "Home Videos": "15"}
+        self.every = self.whole = False         # it takes no notice of show.id, or of the page's size
 
     def add(self, section, key, **item):
         self.items[str(key)] = {"section": section, "ratingKey": str(key), "addedAt": NOW - 400 * DAY, **item}
@@ -50,13 +51,14 @@ class Plex:
         if what == "collection":
             return {"Directory": [{"key": key, "title": name} for key, name in tags.items()]}
         if q.get("type") == "4":
-            rows = [{"type": "episode", "Media": [{"Part": [{"file": f"{at['path']}/Season 01/{n}.mkv"}]}]}
-                    for n, at in enumerate(self.items[q["show.id"]]["Location"])]
+            rows = [{"type": "episode", "grandparentRatingKey": item["ratingKey"], "Media": [{"Part": [{"file": f"{at['path']}/Season 01/{n}.mkv"}]}]}
+                    for item in here if item["type"] == "show" and (self.every or item["ratingKey"] == q["show.id"])
+                    for n, at in enumerate(item["Location"])]
         else:
             rows = [{k: v[:2] if k == "Collection" else v for k, v in item.items() if k not in ("section", "Location")}
                     for item in here if "collection" not in q or tags[q["collection"]] in named(item)]
         start = int(q["X-Plex-Container-Start"])
-        return {"Metadata": rows[start:start + int(q["X-Plex-Container-Size"])]}
+        return {"Metadata": rows if self.whole else rows[start:start + int(q["X-Plex-Container-Size"])]}
 
 
 class Base(unittest.TestCase):
@@ -181,6 +183,25 @@ class WhatIsRead(Base):
         with mock.patch.object(facts_module, "PAGE", 2):
             facts = self.gather()
         self.assertEqual([t.collections for t in facts.titles.values()], [("One", "Three", "Two")] * 5)
+
+    def test_a_page_longer_than_was_asked_for_is_not_known(self):
+        for n in range(3):
+            self.film(10 + n, f"Film {n}")
+        self.plex.whole = True
+        with mock.patch.object(facts_module, "PAGE", 2), self.assertRaises(NotKnown):
+            self.gather()
+        self.assertEqual(len([p for p in self.plex.asked if "/2/all?" in p]), 1, "asked again")
+
+    def test_another_shows_episodes_say_nothing_about_a_show(self):
+        """A Plex that takes no notice of show.id gives each show the whole library's episodes."""
+        for n in range(3):
+            self.show(21 + n, f"Show {n}")
+        self.plex.every = True
+        with mock.patch.object(facts_module, "PAGE", 2):
+            facts = self.gather()
+        self.assertEqual([(t.pool, t.folder) for t in facts.titles.values()], [(False, "")] * 3)
+        self.assertEqual(facts.own.shows, 0, "nor is it one of his own")
+        self.assertEqual(len([p for p in self.plex.asked if "show.id" in p]), 3, "a page each")
 
     def test_a_show_plex_lists_no_file_of_is_not_in_the_pool(self):
         folder = self.show(21, "Example Show")
