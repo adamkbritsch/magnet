@@ -449,7 +449,6 @@ MainActor.assumeIsolated {
           tags.tag(for: e("/queue/Disk3/Movies"), on: .nas)?.label == "Movies - Staying"
               && tags.tag(for: e("/seedbox/downloads/tv-automated"), on: .seedbox)?.label == "TV - Visiting"
               && tags.tag(for: e("/seedbox/downloads/tv-automated/Show.S01"), on: .seedbox)?.label == "TV - Visiting")
-    check("and Automatic's own", tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.label == "TV - Staying")
     tags.setLibrary(withAuto)
     check("an automated folder is known, and what is inside it",
           tags.isAutomated("/queue/Disk3/movies-automated") && tags.isAutomated("/queue/Disk3/movies-automated/Film (2020)")
@@ -1264,6 +1263,54 @@ check("a stat asks about the whole path, & + = ; # included",
       RelayAPI.statPath("/queue/Disk2/Movies/Cat & Mouse + Co = 1; #2 (2020)/movie.nfo")
           == "v1/stat?path=/queue/Disk2/Movies/Cat%20%26%20Mouse%20%2B%20Co%20%3D%201%3B%20%232%20%282020%29/movie.nfo",
       RelayAPI.statPath("/queue/Disk2/Movies/Cat & Mouse + Co = 1; #2 (2020)/movie.nfo"))
+
+// MARK: - A category's name on its row
+
+MainActor.assumeIsolated {
+    func e(_ path: String) -> Entry {
+        Entry(name: (path as NSString).lastPathComponent, path: path, isDir: true, size: 1, mtime: nil)
+    }
+    let staying = FileTags.Category(name: "TV", kind: "tv", folders: ["/queue/Disk2/TV-Shows"], removeAfter: false,
+                                    label: "TV\u{00A0}- Staying")
+    let visiting = FileTags.Category(name: "tv-automated", kind: "tv", folders: ["/queue/Disk2/tv-automated"],
+                                     removeAfter: false, automated: true, label: "TV\u{00A0}- Visiting")
+    let tags = FileTags.shared
+    let kept = tags.library
+    defer { tags.setLibrary(kept) }
+    tags.setLibrary(.init(categories: [staying, visiting], shows: [
+        .init(id: 7, title: "Quiet Bay", year: 2015, folder: "/queue/Disk2/tv-automated/Quiet Bay", following: true),
+        .init(id: 8, title: "Glass Ferry", year: 2003, folder: "/queue/Disk2/TV-Shows/Glass Ferry", following: true)],
+        automatic: "tv-sonarr", free: [:], copies: [:]))
+    @MainActor func automatic(_ name: String) -> String? { tags.tag(for: e("/seedbox/downloads/tv-sonarr/" + name), on: .seedbox)?.label }
+    check("Automatic's download is called after the folder its show is in",
+          automatic("Quiet.Bay.S01E01.1080p") == visiting.shown && automatic("Glass.Ferry.S01E01.1080p") == staying.shown,
+          "\(automatic("Quiet.Bay.S01E01.1080p") ?? "none"), \(automatic("Glass.Ferry.S01E01.1080p") ?? "none")")
+    check("and says neither where its show is not known, nor does the folder they share",
+          automatic("Sky.Hook.S01E01.1080p") == "TV" && tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.label == "TV",
+          automatic("Sky.Hook.S01E01.1080p") ?? "none")
+
+    // As a table draws them: its cells start at one line.
+    @MainActor func pill(_ name: String) -> CategoryPill {
+        CategoryPill(tag: .init(label: name, kind: "movies", category: nil, place: "", inherited: false, automatic: false,
+                                show: nil, showName: nil, showFolder: nil, status: nil))
+    }
+    @MainActor func size(_ view: some View, _ width: CGFloat) -> CGSize {
+        NSHostingController(rootView: view.lineLimit(1)).sizeThatFits(in: CGSize(width: width, height: 1000))
+    }
+    let long = "Movies\u{00A0}- Visiting"
+    let line = size(pill(long), 400).height
+    let two = size(pill(long), 76).height
+    check("a name with room is one line, without room two", line == 16 && two > 20 && two < 34, "\(line) \(two)")
+    @MainActor func cell(_ width: CGFloat) -> CGFloat { size(CategoryCell(status: "Copying to the NAS") { pill(long) }, width).height }
+    check("a copy's status stands beside the name where both fit", cell(200) == line, "\(cell(200))")
+    check("else under it, the name still on one line", cell(120) > line + 8 && cell(120) < two + 8, "\(cell(120))")
+    check("and under both its lines in the narrowest column", cell(76) > two + 8, "\(cell(76)) \(two)")
+    let word = "Documentaries"
+    check("the narrowest column holds the longest word of any category whole",
+          CategoryPill.narrowest([long, word]) >= size(pill(word), 400).width && CategoryPill.narrowest([long]) == 76
+              && CategoryPill.narrowest(["movies-automated"]) < size(pill("movies-automated"), 400).width,
+          "\(CategoryPill.narrowest([long, word])) \(size(pill(word), 400).width) \(CategoryPill.narrowest(["movies-automated"]))")
+}
 
 // MARK: - The relay gone and back
 

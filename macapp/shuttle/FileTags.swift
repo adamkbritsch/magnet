@@ -198,7 +198,7 @@ final class FileTags: ObservableObject {
         let ownFolder = rest[0] == lib.automatic && !lib.categories.contains { $0.name == lib.automatic }
         if row != nil || ownFolder {
             let show = row?.showID.flatMap { id in lib.shows.first { $0.id == id } } ?? Self.show(named: name, in: lib)
-            return Tag(label: Self.tvName(lib), kind: "tv", category: nil,
+            return Tag(label: Self.home(of: show, lib) ?? Self.tvName(lib), kind: "tv", category: nil,
                        place: place, inherited: inherited, automatic: true, show: show,
                        showName: Self.showTitle(name), showFolder: nil, status: inherited ? nil : row?.status,
                        torrent: t?.hash)
@@ -612,9 +612,16 @@ final class FileTags: ObservableObject {
         return Refusal(message: said.hasSuffix(masterRefused) ? said : "\(e.name): \(said)")
     }
 
-    /// What the manual TV category is called, for Automatic's own folder and torrents.
+    /// What the category is called whose folder this show is in: Automatic's download goes there.
+    static func home(of show: Show?, _ lib: Library) -> String? {
+        guard let folder = show?.folder else { return nil }
+        return lib.categories.first { $0.folders.contains { folder.hasPrefix($0 + "/") } }?.shown
+    }
+
+    /// The manual TV category's own name, for Automatic's folder and for a torrent of a show not
+    /// known here: whether that one stays or visits is not known either.
     static func tvName(_ lib: Library) -> String {
-        lib.categories.first { $0.kind == "tv" && !$0.automated }?.shown ?? "TV"
+        lib.categories.first { $0.kind == "tv" && !$0.automated }?.name ?? "TV"
     }
 
     /// How a NAS service from before movie folders refuses to place a movie.
@@ -632,6 +639,15 @@ final class FileTags: ObservableObject {
 /// followed show. Right-click it for what can be done.
 struct CategoryPill: View {
     let tag: FileTags.Tag
+
+    /// The column's least width: every word of these names whole, beside a followed show's bell.
+    static func narrowest(_ names: [String]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        // A name may also go on after a dash of its own ("movies-automated").
+        let words = names.flatMap { $0.replacingOccurrences(of: "-", with: "- ").split(separator: " ") }
+        let widest = words.map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return max(76, ceil(widest) + 24)
+    }
 
     private var tint: Color {
         switch tag.kind {
@@ -659,6 +675,35 @@ struct CategoryPill: View {
         .layoutPriority(1)
         .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.16)))
         .opacity(tag.inherited ? 0.45 : 1)
+    }
+}
+
+/// A row's category, and where its copy stands.
+struct CategoryCell<Pill: View>: View {
+    let status: String?
+    @ViewBuilder let pill: Pill
+
+    var body: some View {
+        if let status {
+            // Beside the whole name when some of it can be read there, else under it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    pill.fixedSize()
+                    words(status).frame(minWidth: 40, idealWidth: 40, maxWidth: .infinity, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    pill
+                    words(status)
+                }
+            }
+        } else {
+            pill
+        }
+    }
+
+    private func words(_ status: String) -> some View {
+        Text(status).font(.system(size: 10.5)).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.tail).help(status)
     }
 }
 

@@ -187,7 +187,7 @@ struct FileTable: View {
                 .customizationID("size")
 
                 TableColumn("Category") { e in categoryCell(e) }
-                    .width(min: 76, ideal: 120, max: 320)
+                    .width(min: CategoryPill.narrowest(tags.library?.categories.map(\.shown) ?? []), ideal: 120, max: 320)
                     .customizationID("category")
 
                 TableColumn("Filetype", sortUsing: KeyPathComparator(\Entry.sortKind)) { e in
@@ -464,14 +464,10 @@ struct FileTable: View {
     @ViewBuilder
     private func categoryCell(_ e: Entry) -> some View {
         if let tag = tags.tag(for: e, on: browse.kind) {
-            HStack(spacing: 6) {
+            CategoryCell(status: tag.status) {
                 CategoryPill(tag: tag)
                     .help(origin(tag))
                     .contextMenu { tagMenu(e, tag) }
-                if let status = tag.status {
-                    Text(status).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.tail).help(status)
-                }
             }
         }
     }
