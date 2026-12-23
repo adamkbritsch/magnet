@@ -21,6 +21,8 @@ COMPANY = ("This AI belongs to a company. Every page goes to it: what you watche
            "taste. A free service may keep them or train on them. Unless it is free, every run costs you money. The monthly limit stops it.")
 TEST, BEFORE = "decider.test", "decider.before"         # the second: what was connected until the owner took it away
 ON_SCREEN = "in Plex within about 5 minutes after it is ordered, or after the stream ends"      # the script's own pace
+JOBS = ("rows", "links", "choose", "look")      # each has its own switch
+REST_S = {"later": 30 * 60, "stop": 86400}      # after a fault of that kind a job asks nothing for so long
 STEPS = ("key", "form", "long")
 MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that thinks before it answers
 REQUESTS_A_NIGHT, NIGHTS = 8, 30                # what the month's figure counts with
@@ -59,16 +61,18 @@ def _whole(value, least, most, what):
 
 
 class Decider:
-    def __init__(self, store, keys, asker, clock, *, zone, rows, libraries, private, log, owner="1"):
-        """zone: the owner's time zone as it was set, "" = none; rows: the switch for the two rows; libraries: plays.Libraries, the
-        ones the AI may hear of; private: the folder with the owner's own words and examples;
+    def __init__(self, store, keys, asker, clock, *, zone, switches, libraries, private, log, owner="1"):
+        """zone: the owner's time zone as it was set, "" = none; switches: {job: on}, a job that isn't named is off; libraries:
+        plays.Libraries, the ones the AI may hear of; private: the folder with the owner's own words and examples;
         owner: the Plex account whose plays are the viewer's."""
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
-        self.zone, self.rows, self.libraries, self.private = zone, rows, libraries, private
+        self.zone, self.libraries, self.private = zone, libraries, private
+        self.switches = {job: bool(switches.get(job)) for job in JOBS}
         self.owner = owner
         self.job = None                 # rows.RowsJob, when the rows are on
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
+        self._rests = {}                # {job: (until, why)}, after a fault
 
     def _test_of(self, conn):
         test = self.store.get(TEST) or {}
@@ -94,6 +98,24 @@ class Decider:
             return "Plex doesn't answer"
         return next((f"Plex has no library called {name}" for name in self.libraries.names if name not in known), "")
 
+    def question(self, job, part, system, page, form, check, versions=None):
+        """(the checked answer, "") or (None, why there is none), for any job. check(text) -> (kept | None, [why, ...]).
+        After a fault the job gets the same reason without a request for a while: a queue would only meet it once for each title,
+        and every other job would wait for that."""
+        if job not in JOBS:
+            raise ValueError(f"no job is called {job}")
+        why = self.ready() if self.switches[job] else f"{job} is switched off"
+        until, rests = self._rests.get(job, (0, ""))
+        if not why and self.clock.clock() < until:
+            why = rests
+        if why:
+            return None, why
+        session = self.asker.session()
+        kept = session.ask(job, part, system, page, form, check, versions or {})
+        if session.over:
+            self._rests[job] = self.clock.clock() + REST_S[session.fault.kind], session.why
+        return kept, session.why
+
     def viewer(self, at=None):
         """(the owner's own lines, what the play log says, the last two weeks) for a page. at: a past moment, for a page as it would
         have been then: nothing newer is on it. It raises when Plex doesn't answer."""
@@ -116,7 +138,7 @@ class Decider:
             running = self.testing == conn.id
             shown = {"style": conn.style, "address": conn.address, "model": conn.model, "home": conn.home, "key": bool(self.keys.id(conn.address)),
                      "test": {"running": running, **{k: test.get(k) for k in ("passed", "at", "steps", "month")}} if test or running else None}
-        return {"rows": {"on": self.rows, "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
+        return {"rows": {"on": self.switches["rows"], "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
                          "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running)},
                 "connection": shown, "before": None if conn else self.store.get(BEFORE),
                 "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},
@@ -218,6 +240,7 @@ class Decider:
                 tested = asdict(replace(settled, tested=at))
                 self.store.update(CONNECTION, lambda now: tested if now and now["id"] == conn.id else now)
                 attention_clear(self.store, NOTICE)
+                self._rests.clear()
             self.store.put(TEST, {"connection": conn.id, "key": key, "passed": passed, "at": at, "steps": steps, "month": month})
             self.log(f"decider: the AI's test {'passed' if passed else 'did not pass'}")
         finally:

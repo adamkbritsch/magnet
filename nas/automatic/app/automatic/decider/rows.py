@@ -85,6 +85,7 @@ class Run(NamedTuple):
     page: object            # (tonight's cells) -> the page
     system: tuple           # system_text's
     until: float | None     # the epoch after which an answer is of no use
+    ai: object              # ask.Session
 
 
 class RowsJob:
@@ -180,12 +181,11 @@ class RowsJob:
 
         def page(tonight):
             return rows_page(today_line(self.clock.now().date(), self.days), (words, counted), lately, tonight)
-        return Run(day, doc["made"], rows, fronts, page, system_text("rows", self.private), until)
+        return Run(day, doc["made"], rows, fronts, page, system_text("rows", self.private), until, self.asker.session())
 
     def _order_all(self, run, result):
         """Fills result: "ordered", or why not, for each row."""
         order = {}
-        self.asker.new_night()
         for name, (_, titles) in run.rows.items():
             try:
                 result[name] = self._order_one(run, name, titles, order) if len(titles) > 1 else "nothing to order"
@@ -197,7 +197,7 @@ class RowsJob:
         ordered, why = None, self.ready()       # again for each: the connection may be another one by now
         if not why:
             ordered = self._order(run, name, titles)
-            why = "" if ordered else self.asker.why
+            why = "" if ordered else run.ai.why
         if ordered:
             order[name] = ordered
             why = self._write(run.day, run.made, order)
@@ -229,8 +229,8 @@ class RowsJob:
         now = self.clock.clock()
         numbers = numbered([{**t, "key": t["id"]} for t in titles], self.rng)
         tonight = [{"id": t["id"], **rows_cells(t, now, sum(t["key"] in ids for ids in fronts))} for t in numbers]
-        got = self.asker.ask("rows", part, run.system[0], run.page(tonight), form_for("rows", tonight), rows_check(tonight), run.system[1],
-                             until=run.until, least=LEAST_S)
+        got = run.ai.ask("rows", part, run.system[0], run.page(tonight), form_for("rows", tonight), rows_check(tonight), run.system[1],
+                         until=run.until, least=LEAST_S)
         keys = {t["id"]: t["key"] for t in numbers}
         return got and [keys[i] for i in [*(p["id"] for p in got["first"]), *got["next"]]]
 

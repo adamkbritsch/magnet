@@ -60,10 +60,10 @@ class Service(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         self.url = f"http://127.0.0.1:{srv.server_address[1]}"
 
-    def make(self, zone="Europe/Berlin", libraries=("Films", "Shows"), on=True):
+    def make(self, zone="Europe/Berlin", libraries=("Films", "Shows"), on=("rows",)):
         clock = OwnerClock(zone, lambda: self.now)
         self.decider = Decider(self.store, self.keys, Asker(self.store, self.keys, clock, self.lines.append), clock, zone=zone,
-                               rows=on, libraries=Libraries(libraries, self.sections), private=self.tmp, log=self.lines.append)
+                               switches=dict.fromkeys(on, True), libraries=Libraries(libraries, self.sections), private=self.tmp, log=self.lines.append)
 
     def sections(self):
         if self.plex is None:
@@ -333,7 +333,7 @@ class Ready(Service):
         self.assertEqual(self.decider.ready(), "Plex doesn't answer")
 
     def test_the_status_has_the_reason_the_switch_and_the_last_night(self):
-        self.make(on=False)
+        self.make(on=())
         self.api.decider = self.decider
         self.store.put("decider.rows", {"last": "2027-04-19", "result": {"films": "ordered"}, "fronts": {"2027-04-19": {}}})
         self.assertEqual(self.call("GET", "/v1/decider")[1]["rows"],
@@ -392,7 +392,10 @@ class TheNotice(Service):
         self.post()
         make_rows(self.decider)
         self.assertTrue(self.there())
-        self.make(on=False)
+        self.make(on=("links",))
+        self.assertIsNone(make_rows(self.decider))
+        self.assertTrue(self.there(), "another job asks it all the same")
+        self.make(on=())
         self.assertIsNone(make_rows(self.decider))
         self.assertFalse(self.there())
 
@@ -470,6 +473,67 @@ class RowsNow(Service):
                          ({"films": "ordered"}, {"at": 5.0, "result": {"films": "no time left"}}, False))
 
 
+class Question(Service):
+    """The one function every other module asks with."""
+
+    def setUp(self):
+        super().setUp()
+        self.make(on=("links",))
+        self.api.decider = self.decider
+        self.connect()
+        self.run_test()
+        self.ai.seen.clear()
+        self.ai.make = lambda body: '{"ok": true}'
+
+    def ask(self, job="links"):
+        return self.decider.question(job, "a title", "the guides", "the page", service.SHORT_FORM, self.check, {"guides": "1"})
+
+    @staticmethod
+    def check(text):
+        return (json.loads(text), []) if text.startswith("{") else (None, ["not JSON"])
+
+    def test_the_checked_answer(self):
+        self.assertEqual(self.ask(), ({"ok": True}, ""))
+        [run] = self.decider.runs(job="links")["runs"]
+        self.assertEqual((run["part"], run["versions"]), ("a title", {"guides": "1"}))
+
+    def test_it_says_why_there_is_none(self):
+        self.ai.answers = ["no", "no"]
+        self.assertEqual(self.ask(), (None, "not JSON"))
+        self.assertEqual(self.ask(), ({"ok": True}, ""), "a bad answer costs its own question only")
+
+    def test_switched_off_or_not_ready_asks_nothing(self):
+        self.assertEqual(self.ask("rows"), (None, "rows is switched off"))
+        self.keys.save(self.ai.url, "sk-made-up")
+        self.assertEqual(self.ask(), (None, "the key changed since its test"))
+        self.call("POST", "/v1/decider/disconnect", {})
+        self.assertEqual(self.ask(), (None, "no AI is connected"))
+        self.assertEqual(self.ai.seen, [])
+
+    def test_a_job_nobody_knows_is_a_mistake(self):
+        with self.assertRaises(ValueError):
+            self.ask("anything")
+
+    def test_after_a_fault_the_job_rests_instead_of_meeting_it_again(self):
+        for answer, why, rest in ((503, "it can't be reached", 30 * 60), (402, "there is no credit left", 86400)):
+            with self.subTest(why):
+                self.ai.seen.clear()
+                self.ai.answers = [answer]
+                self.assertEqual([self.ask(), self.ask()], [(None, why)] * 2)
+                self.now += rest - 1
+                self.assertEqual(self.ask(), (None, why))
+                self.assertEqual(len(self.ai.seen), 1)
+                self.now += 1
+                self.assertEqual(self.ask(), ({"ok": True}, ""))
+
+    def test_a_test_that_passes_ends_the_rest(self):
+        self.ai.answers = [401]
+        self.assertEqual(self.ask(), (None, "the key was refused"))
+        self.ai.make = lambda body: GOOD if "tonight" in json.dumps(body).lower() else '{"ok": true}'
+        self.assertTrue(self.run_test()["passed"])
+        self.assertEqual(self.ask(), ({"ok": True}, ""))
+
+
 class Runs(Service):
     def test_the_list_and_one_whole(self):
         self.connect()
@@ -493,7 +557,7 @@ class Runs(Service):
 class Wiring(unittest.TestCase):
     def made(self, **env):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log"):
-            for name in ("DECIDER_ROWS", "DECIDER_LIBRARIES", "OWNER_TZ"):
+            for name in ("DECIDER_ROWS", "DECIDER_LINKS", "DECIDER_LIBRARIES", "OWNER_TZ"):
                 if name not in env:
                     os.environ.pop(name, None)
             plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
@@ -501,11 +565,14 @@ class Wiring(unittest.TestCase):
 
     def test_nothing_set_is_off(self):
         d = self.made()
-        self.assertEqual((d.rows, d.zone, d.libraries.names, d.clock.month()), (False, "", (), datetime.now(timezone.utc).strftime("%Y-%m")))
+        self.assertEqual((d.switches, d.zone, d.libraries.names, d.clock.month()), (dict.fromkeys(service.JOBS, False), "", (), datetime.now(timezone.utc).strftime("%Y-%m")))
 
     def test_the_settings(self):
         d = self.made(DECIDER_ROWS="on", DECIDER_LIBRARIES="Films | Shows|", OWNER_TZ="Europe/Berlin")
-        self.assertEqual((d.rows, d.zone, d.libraries.names, d.libraries.sections()), (True, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
+        self.assertEqual((d.switches["rows"], d.switches["links"], d.zone, d.libraries.names, d.libraries.sections()), (True, False, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
+
+    def test_links_have_their_own_switch(self):
+        self.assertEqual(self.made(DECIDER_LINKS="on").switches, {**dict.fromkeys(service.JOBS, False), "links": True})
 
     def test_a_zone_that_is_none_is_no_zone(self):
         self.assertEqual(self.made(OWNER_TZ="Mars/Base").zone, "")

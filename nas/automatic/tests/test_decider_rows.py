@@ -456,10 +456,10 @@ class Off(unittest.TestCase):
     def test_off_means_no_thread_no_request_and_no_file(self):
         from automatic.__main__ import make_rows
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as data:
-            d = types.SimpleNamespace(rows=False, store=Store(os.path.join(data, "a.db")), asker=None, clock=None, viewer=None, ready=None, private=tmp)
+            d = types.SimpleNamespace(switches={"rows": False}, store=Store(os.path.join(data, "a.db")), asker=None, clock=None, viewer=None, ready=None, private=tmp)
             with mock.patch.dict(os.environ, {"ROWS_DIR": tmp}):
                 self.assertIsNone(make_rows(d))
-                d.rows = True
+                d.switches["rows"] = True
                 self.assertIsNotNone(make_rows(d))
                 os.environ["ROWS_DIR"] = ""
                 with mock.patch("automatic.__main__.log") as said:

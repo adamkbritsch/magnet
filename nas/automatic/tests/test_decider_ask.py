@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime, timezone
 
@@ -43,6 +45,7 @@ class Asking(unittest.TestCase):
         self.connect()
         self.keys.save(self.ai.url, KEY)
         self.asker = self.make()
+        self.session = self.asker.session()
 
     def make(self, **kw):
         return Asker(self.store, self.keys, OwnerClock("", lambda: self.now), self.lines.append, **kw)
@@ -51,7 +54,7 @@ class Asking(unittest.TestCase):
         save(self.store, Connection("c1", "openai", self.ai.url, "made-up-1", True, **kw))
 
     def ask(self, page="the page", **kw):
-        return self.asker.ask("rows", "films", "the guides", page, FORM, check, {"guides": "1"}, **kw)
+        return self.session.ask("rows", "films", "the guides", page, FORM, check, {"guides": "1"}, **kw)
 
     def reset(self):
         self.ai.answers.clear(), self.ai.seen.clear()
@@ -59,7 +62,7 @@ class Asking(unittest.TestCase):
     def night(self, *answers):
         """A night with one question; the next one is a day later."""
         self.reset()
-        self.asker.new_night()
+        self.session = self.asker.session()
         self.ai.answers = list(answers)
         got = self.ask()
         self.now += DAY
@@ -81,7 +84,7 @@ class Twice(Asking):
             self.ai.answers = [bad, bad, "good"]
             self.assertIsNone(self.ask(), bad)
             self.assertEqual(len(self.ai.seen), 2, bad)
-            self.assertFalse(self.asker.night_over, "the next question may do better")
+            self.assertFalse(self.session.over, "the next question may do better")
             self.reset()
         self.assertEqual(self.notices(), [])
 
@@ -102,7 +105,7 @@ class Faults(Asking):
         self.ai.answers = [401] * 9
         for _ in range(3):
             self.assertIsNone(self.ask())
-        self.assertEqual((len(self.ai.seen), self.notices(), self.asker.night_over), (1, [NOTICE], True))
+        self.assertEqual((len(self.ai.seen), self.notices(), self.session.over), (1, [NOTICE], True))
         told = self.store.get("attention.posted")[NOTICE]
         self.assertEqual(told["title"], "The AI couldn't be asked")
         self.assertIn("The key was refused", told["detail"])
@@ -128,7 +131,7 @@ class Faults(Asking):
         self.assertIsNone(self.ask())
         self.assertIsNone(self.ask())
         self.assertEqual((len(self.ai.seen), self.notices()), (1, []))
-        self.asker.new_night()
+        self.session = self.asker.session()
         self.assertEqual(self.ask(), GOOD)
 
     def test_a_silent_week_is_one_notice(self):
@@ -148,11 +151,81 @@ class Faults(Asking):
         for n in range(7):
             self.assertEqual(self.notices(), [], n)
             self.reset()
-            self.asker.new_night()
+            self.session = self.asker.session()
             self.ai.answers = ["good", 503]
             self.ask(), self.ask()
             self.now += DAY
         self.assertEqual(self.notices(), [NOTICE])
+
+
+class Sessions(Asking):
+    """Several jobs share one AI: each has its own bad luck, and they take turns."""
+
+    def test_a_fault_ends_only_its_own_session(self):
+        one, other = self.asker.session(), self.asker.session()
+        question = ("rows", "films", "the guides", "the page", FORM, check, {})
+        self.ai.answers = [503]
+        self.assertIsNone(one.ask(*question))
+        self.assertEqual((one.over, one.why), (True, "it can't be reached"))
+        self.assertEqual(other.ask(*question), GOOD)
+        self.assertEqual((other.over, other.why), (False, ""))
+        self.assertIsNone(one.ask(*question))
+        self.assertEqual(len(self.ai.seen), 2)
+
+    def test_two_jobs_never_ask_at_the_same_time(self):
+        open_now, most = [0], []
+
+        def send(*a):
+            open_now[0] += 1
+            most.append(open_now[0])
+            time.sleep(0.02)
+            open_now[0] -= 1
+            return Reply(json.dumps(GOOD), "", 1, 1), 0
+        asker, got = self.make(send=send), []
+
+        def ask():
+            got.append(asker.session().ask("links", "", "g", "p", FORM, check, {}))
+        jobs = [threading.Thread(target=ask) for _ in range(4)]
+        for job in jobs:
+            job.start()
+        for job in jobs:
+            job.join()
+        self.assertEqual((got, max(most)), ([GOOD] * 4, 1))
+
+    def waits(self, meanwhile, **kw):
+        """What a question's session says that had to wait for another one's answer while `meanwhile` happened."""
+        first, go, asked = threading.Event(), threading.Event(), []
+
+        def send(conn, *a):
+            asked.append(conn.model)
+            first.set()
+            go.wait(5)
+            return Reply(json.dumps(GOOD), "", 1, 1), 0
+        asker = self.make(send=send)
+        other, mine, got = asker.session(), asker.session(), []
+        busy = threading.Thread(target=lambda: other.ask("links", "", "g", "p", FORM, check, {}))
+        busy.start()
+        self.assertTrue(first.wait(5))
+        waiting = threading.Thread(target=lambda: got.append(mine.ask("rows", "", "g", "p", FORM, check, {}, **kw)))
+        waiting.start()
+        time.sleep(0.05)
+        self.assertEqual((asked, got), (["made-up-1"], []), "it waits")
+        meanwhile()
+        go.set()
+        busy.join(), waiting.join()
+        self.assertEqual(got, [None])
+        return mine.why, asked
+
+    def test_the_time_spent_waiting_counts(self):
+        def meanwhile():
+            self.now += 900
+        self.assertEqual(self.waits(meanwhile, until=self.now + 930), ("no time left", ["made-up-1"]))
+
+    def test_one_that_waits_never_reaches_an_ai_that_was_taken_away_or_changed(self):
+        self.assertEqual(self.waits(lambda: self.store.put("decider.connection", None)), ("no AI is connected", ["made-up-1"]))
+        self.connect()
+        other = Connection("c2", "openai", self.ai.url, "made-up-2", True)
+        self.assertEqual(self.waits(lambda: save(self.store, other)), ("another AI was connected", ["made-up-1"]))
 
 
 class Disconnected(Asking):
@@ -163,14 +236,14 @@ class Disconnected(Asking):
             with self.subTest(last):
                 self.reset()
                 self.connect()
-                self.asker.new_night()
+                self.session = self.asker.session()
 
                 def made(body):
                     self.store.put("decider.connection", None)
                     return json.dumps(GOOD)
                 self.ai.make, self.ai.answers = made, [last]
                 self.assertIsNone(self.ask())
-                self.assertEqual((self.asker.why, len(self.ai.seen), self.notices()), ("no AI is connected", 1, []))
+                self.assertEqual((self.session.why, len(self.ai.seen), self.notices()), ("no AI is connected", 1, []))
 
 
 class Limits(Asking):
@@ -178,10 +251,10 @@ class Limits(Asking):
         self.connect(tokens_month=300)
         self.assertEqual([self.ask(), self.ask()], [GOOD, GOOD])         # 150 each
         self.assertIsNone(self.ask())
-        self.assertEqual((len(self.ai.seen), self.used(), self.notices(), self.asker.night_over), (2, {"2027-04": [240, 60]}, [NOTICE], True))
+        self.assertEqual((len(self.ai.seen), self.used(), self.notices(), self.session.over), (2, {"2027-04": [240, 60]}, [NOTICE], True))
         self.assertIn("300", self.store.get("attention.posted")[NOTICE]["detail"])
         self.now += 11 * DAY
-        self.asker.new_night()
+        self.session = self.asker.session()
         self.assertEqual(self.ask(), GOOD)
         self.assertEqual((self.used(), self.notices()), ({"2027-04": [240, 60], "2027-05": [120, 30]}, []))
 
@@ -197,7 +270,7 @@ class Limits(Asking):
         self.assertEqual((self.ask(), self.asker.used("http://192.168.1.9:8080")), (GOOD, 9_000_000), "the one before was another one")
         self.connect(tokens_month=1)
         self.assertIsNone(self.ask(), "connected again, it is still the same one")
-        self.assertIn("limit", self.asker.why)
+        self.assertIn("limit", self.session.why)
 
     def test_no_usage_is_counted_by_the_letters(self):
         self.ai.answers = [{"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(GOOD)}}]}]
@@ -217,13 +290,13 @@ class Limits(Asking):
             took.append(timeout)
             self.now += 700
             return Reply("no", "", 1, 1), 700
-        self.asker = self.make(send=send)
+        self.session = self.make(send=send).session()
         self.assertIsNone(self.ask())
         self.assertIsNone(self.ask(until=self.now + 1000))
         self.assertIsNone(self.ask(until=self.now + 730))
         self.assertIsNone(self.ask(until=self.now + 59))
         self.assertEqual([round(t) for t in took], [900, 900, 900, 300, 730])
-        self.assertEqual((self.asker.night_over, self.notices()), (False, []))
+        self.assertEqual((self.session.over, self.notices()), (False, []))
 
 
 class Record(Asking):
@@ -243,7 +316,7 @@ class Record(Asking):
     def test_the_list_by_job_and_time(self):
         self.ask()
         self.now += 100
-        self.asker.ask("look", "", "g", "p", FORM, check, {})
+        self.asker.session().ask("look", "", "g", "p", FORM, check, {})
         self.assertEqual([r["job"] for r in self.store.decider_runs()], ["look", "rows"])
         self.assertEqual([r["job"] for r in self.store.decider_runs(job="rows")], ["rows"])
         self.assertEqual([r["job"] for r in self.store.decider_runs(since=self.now - 50)], ["look"])
@@ -256,14 +329,14 @@ class Record(Asking):
     def test_after_a_year_only_the_numbers_stay(self):
         self.ask()
         self.now += 370 * DAY
-        self.asker.new_night()
+        self.session = self.asker.session()
         self.ask(page="a later page")
-        self.asker.new_night()
+        self.session = self.asker.session()
         new, old = [self.store.decider_run(r["id"]) for r in self.store.decider_runs()]
         self.assertEqual((old["page"], old["form"], old["answer"], old["tokens_in"], old["why"]), (None, None, None, 120, ""))
         self.assertEqual((new["page"], new["text"]), ("a later page", "the guides"))
         self.now += 370 * DAY
-        self.asker.new_night()
+        self.session = self.asker.session()
         self.assertEqual(self.store._rows("SELECT COUNT(*) n FROM decider_texts")[0]["n"], 0)
 
     def test_a_very_long_answer_is_cut_in_the_record_only(self):
@@ -285,7 +358,7 @@ class Record(Asking):
     def test_a_check_that_names_the_key_is_no_leak_either(self):
         def naming(text):
             return None, [f"{KEY} is not on the list"]
-        self.asker.ask("rows", "films", "g", "p", FORM, naming, {})
+        self.asker.session().ask("rows", "films", "g", "p", FORM, naming, {})
         self.assertEqual({r["why"] for r in self.store.decider_runs()}, {"[key] is not on the list"})
 
 
@@ -298,7 +371,7 @@ class Once(Asking):
         self.assertEqual(self.asker.once(conn, "test", "form", "g", "p", FORM, check, {}, 60).why, "not JSON")
         with self.assertRaises(Fault) as e:
             self.asker.once(conn, "test", "form", "g", "p", FORM, check, {}, 60)
-        self.assertEqual((e.exception.status, self.asker.night_over, self.notices()), (401, False, []))
+        self.assertEqual((e.exception.status, self.session.over, self.notices()), (401, False, []))
         self.assertEqual((len(self.store.decider_runs(job="test")), self.used()), (3, {"2027-04": [240, 60]}))
 
     def test_its_faults_are_no_bad_nights(self):

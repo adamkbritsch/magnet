@@ -191,9 +191,9 @@ def make_decider(store, data, plex):
     from .decider.service import Decider
     clock, zone = owner_clock()
     keys = KeyFile(data)
-    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log, private=os.path.join(data, "decider"),
-                   owner=owner_account(),
-                   rows=os.environ.get("DECIDER_ROWS", "").strip().lower() == "on")
+    return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log,
+                   private=os.path.join(data, "decider"), owner=owner_account(),
+                   switches={job: os.environ.get(f"DECIDER_{job.upper()}", "").strip().lower() == "on" for job in ("rows", "links")})
 
 
 def make_rows(decider):
@@ -202,8 +202,9 @@ def make_rows(decider):
     from .decider.clock import today_line
     from .decider.rows import RowsJob
     from .nfo.writer import attention_clear
-    if not decider.rows:
+    if not any(decider.switches.values()):
         attention_clear(decider.store, NOTICE)          # nobody asks the AI now
+    if not decider.switches["rows"]:
         return None
     folder, days = (os.environ.get(name, "").strip() for name in ("ROWS_DIR", "DECIDER_DAYS"))
     if not folder:
