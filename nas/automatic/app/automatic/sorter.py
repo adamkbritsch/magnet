@@ -193,6 +193,14 @@ AUTOMATED = (("movies-automated", MOVIES), ("tv-automated", TV))
 AUTOMATED_LOOK_S = 600
 
 
+def labels(cats):
+    """{a built-in category's name: what a person reads}. Its own name points at its folders on the seedbox and the NAS, so
+    whatever is sent or compared keeps that. Without a folder for what only visits, TV and Movies are just that."""
+    split = {c["kind"] for c in cats if c.get("automated") and c["folders"]}
+    return {c["name"]: f"{'TV' if c['kind'] == TV else 'Movies'} - {'Visiting' if c.get('automated') else 'Staying'}"
+            for c in cats if c["kind"] in split}
+
+
 def _is_automated_folder(folder):
     return folder.rstrip("/").rsplit("/", 1)[-1].lower().endswith("-automated")
 
@@ -465,6 +473,10 @@ class Sorter:
             self.store.put("sorter.categories", cats)
         return cats
 
+    def called(self, name):
+        """What a person reads for a category's name."""
+        return labels(self.categories()).get(name, name)
+
     @staticmethod
     def _without_automated_folders(cats):
         """No category but an automated one lists a folder named "...-automated", even once it
@@ -528,7 +540,10 @@ class Sorter:
             free = self.relay.free()
         except RelayError:
             free = {}
-        return {"categories": self.categories(), "free": free, "floor": self.floor,
+        cats = self.categories()
+        called = labels(cats)
+        return {"categories": [{**c, "label": called[c["name"]]} if c["name"] in called else c for c in cats],
+                "free": free, "floor": self.floor,
                 "torrents": self.store.get("sorter.torrents", {})}
 
     def change(self, body):
@@ -572,7 +587,7 @@ class Sorter:
                 found["superseed_seconds"] = secs
         elif action == "delete":
             if found["kind"] != CUSTOM:
-                raise ValueError(f"{name} is built in; it can be left with no folders instead")
+                raise ValueError(f"{self.called(name)} is built in; it can be left with no folders instead")
             cats.remove(found)
             try:
                 self.qbit.post("/api/v2/torrents/removeCategories", {"categories": name})
@@ -944,7 +959,7 @@ class Sorter:
         except (UpstreamError, AuthRejected) as e:
             self.log(f"sorter: could not retire {LEGACY_AUTOMATIC}: {e}")
             return have
-        self.store.event("category", "", f"Automatic's downloads now share {auto}"
+        self.store.event("category", "", f"Automatic's downloads now share {self.called(auto)}"
                                          + (f" ({len(left)} moved)" if left else "") + f"; {LEGACY_AUTOMATIC} removed")
         return set(have) - {LEGACY_AUTOMATIC}
 
@@ -1061,7 +1076,7 @@ class Sorter:
                     except (UpstreamError, AuthRejected) as e:
                         self.log(f"sorter: could not set a category on {t.get('name')}: {e}")
                         continue
-                    self.store.event("category", h, f"{t.get('name')}: category {by_kind[kind]}")
+                    self.store.event("category", h, f"{t.get('name')}: category {self.called(by_kind[kind])}")
                     # Copied from its new folder, on the next pass, once it has moved.
                     continue
             if cat not in cats:
@@ -1354,7 +1369,7 @@ class Sorter:
             elif replace:
                 plan = self.plan_replace(t, replace)
             elif not cat["folders"]:
-                self._wait(entry, h, f"the category {cat['name']} has no NAS folder yet")
+                self._wait(entry, h, f"the category {self.called(cat['name'])} has no NAS folder yet")
                 return
             else:
                 plan = self.plan(t, cat)
@@ -1526,7 +1541,7 @@ class Sorter:
                     self.log(f"sorter: could not put {t.get('name')} back in {seen[h]}: {e}")
                     continue
                 t["category"] = seen[h]
-                self.store.event("category", h, f"{t.get('name')}: back in {seen[h]} -- Automatic's own "
+                self.store.event("category", h, f"{t.get('name')}: back in {self.called(seen[h])} -- Automatic's own "
                                                  f"can't be hidden; Sonarr follows them there")
         if seen != homes:
             self.store.put("sorter.homes", seen)
@@ -1750,7 +1765,7 @@ class Sorter:
                 raise ValueError(f"the seedbox did not take the category: {e}") from None
             del unmatched[key]
             self.store.put("sorter.unmatched", unmatched)
-            self.store.event("category", key, f"{item['name']}: category {category}")
+            self.store.event("category", key, f"{item['name']}: category {self.called(category)}")
             return self.unmatched_items()
         if action != "rename":
             raise ValueError("action must be rename or category")
@@ -1980,7 +1995,7 @@ class Sorter:
             folder, loose = got
             return {"folder": folder, "loose": loose, "places": [{"path": n, "dest": folder} for n, _ in files]}
         if cat["kind"] != TV:
-            raise ValueError(f"{cat['name']} is not placed episode by episode")
+            raise ValueError(f"{self.called(cat['name'])} is not placed episode by episode")
         placed = self.place_tv(name, cat, episodes(name, files), body.get("volume") or None,
                                dry=bool(body.get("dry")))
         if isinstance(placed, str):
@@ -2064,8 +2079,8 @@ class Sorter:
 
     def _no_room(self, cat, size):
         if not cat["folders"]:
-            return f"the category {cat['name']} has no NAS folder yet"
-        return (f"every {cat['name']} folder would drop below {self.floor // 1000 ** 3} GB free "
+            return f"the category {self.called(cat['name'])} has no NAS folder yet"
+        return (f"every {self.called(cat['name'])} folder would drop below {self.floor // 1000 ** 3} GB free "
                 f"({size / 1024 ** 3:.1f} GB to copy)")
 
     # -- paths ---------------------------------------------------------------------------

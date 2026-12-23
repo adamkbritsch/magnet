@@ -195,7 +195,8 @@ class FakeSorter:
 
     def view(self):
         return {"categories": [{"name": "TV", "kind": "tv", "folders": ["/queue/Disk2/TV-Shows"], "remove_after": True},
-                               {"name": "tv-automated", "kind": "tv", "automated": True,
+                               {"name": "Audiobooks", "kind": "custom", "folders": []},
+                               {"name": "tv-automated", "label": "TV - Visiting", "kind": "tv", "automated": True,
                                 "folders": ["/queue/Disk2/tv-automated"], "remove_after": True}],
                 "free": {"/queue/Disk2": 9}, "floor": 1,
                 "torrents": {"a" * 40: {"status": "copying", "name": "x", "category": "TV"}}}
@@ -220,6 +221,11 @@ class Library(Controls):
     def test_the_library_says_which_categories_are_automated(self):
         cats = {c["name"]: c for c in self.api.library()["categories"]}
         self.assertEqual((cats["TV"]["automated"], cats["tv-automated"]["automated"]), (False, True))
+
+    def test_the_library_passes_on_what_a_category_is_called(self):
+        cats = {c["name"]: c for c in self.api.library()["categories"]}
+        self.assertEqual(cats["tv-automated"]["label"], "TV - Visiting")
+        self.assertNotIn("label", cats["Audiobooks"])
 
     def test_an_ended_show_is_not_followed_just_as_the_following_tab_says(self):
         next(iter(self.sn.series.values()))["status"] = "ended"

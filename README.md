@@ -471,6 +471,10 @@ a torrent with nowhere to go waits and says why in Activity.
 | **Movies** | By itself, when the name has a year and a quality or source tag | The movie (and its subtitles, without samples or extras) into whichever Movies folder has the most free space. |
 | **Your own** | By you: right-click its tag in Files, or in the qBittorrent pane (right-click → Category) | Copied as it is (programs refused) into whichever of its folders has the most free space. |
 
+Once a volume has a `movies-automated` folder beside its Movies folder, or a `tv-automated` one beside TV-Shows, Magnet
+calls the four built-in categories by what happens to their titles: **Movies - Staying**, **Movies - Visiting**,
+**TV - Staying** and **TV - Visiting**. Only what you read changes: folders, qBittorrent and Sonarr keep the names they have.
+
 **Every category gets the gate's program check.** As soon as qBittorrent knows what is in
 a torrent, one carrying a program (`.exe`, `.scr`, `.msi`, a disk image, an `.app` and the
 like) is stopped and **held** on the seedbox, never copied. The next time Magnet opens (or

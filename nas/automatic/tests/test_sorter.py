@@ -555,6 +555,48 @@ class Sorting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^the category tv-automated has no NAS folder yet$"):
             self.place_in("tv-automated", "Show.S01E02", [("/queue/Media/Inbox/Show.S01E02.mkv", GB)])
 
+    # -- what a category is called -----------------------------------------------------------
+    def labels(self):
+        return {c["name"]: c.get("label") for c in self.s.view()["categories"]}
+
+    def test_the_built_in_categories_say_what_stays_and_what_visits(self):
+        self.relay.dirs |= {"/queue/Disk2/movies-automated", "/queue/Disk2/tv-automated"}
+        self.older_store({"name": "Audiobooks", "kind": so.CUSTOM, "folders": [], "remove_after": True, "check_files": True})
+        self.assertEqual(self.labels(), {"TV": "TV - Staying", "Movies": "Movies - Staying", "movies-automated": "Movies - Visiting",
+                                         "tv-automated": "TV - Visiting", "Audiobooks": None})
+        self.s.change({"action": "update", "name": "TV", "remove_after": False})
+        self.assertFalse([c for c in self.store.get("sorter.categories") if "label" in c], "worked out each time, never kept")
+        self.assertEqual(self.s.view()["categories"][0]["name"], "TV", "the names stay: each points at its folder")
+
+    def test_without_an_automated_folder_they_are_plain_tv_and_movies(self):
+        self.older_store()
+        self.assertEqual(set(self.labels().values()), {None})
+        self.relay.dirs.add("/queue/Disk2/tv-automated")
+        self.s._automated_looked = 0
+        self.assertEqual(self.labels(), {"TV": "TV - Staying", "tv-automated": "TV - Visiting", "Movies": None, "movies-automated": None},
+                         "each kind by itself")
+        self.s.change({"action": "update", "name": "tv-automated", "folders": ["/queue/Disk3/tv-automated"]})
+        self.assertEqual(self.labels()["TV"], "TV - Staying")
+
+    def test_what_the_service_says_uses_those_words(self):
+        self.relay.dirs |= {"/queue/Disk2/movies-automated", "/queue/Disk2/tv-automated"}
+        self.older_store()
+        self.s.categories()
+        h = "e" * 40
+        self.qb.torrents.append({"hash": h, "name": "Film 2011 1080p BluRay", "category": "", "added_on": T0 + 10, "progress": 1.0,
+                                 "state": "stoppedUP", "amount_left": 0, "content_path": "/downloads/Film 2011 1080p BluRay"})
+        self.qb.file_lists[h] = [{"name": "Film 2011 1080p BluRay.mkv", "size": GB}]
+        self.s.tick()
+        self.assertIn("Film 2011 1080p BluRay: category Movies - Staying", [e["message"] for e in self.store.events()])
+        self.assertIn("Movies", [p[1]["category"] for p in self.qb.posts if p[0].endswith("setCategory")], "qBittorrent gets the name")
+        with self.assertRaisesRegex(ValueError, "^Movies - Visiting is built in"):
+            self.s.change({"action": "delete", "name": "movies-automated"})
+        with self.assertRaisesRegex(ValueError, "^every Movies - Visiting folder would drop below"):
+            self.place_in("movies-automated", "Sky-Hook.2011.1080p.BluRay.x264-GRP", [("/queue/Media/Inbox/q.mkv", 10 ** 16)])
+        self.s.change({"action": "update", "name": "Movies", "folders": []})
+        with self.assertRaisesRegex(ValueError, "^the category Movies - Staying has no NAS folder yet$"):
+            self.place_in("Movies", "Sky-Hook.2011.1080p.BluRay.x264-GRP")
+
     def test_a_visionary_master_never_goes_to_an_automated_category(self):
         self.relay.dirs.add("/queue/Disk2/movies-automated")
         self.older_store()

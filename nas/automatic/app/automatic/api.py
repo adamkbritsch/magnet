@@ -386,7 +386,8 @@ class API:
             view = self.sorter.view()
             out["automatic"] = self.sorter.automatic_category()
             out["free"] = view["free"]
-            out["categories"] = [{"name": c["name"], "kind": c["kind"], "folders": c["folders"],
+            out["categories"] = [{"name": c["name"], **{k: c[k] for k in ("label",) if k in c},
+                                  "kind": c["kind"], "folders": c["folders"],
                                   "automated": bool(c.get("automated")),
                                   "remove_after": c.get("remove_after", True),
                                   "check_files": c.get("check_files", True),
