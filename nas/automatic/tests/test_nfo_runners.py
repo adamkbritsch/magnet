@@ -7,7 +7,7 @@ from unittest import mock
 from automatic.nfo import check, queue, search
 from automatic.nfo.check import JOBS_KEY, LAST_RESULT_KEY, STALE_KEY, delete_result
 from automatic.nfo.constants import WORKER_ROOT
-from automatic.nfo.doc import Episode, Found, Link, MadeFrom, MovieDoc, Search, Season, ShowDoc, UniqueId, Version
+from automatic.nfo.doc import Episode, Found, Link, MadeFrom, MovieDoc, Quality, Search, Season, ShowDoc, UniqueId, Version
 from automatic.nfo.match import RULES
 from automatic.nfo.types import Check
 from automatic.sorter import RelayError
@@ -1252,6 +1252,35 @@ class SearchRunnerTest(SearchFixture):
         self.ctx.now += datetime.timedelta(minutes=5)
         search.tick(self.ctx)
         self.assertEqual(self.queries_out(), ["Example Show S01E02"])
+
+    def test_a_missing_episode_waits_for_its_seasons_search_and_is_asked_at_once_where_the_season_has_no_file(self):
+        self.season_of_two()
+        hd = Quality(resolution="1080p", source="WEB-DL")
+        self.eps[1] = Episode(key="S01E02", on_nas=False, quality=hd)
+        self.eps.append(Episode(key="S02E05", on_nas=False, quality=hd))
+        self.ctx.docs[SHOW].seasons = [Season(number=1, episodes=self.eps[:2]), Season(number=2, episodes=self.eps[2:])]
+        search.tick(self.ctx)
+        self.assertEqual(self.queries_out(), ["Example Show S01", "Example Show S02E05"])
+        self.answer_all()
+        self.ctx.now += datetime.timedelta(minutes=5)
+        search.tick(self.ctx)
+        self.assertEqual(self.queries_out(), ["Example Show S01E01", "Example Show S01E02"], "a pack might have held it")
+        self.answer_all()
+        for days in (0, 29):
+            self.ctx.now = NOW + datetime.timedelta(days=days, hours=1)
+            search.tick(self.ctx)
+            self.assertEqual(self.queries_out(), [], f"asked again on day {days}")
+
+    def test_missing_episodes_come_after_every_show_on_the_nas(self):
+        self.season_of_two()
+        first = "/queue/Disk2/TV-Shows/A Show"
+        missing = [Episode(key=f"S01E0{n}", on_nas=False, quality=Quality(resolution="1080p")) for n in (1, 2)]
+        self.ctx.docs[first] = ShowDoc(title="A Show", ids=[UniqueId("tvdb", "2")], seasons=[Season(number=1, episodes=missing)])
+        self.ctx.store.items.insert(0, {"path": first + "/tvshow.nfo", "kind": "show", "redownload": None})
+        with mock.patch.object(search, "SEARCH_JOB_MAX", 1):
+            self.assertEqual([t["where"][:2] for t in search._targets(self.ctx, NOW)], [[SHOW, "S01"]])
+        self.assertEqual([t["where"][:2] for t in search._targets(self.ctx, NOW)],
+                         [[SHOW, "S01"], [first, "S01E01"], [first, "S01E02"]])
 
     def test_backfill_idles_for_an_hour_when_nothing_is_due(self):
         self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=ago(days=1), result="matched", rules=RULES), redownload=90)

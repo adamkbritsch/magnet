@@ -9,6 +9,7 @@ import urllib.parse
 
 from automatic.nfo import search
 from automatic.nfo.constants import MAX_LINKS
+from automatic.nfo.doc import Episode, Quality, Season, ShowDoc
 from automatic.nfo.release import parse_release
 from automatic.nfo.step1 import describe
 from automatic.nfo.search import (SEARCH_JOB_MAX, SITES, Pick, attach_known, backfill_targets, candidates, next_search, pick,
@@ -274,6 +275,70 @@ def version(id, name, size=None, hashes=()):
 def known(name, n, nas_path=""):
     return {"infohash": hx(n), "name": name, "nas_path": nas_path, "trackers": [], "magnet": "", "first_seen": "",
             "sources": ["choice-log"]}
+
+
+class MissingEpisodesTest(unittest.TestCase):
+    """W6's entries for real episodes that aren't on the NAS: searched last, and only when sure."""
+    SHOW = "/queue/Disk2/TV-Shows/Example Show"
+    HD = Quality.from_release(parse_release("Example.Show.S01E01.1080p.BluRay.x264.DTS.5.1-GRP"))
+
+    def ep(self, key, on_nas=False, **kw):
+        base = dict(key=key, on_nas=on_nas, quality=self.HD)
+        if on_nas:
+            base.update(size=2000, file=f"Season {key[1:3]}/Example Show - {key} [1080p BluRay x264 DTS 5.1]-GRP.mkv",
+                        release=f"Example.Show.{key}.1080p.BluRay.x264.DTS.5.1-GRP")
+        return Episode(**{**base, **kw})
+
+    def doc(self, *episodes, extras=()):
+        seasons = {}
+        for e in episodes:
+            n = int(e.key[1:3]) if e.key[0] == "S" else 0
+            seasons.setdefault(n, Season(number=n, folder=f"Season {n:02d}")).episodes.append(e)
+        return ShowDoc(title="Example Show", seasons=list(seasons.values()), extras=list(extras))
+
+    def asked(self, doc):
+        """What would be asked for, in order."""
+        return [t["id"].rsplit("|", 1)[1] for t in backfill_targets(search._items(self.SHOW, doc), NOW, 25)]
+
+    def test_a_confirmed_missing_episode_is_searched_after_everything_on_the_nas(self):
+        doc = self.doc(self.ep("S01E01"), self.ep("S01E02", on_nas=True), self.ep("S02E01", on_nas=True))
+        doc.seasons[0].redownload, doc.seasons[1].redownload = 0, 90        # its season's low score puts it no sooner
+        self.assertEqual(self.asked(doc), ["S01", "S02", "S01E02", "S02E01", "S01E01"])
+        film = item("film", last=ago(days=40), nxt=ago(days=10))
+        items = search._items(self.SHOW, doc)[::-1] + [film]
+        self.assertEqual(backfill_targets(items, NOW, 25)[-1]["id"], f"{self.SHOW}|S01E01")
+
+    def test_unconfirmed_offloaded_and_extra_entries_are_not_searched(self):
+        doc = self.doc(self.ep("S01E01", missing="unconfirmed"), self.ep("S01E02", missing="offloaded"),
+                       extras=[self.ep("S00E01")])
+        self.assertEqual(self.asked(doc), [])
+
+    def test_a_missing_episode_with_no_target_quality_is_not_searched(self):
+        self.assertEqual(self.asked(self.doc(self.ep("S01E01", quality=Quality()), self.ep("S01E02"))), ["S01E02"])
+
+    def test_a_missing_episode_a_link_covers_is_not_searched(self):
+        self.assertEqual(self.asked(self.doc(self.ep("S01E01", covered_by="L1"), self.ep("S01E02"))), ["S01E02"])
+
+    def test_a_season_unit_leaves_missing_episodes_out(self):
+        doc = self.doc(self.ep("S01E01", on_nas=True), self.ep("S01E02"))
+        self.assertEqual(search._unit(doc, "S01", "season", "")[4], ["S01E01"])
+        self.assertIsNone(search._unit(self.doc(self.ep("S01E02")), "S01", "season", ""), "a season with no file has none")
+
+    def test_a_missing_episode_is_looked_for_in_its_target_quality(self):
+        doc = self.doc(self.ep("S01E02"), self.ep("2011-01-04"), self.ep("S01E03", quality=Quality()))
+        nas, size, existing, _, record, stand_in, season = search._unit(doc, "S01E02", "episode", "", target=self.SHOW)
+        self.assertEqual((nas.title, nas.season, nas.episodes, nas.resolution, nas.source, size, record, stand_in, season),
+                         ("Example Show", 1, (2,), "1080p", "BluRay", None, ["S01E02"], False, None))
+
+        def adds(unit, *names):
+            got = search._unit(doc, unit, "episode", "", target=self.SHOW)
+            cands = [cand(n, i, size=2000) for i, n in enumerate(names) if search._names_unit(n, unit) is not False]
+            return [c.name for c, _ in pick(got[0], got[1], [], cands, set()).adds]
+        good, daily = "Example.Show.S01E02.1080p.BluRay.x264.DTS.5.1-AAA", "Example.Show.2011.01.04.1080p.BluRay.x264.DTS.5.1-AAA"
+        self.assertEqual(adds("S01E02", good, "Example.Show.S01E02.720p.HDTV.x264-AAA",
+                              "Example.Show.S01E03.1080p.BluRay.x264.DTS.5.1-AAA"), [good])
+        self.assertEqual(adds("2011-01-04", daily, "Example.Show.2011.01.05.1080p.BluRay.x264.DTS.5.1-AAA"), [daily])
+        self.assertIsNone(search._unit(doc, "S01E03", "episode", ""), "no target")
 
 
 class AttachKnownTest(unittest.TestCase):

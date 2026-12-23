@@ -1,4 +1,5 @@
 """The episode lists: kept, refreshed weekly, and applied by the writer (made-up titles only)."""
+import datetime
 import json
 import os
 import shutil
@@ -6,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from automatic.nfo import queue
+from automatic.nfo import queue, search
 from automatic.nfo.doc import Episode, Link, Quality, Season, ShowDoc, UniqueId, read_doc, render
 from automatic.nfo.episodes import ListUnavailable
 from automatic.nfo.lists import Lists
@@ -326,6 +327,25 @@ class Written(Base):
         self.refresh()
         self.assertEqual(self.off(), {"S01E02": "", "S01E03": "", "S01E04": "", "S02E02": "unconfirmed", "S03E01": ""})
         self.assertEqual(self.counts(), {"n": 4, "linked": 3, "bytes": 900 + 1000 + 1000, "unconfirmed": 1})
+
+    def test_a_link_found_for_a_missing_episode_is_saved_for_its_key_and_counts(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3)]
+        self.refresh()
+        self.assertEqual(self.counts(), {"n": 2, "linked": 0, "bytes": 0, "unconfirmed": 0})
+        name = "Example.Show.S01E02.1080p.BluRay.x264.DTS.5.1-AAA"
+        rows = [{"query": "Example Show S01E02", "site": "apibay", "error": "", "results": [
+            {"name": name, "infohash": "a" * 40, "seeders": 9, "leechers": 1, "size": 700}]}]
+        found, now = {}, datetime.datetime.fromtimestamp(self.now, datetime.timezone.utc)
+        search._handle(self.ctx, "Example Show S01E02", rows, [[SHOW, "S01E02", "episode", ""]], now, False, found)
+        self.assertEqual({k: v["matched"] for k, v in found.items() if k[0] == SHOW}, {(SHOW, "S01E02"): True})
+        self.writer.tick()
+        doc = self.doc()
+        self.assertEqual([(ln.name, ln.covers, ln.match) for ln in doc.links], [(name, "S01E02", "exact")])
+        e = doc.seasons[0].episodes[1]
+        self.assertEqual((e.key, e.on_nas, e.covered_by), ("S01E02", False, doc.links[0].id))
+        self.assertEqual(self.counts(), {"n": 2, "linked": 1, "bytes": 700, "unconfirmed": 0})
+        self.assertIsNotNone(self.store.nfo_item(SHOW)["redownload"], "scored, the missing ones with the rest")
 
     def test_a_show_in_both_tv_roots_is_matched_by_its_ids(self):
         self.put(SHOW, ep("S01E01"), ep("S01E02"))

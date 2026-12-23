@@ -257,10 +257,10 @@ def _old_rules(it) -> bool:
 
 
 def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> list[dict]:
-    """The next targets to search: movie versions, then seasons, then uncovered episodes; never-searched
-    first, then the lowest score. An item is {"id", "kind", "title", "year", "release", "made_from",
-    "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"[, "rules", "version", "also"]}; one judged
-    by older rules is due whatever its wait, its score or its links."""
+    """The next targets to search: movie versions, then seasons, then uncovered episodes, then the episodes that
+    are missing on the NAS; never-searched first, then the lowest score. An item is {"id", "kind", "title", "year",
+    "release", "made_from", "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"[,
+    "rules", "version", "also", "missing"]}; one judged by older rules is due whatever its wait, its score or its links."""
     picked = []
     for it in items:
         kind = it.get("kind")
@@ -283,7 +283,8 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
                        "episodes": tuple(it.get("episodes") or ()), "air_date": it.get("air_date"),
                        "imdb": it.get("imdb"), "release": release,
                        "version": it.get("version") or "", "also": it.get("also") or "",
-                       "_order": (KIND_ORDER[kind], it.get("search") is not None and bool((it["search"] or {}).get("last")),
+                       "_order": (bool(it.get("missing")), KIND_ORDER[kind],
+                                  it.get("search") is not None and bool((it["search"] or {}).get("last")),
                                   score if score is not None else -1)})
     picked.sort(key=lambda t: t["_order"])
     for t in picked:
@@ -529,6 +530,7 @@ SCAN_IDLE_S = 3600          # a full scan that found nothing due: the next scan 
 _KIND_LINK = {"movie": "movie", "season": "season-pack", "episode": "episode"}
 _EP_KEY = re.compile(r"S(\d+)E(\d+)((?:-?E\d+)*)", re.I)
 _SEASON_TERM = re.compile(r"S(\d+)(?:-S(\d+))?", re.I)
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def _covers(link, unit):
@@ -801,6 +803,11 @@ def _season_floor_of(season, listed):
                        tuple((e.key, e.size) for e in alone))
 
 
+def _numbers_of(m):
+    """The episodes a key's match (_EP_KEY) names, () for an air date's (None)."""
+    return (int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3) or "")) if m else ()
+
+
 def _in_show(nas, key):
     """A show's file whose own name says no season or date ("E01 - ... Film Cut") stands where its entry does (key: the
     season's or the episode's), or match would judge it as a film and refuse every link."""
@@ -808,10 +815,14 @@ def _in_show(nas, key):
         return nas
     m = _EP_KEY.fullmatch(key)
     if m:
-        return replace(nas, season=int(m.group(1)),
-                       episodes=(int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3))))
+        return replace(nas, season=int(m.group(1)), episodes=_numbers_of(m))
     m = _SEASON_TERM.fullmatch(key)
     return replace(nas, season=int(m.group(1))) if m else replace(nas, air_date=key)
+
+
+def _missing(e) -> bool:
+    """A real episode that isn't on the NAS (W6 is sure of it) and has a quality to look for."""
+    return not e.on_nas and not e.missing and bool(e.quality.resolution)
 
 
 def _unit_of(doc, unit, kind, file, listed=None):
@@ -850,8 +861,13 @@ def _unit_of(doc, unit, kind, file, listed=None):
         return (nas, None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps], stand_in,
                 None if stand_in else _season_floor_of(season, listed))
     e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
-    if e is None or not (e.release or e.file):
+    if e is None:
         return None
+    if not (e.release or e.file):
+        if not _missing(e):
+            return None
+        return (_in_show(e.quality.to_release(title=doc.title), unit), None,        # its season's quality, no measured length
+                [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key], False, None)
     if _unknown_master(e):
         return (_measured(_in_show(_master_release(e.file, "show"), unit), e), None, [_held(l) for l in doc.links if _covers(l, unit)],
                 excluded, [e.key], True, None)
@@ -1118,29 +1134,29 @@ def _items(target, doc):
     also = _also(target, doc)
     for season in getattr(doc, "seasons", []):
         eps = [e for e in season.episodes if e.on_nas]
-        if not eps:
-            continue
+        episodes = eps + [e for e in season.episodes if _missing(e)]
         unit = f"S{season.number:02d}"
-        states = [e.search for e in eps]
-        state = None if any(x is None or not x.last for x in states) else min(states, key=lambda x: x.last)
-        alive = sum(1 for l in doc.links if l.status == "alive" and _covers(l, unit))
-        out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
-                    "also": also,
-                    "release": next((e.release for e in eps if e.release), ""), "made_from": None,
-                    "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
-                    "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""],
-                    "rules": _rules_of(states, [l for l in doc.links if _covers(l, unit)])})
-        for e in eps:
+        if eps:                             # a season with no file has no unit: its episodes are asked for one by one
+            states = [e.search for e in eps]
+            state = None if any(x is None or not x.last for x in states) else min(states, key=lambda x: x.last)
+            alive = sum(1 for l in doc.links if l.status == "alive" and _covers(l, unit))
+            out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
+                        "also": also,
+                        "release": next((e.release for e in eps if e.release), ""), "made_from": None,
+                        "search": _asdict(state), "score": season.redownload, "alive_links": alive, "season": season.number,
+                        "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "_where": [target, unit, "season", ""],
+                        "rules": _rules_of(states, [l for l in doc.links if _covers(l, unit)])})
+        for e in episodes:
             m = _EP_KEY.fullmatch(e.key)
-            date = e.key if re.fullmatch(r"\d{4}-\d{2}-\d{2}", e.key) else None
+            date = e.key if _DAY.fullmatch(e.key) else None
             if not m and not date:
                 continue
-            nums = (int(m.group(2)),) + tuple(int(x) for x in re.findall(r"\d+", m.group(3))) if m else ()
             out.append({"id": f"{target}|{e.key}", "kind": "episode", "title": doc.title, "year": None, "version": doc.edition,
                         "also": also,
                         "release": e.release or e.file, "made_from": _asdict(_made(e)), "search": _asdict(e.search),
                         "score": season.redownload, "alive_links": 0, "season": int(m.group(1)) if m else None,
-                        "episodes": nums, "air_date": date, "imdb": imdb, "covered": bool(e.covered_by),
+                        "episodes": _numbers_of(m), "air_date": date, "imdb": imdb, "covered": bool(e.covered_by),
+                        "missing": not e.on_nas,
                         "rules": _rules_of([] if e.covered_by else [e.search], [l for l in doc.links if l.covers == e.key]),
                         "_where": [target, e.key, "episode", ""]})
     return out
@@ -1256,8 +1272,8 @@ def _targets(ctx, now, flying=frozenset()):
             items[it["id"]] = it
             own.append(it)
         chosen += [items[t["id"]] for t in backfill_targets(own, now, SEARCH_JOB_MAX)]
-        if len(chosen) >= SEARCH_JOB_MAX:
-            break
+        if sum(not it.get("missing") for it in chosen) >= SEARCH_JOB_MAX:
+            break                                   # what is missing on the NAS never comes before what is there
     ctx.store.put(RECENT_KEY, recent)
     _log_waiting(ctx, waits, waiting, now)
     found = backfill_targets(chosen, now, SEARCH_JOB_MAX)
