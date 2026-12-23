@@ -2,18 +2,22 @@
 which needs no key. Sources only read; the runner (lists.py) keeps what they said."""
 import http.client
 import json
+import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timezone
 
 from .units import episode_key
 
 TVMAZE = "https://api.tvmaze.com"
 TVMAZE_TIMEOUT_S = 30
 TVMAZE_KINDS = {"regular": "regular", "significant_special": "special", "insignificant_special": "extra"}
+# A title that says only which number it is, or that there is none yet.
+NO_TITLE = re.compile(r"(?:episode|ep|part|chapter)?\d*|tba|tbd")
 
 
 class ListUnavailable(Exception):
@@ -131,3 +135,103 @@ def from_tvmaze(tvmaze, ids, now):
             continue
         out.append(Listed(key, season, number, None, e.get("name") or "", aired, e.get("runtime") or None, kind, sure))
     return EpisodeList("tvmaze", _iso(now), show.get("averageRuntime") or show.get("runtime") or None, tuple(out))
+
+
+# ---- in Plex's order ---------------------------------------------------------------------
+@dataclass(frozen=True)
+class Held:
+    """One episode a file on the NAS holds: numbered as its .nfo key has it, with what Plex calls it ("" when
+    Plex says nothing)."""
+    season: int | None
+    number: int | None
+    date: str                       # its key, when that is an air date
+    title: str
+    aired: str
+    file: str
+
+    @property
+    def key(self):
+        return self.date or episode_key(self.season, (self.number,), None)
+
+
+def _plain(title):
+    """A title to compare: no case, accents, punctuation or leading article; "" when it is no title."""
+    t = "".join(c for c in unicodedata.normalize("NFKD", title or "") if not unicodedata.combining(c))
+    t = re.sub(r"^(?:the|an?)\s+", "", t.casefold().replace("&", " and ").strip())
+    t = "".join(c for c in t if c.isalnum())
+    return "" if NO_TITLE.fullmatch(t) else t
+
+
+def _days_apart(a, b):
+    try:
+        return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+    except ValueError:
+        return None
+
+
+def _close(a, b):
+    """Air dates a day apart at most: two sources, two time zones."""
+    days = _days_apart(a, b)
+    return days is not None and days <= 1
+
+
+def _same_episode(h, row):
+    """Whether the row with this file's number is its episode: True, False, or None when neither a title nor a
+    date can be compared."""
+    mine, theirs = _plain(h.title), _plain(row.title)
+    if mine and theirs and mine == theirs or _close(h.aired, row.aired):
+        return True
+    return False if mine and theirs or _days_apart(h.aired, row.aired) is not None else None
+
+
+def align(lst, held):
+    """The list with each row's key in Plex's order, which the .nfo's keys follow. A row is a file's episode when
+    Sonarr's own record says so, else when title and air date do, else by its number while nothing speaks against
+    it. A row no file holds keeps its number, unless a file has that number: then only its air date names it, and
+    it is unsure."""
+    rows, held = lst.episodes, tuple(held)
+    if not held:
+        return lst
+    by_number = {(r.season, r.number): i for i, r in enumerate(rows) if r.number is not None}
+    by_date = {r.aired: i for i, r in enumerate(rows) if r.aired}
+    at = {}                                             # row -> the key it sits at
+
+    def own(h):
+        return by_date.get(h.date) if h.date else by_number.get((h.season, h.number))
+
+    def free(i, h):
+        return at.get(i, h.key) == h.key                # two copies of one episode are both it
+    files = {}
+    for h in held:
+        files.setdefault(h.file, []).append(h)
+    left = [h for h in held if not any(r.file == h.file for r in rows)]
+    for i, r in enumerate(rows):
+        if r.file in files:
+            at[i] = next((h for h in files[r.file] if own(h) == i), files[r.file][0]).key
+    unsure = []
+    for h in left:                                      # what a title settles comes before a bare number
+        i, title = own(h), _plain(h.title)
+        if i is not None and title and _plain(rows[i].title) == title and free(i, h):
+            at[i] = h.key
+            continue
+        named = [j for j, r in enumerate(rows) if title and j != i and _plain(r.title) == title
+                 and _close(h.aired, r.aired) and free(j, h)]
+        if len(named) == 1:
+            at[named[0]] = h.key
+        else:
+            unsure.append(h)
+    for h in unsure:
+        i = own(h)
+        if i is not None and free(i, h) and _same_episode(h, rows[i]) is not False:
+            at[i] = h.key
+    numbers = {(h.season, h.number) for h in held}
+    daily = all(h.date for h in held)
+    out = []
+    for i, r in enumerate(rows):
+        key, sure = at.get(i), r.confirmed
+        if key is None:
+            taken = r.number is not None and (r.season, r.number) in numbers
+            key, sure = (r.aired, sure and not taken) if daily or taken else (r.key, sure)
+        if key:
+            out.append(replace(r, key=key, confirmed=sure, listed=r.key if r.number is not None and key != r.key else ""))
+    return replace(lst, episodes=tuple(out))

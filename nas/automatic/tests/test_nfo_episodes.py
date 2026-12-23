@@ -4,7 +4,8 @@ import json
 import os
 import unittest
 
-from automatic.nfo.episodes import ListUnavailable, TVMaze, from_sonarr, from_tvmaze
+from automatic.nfo.episodes import (EpisodeList, Held, Listed, ListUnavailable, TVMaze, align, from_sonarr,
+                                    from_tvmaze)
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "tvmaze")
 NOW = 1_800_000_000.0
@@ -123,6 +124,96 @@ class Sources(unittest.TestCase):
         web = Web({"/lookup": (404, b"")})
         self.assertIsNone(from_tvmaze(tvmaze(web), {"tvdb": "1", "imdb": "tt1"}, NOW))
         self.assertIsNone(from_tvmaze(tvmaze(web), {}, NOW))
+
+
+def row(key, title="", aired="", kind="regular", confirmed=True, runtime=44, file="", number=0, season=None):
+    """One listed episode; its season and number come from its key."""
+    if key[0] == "S":
+        season, number = int(key[1:3]), int(key[4:])
+    return Listed(key, season or 0, number or None, None, title, aired, runtime, kind, confirmed, file=file)
+
+
+def listing(*rows, source="sonarr"):
+    return EpisodeList(source, "2026-12-22T00:00:00+00:00", 44, tuple(rows))
+
+
+def on_nas(key, title="", aired="", file=""):
+    """One episode a file holds, with Plex's title and date for it."""
+    if key[0] != "S":
+        return Held(None, None, key, title, aired, file or f"{key}.mkv")
+    return Held(int(key[1:3]), int(key[4:]), "", title, aired, file or f"{key}.mkv")
+
+
+class Align(unittest.TestCase):
+    def keys(self, lst):
+        return [(e.key, e.listed, e.confirmed) for e in lst.episodes]
+
+    def test_the_same_number_with_another_spelling_of_the_title_is_the_same_episode(self):
+        got = align(listing(row("S01E01", "Café & Co.", "2010-01-04"), row("S01E02", "Homeward", "2010-01-11"),
+                            row("S01E03", "The Long Road", "2010-01-18")),
+                    [on_nas("S01E01", "The Cafe and Co", "2011-05-01"), on_nas("S01E02", "Going Home", "2010-01-12")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True), ("S01E03", "", True)])
+
+    def test_a_special_plex_files_under_its_season_is_found_by_title_and_date(self):
+        got = align(listing(row("S00E03", "The Winter Special", "2010-12-26", "special"), row("S02E01", "Fresh Start", "2010-09-06")),
+                    [on_nas("S02E00", "The Winter Special", "2010-12-25"), on_nas("S02E01", "Fresh Start", "2010-09-06")])
+        self.assertEqual(self.keys(got), [("S02E00", "S00E03", True), ("S02E01", "", True)])
+
+    def test_a_title_alone_does_not_move_an_episode(self):
+        got = align(listing(row("S01E01", "Homecoming", "2010-01-04"), row("S03E01", "Arrival", "2012-01-04")),
+                    [on_nas("S03E05", "Homecoming", "2012-02-01")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S03E01", "", True)], "a year apart: another episode")
+
+    def test_two_swapped_episodes_are_both_present(self):
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-04")),
+                    [on_nas("S01E01", "Bravo", "2010-01-04"), on_nas("S01E02", "Alpha", "2010-01-04")])
+        self.assertEqual(self.keys(got), [("S01E02", "S01E01", True), ("S01E01", "S01E02", True)])
+
+    def test_a_file_that_is_another_episode_leaves_the_listed_one_unconfirmed(self):
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-11"),
+                            row("S01E03", "Charlie", "")),
+                    [on_nas("S01E01", "Alpha", "2010-01-04"), on_nas("S01E02", "Unaired Pilot", "2009-06-01"),
+                     on_nas("S01E03", "Something Else", "2009-06-08")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("2010-01-11", "S01E02", False)],
+                         "its number is taken: known by its date, or left out when it has none")
+
+    def test_one_date_for_a_whole_season_does_not_hide_a_shifted_order(self):
+        day = "2020-05-01"
+        got = align(listing(row("S01E01", "Alpha", day), row("S01E02", "Bravo", day), row("S01E03", "Charlie", day)),
+                    [on_nas("S01E01", "Bravo", day), on_nas("S01E02", "Charlie", day)])
+        self.assertEqual(self.keys(got), [(day, "S01E01", False), ("S01E01", "S01E02", True), ("S01E02", "S01E03", True)])
+
+    def test_sonarrs_record_places_two_episodes_in_one_file(self):
+        f = "Season 01/Example Show - S01E01.mkv"
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04", file=f), row("S01E02", "Bravo", "2010-01-04", file=f),
+                            row("S01E03", "Charlie", "2010-01-11", file="gone.mkv")),
+                    [on_nas("S01E01", "Alpha and Bravo", "2010-01-04", file=f)])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E01", "S01E02", True), ("S01E03", "", True)])
+
+    def test_without_plexs_titles_the_number_decides(self):
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Episode 2", "")),
+                    [on_nas("S01E01"), on_nas("S01E02", "Bravo", "2010-01-11")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True)])
+
+    def test_a_named_title_wins_over_a_bare_number(self):
+        # S01E01 has no title in Plex, and a later file is clearly the first listed episode
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04")),
+                    [on_nas("S01E01"), on_nas("S01E09", "Alpha", "2010-01-04")])
+        self.assertEqual(self.keys(got), [("S01E09", "S01E01", True)])
+
+    def test_two_copies_of_one_episode_are_both_it(self):
+        got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo", "2010-01-11")),
+                    [on_nas("S01E01", "Alpha", "2010-01-04", "a.mkv"), on_nas("S01E01", "Alpha", "2010-01-04", "b.mkv")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True)])
+
+    def test_a_daily_shows_rows_take_their_air_date(self):
+        got = align(listing(row("S01E01", "Monday", "2020-01-06"), row("S01E02", "Tuesday", "2020-01-07"),
+                            row("S01E03", "Wednesday", "")), [on_nas("2020-01-06", "Monday", "2020-01-06")])
+        self.assertEqual(self.keys(got), [("2020-01-06", "S01E01", True), ("2020-01-07", "S01E02", True)])
+
+    def test_with_nothing_on_the_nas_the_list_stays_as_it_is(self):
+        lst = listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo"))
+        self.assertEqual(align(lst, []), lst)
 
 
 if __name__ == "__main__":
