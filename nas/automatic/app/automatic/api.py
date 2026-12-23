@@ -147,6 +147,7 @@ class API:
             sorter.streaming = self.streaming
         self.seasons = seasons    # Seasons, or None: Sonarr's own folder is kept
         self.nfo = None          # nfo.watch.NfoHooks: each import queued for its .nfo; None = off
+        self.tags = None         # decider.tag.Tags: the titles that must stay on the NAS; None = no play log
         self.nfo_api = None      # nfo.service.Nfo: the /v1/nfo routes; None = off (they answer 404)
         self._transfer_lock = threading.Lock()
         self._episodes = {}       # episode id -> (when, episode record), for naming seedbox rows
@@ -1336,6 +1337,13 @@ def make_handler(api):
                     except NotBuilt as e:
                         return self._json(404, {"error": str(e)})
                     return self._json(404, {"error": "no such endpoint"})
+                if path == "/v1/tags" or path.startswith("/v1/tags/"):
+                    if api.tags is None:
+                        return self._json(404, {"error": "no such endpoint"})
+                    if path == "/v1/tags" and method == "GET":
+                        return self._json(200, {"tags": api.tags.listed()})
+                    if path == "/v1/tags/end" and method == "POST":
+                        return self._json(200, {"ended": api.tags.end(str(body["guid"]), str(body["reason"]))})
                 if method == "POST" and path == "/v1/attention":
                     return self._json(200, api.post_attention(body))
                 if method == "GET" and path == "/v1/library":

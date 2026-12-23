@@ -64,6 +64,15 @@ CREATE TABLE IF NOT EXISTS titles (      -- the films and shows that were played
     title TEXT NOT NULL DEFAULT '', year INTEGER, genres TEXT NOT NULL DEFAULT '[]', minutes INTEGER,
     seen REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS tags (        -- titles that must stay on the NAS, by Plex's guid; their .nfo files say the same
+    guid TEXT NOT NULL, reason TEXT NOT NULL,        -- watching
+    start TEXT NOT NULL, until TEXT NOT NULL,        -- the owner's dates; the last day counts
+    "by" TEXT NOT NULL, ended REAL,                  -- when the owner ended it
+    state TEXT NOT NULL DEFAULT 'waiting',           -- how far it got: decider/tag.py
+    folders TEXT NOT NULL DEFAULT '[]', told TEXT NOT NULL DEFAULT '',   -- where the entry was put, and its last day there
+    looked REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (guid, reason)
+);
 CREATE TABLE IF NOT EXISTS nfo_items (
     path TEXT PRIMARY KEY,           -- the .nfo file, relay path
     kind TEXT NOT NULL,              -- movie | show
@@ -481,6 +490,30 @@ class Store:
 
     def plays(self, since=0):
         return self._rows("SELECT * FROM plays WHERE at>=? ORDER BY id", (since,))
+
+    def episode_plays(self, account):
+        """This account's plays of episodes, oldest first."""
+        return self._rows("SELECT * FROM plays WHERE kind='episode' AND account_id=? AND guid<>'' AND watched_s>0 "
+                          "ORDER BY at, id", (account,))
+
+    def tags(self):
+        return [{**r, "folders": json.loads(r["folders"])} for r in self._rows("SELECT * FROM tags ORDER BY until, guid")]
+
+    def tag_put(self, guid, reason, start, until, by):
+        """A new tag or new dates: it is looked at again, and an end by the owner is over."""
+        self._exec('INSERT INTO tags (guid, reason, start, until, "by") VALUES (?,?,?,?,?) ON CONFLICT (guid, reason) '
+                   'DO UPDATE SET start=excluded.start, until=excluded.until, "by"=excluded."by", ended=NULL, looked=0',
+                   (guid, reason, start, until, by))
+
+    def tag_seen(self, guid, reason, state, folders, told, looked):
+        self._exec("UPDATE tags SET state=?, folders=?, told=?, looked=? WHERE guid=? AND reason=?",
+                   (state, json.dumps(list(folders)), told, looked, guid, reason))
+
+    def tag_end(self, guid, reason, at):
+        with self._lock:
+            with self._db:
+                return self._db.execute("UPDATE tags SET ended=? WHERE guid=? AND reason=? AND ended IS NULL",
+                                        (at, guid, reason)).rowcount == 1
 
     def title_put(self, guid, kind, title, year, genres, minutes):
         self._exec("INSERT OR REPLACE INTO titles (guid, kind, title, year, genres, minutes, seen) VALUES (?,?,?,?,?,?,?)",

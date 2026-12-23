@@ -4,8 +4,8 @@ import os
 import tempfile
 import unittest
 
-from automatic.nfo.doc import (Episode, Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season,
-                               ShowDoc, UniqueId, Version, derive, read_doc, render)
+from automatic.nfo.doc import (Episode, Found, Keep, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season,
+                               ShowDoc, UniqueId, Version, derive, kept, read_doc, render)
 from automatic.nfo.release import parse_release
 from automatic.nfo.types import Check
 from automatic.nfo.units import covers, episode_key, key_parts
@@ -234,6 +234,41 @@ class Document(unittest.TestCase):
         d = read_doc(path)
         self.assertEqual((d.title, d.year, d.versions, d.links, d.written), ("Quiet Bay", 2015, [], [], ""))
         self.assertEqual(len(d.foreign), 1)
+
+
+class Keeps(unittest.TestCase):
+    """Why a title must not be offloaded, and until when."""
+    WATCHING = Keep("watching", "2027-04-20", "2027-08-20", "magnet")
+    HARD = Keep("hard to get back", "2027-04-20", "", "magnet")
+
+    def round_trip(self, doc):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.nfo")
+            with open(p, "wb") as f:
+                f.write(render(doc))
+            return read_doc(p)
+
+    def test_kept_is_one_question(self):
+        show = ShowDoc(title="Example Show", keeps=[self.WATCHING])
+        self.assertEqual(kept(show, "2027-08-20").reason, "watching")
+        self.assertIsNone(kept(show, "2027-08-21"))
+        self.assertIsNone(kept(ShowDoc(), "2027-08-20"))
+        film = MovieDoc(title="Quiet Bay", keeps=[self.WATCHING, self.HARD])
+        self.assertEqual(kept(film, "2031-01-01").reason, "hard to get back")
+
+    def test_the_element_survives_writing_and_reading(self):
+        for doc in (ShowDoc(title="Example Show", keeps=[self.WATCHING, self.HARD]), movie_doc()):
+            text = render(doc).decode()
+            self.assertEqual(self.round_trip(doc).keeps, doc.keeps)
+            self.assertEqual(self.round_trip(doc).foreign, [])
+            self.assertEqual("<keep" in text, bool(doc.keeps), "nothing is written for a title without one")
+        self.assertIn('<keep reason="watching" start="2027-04-20" until="2027-08-20" by="magnet" />',
+                      render(ShowDoc(keeps=[self.WATCHING])).decode())
+
+    def test_an_older_services_copy_of_it_is_read_again(self):
+        # An older service keeps an element it doesn't know word for word, after everything else in <magnet>.
+        old = ShowDoc(title="Example Show", foreign=[("magnet", '<keep reason="watching" start="2027-04-20" until="2027-08-20" by="magnet" />')])
+        self.assertEqual(self.round_trip(old).keeps, [self.WATCHING])
 
 
 class Derive(unittest.TestCase):

@@ -163,6 +163,23 @@ def start_organize(ctx, api):
     return api.organize
 
 
+def make_tags(store, nfo, plex):
+    """The shows their owner is watching stay on the NAS. nfo: the .nfo files' context, or None: then the tags are
+    in the database alone."""
+    from .decider.clock import OwnerClock
+    from .decider.tag import ShowFolders, Tags
+    try:
+        clock = OwnerClock(os.environ.get("OWNER_TZ", "").strip())
+    except ValueError as e:
+        log(f"tags: OWNER_TZ: {e}; days are counted in UTC")
+        clock = OwnerClock()
+    owner = os.environ.get("OWNER_ACCOUNT", "").strip() or "1"      # Plex gives the server's owner account 1
+    if not nfo:
+        return Tags(store, owner, clock=clock, log=log)
+    folders = ShowFolders(plex.get, nfo.paths, nfo.roots, lambda ids: store.nfo_ids_elsewhere(ids, ""))
+    return Tags(store, owner, folders, nfo.enqueue, nfo.read, clock, log)
+
+
 def main():
     data = env("DATA_DIR", "/data")
     os.makedirs(data, exist_ok=True)
@@ -271,7 +288,9 @@ def main():
     px = plex_access()
     if px:
         item = Plex(*px, timeout=20)
-        plays = PlayLog(store, plex_sessions(*px), log=log, details=lambda key: item.get(f"/library/metadata/{key}")["Metadata"][0])
+        api.tags = make_tags(store, nfo, item)
+        plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick,
+                        details=lambda key: item.get(f"/library/metadata/{key}")["Metadata"][0])
         threading.Thread(target=plays.run, name="plays", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
     api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))

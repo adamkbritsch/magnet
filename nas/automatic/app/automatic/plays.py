@@ -39,9 +39,10 @@ class PlayLog:
 
     watched_s counts the time between two looks that both say "playing", so a paused play counts nothing."""
 
-    def __init__(self, store, fetch, clock=time.time, log=print, details=None):
+    def __init__(self, store, fetch, clock=time.time, log=print, details=None, after=None):
         """details(rating key) -> one item of Plex: a played title's year, genres and length, read once and only
-        while nobody watches."""
+        while nobody watches. after(quiet): called after every look; quiet: no film or episode is open."""
+        self.after = after
         self.store, self.fetch, self.clock, self.log, self.details = store, fetch, clock, log, details
         self._failed_logged = float("-inf")
 
@@ -54,9 +55,10 @@ class PlayLog:
                 self.log(f"plays: Plex sessions not answering: {e}")
                 self._failed_logged = self.clock()
             return 0
-        now, current, new, before = self.clock(), {}, 0, self._open(self.clock())
+        now, current, new, before, quiet = self.clock(), {}, 0, self._open(self.clock()), True
         for meta in (data.get("MediaContainer") or {}).get("Metadata") or []:
             p, state = _play(meta), (meta.get("Player") or {}).get("state")
+            quiet = quiet and p["kind"] == "other"
             key = f"{p['session']}|{p['rating_key']}"
             one = before.get(key)
             if one is None:
@@ -72,6 +74,8 @@ class PlayLog:
         self.store.put("plays.open", current)
         if not current and self.details:
             self._read_titles()
+        if self.after:
+            self.after(quiet)
         return new
 
     def _open(self, now):

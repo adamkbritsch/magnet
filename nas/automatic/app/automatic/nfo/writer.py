@@ -24,7 +24,7 @@ from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_find
 from .lists import counts
 from .magnets import public_magnet
 from .match import FLOOR_ATTRS
-from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
+from .doc import (Found, Keep, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
                   UniqueId, Version, derive, read_doc, render, link_from_xml, link_xml)
 from .queue import NAME
 from .release import SEASONS, parse_release
@@ -887,6 +887,13 @@ class NfoWriter:
                 o.touched = True
         elif kind == "evidence":
             self._evidence(o, b)
+        elif kind == "keep":
+            new, keeps = Keep(**b["keep"]) if b["keep"] else None, o.doc.keeps
+            if new and not any(k.reason == b["reason"] for k in keeps):
+                keeps = [*keeps, new]
+            keeps = [k for k in (new if k.reason == b["reason"] else k for k in keeps) if k]
+            if keeps != o.doc.keeps:
+                o.doc.keeps, o.touched = keeps, True
         elif kind == "abandon":
             ln = self._link(o.doc, b["infohash"])
             if ln is not None and is_chosen(o.doc, ln) and b.get("reason") != "dead-a-month" and not b.get("fake"):

@@ -141,6 +141,16 @@ def check(target, infohash, check, status, odds):
                                                         "status": status, "odds": odds}
 
 
+def keep(target, keep, stamp):
+    """This folder's title stays on the NAS (doc.Keep); it replaces the entry with the same reason. A stamp of its
+    own puts an entry back that was written before and is gone."""
+    return target, "keep", f"{keep.reason}@{stamp}", {"reason": keep.reason, "keep": asdict(keep)}
+
+
+def unkeep(target, reason, stamp):
+    return target, "keep", f"{reason}@{stamp}", {"reason": reason, "keep": None}
+
+
 def abandon(target, infohash, reason, since, recheck_until, fake=False):
     """fake: its files say that it is no release at all, so it goes even where the owner chose it."""
     return target, "abandon", f"{infohash}@{since}", {"infohash": infohash, "reason": reason, "since": since,

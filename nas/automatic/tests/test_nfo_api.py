@@ -23,6 +23,8 @@ from automatic.nfo.check import META_FIRST_KEY
 from automatic.nfo.service import FIRST_MAX, Nfo, NfoContext, sonarr_imdb
 from automatic.nfo.watch import NfoHooks
 from automatic.nfo.writer import NfoWriter
+from automatic.decider.clock import OwnerClock
+from automatic.decider.tag import Tags
 from automatic.seasons import LibraryMap
 from automatic.store import Store
 from test_nfo_writer import FakeLibrary, streams
@@ -133,6 +135,21 @@ class Endpoints(unittest.TestCase):
 
     def doc(self, target):
         return self.ctx.read(target)
+
+    # -- tags ----------------------------------------------------------------------------
+    def test_the_tags_are_listed_and_ended(self):
+        self.assertEqual(self.call("GET", "/v1/tags")[0], 404, "no play log, no tags")
+        self.api.tags = Tags(self.store, "1", clock=OwnerClock("", lambda: 1_800_000_000.0))
+        self.store.tag_put("plex://show/s1", "watching", "2027-01-10", "2027-05-12", "magnet")
+        code, got = self.call("GET", "/v1/tags")
+        self.assertEqual((code, [(t["guid"], t["until"], t["state"]) for t in got["tags"]]),
+                         (200, [("plex://show/s1", "2027-05-12", "waiting")]))
+        one = {"guid": "plex://show/s1", "reason": "watching"}
+        self.assertEqual(self.call("POST", "/v1/tags/end", one, token="no")[0], 401)
+        self.assertEqual(self.call("POST", "/v1/tags/end", {"guid": "plex://show/s1"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/tags/end", one), (200, {"ended": True}))
+        self.assertEqual(self.call("POST", "/v1/tags/end", one), (200, {"ended": False}))
+        self.assertEqual(self.call("GET", "/v1/tags"), (200, {"tags": []}))
 
     # -- settings ------------------------------------------------------------------------
     def test_settings_default_from_env_and_put_persists(self):
@@ -716,6 +733,24 @@ class Startup(unittest.TestCase):
         api.library_move = None
         api.organize = types.SimpleNamespace(busy=lambda paths: f"organizer has {paths[0]}")
         self.assertIn("organizer", writer.moving([here]), "and the organizer's")
+
+    def test_the_tags_need_no_nfo_files_and_a_wrong_zone_stops_nothing(self):
+        import automatic.__main__ as main
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        store, said = Store(os.path.join(tmp, "s.db")), []
+        with mock.patch.dict(os.environ, {"OWNER_TZ": "Asia/Tokyo", "OWNER_ACCOUNT": "7"}), mock.patch.object(main, "log", said.append):
+            tags = main.make_tags(store, None, None)
+            self.assertEqual((str(tags.clock.zone), tags.owner, tags.folders, said), ("Asia/Tokyo", "7", None, []))
+            os.environ.update(OWNER_TZ="Nowhere/Town", OWNER_ACCOUNT="")
+            tags = main.make_tags(store, None, None)
+            self.assertEqual((str(tags.clock.zone), tags.owner, len(said)), ("UTC", "1", 1))
+        ctx = NfoContext(store=store, relay=None, qbit=None, paths=Paths({"/queue/Disk2": tmp}, {tmp: "/data"}), log=print, plex=None,
+                         roots=lambda: Roots([MOVIES], [TV]), streaming=lambda: False, clock=lambda: 1_800_000_000.0)
+        plex = types.SimpleNamespace(get=lambda path: {"Metadata": []})
+        tags = main.make_tags(store, ctx, plex)
+        self.assertEqual(tags.folders("plex://show/s1", "/data/TV-Shows/Example Show/e.mkv"), ([f"{TV}/Example Show"], False))
+        self.assertEqual((tags.enqueue, tags.read), (ctx.enqueue, ctx.read))
 
 
 if __name__ == "__main__":

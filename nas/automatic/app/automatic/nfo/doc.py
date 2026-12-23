@@ -203,6 +203,15 @@ class Summary:
     weakest: str = ""               # a season folder name, or "Specials"
 
 
+@dataclass(frozen=True)
+class Keep:
+    """Why a title must stay on the NAS, and until when. One per reason."""
+    reason: str = ""                # watching | ...
+    start: str = ""                 # 2027-04-20, the owner's date
+    until: str = ""                 # the last day it holds; "" has no end
+    by: str = ""                    # who says so: magnet | ...
+
+
 @dataclass
 class MovieDoc:
     title: str = ""
@@ -213,6 +222,7 @@ class MovieDoc:
     links: list = field(default_factory=list)
     history: list = field(default_factory=list)
     foreign: list = field(default_factory=list)     # ("top" | "magnet", element XML)
+    keeps: list = field(default_factory=list)
     summary: Summary = field(default_factory=Summary)
     marked: bool = field(default=False, compare=False, repr=False)   # read with Magnet's <magnet> element
 
@@ -232,6 +242,7 @@ class ShowDoc:
     links: list = field(default_factory=list)
     history: list = field(default_factory=list)
     foreign: list = field(default_factory=list)
+    keeps: list = field(default_factory=list)
     summary: Summary = field(default_factory=Summary)
     marked: bool = field(default=False, compare=False, repr=False)   # read with Magnet's <magnet> element
 
@@ -257,6 +268,11 @@ def _el(parent, tag, attrs=(), text=None):
 def _quality(parent, q):
     _el(parent, "quality", [(a, getattr(q, a)) for a in QUALITY_ATTRS]
         + [(a, getattr(q, a)) for a in SET_ATTRS if getattr(q, a)])
+
+
+def _keeps(parent, keeps):
+    for k in keeps:
+        _el(parent, "keep", [("reason", k.reason), ("start", k.start), ("until", k.until), ("by", k.by)])
 
 
 def _optional(parent, made_from, search):
@@ -347,6 +363,7 @@ def render(doc):
         _el(se, "uncovered", text=s.uncovered)
         _el(se, "missing", text=s.missing_keys)
         _el(se, "weakest", text=s.weakest)
+        _keeps(mag, doc.keeps)
         for season in doc.seasons:
             sn = _el(mag, "season", [("number", season.number), ("folder", season.folder), ("files", season.files),
                                      ("covered", season.covered), ("missing", season.missing),
@@ -359,6 +376,7 @@ def render(doc):
     else:
         _el(mag, "summary", [("redownload", s.redownload), ("versions", s.versions), ("covered", s.covered),
                              ("links", s.links), ("checked", s.checked)])
+        _keeps(mag, doc.keeps)
         for v in doc.versions:
             ve = _el(mag, "version", [("file", v.file), ("size", v.size), ("mtime", v.mtime),
                                       ("covered_by", v.covered_by), ("redownload", v.redownload)]
@@ -508,12 +526,19 @@ def _read_magnet(doc, mag, is_show):
                                       covered=_int(e.get("covered")), missing=_int(e.get("missing"))))
         elif e.tag == "extras" and is_show:
             doc.extras = [_read_episode(x) for x in e.iterfind("episode")]
+        elif e.tag == "keep":
+            doc.keeps.append(Keep(e.get("reason", ""), e.get("start", ""), e.get("until", ""), e.get("by", "")))
         elif e.tag == "links":
             doc.links = [_read_link(x) for x in e.iterfind("link")]
         elif e.tag == "history":
             doc.history = [_read_link(x) for x in e.iterfind("link")]
         elif isinstance(e.tag, str):
             doc.foreign.append(("magnet", _keep(e)))
+
+
+def kept(doc, today):
+    """The one question an offload asks: the first reason to keep this title that holds on this day ("2027-04-20"), or None."""
+    return next((k for k in doc.keeps if not k.until or k.until >= today), None)
 
 
 # ---- deriving ----------------------------------------------------------------------------

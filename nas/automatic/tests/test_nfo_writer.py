@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from automatic.nfo import queue
-from automatic.nfo.doc import read_doc, render
+from automatic.nfo.doc import Keep, read_doc, render
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.magnets import public_magnet
 from automatic.nfo.plexinfo import PlexStreams
@@ -125,6 +125,32 @@ class WriterFixture(unittest.TestCase):
 
 
 class Writer(WriterFixture):
+    # -- tests -----------------------------------------------------------------------------
+    def test_a_keep_is_put_in_changed_and_taken_out(self):
+        ep = f"{TV}/Example Show (2016)/Season 01/Example Show - S01E01 - One [1080p BluRay x264]-GRP.mkv"
+        t = f"{TV}/Example Show (2016)"
+        self.lib.answers[_base_name(ep)] = streams(plex_title="One")
+        self.arrive(ep)
+        self.w.tick()
+        nfo = os.path.join(self.paths.to_host(t), "tvshow.nfo")
+        self.assertEqual(read_doc(nfo).keeps, [])
+        hard = Keep("hard to get back", "2027-01-01", "", "magnet")
+        steps = [(queue.keep(t, hard, "1"), [hard]),
+                 (queue.keep(t, Keep("watching", "2027-04-20", "2027-08-20", "magnet"), "2"),
+                  [hard, Keep("watching", "2027-04-20", "2027-08-20", "magnet")]),
+                 (queue.keep(t, Keep("watching", "2027-04-20", "2027-10-01", "magnet"), "3"),
+                  [hard, Keep("watching", "2027-04-20", "2027-10-01", "magnet")]),
+                 (queue.unkeep(t, "watching", "4"), [hard]),
+                 (queue.unkeep(t, "watching", "5"), [hard])]
+        for row, want in steps:
+            self.assertTrue(self.store.nfo_enqueue(*row))
+            self.w.tick()
+            self.assertEqual(read_doc(nfo).keeps, want)
+        before = os.stat(nfo).st_mtime_ns
+        self.store.nfo_enqueue(*queue.keep(t, hard, "6"))
+        self.w.tick()
+        self.assertEqual(os.stat(nfo).st_mtime_ns, before, "nothing changed, nothing written")
+
     def test_a_new_movie_gets_its_movie_nfo_with_the_link_from_qb(self):
         self.lib.answers[UHD_FILE] = UHD
         t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)

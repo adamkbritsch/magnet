@@ -123,6 +123,15 @@ class Progress(Log):
         super().setUp()
         self.one = self.log()
 
+    def test_the_tag_is_worked_out_after_every_look(self):
+        said = []
+        log = PlayLog(self.store, self.fetch, clock=lambda: self.now[0], log=lambda m: None, after=said.append)
+        self.look("playing", 0, log)
+        self.look("paused", 0, log, item={"type": "track", "ratingKey": "9"})
+        self.playing()
+        log.tick()
+        self.assertEqual(said, [False, True, True], "quiet: nobody watches; music is no reason to wait")
+
     def after(self, *looks, **kw):
         for state, offset in looks:
             self.look(state, offset, **kw)
