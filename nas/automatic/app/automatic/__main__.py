@@ -147,9 +147,10 @@ def start_organize(ctx, api):
         return None
     from .library_move import in_flight
     from .nfo.organize import from_parts
-    lib = api.library_move
+    lib, copies = api.library_move, in_flight(ctx.relay, api.mover)
     api.organize = from_parts(ctx.store, ctx.paths, ctx.roots, Plex(*px, timeout=60), api.nfo, api.streaming,
-                              lambda paths: in_flight(ctx.relay, api.mover)(paths) or (lib.busy(paths) if lib else ""), log)
+                              lambda paths: copies(paths) or ctx.sorter.will_replace(paths) or (
+                                  lib.busy(paths) if lib else ""), log)
     threading.Thread(target=api.organize.run, name="organize", daemon=True).start()
     return api.organize
 

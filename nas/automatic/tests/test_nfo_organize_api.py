@@ -562,18 +562,30 @@ class Routes(Base):
 
 
 class Startup(Base):
+    sorter = None
+
     def start(self, **env):
-        ctx = types.SimpleNamespace(store=self.store, relay=None, paths=self.paths, roots=self.roots)
+        relay = types.SimpleNamespace(call=lambda *a, **k: {"active": []})
+        ctx = types.SimpleNamespace(store=self.store, relay=relay, paths=self.paths, roots=self.roots, sorter=self.sorter)
         api = types.SimpleNamespace(organize=None, streaming=lambda: True, mover=None, nfo=self.hooks, library_move=None)
         base = {"DATA_DIR": self.tmp, "PLEX_URL": "", "PLEX_PREFS": ""}
         with mock.patch.dict(os.environ, {**base, **env}):
             return service.start_organize(ctx, api), api.organize
 
-    def test_it_needs_its_switch_and_plex(self):
+    def plex_env(self):
         prefs = os.path.join(self.tmp, "Preferences.xml")
         with open(prefs, "w") as f:
             f.write('<Preferences PlexOnlineToken="made-up"/>')
-        plex = {"PLEX_URL": "http://127.0.0.1:9", "PLEX_PREFS": prefs}
+        return {"PLEX_URL": "http://127.0.0.1:9", "PLEX_PREFS": prefs}
+
+    def test_a_film_waits_for_the_download_that_will_replace_it(self):
+        film, why = f"{ROOT}/{BAY}.mkv", "a download is on its way to replace something in it"
+        self.sorter = types.SimpleNamespace(will_replace=lambda paths: why if film in paths else "")
+        copying = self.start(ORGANIZE="true", **self.plex_env())[0].runner.copying
+        self.assertEqual((copying([film, f"{ROOT}/{BAY}"]), copying([f"{ROOT}/{HOOK}.mkv"])), (why, ""))
+
+    def test_it_needs_its_switch_and_plex(self):
+        plex = self.plex_env()
         self.assertEqual(self.start(ORGANIZE="true"), (None, None))
         self.assertEqual(self.start(**plex), (None, None), "off unless it is switched on")
         got, on_api = self.start(ORGANIZE="true", ORGANIZE_AUTO="1", ORGANIZE_LOCK="/srv/a/x.lock",
