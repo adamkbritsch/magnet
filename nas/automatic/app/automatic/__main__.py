@@ -149,6 +149,16 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
     return ctx
 
 
+def start_catalogue(store, api, data):
+    """Genres, scores, makers and film series of the library's titles, for whoever asks api.catalogue. It reads IMDb's and
+    Wikidata's lists at night with CATALOGUE=true, and knows nothing before the first time."""
+    from .catalogue import Catalogue, Weekly
+    api.catalogue = Catalogue(data)
+    if os.environ.get("CATALOGUE", "").strip().lower() == "true":
+        weekly = Weekly(api.catalogue, store, store.imdb_ids, api.streaming, log, owner_clock()[0])
+        threading.Thread(target=weekly.run, name="catalogue", daemon=True).start()
+
+
 def start_organize(ctx, api):
     """The folder organizer, beside the .nfo writer. It checks every batch in Plex, so without Plex it is off."""
     px = plex_access()
@@ -332,6 +342,7 @@ def main():
     if nfo_enabled() and sorter and api.mover:
         nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
         start_organize(nfo, api)
+    start_catalogue(store, api, data)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.

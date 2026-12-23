@@ -448,6 +448,10 @@ class Store:
     def nfo_ids(self, target):
         return [r["id"] for r in self._rows("SELECT id FROM nfo_ids WHERE target=? ORDER BY id", (target,))]
 
+    def imdb_ids(self):
+        """The IMDb id of every title that has one, each once."""
+        return [r["id"] for r in self._rows("SELECT DISTINCT substr(id, 8) AS id FROM nfo_ids WHERE id LIKE 'imdb://tt%'")]
+
     def nfo_ids_elsewhere(self, ids, target):
         """The other targets whose .nfo carries any of these ids."""
         if not ids:
