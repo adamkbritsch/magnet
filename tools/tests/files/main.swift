@@ -974,6 +974,19 @@ MainActor.assumeIsolated {
                    "folders_removed": [], "folders_left": []}
                   """)) == "Undone, except for what is listed here.",
           OrganizeText.state(halted))
+    let tagged = FileTags.shared.library
+    FileTags.shared.setLibrary(.init(categories: [
+        .init(name: "Movies", kind: "movies", folders: ["/queue/Disk3/Movies", "/queue/Disk2/Movies"], removeAfter: false,
+              label: "Movies - Staying"),
+        .init(name: "movies-automated", kind: "movies", folders: ["/queue/Disk2/movies-automated"], removeAfter: false,
+              automated: true)], shows: [], automatic: "tv-sonarr", free: [:], copies: [:]))
+    check("a library is called what its category is, else by its folder",
+          OrganizeText.library(plan) == "Movies - Staying on Disk2"
+              && OrganizeText.library("/queue/Disk2/movies-automated") == "movies-automated on Disk2"
+              && OrganizeText.library("/queue/Disk2/Films/Old") == "Films \u{203A} Old on Disk2"
+              && OrganizeText.earlier(run("done", moved: 1)).hasPrefix("Movies - Staying on Disk2, 1 film, "),
+          OrganizeText.library(plan) + " / " + OrganizeText.earlier(run("done", moved: 1)))
+    FileTags.shared.setLibrary(tagged)
     check("what a run or its Undo left is listed with why",
           OrganizeText.left(run("done", held: """
               [{"entry": "e1", "title": "Quiet Bay (2015)", "reason": "changed", "detail": "it changed since the plan"}]

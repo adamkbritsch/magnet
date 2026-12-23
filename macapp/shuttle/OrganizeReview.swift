@@ -272,6 +272,7 @@ final class OrganizeReview: ObservableObject {
 }
 
 /// What the sheet says.
+@MainActor
 enum OrganizeText {
     static func films(_ n: Int) -> String { "\(n.formatted()) \(n == 1 ? "film" : "films")" }
 
@@ -281,10 +282,11 @@ enum OrganizeText {
 
     static func library(_ plan: OrganizePlan) -> String { library(plan.root) }
 
-    private static func library(_ root: String) -> String {
+    static func library(_ root: String) -> String {
         let parts = root.split(separator: "/").map(String.init)
         guard parts.first == "queue", parts.count > 2 else { return root }
-        return "\(parts.dropFirst(2).joined(separator: " \u{203A} ")) on \(parts[1])"
+        let category = FileTags.shared.library?.categories.first { $0.folders.contains(root) }
+        return "\(category?.shown ?? parts.dropFirst(2).joined(separator: " \u{203A} ")) on \(parts[1])"
     }
 
     /// A path from its library down.
@@ -521,7 +523,8 @@ struct OrganizeSheet: View {
 
     private func header(_ plan: OrganizePlan) -> some View {
         HStack {
-            Text(OrganizeText.library(plan)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Text(OrganizeText.library(plan)).font(.system(size: 12, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button(OrganizeText.confirm(review.ticked(plan))) { Task { await review.approve(plan) } }
                 .buttonStyle(.borderedProminent)
