@@ -1,4 +1,5 @@
 """Every title that is on the NAS, once, as Magnet's screens read it (made-up titles only)."""
+import datetime as dt
 import http.server
 import json
 import os
@@ -11,7 +12,8 @@ import urllib.error
 import urllib.request
 
 from automatic.api import API, make_handler
-from automatic.nfo.doc import Episode, MadeFrom, MovieDoc, Season, ShowDoc, UniqueId, Version, render
+from automatic.decider.goal import Goals
+from automatic.nfo.doc import Episode, Keep, MadeFrom, MovieDoc, Season, ShowDoc, UniqueId, Version, render
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.service import NfoContext
 from automatic.seasons import LibraryMap
@@ -46,7 +48,8 @@ class Library(unittest.TestCase):
                               plex=None, log=lambda m: None, streaming=lambda: False, clock=lambda: 1_800_000_000.0)
         real = self.ctx.read
         self.ctx.read = lambda folder: (self.read.append(folder), real(folder))[1]
-        self.titles = Titles(self.ctx)
+        self.day = dt.date(2027, 1, 15)
+        self.titles = Titles(self.ctx, today=lambda: self.day)
 
     def add(self, folder, doc):
         kind, name = ("movie", "movie.nfo") if isinstance(doc, MovieDoc) else ("show", "tvshow.nfo")
@@ -119,6 +122,20 @@ class Rows(Library):
         self.add(f"{SHOWS}/{SHOW}", a_show(on_nas=False, file=""))
         self.assertEqual(self.titles.rows(), [])
 
+    def test_one_the_owner_is_watching_says_until_when(self):
+        doc = a_show()
+        doc.keeps = [Keep("another", "2026-01-01", "2026-05-01", "magnet"), Keep("watching", "2026-09-15", "2027-01-15", "magnet")]
+        self.add(f"{SHOWS}/{SHOW}", doc)
+        self.assertEqual(self.got("keep"), ({"why": "watching", "until": "2027-01-15"},), "its last day still counts")
+        self.day = dt.date(2027, 1, 16)
+        self.assertEqual(self.got("keep"), (None,), "over, though the .nfo didn't change")
+
+    def test_a_reason_in_either_folder_holds_for_the_title(self):
+        doc = a_show(seasons=(2,))
+        doc.keeps = [Keep("watching", "2026-09-15", "", "magnet")]
+        self.add(f"{SHOWS}/{SHOW}", doc), self.add(f"{OWN_SHOWS}/{SHOW}", a_show(seasons=(1,)))
+        self.assertEqual(self.got("keep"), ({"why": "watching", "until": ""},))
+
     def test_a_nfo_is_read_again_only_after_it_changed(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())
         self.titles.rows(), self.titles.rows()
@@ -147,8 +164,12 @@ class Room(Library):
         self.add(f"{OWN_SHOWS}/{SHOW}", a_show())
         self.add(f"{FILMS}/Gullwing (2022)", a_film(title="Gullwing", year=2022, imdb="tt0000022", size=30 * GB))
         self.assertEqual(self.titles.room(), [
-            {"path": "/queue/Disk2", "size": 1000 * GB, "free": 400 * GB, "movies": 20 * GB, "shows": 8 * GB, "visiting": 30 * GB, "other": 542 * GB},
-            {"path": "/queue/Disk3", "size": 500 * GB, "free": 500 * GB, "movies": 0, "shows": 0, "visiting": 0, "other": 0}])
+            {"path": "/queue/Disk2", "size": 1000 * GB, "free": 400 * GB, "goal": 90, "movies": 20 * GB, "shows": 8 * GB, "visiting": 30 * GB, "other": 542 * GB},
+            {"path": "/queue/Disk3", "size": 500 * GB, "free": 500 * GB, "goal": 90, "movies": 0, "shows": 0, "visiting": 0, "other": 0}])
+
+    def test_a_volume_has_the_goal_the_owner_set(self):
+        Goals(self.store, self.disks, print).set("/queue/Disk3", 80)
+        self.assertEqual([v["goal"] for v in self.titles.room()], [90, 80])
 
     def test_a_title_on_two_volumes_counts_on_each_for_what_lies_there(self):
         self.add(f"{SHOWS}/{SHOW}", a_show(seasons=(2,)))

@@ -1,4 +1,5 @@
 """One title's page (made-up titles only)."""
+import datetime as dt
 import json
 import os
 import unittest.mock
@@ -96,7 +97,7 @@ class Shows(Page):
                              "the same episode twice is one episode, and both copies take room")
 
     def test_the_next_episode_is_the_first_that_is_not_here(self):
-        folder = self.add(f"{SHOWS}/{SHOW}", a_show())                                     # the clock says 2027-01-15, 08:00 UTC
+        folder = self.add(f"{SHOWS}/{SHOW}", a_show())
         self.assertIsNone(self.page(folder)["next"], "nobody has listed its episodes")
         self.store.nfo_list_set(folder, source="none")
         self.assertIsNone(self.page(folder)["next"], "nobody knows them")
@@ -104,7 +105,9 @@ class Shows(Page):
                     (3, 2, "2027-01-26", "regular"), (0, 7, "2027-01-20", "extra"))
         self.assertEqual(self.page(folder)["next"], {"key": "S03E02", "title": "Title 3.2", "aired": "2027-01-26"})
         self.listed(folder, (3, 1, "2027-01-14", "regular"), (3, 2, "2027-01-26", "regular"))
-        self.assertEqual(self.page(folder)["next"]["key"], "S03E01", "the owner's day can be behind this clock's")
+        self.assertEqual(self.page(folder)["next"]["key"], "S03E02")
+        self.day = dt.date(2027, 1, 14)
+        self.assertEqual(self.page(folder)["next"]["key"], "S03E01", "it is still that day where the owner is")
 
 
 class Played(Page):

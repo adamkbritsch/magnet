@@ -8,6 +8,7 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 
+from .decider.goal import GOAL, GOALS
 from .nfo.doc import MovieDoc, NfoUnreadable
 from .nfo.redo import _made_here
 from .nfo.units import key_parts
@@ -28,6 +29,7 @@ class Summary:
     size: int | None = None         # bytes; None when nobody can say
     here: bool = True               # it has a file on the NAS, or nobody can say
     made: bool = False              # made here, so no other copy is like it
+    keeps: tuple = ()               # why it must stay, and until when (doc.Keep)
 
 
 def _summary(doc, folder):
@@ -40,7 +42,7 @@ def _summary(doc, folder):
     editions = {v.edition for v in doc.versions} if film else {doc.edition}
     return Summary(doc.title, doc.year, editions.pop() if len(editions) == 1 else "", tuple(f"{i.type}://{i.value}" for i in doc.ids if i.value),
                    sum({e.file: e.size or 0 for e in here}.values()), bool(here),
-                   any(e.made_from and e.made_from.by == "visionary" or _made_here(e) for e in here))
+                   any(e.made_from and e.made_from.by == "visionary" or _made_here(e) for e in here), tuple(doc.keeps))
 
 
 def _words(q):
@@ -83,9 +85,10 @@ def _volume(folder):
 
 
 class Titles:
-    def __init__(self, ctx, posters=None, mover=lambda: None):
-        """ctx: the .nfo files' context. posters: posters.Posters, or None without Plex. mover: gives the LibraryMove, or None."""
-        self.ctx, self.store, self.posters, self.mover = ctx, ctx.store, posters, mover
+    def __init__(self, ctx, posters=None, mover=lambda: None, today=dt.date.today):
+        """ctx: the .nfo files' context. posters: posters.Posters, or None without Plex. mover: gives the LibraryMove, or None.
+        today: the owner's day."""
+        self.ctx, self.store, self.posters, self.mover, self.today = ctx, ctx.store, posters, mover, today
         self._read, self._lock = {}, threading.Lock()       # {folder: ((mtime, size), Summary)}
 
     def warm(self):
@@ -134,10 +137,13 @@ class Titles:
         group = sorted(group, key=lambda one: (_home(one[0]["path"]) != STAYING, one[0]["path"]))
         (first, s), folders = group[0], [item["path"] for item, _ in group]
         sizes = [x.size for _, x in group if x.size is not None]
+        today = self.today().isoformat()
+        keep = next((k for _, x in group for k in x.keeps if not k.until or k.until >= today), None)
         poster, since = self.posters.of(first["kind"], [i for _, x in group for i in x.ids], s.edition) if self.posters else ("", None)
         return {"id": folders[0], "folders": folders, "kind": first["kind"], "title": s.title, "year": s.year, "edition": s.edition,
                 "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None,
-                "made": any(x.made for _, x in group), "poster": poster, "since": since}
+                "made": any(x.made for _, x in group), "keep": keep and {"why": keep.reason, "until": keep.until},
+                "poster": poster, "since": since}
 
     # -- one title -------------------------------------------------------------------------
     def page(self, folder):
@@ -176,15 +182,13 @@ class Titles:
                 for n, (here, known, files) in sorted(by.items())]
 
     def _next(self, row, seasons):
-        """The next episode to air that isn't here, from the show's kept list, or None. Yesterday's still counts: the owner's day can be
-        behind this clock's."""
+        """The next episode to air that isn't here, from the show's kept list, or None."""
         here = set().union(*(_numbers(e.key) for s in seasons for e in s.episodes if e.on_nas))
-        since = (dt.datetime.fromtimestamp(self.ctx.clock(), dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
-        coming = []
+        today, coming = self.today().isoformat(), []
         for folder in row["folders"]:
             kept = self.store.nfo_list(folder)
             for e in json.loads(kept["body"])["episodes"] if kept and kept["body"] else []:
-                if e["kind"] == "regular" and e["aired"] >= since and not _numbers(e["key"]) & here:
+                if e["kind"] == "regular" and e["aired"] >= today and not _numbers(e["key"]) & here:
                     coming.append((e["aired"], e["key"], e["title"]))
         return dict(zip(("aired", "key", "title"), min(coming))) if coming else None
 
@@ -204,9 +208,9 @@ class Titles:
         return os.stat(here).st_dev, st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
 
     def room(self):
-        """What fills each volume, in bytes: the films and shows that stay, those that visit, and everything else. One that can't be read is
-        left out, and so is a second path to the same disk."""
-        filled, seen, out = {}, set(), []
+        """What fills each volume, in bytes: the films and shows that stay, those that visit, and everything else; and the owner's goal for
+        it, in percent. One that can't be read is left out, and so is a second path to the same disk."""
+        filled, seen, out, goals = {}, set(), [], self.store.get(GOALS) or {}
         for item, s in self._summaries():
             shelf = "visiting" if _home(item["path"]) == VISITING else SHELVES[item["kind"]]
             by = filled.setdefault(_volume(item["path"]), {})
@@ -220,5 +224,6 @@ class Titles:
                 continue
             seen.add(device)
             by = {k: filled.get(path, {}).get(k, 0) for k in ("movies", "shows", "visiting")}
-            out.append({"path": path, "size": size, "free": free, **by, "other": max(0, size - free - sum(by.values()))})
+            out.append({"path": path, "size": size, "free": free, "goal": goals.get(path, GOAL), **by,
+                        "other": max(0, size - free - sum(by.values()))})
         return out
