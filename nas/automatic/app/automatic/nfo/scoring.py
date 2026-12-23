@@ -80,13 +80,17 @@ def _reason(live, uncovered, score):
     return "low odds" if score < LOW_SCORE else ""
 
 
-def rate(doc, store, target=""):
+def rate(doc, store, target="", choices=True):
     """Fill the numbers of a doc that derive() just went over. Returns why the lowest one is low, for the weak
-    list ("" when it is not). Nothing looked for yet: no numbers, for that is unknown, not zero."""
+    list ("" when it is not). Nothing looked for yet: no numbers, for that is unknown, not zero. choices False: the
+    links the owner chose count only as far as they match, which is what a delete asks for (12-23)."""
     from . import search
     from .check import link_files
     live = {ln.id: ln for ln in doc.links if ln.status != "abandoned"}
     seed = f"{doc.title} ({doc.year})"      # the same after a move or a rename
+
+    def chosen(unit, file):
+        return _choice(doc, unit, file, store).items() if choices else ()
 
     def scored(weights, covers):
         parts = [(i, w, live[i.removesuffix(SURE)]) for i, w in weights.items() if w > 0]
@@ -98,7 +102,7 @@ def rate(doc, store, target=""):
         lowest = None
         for v in doc.versions:
             weights = {i: _weight(doc, live[i], "", "movie", v.file, store, target) for i in v.covered_by.split()}
-            weights |= {i: max(w, weights.get(i, 0)) for i, w in _choice(doc, "", v.file, store).items()}
+            weights |= {i: max(w, weights.get(i, 0)) for i, w in chosen("", v.file)}
             links = scored(weights, {i: {v.file} for i in weights})
             v.redownload = number({v.file: [k.id for k in links]}, links, seed)
             if lowest is None or v.redownload < lowest[0].redownload:
@@ -119,19 +123,19 @@ def rate(doc, store, target=""):
         counted = [e for e in s.episodes if e.on_nas or e.missing != "unconfirmed"]
         mine = {f"{e.key}|{e.file}": e.covered_by.split() for e in counted}
         unit = f"S{s.number:02d}"
-        held, choices = {}, {}
+        held, his = {}, {}
         for e in counted:
             for i in e.covered_by.split():
                 held.setdefault(i, []).append(e.key)
-            for i, w in _choice(doc, e.key, "", store).items():
-                choices[i] = w
+            for i, w in chosen(e.key, ""):
+                his[i] = w
                 mine[f"{e.key}|{e.file}"] = [*(x for x in e.covered_by.split() if x != i), i]
         # A pack is judged against the season, even one that lacks some of it; a link for single episodes against those.
         weights = {i: _weight(doc, live[i], unit, "season", None, store, target)
                    if live[i].kind in search.PACK_KINDS or search._covers(live[i], unit)
                    else min(_weight(doc, live[i], key, "episode", None, store, target) for key in keys)
                    for i, keys in sorted(held.items())}
-        weights |= {i: max(w, weights.get(i, 0)) for i, w in choices.items()}
+        weights |= {i: max(w, weights.get(i, 0)) for i, w in his.items()}
         for i in [i for i, w in weights.items() if w < 1]:
             files = (link_files(store, live[i].infohash) or {}).get("files")
             own = [f"{e.key}|{e.file}" for e in counted if e.key in held.get(i, ()) and our_file(e.size, files)]

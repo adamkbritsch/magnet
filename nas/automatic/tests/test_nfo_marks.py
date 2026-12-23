@@ -14,7 +14,7 @@ from test_nfo_runners import hx
 from test_nfo_writer import H1, H2, H3, HD_FILE, MOVIES, TV, UHD, UHD_FILE, WriterFixture, streams
 
 AT, LATER = "2026-12-23T08:00:00-07:00", "2026-12-23T09:00:00-07:00"
-FILM = f"{MOVIES}/Quiet Bay (2015)"
+FILM, AGAIN = f"{MOVIES}/Quiet Bay (2015)", f"{MOVIES}/Quiet Bay Again (2015)"
 EP = "Example Show (2015) - S01E0{} - One [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"
 
 
@@ -138,6 +138,46 @@ class Removed(Marks):
         self.send(queue.link(new, "", found(H2)))
         self.assertEqual(self.links(new), [H1])
 
+    def two_folders(self, *hashes):
+        """A film with these links, and another folder of it with a copy of its own (from H3)."""
+        t = self.film(*hashes)
+        self.lib.answers[UHD_FILE] = streams(guids=("imdb://tt0000002",))
+        self.arrive(f"{AGAIN}/{UHD_FILE}", infohash=H3)
+        self.w.tick()
+        self.assertEqual(self.links(AGAIN), [H3])
+        return t
+
+    def move_over(self):
+        self.put(f"{AGAIN}/{HD_FILE}")
+        os.remove(self.paths.to_host(f"{FILM}/{HD_FILE}"))
+        self.send(queue.moved(AGAIN, f"{FILM}/{HD_FILE}", f"{AGAIN}/{HD_FILE}", False))
+
+    def test_a_copy_that_moves_in_does_not_bring_it_back(self):
+        t = self.two_folders(H2)
+        self.send(queue.link(AGAIN, "", found(H2)))
+        self.send(queue.remove_link(AGAIN, H2, AT))
+        self.send(queue.choose(t, "", H2, AT), queue.choose(t, "", H2, AT, file=HD_FILE))
+        self.move_over()
+        self.assertEqual((sorted(self.links(AGAIN)), self.gone(AGAIN)), (sorted([H1, H3]), {H2: AT}))
+        doc = self.doc(AGAIN)
+        self.assertEqual([v.chosen for v in doc.versions], ["", ""], "it is chosen for nothing there")
+
+    def test_the_mark_a_copy_brings_takes_the_link_off_where_it_lands(self):
+        for dead in (False, True):
+            with self.subTest(dead_there=dead):
+                self.setUp()
+                t = self.two_folders(H2)
+                self.send(queue.remove_link(t, H2, AT))
+                self.send(queue.link(AGAIN, "", found(H2)))
+                self.send(queue.choose(AGAIN, "", H2, AT, file=UHD_FILE))
+                if dead:
+                    self.send(queue.abandon(AGAIN, H2, "dead-a-month", LATER, "2027-06-20T00:00:00+00:00"))
+                self.move_over()
+                doc = self.doc(AGAIN)
+                self.assertEqual((sorted(self.links(AGAIN)), self.gone(AGAIN)), (sorted([H1, H3]), {H2: AT}))
+                self.assertEqual([ln.reason for ln in doc.history], ["removed"])
+                self.assertEqual([v.chosen for v in doc.versions], ["", ""])
+
     def test_it_outlives_a_lost_nfo(self):
         t = self.film(H2)
         self.send(queue.remove_link(t, H2, AT))
@@ -224,6 +264,14 @@ class Chosen(Marks):
         self.send(queue.abandon(t, H2, "displaced", LATER, ""), queue.abandon(t, H2, "wrong", AT, ""))
         self.assertEqual((self.links(), self.chosen()), ([H1, H2], {H2: "movie"}))
 
+    def test_nor_one_chosen_for_a_single_copy_until_that_choice_ends(self):
+        t = self.film(H2)
+        self.send(queue.choose(t, "", H2, AT, file=HD_FILE))
+        self.send(queue.abandon(t, H2, "wrong", LATER, ""))
+        self.assertEqual((self.links(), self.doc().versions[0].chosen), ([H1, H2], H2))
+        self.send(queue.choose(t, "", "", LATER, file=HD_FILE), queue.abandon(t, H2, "wrong", "2026-12-23T10:00:00-07:00", ""))
+        self.assertEqual(self.links(), [H1])
+
     def test_a_shows_season_and_episode_have_their_own(self):
         t = f"{TV}/Example Show (2015)"
         for n in (1, 2):
@@ -274,11 +322,11 @@ class Shows(W.ShowFixture):
         mine.status = "no-seeders"
         self.assertEqual(check.primary_links(doc)[0].id, "L1")
 
-    def rate(self, links, read=()):
+    def rate(self, links, read=(), **how):
         store = SimpleNamespace(get=lambda k, d=None: {"files": [["x/readme.txt", 5]]} if any(hx(n) in k for n in read) else d)
         doc = W.show([W.ep(1, 1), W.ep(1, 2)], links=links)
         derive(doc)
-        scoring.rate(doc, store)
+        scoring.rate(doc, store, **how)
         return doc.summary.redownload, doc.summary.uncovered, doc.seasons[0].episodes[0].covered_by
 
     def test_the_number_counts_it_whatever_its_quality_and_no_delete_rests_on_it(self):
@@ -289,6 +337,18 @@ class Shows(W.ShowFixture):
             self.assertEqual(self.rate([W.link("L1", 1, "S01", "season-pack", chosen=chosen, **poor)], read=[1]), (90, "S01E01, S01E02", ""))
         self.assertEqual(self.rate([W.link("L1", 1, "S01", "season-pack", chosen="S01", **poor)])[0], 45, "its files are not read yet")
         self.assertEqual(self.rate([W.link("L1", 1, "S01", "season-pack", chosen="S01E01", **poor)], read=[1])[0], 0, "for one episode only")
+
+    def test_the_number_can_be_asked_for_without_the_choices(self):
+        """What a delete asks: a poor link the owner chose adds nothing to a weak one that matches."""
+        low = W.name("S01", quality="480p.DVDRip.x264.AC3")
+        def links(chosen):
+            return [W.link("L1", 1, "S01", "season-pack", odds=0.2),
+                    W.link("L2", 2, "S01", "season-pack", group="OTHER", chosen=chosen, name=low, odds=0.95,
+                           quality=Quality.from_release(parse_release(low)))]
+        plain = self.rate(links(""), read=[1, 2])[0]
+        self.assertGreater(self.rate(links("S01"), read=[1, 2])[0], 90)
+        self.assertLess(plain, 30)
+        self.assertEqual(self.rate(links("S01"), read=[1, 2], choices=False)[0], plain)
 
     def test_the_number_of_a_film_counts_the_link_chosen_for_that_copy(self):
         store = SimpleNamespace(get=lambda k, d=None: d)
@@ -301,6 +361,8 @@ class Shows(W.ShowFixture):
             derive(doc)
             scoring.rate(doc, store)
             self.assertEqual([v.redownload for v in doc.versions], says)
+            scoring.rate(doc, store, choices=False)
+            self.assertEqual([v.redownload for v in doc.versions], [0, 0])
 
     def test_the_import_of_old_downloads_leaves_a_removed_one_out(self):
         off = W.link("L1", 7, "S01", "season-pack", removed=AT, status="abandoned")

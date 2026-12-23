@@ -28,7 +28,7 @@ from .release import SEASONS, parse_release
 from .scoring import rate
 from .step1 import describe, stream_hdr
 from .types import Check
-from .units import awaits_check, chosen_units, covers, episode_key
+from .units import awaits_check, chosen_units, covers, episode_key, is_chosen
 
 # Minutes before each new look at a file Plex has not analysed; after the last, the name alone.
 READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)
@@ -890,7 +890,7 @@ class NfoWriter:
             self._evidence(o, b)
         elif kind == "abandon":
             ln = self._link(o.doc, b["infohash"])
-            if ln is not None and ln.chosen and b.get("reason") != "dead-a-month":
+            if ln is not None and is_chosen(o.doc, ln) and b.get("reason") != "dead-a-month":
                 return                          # no rule takes the owner's own choice off
             if ln is not None:
                 o.doc.links.remove(ln)
@@ -1379,12 +1379,18 @@ class NfoWriter:
             self._seat(do.doc, int(entry.key[1:3]) if entry.key[:1] == "S" else 0, _dir(entry.file), entry)
         else:
             do.doc.extras.append(entry)
-        for ln in carried:
-            if self._link(do.doc, ln.infohash) is None:
-                ln.id = _next_id(do.doc)
-                do.doc.links.append(ln)
+        # What the owner removed stays removed, whichever of the two folders says so.
         for ln in taken_off:
             if self._link(do.doc, ln.infohash) is None and self._old_link(do.doc, ln.infohash) is None:
                 ln.id = _next_id(do.doc)
                 do.doc.history.append(ln)
+            else:
+                self._remove_link(do, ln.infohash, ln.removed)
+        off = {h.infohash for h in do.doc.history if h.removed}
+        if getattr(entry, "chosen", "") in off:
+            entry.chosen = ""
+        for ln in carried:
+            if self._link(do.doc, ln.infohash) is None and ln.infohash not in off:
+                ln.id = _next_id(do.doc)
+                do.doc.links.append(ln)
         do.touched = True
