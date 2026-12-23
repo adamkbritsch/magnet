@@ -158,12 +158,13 @@ def dv_takes_proof_away(dovi, profile, compat):
 
 def stream_hdr(plex):
     """What Plex's streams prove of HDR (the hub's A34 as corrected 12-22, Plex pipeline's tagger):
-    HDR10+, HDR10, HDR, or "none". Every proof is the base layer's own: PQ or "HDR10" in Plex's
-    title for HDR10, HLG or "HDR" for HDR, since a display without DV sees only that. The DV fields
+    HDR10+, HDR10, HDR, or "none". HDR10+ has a field of its own; Plex's titles rarely say it. Every
+    proof is the base layer's own: PQ or "HDR10" in Plex's title for HDR10, HLG or "HDR" for HDR,
+    since a display without DV sees only that. The DV fields
     only take proof away: Profile 5 never proves (it has no HDR10 base), nor compat ID 0 with the
     profile unknown. So P7, P8.1 and P8.6 prove HDR10 only with PQ (or the title's word)."""
     title = f"{plex.display_title or ''} {plex.extended_display_title or ''}".lower()
-    plus = "hdr10+" in title or "hdr10plus" in title
+    plus = getattr(plex, "hdr10plus", False) or "hdr10+" in title or "hdr10plus" in title
     trc = (plex.color_trc or "").lower()
     if dv_takes_proof_away(plex.dovi, getattr(plex, "dovi_profile", None), getattr(plex, "dovi_compat", None)):
         return "none"

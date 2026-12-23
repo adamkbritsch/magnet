@@ -50,6 +50,7 @@ class PlexStreams:
     audio_languages: tuple = ()        # every audio track's language, once each: "en", "en:commentary", "und"
     subtitles: tuple = ()              # every subtitle track's: "en", "en:forced", "en:external"; ("none",) when it has none
     runtime: int | None = None         # the file's length in whole seconds, None while unknown
+    hdr10plus: bool = False            # the video stream's HDR10PlusPresent; Plex's titles rarely say it
 
 
 _ISO2 = {"eng": "en", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita": "it", "spa": "es", "por": "pt",
@@ -257,5 +258,6 @@ class PlexLibrary:
                 show_guids=tuple(g.get("id", "") for g in show.get("Guid") or []),
                 audio_languages=_languages(streams, 2) if streams else (),
                 subtitles=_languages(streams, 3) if streams else (),
-                runtime=_seconds(part.get("duration"), media.get("duration")))
+                runtime=_seconds(part.get("duration"), media.get("duration")),
+                hdr10plus=str(video.get("HDR10PlusPresent")).lower() in ("true", "1"))
         return None

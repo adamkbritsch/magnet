@@ -10,12 +10,13 @@ UHD_NAME = "Quiet Bay (2015) [2160p UHD BluRay REMUX HDR10 DV HEVC 10bit TrueHD 
 
 def streams(res="1080", codec="h264", profile="high", title="1080p (H.264)", ext_title="", dovi=False,
             audio="dca", ch=6, width=1920, bitrate=9000, year=2015, plex_title="Quiet Bay", edition="",
-            color_trc="", ready=True, dovi_profile=None, dovi_compat=None):
+            color_trc="", ready=True, dovi_profile=None, dovi_compat=None,
+            plus=False):
     return PlexStreams(rating_key="77", title=plex_title, year=year, edition=edition, guids=(), width=width,
                        video_resolution=res, video_codec=codec, video_profile=profile, bitrate=bitrate,
                        audio_codec=audio, audio_channels=ch, dovi=dovi, display_title=title, color_trc=color_trc,
                        ready=ready, extended_display_title=ext_title, dovi_profile=dovi_profile,
-                       dovi_compat=dovi_compat)
+                       dovi_compat=dovi_compat, hdr10plus=plus)
 
 
 UHD = dict(res="4k", codec="hevc", profile="main 10", title="4K DoVi/HDR10 (HEVC Main 10)", dovi=True,
@@ -46,6 +47,9 @@ class Step1(unittest.TestCase):
         self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, color_trc="bt709"), "HDR10", "HDR10 in Plex's title")
         self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
         self.assertEqual(hdr(dovi_profile=8, dovi_compat=6, ext_title="4K DoVi/HDR10+ (HEVC Main 10)"), "HDR10+")
+        self.assertEqual(hdr(dovi_profile=8, dovi_compat=1, title=no_word, plus=True), "HDR10+", "its own field, not in the title")
+        self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)", plus=True), "HDR10+")
+        self.assertEqual(hdr(dovi_profile=5, dovi_compat=0, plus=True), "none", "no HDR10 base")
         self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)"), "HDR10", "PQ without DV is HDR10, as the tagger")
         self.assertEqual(hdr(dovi=False, title="4K (HEVC Main 10)", color_trc="arib-std-b67"), "HDR", "HLG")
         self.assertEqual(hdr(dovi_profile=8, dovi_compat=2, color_trc="bt709", title=no_word), "none", "P8.2: SDR base")
