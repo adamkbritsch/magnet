@@ -23,11 +23,14 @@ class FakeAI:
         "hang up"                   the connection closes without an answer
         "half"                      it closes in the middle of the body
 
+    good: a text, or a function that makes it from the request's body.
     refuses: words; a request whose body names one as a key or a value is answered with 400, before any answer is used.
     seen: every request as (path, headers in lower case, body)."""
 
     def __init__(self, style, good="ok"):
-        self.style, self.good, self.answers, self.refuses, self.seen = style, good, [], set(), []
+        self.style, self.answers, self.refuses, self.seen = style, [], set(), []
+        self.make = good if callable(good) else lambda body: good
+        self.good = ""
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -65,6 +68,7 @@ class FakeAI:
     def _answer(self, request):
         body = json.loads(request.rfile.read(int(request.headers["Content-Length"])))
         self.seen.append((request.path, {k.lower(): v for k, v in request.headers.items()}, body))
+        self.good = self.make(body)
         how = 400 if self._names(body) else self.answers.pop(0) if self.answers else "good"
         if how == "hang up":
             return

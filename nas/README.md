@@ -22,7 +22,7 @@ One small container (Python standard library, no image to build) with two jobs:
 
 | File | What it is |
 |---|---|
-| `app/automatic/` | The service: `gate.py`, `rules.py` (what a release may contain), `scout.py` (first copy fast, a better one within the week), `api.py`, `sources.py` (sites to Prowlarr indexers), `qbit.py`, `sonarr.py`, `store.py` |
+| `app/automatic/` | The service: `gate.py`, `rules.py` (what a release may contain), `scout.py` (first copy fast, a better one within the week), `api.py`, `sources.py` (sites to Prowlarr indexers), `qbit.py`, `sonarr.py`, `store.py`, `decider/` (your AI, if you connect one) |
 | `formats/` | TRaSH Guides' Sonarr custom formats (MIT), vendored; the scores are in `setup_sonarr.py` |
 | `tests/` | `python3 -m unittest` against in-process fakes of qBittorrent, Sonarr and Prowlarr |
 | `docker-compose.yml` | Every machine-specific value comes from `.env` |
@@ -30,6 +30,24 @@ One small container (Python standard library, no image to build) with two jobs:
 | `deploy.sh` | Run from the Mac: copies the service, turns `site.env` into `.env` plus generated secrets, starts it; `--token` gives Magnet the API token |
 | `setup_sonarr.py` | Points Sonarr at the gate, adds the Magnet profile, monitors new episodes only. `--plan` first. All or nothing, and keeps the pre-setup state as `rollback/sonarr-original.json` |
 | `rollback_sonarr.py` | Undoes `setup_sonarr.py` from its snapshot |
+
+### An AI of your own (optional)
+
+The service can ask an AI you connect to order two rows of Plex every night. It is off until you switch it on, and
+everything runs without it.
+
+1. In `site.env`: `OWNER_TZ`, `DECIDER_LIBRARIES` and `ROWS_DIR`, then deploy. The file says what each one is.
+2. Enter the key, if your AI has one. It is asked for, never shown, and goes to that address only:
+   `docker exec -it magnet-automatic python -m automatic.decider.key https://ai.example.com`
+3. Connect it: `PUT /v1/decider/connection` with `style` (`openai` or `claude`), `address`, `model`, and
+   `tokens_month`, the monthly limit. An address outside your home needs `https://`, the limit, and `"agreed": true`:
+   your titles and what you watched go to that company.
+4. Test it: `POST /v1/decider/test`, then `GET /v1/decider`. The test uses made-up titles.
+5. `DECIDER_ROWS=on`, and deploy.
+
+At night the script that fills the rows leaves `candidates.json` in `ROWS_DIR` and finds `order.json` there by 04:00.
+With no order from that night it uses its own. `GET /v1/decider/runs` lists what was asked, and one run shows the
+whole page and answer. Your own lines about your taste go into `decider/words.md` in the service's data folder.
 
 Run the tests with:
 
