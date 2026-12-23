@@ -80,11 +80,18 @@ The code is `app/automatic/nfo/doc.py` (read, write, derive) and `app/automatic/
   source: a release that could make the master again, judged by what the master's name says about
   its original (source, audio, channels, Atmos, edition), never by the master's own video. The
   version's `made_from` is not filled from it.
-- `found how`: `original-download`, `known-record` or `search`.
+- `found how`: `original-download`, `known-record`, `search`, or `by-hand` for a link the owner gave.
+- link `chosen`: what the owner wants this link used for first, `, `-separated: `movie`, `all` (the whole show), `S01` or
+  `S01E02`; the narrowest one wins. A film's `version` has a `chosen` of its own, the infohash of the link for that copy.
+  It stays on a link that dies and counts again when it lives. It decides which link is used, never what may be deleted.
+- link `removed`: when the owner took the link off (local time, as in `since`). The link is then in `<history>` with
+  `status="abandoned" reason="removed"`, is used for nothing, counts for nothing, and no search, import or arrival brings
+  it back. Only the owner puts it back: it is `unchecked` again and counts once it was checked.
+- `chosen` and `removed` are written only when they say something.
 - `check method`: `scrape`, `qb` or `metadata`. `confirmed` is the number of answering trackers that
   reported at least one seeder; a `<check>` written before it existed reads as `confirmed="0"`.
 - `status`: `alive`, `no-seeders` or `unchecked`; in `<history>`, `abandoned`, with `reason`
-  `dead-a-month`, `wrong`, `displaced` or `superseded`.
+  `dead-a-month`, `wrong`, `displaced`, `superseded` or `removed`.
 - The movie's `summary redownload` is the lowest of its versions' numbers.
 
 ## tvshow.nfo

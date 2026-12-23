@@ -28,14 +28,14 @@ from .release import SEASONS, parse_release
 from .scoring import rate
 from .step1 import describe, stream_hdr
 from .types import Check
-from .units import episode_key
+from .units import awaits_check, chosen_units, covers, episode_key
 
 # Minutes before each new look at a file Plex has not analysed; after the last, the name alone.
 READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)
 EXPECT_DAYS = 7
 LOOSE_WAIT_S = 86400
 WRITE_RETRY_S = 60
-MARK_WAIT_S = 600            # what the owner decided about a show that has no file yet: looked at this often,
+MARK_WAIT_S = 600            # what the owner decided about a folder that has no file yet: looked at this often,
 MARK_DAYS = 30               # and given up after this long
 UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
 SPLIT_WAIT_S = 3600          # a split item (two folders, or ids another .nfo has): its rows look again hourly
@@ -45,6 +45,7 @@ SKIP_KEY = "nfo.skip"           # folders the writer leaves alone for now (the h
 KEEP_WRITTEN_DAYS = 7
 TMP_SUFFIX = ".magnet-tmp"
 WRITER_AT = "nfo.writer_at"      # when the writer last finished a tick
+OWNER_KINDS = ("mark", "remove_link", "put_back", "choose")     # what the owner decided: it waits for a first file
 PLEX_KINDS = ("arrival", "process")
 SPLIT_SINCE_KEY = "nfo.split_since"     # {target: when its hold began}
 SPLIT_HOLD_S = 24 * 3600
@@ -428,7 +429,7 @@ class NfoWriter:
             return 0
         except _Missing:
             for r in rest:                      # a move may still say where it went
-                if r["kind"] == "mark":
+                if r["kind"] in OWNER_KINDS:
                     d = self._mark_early(r, now)
                     self.store.nfo_mark([r["id"]], d.state, due=d.due, bump=d.bump)
                 elif r["tries"] < len(READY_WAITS_MIN):
@@ -480,7 +481,8 @@ class NfoWriter:
 
     def _mark_early(self, r, now):
         """What to do with a mark whose show has no file yet: it waits, and is given up after MARK_DAYS."""
-        if now - r["body"].get("at", now) <= MARK_DAYS * 86400:
+        at = r["body"].get("at", now)
+        if now - (_ts(at) if isinstance(at, str) else at) <= MARK_DAYS * 86400:
             return _Defer("waiting", now + MARK_WAIT_S, bump=False)
         self.log(f"nfo: what was marked for {r['target']} is dropped: it had no file in {MARK_DAYS} days")
         return _Defer("failed", 0)
@@ -783,7 +785,7 @@ class NfoWriter:
 
     @staticmethod
     def _link_row(ln):
-        newest = max((c.at for c in ln.checks), default="")
+        newest = "" if awaits_check(ln) else max((c.at for c in ln.checks), default="")
         return {"link_id": ln.id, "kind": ln.kind, "covers": ln.covers, "infohash": ln.infohash, "uri": ln.uri,
                 "name": ln.name, "size": ln.size, "status": ln.status, "odds": ln.odds, "checked": newest,
                 "since": ln.since, "recheck_until": ln.recheck_until}
@@ -841,12 +843,20 @@ class NfoWriter:
                 o.touched = bool(self._with_lists(o.target, "pin_hand_edits", o.doc)) or o.touched
         elif kind == "episodes":
             return                              # _save applies the show's list to every write
+        elif kind in OWNER_KINDS and o.on_disk is None and not _all_entries(o.doc):
+            raise self._mark_early(row, now)
         elif kind == "mark":
-            if o.on_disk is None and not _all_entries(o.doc):
-                raise self._mark_early(row, now)
             for a in ("cuts", "wanted"):
                 if a in b and o.kind == "show":
                     setattr(o.doc, a, b[a])
+        elif kind == "remove_link":
+            self._remove_link(o, b["infohash"].lower(), b["at"])
+        elif kind == "put_back":
+            old = self._old_link(o.doc, b["infohash"])
+            if old is not None and old.removed:
+                self._bring_back(o, old)
+        elif kind == "choose":
+            self._choose(o, b)
         elif kind == "link":
             self._add_link(o, b)
         elif kind == "rejudge":
@@ -859,8 +869,7 @@ class NfoWriter:
                 o.touched = True
         elif kind == "check":
             ln = self._link(o.doc, b["infohash"])
-            old = None if ln is not None else next(
-                (h for h in o.doc.history if h.infohash == b["infohash"].lower()), None)
+            old = None if ln is not None else self._old_link(o.doc, b["infohash"])
             if ln is not None:
                 ln.checks = sorted([Check(**b["check"])] + list(ln.checks), key=lambda c: c.at,
                                    reverse=True)[:CHECKS_KEPT]
@@ -871,7 +880,7 @@ class NfoWriter:
                 # in a row) and says so with status "alive": the link comes back.
                 old.checks = sorted([Check(**b["check"])] + list(old.checks), key=lambda c: c.at,
                                     reverse=True)[:CHECKS_KEPT]
-                if b.get("status") == "alive":
+                if b.get("status") == "alive" and not old.removed:
                     o.doc.history.remove(old)
                     old.status, old.odds = "alive", b.get("odds")
                     old.reason = old.since = old.recheck_until = ""
@@ -881,6 +890,8 @@ class NfoWriter:
             self._evidence(o, b)
         elif kind == "abandon":
             ln = self._link(o.doc, b["infohash"])
+            if ln is not None and ln.chosen and b.get("reason") != "dead-a-month":
+                return                          # no rule takes the owner's own choice off
             if ln is not None:
                 o.doc.links.remove(ln)
                 ln.status, ln.reason = "abandoned", b.get("reason", "")
@@ -969,7 +980,7 @@ class NfoWriter:
                             release=d.release_name, made_from=made, edition=d.release.edition or "")
             old = next((v for v in doc.versions if v.file == rel), None)
             if old is not None:
-                entry.search = old.search
+                entry.search, entry.chosen = old.search, old.chosen
                 doc.versions[doc.versions.index(old)] = entry
             else:
                 doc.versions.append(entry)
@@ -1047,8 +1058,64 @@ class NfoWriter:
     def _link(doc, infohash):
         return next((ln for ln in doc.links if ln.infohash == infohash.lower()), None)
 
+    @staticmethod
+    def _old_link(doc, infohash):
+        return next((h for h in doc.history if h.infohash == infohash.lower()), None)
+
+    @staticmethod
+    def _bring_back(o, old):
+        """A link of the history among the live ones again, to be checked before it counts."""
+        o.doc.history.remove(old)
+        old.status, old.odds = "unchecked", None
+        old.reason = old.since = old.recheck_until = old.removed = ""
+        o.doc.links.append(old)
+        o.touched = True
+
+    def _remove_link(self, o, infohash, at):
+        """The owner took a link off: it stays in the history with the date, so nothing that finds it again brings
+        it back, and it is chosen for nothing any more."""
+        ln = self._link(o.doc, infohash)
+        old = ln or self._old_link(o.doc, infohash)
+        if old is None or old.removed:
+            return
+        if ln is not None:
+            o.doc.links.remove(ln)
+            o.doc.history.append(ln)
+        old.status, old.reason, old.since, old.recheck_until = "abandoned", "removed", at, ""
+        old.removed, old.chosen = at, ""
+        for v in getattr(o.doc, "versions", []):
+            if v.chosen == infohash:
+                v.chosen = ""
+        o.touched = True
+
+    def _choose(self, o, b):
+        """The link the owner wants first for one unit; it moves there from the link that had it."""
+        doc, infohash, file = o.doc, (b.get("infohash") or "").lower(), b.get("file") or ""
+        old = self._old_link(doc, infohash) if infohash else None
+        if old is not None and old.removed:
+            return                              # put back comes first
+        if old is not None and self._link(doc, infohash) is None:
+            self._bring_back(o, old)
+        elif infohash and b.get("link"):
+            self._add_link(o, {"unit": b.get("unit", ""), "link": b["link"]})
+        ln = self._link(doc, infohash) if infohash else None
+        if infohash and ln is None:
+            return
+        if file:
+            for v in getattr(doc, "versions", []):
+                if v.file == file:
+                    v.chosen, o.touched = infohash, True
+            return
+        unit = b.get("unit") or "movie"
+        for x in doc.links + doc.history:
+            units = [u for u in chosen_units(x) if u != unit] + ([unit] if x is ln else [])
+            if units != chosen_units(x):
+                x.chosen, o.touched = ", ".join(units), True
+
     def _original_link(self, o, infohash, body, entry, now):
         doc, is_show = o.doc, o.kind == "show"
+        if (old := self._old_link(doc, infohash)) is not None and old.removed:
+            return
         unit = getattr(entry, "key", "") if entry is not None else ""
         ln = self._link(doc, infohash)
         if ln is not None:
@@ -1098,6 +1165,8 @@ class NfoWriter:
                     e.made_from = MadeFrom(release=str(made.get("release") or ""), by=str(made.get("by") or ""))
                     o.touched = True
         if not infohash or self._link(o.doc, infohash) is not None:
+            return
+        if (old := self._old_link(o.doc, infohash)) is not None and old.removed:
             return
         q = Quality(**{k: v for k, v in (d.get("quality") or {}).items() if k in Quality.__dataclass_fields__})
         if not d.get("quality") and d.get("name"):
@@ -1281,8 +1350,14 @@ class NfoWriter:
             return
         mine = set(entry.covered_by.split())
         others = {i for e in _all_entries(so.doc) if e is not entry for i in e.covered_by.split()}
-        carried = [ln for ln in so.doc.links if ln.id in mine]
+        if not getattr(entry, "key", ""):       # a film's chosen link goes with it, match or not
+            own = {ln.id for ln in so.doc.links if ln.infohash == getattr(entry, "chosen", "") or "movie" in chosen_units(ln)}
+            mine |= own
+            others |= own if len(getattr(so.doc, "versions", [])) > 1 else set()
+        carried = [copy.deepcopy(ln) for ln in so.doc.links if ln.id in mine]
         so.doc.links = [ln for ln in so.doc.links if ln.id not in mine or ln.id in others]
+        key = getattr(entry, "key", "")
+        taken_off = [copy.deepcopy(ln) for ln in so.doc.history if ln.removed and (not key or covers(ln.covers, key))]
         if isinstance(so.doc, MovieDoc):
             so.doc.versions.remove(entry)
         else:
@@ -1308,4 +1383,8 @@ class NfoWriter:
             if self._link(do.doc, ln.infohash) is None:
                 ln.id = _next_id(do.doc)
                 do.doc.links.append(ln)
+        for ln in taken_off:
+            if self._link(do.doc, ln.infohash) is None and self._old_link(do.doc, ln.infohash) is None:
+                ln.id = _next_id(do.doc)
+                do.doc.history.append(ln)
         do.touched = True

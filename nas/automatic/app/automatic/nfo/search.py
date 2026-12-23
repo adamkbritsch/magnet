@@ -23,7 +23,7 @@ from .match import (HEALTHY_SEEDERS, KIND_ORDER as MATCH_ORDER, RULES, SeasonFlo
 from .names import country_off, only_extras, other_name, own_release, seasons_said, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
-from .units import covers as unit_held, episode_key
+from .units import covers as unit_held, episode_key, is_chosen
 from .writer import _fill_unknown, _link_units
 
 SITES = ("apibay", "torrents-csv", "limetorrents", "knaben", "eztv")
@@ -218,7 +218,8 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
     if not ranked or not existing:
         return Pick((), ())
     top = (ours or better)[0]
-    checked = [e for e in existing if not e.get("unchecked")]    # found minutes ago, never checked: never displaced
+    checked = [e for e in existing if not e.get("unchecked")     # found minutes ago, never checked: never displaced,
+               and not e.get("chosen")]                          # nor the owner's own choice
     if not checked:
         return Pick((), ())
     dead = [e for e in checked if not e.get("alive")]
@@ -270,7 +271,7 @@ def pick_whole(seasons, existing: list[dict], cands: list[Candidate], excluded: 
     if free > 0:
         _fill(adds, ranked, free, _groups(existing))
         return Pick(tuple((c, kind[c.infohash]) for c in adds), ())
-    checked = [e for e in existing if not e.get("unchecked")]
+    checked = [e for e in existing if not e.get("unchecked") and not e.get("chosen")]
     dead = [e for e in checked if not e.get("alive")]
     if not ranked or not checked:
         return Pick((), ())
@@ -1147,6 +1148,7 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
             continue
         files = (check.link_files(ctx.store, ln.infohash) or {}).get("files")
         how, states, unsure, r = None, None, any(own_files(doc, ln.covers, files)), parse_release(ln.name or "")
+        unsure = unsure or is_chosen(doc, ln)
         for u, kind, file in check._primary_units(doc, [ln]):
             if how or (kind != "movie" and not (_covers(ln, u) and _names_unit(ln.name, u) is not False)):
                 continue
@@ -1185,7 +1187,8 @@ def _take(ctx, target, doc, unit, kind, info, found, excluded, now_iso) -> None:
     else:
         others = {"season": WHOLE_KINDS, "episode": PACK_KINDS}.get(kind, ())
         existing = [e for e in info[2] if e["kind"] not in others]
-    existing = [e for e in existing if e["infohash"] not in excluded]
+    mine = {ln.infohash.lower() for ln in doc.links if is_chosen(doc, ln)}
+    existing = [dict(e, chosen=e["infohash"] in mine) for e in existing if e["infohash"] not in excluded]
     known = excluded | {(ln.infohash or "").lower() for ln in doc.links} - {e["infohash"] for e in existing}
     cands = [c for c, _ in found.values()]
     if kind == "show":

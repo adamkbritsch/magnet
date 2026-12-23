@@ -93,6 +93,23 @@ def mark(target, at, cuts=None, wanted=None):
     return target, "mark", f"{at}:{cuts}:{wanted}", {**body, "at": at}
 
 
+# ---- the owner's own word on a link --------------------------------------------------------
+def remove_link(target, infohash, at):
+    """He took it off: kept in the .nfo with the date, and used or found again only once he puts it back."""
+    return target, "remove_link", f"{infohash}@{at}", {"infohash": infohash, "at": at}
+
+
+def put_back(target, infohash, at):
+    return target, "put_back", f"{infohash}@{at}", {"infohash": infohash, "at": at}
+
+
+def choose(target, unit, infohash, at, file="", link=None):
+    """The link he wants first for a film (unit "", file: for one copy of it), a whole show ("all"), a season or an
+    episode; infohash "": Magnet's own pick again. link: the link itself, for one the .nfo may not have."""
+    return target, "choose", f"{at}:{unit}:{file}:{infohash}", {"unit": unit, "infohash": infohash, "file": file, "link": link,
+                                                                              "at": at}
+
+
 # ---- W4 kinds ----------------------------------------------------------------------------
 def link(target, unit, link):
     # A known record of a master's source with no torrent (P9) has no infohash: keyed by its file,

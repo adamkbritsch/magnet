@@ -31,6 +31,51 @@ def key_parts(key):
     return int(m.group(1)), tuple(range(first, last + 1)), None
 
 
+def usable(link):
+    """May this link be downloaded now? Alive or not checked yet, and not one the owner removed."""
+    return link.status in ("alive", "unchecked") and not link.removed
+
+
+def awaits_check(link):
+    """Back among the live links, so its earlier checks count for nothing until it is checked again."""
+    return link.status == "unchecked" and any(c.trackers >= 1 for c in link.checks)
+
+
+def chosen_units(link):
+    return [u.strip() for u in link.chosen.split(",") if u.strip()]
+
+
+def chosen_for(doc, unit, file=""):
+    """The usable link the owner chose for a unit, the narrowest choice first: one copy (file) before the film, an
+    episode before its season before the whole show, those only where the link holds it. unit: the .nfo's episode key,
+    S01, all, or "" for a film."""
+    links = [ln for ln in doc.links if usable(ln)]
+    if not unit:
+        own = next((v.chosen for v in doc.versions if file and v.file == file), "")
+        return next((ln for ln in links if own and ln.infohash == own),
+                    next((ln for ln in links if "movie" in chosen_units(ln)), None))
+    for step in dict.fromkeys((unit, unit[:3] if KEY.match(unit) else unit, "all")):
+        for ln in links:
+            if step in chosen_units(ln) and (step == unit or holds(ln.covers, unit)):
+                return ln
+    return None
+
+
+def is_chosen(doc, link):
+    """Is it the owner's choice for anything, dead or alive?"""
+    return bool(link.chosen) or any(v.chosen and v.chosen == link.infohash for v in getattr(doc, "versions", []))
+
+
+def holds(spec, unit):
+    """Does a link that covers `spec` hold this season (whole, or its file list says which) or episode?"""
+    m = SEASONS.match(unit)
+    if not m:
+        return covers(spec, unit)
+    n = int(m.group(1))
+    return any((s := SEASONS.match(p.strip())) and int(s.group(1)) <= n <= int(s.group(2) or s.group(1))
+               for p in (spec or "").split(","))
+
+
 def _holds(part, season, episode):
     m = SEASONS.match(part)
     if m:

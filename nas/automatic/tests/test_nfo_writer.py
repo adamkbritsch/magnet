@@ -80,7 +80,7 @@ class FakeQB:
         return [t] if t else []
 
 
-class Writer(unittest.TestCase):
+class WriterFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -123,7 +123,8 @@ class Writer(unittest.TestCase):
     def rows(self):
         return {r["id"]: r for r in self.store._rows("SELECT * FROM nfo_queue")}
 
-    # -- tests -----------------------------------------------------------------------------
+
+class Writer(WriterFixture):
     def test_a_new_movie_gets_its_movie_nfo_with_the_link_from_qb(self):
         self.lib.answers[UHD_FILE] = UHD
         t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{UHD_FILE}", infohash=H1)

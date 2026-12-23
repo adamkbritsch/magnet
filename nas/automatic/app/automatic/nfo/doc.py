@@ -123,6 +123,7 @@ class Version:
     redownload: int | None = None   # derived (score hook)
     edition: str = ""               # same text as {edition-X}; "" when none
     on_nas: bool = True             # false: offloaded, its links kept; written only then
+    chosen: str = ""                # the infohash of the link the owner chose for this copy; written only when set
 
 
 @dataclass
@@ -181,6 +182,8 @@ class Link:
     ids: str = ""                   # what the release's own .nfo or MediaInfo says it is: year, imdb, tvdb (A35)
     header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration, runtime (A39)
     rules: int | None = None        # match.RULES when a search last judged it
+    chosen: str = ""                # what the owner chose it for: movie, all, S01, S01E02 (", "-separated)
+    removed: str = ""               # when the owner took it off; then in the history, and only he puts it back
 
 
 @dataclass
@@ -277,6 +280,7 @@ def _link(parent, ln, in_history):
         attrs.append(("header", ln.header))
     if ln.rules is not None:
         attrs.append(("rules", ln.rules))
+    attrs += [(a, getattr(ln, a)) for a in ("chosen", "removed") if getattr(ln, a)]
     e = _el(parent, "link", attrs)
     _el(e, "uri", text=ln.uri)
     _el(e, "infohash", text=ln.infohash)
@@ -357,7 +361,7 @@ def render(doc):
         for v in doc.versions:
             ve = _el(mag, "version", [("file", v.file), ("size", v.size), ("mtime", v.mtime),
                                       ("covered_by", v.covered_by), ("redownload", v.redownload)]
-                     + ([] if v.on_nas else [("on_nas", False)]))
+                     + ([] if v.on_nas else [("on_nas", False)]) + ([("chosen", v.chosen)] if v.chosen else []))
             _el(ve, "edition", text=v.edition)
             _quality(ve, v.quality)
             _el(ve, "release", text=v.release)
@@ -428,7 +432,8 @@ def _read_link(e):
                 else Found(),
                 checks=checks, reason=e.get("reason", ""), since=e.get("since", ""),
                 recheck_until=e.get("recheck_until", ""), states=e.get("states", ""), ids=e.get("ids", ""),
-                header=e.get("header", ""), rules=_int(e.get("rules")))
+                header=e.get("header", ""), rules=_int(e.get("rules")), chosen=e.get("chosen", ""),
+                removed=e.get("removed", ""))
 
 
 def _read_episode(e):
@@ -494,7 +499,7 @@ def _read_magnet(doc, mag, is_show):
                                         quality=_read_quality(e), release=_text(e, "release"),
                                         made_from=made_from, search=search, covered_by=e.get("covered_by", ""),
                                         redownload=_int(e.get("redownload")), edition=_text(e, "edition"),
-                                        on_nas=e.get("on_nas") != "false"))
+                                        on_nas=e.get("on_nas") != "false", chosen=e.get("chosen", "")))
         elif e.tag == "season" and is_show:
             doc.seasons.append(Season(number=_int(e.get("number")) or 0, folder=e.get("folder", ""),
                                       episodes=[_read_episode(x) for x in e.iterfind("episode")],

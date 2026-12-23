@@ -1,7 +1,7 @@
 """The re-download number of a .nfo (design 11b), from its links' odds. The hub's rules (12-22): a link that is
 unconfirmed, or whose files nobody has read, counts half; one whose identity is unknown counts nothing, nor does
 one whose name says no season or episode until its file list is read. A link whose file list holds a file of
-exactly our file's size counts in full for that file (12-23)."""
+exactly our file's size counts in full for that file (12-23). The link the owner chose counts whatever its quality."""
 from dataclasses import replace
 
 from .constants import LOW_SCORE
@@ -10,6 +10,7 @@ from .evidence import learned_rules, link_evidence
 from .match import match_detail, our_file, unconfirmed
 from .release import parse_release
 from .score import ScoredLink, dep_key, link_odds, redownload
+from .units import awaits_check, chosen_for
 
 KEYS_NAMED = 10
 SURE = "="              # after a link's id: the part of it that is sure (our very files, or a season) where the rest is not
@@ -28,6 +29,8 @@ def _weight(doc, ln, unit, kind, file, store, target):
     """1, 0.5 or 0: how far this link counts for this movie version, season or episode."""
     from . import search
     from .check import link_files
+    if awaits_check(ln):
+        return 0.0
     if ln.found.how == "original-download":
         return 1.0                          # the file on the NAS came from it
     got = search._unit(doc, unit, kind, file, target=target, store=store)
@@ -43,6 +46,15 @@ def _weight(doc, ln, unit, kind, file, store, target):
     if how is None or "unknown" in (states.get("identity"), states.get("coverage")):
         return 0.0
     return 1.0 if read and not unconfirmed(states) else 0.5
+
+
+def _choice(doc, unit, file, store):
+    """{id: how far it counts} of the link the owner chose for a unit: no rule judges it, only its files are read."""
+    from .check import link_files
+    ln = chosen_for(doc, unit, file)
+    if ln is None or awaits_check(ln):
+        return {}
+    return {ln.id: 1.0 if link_files(store, ln.infohash) is not None else 0.5}
 
 
 def _odds(ln):
@@ -86,6 +98,7 @@ def rate(doc, store, target=""):
         lowest = None
         for v in doc.versions:
             weights = {i: _weight(doc, live[i], "", "movie", v.file, store, target) for i in v.covered_by.split()}
+            weights |= {i: max(w, weights.get(i, 0)) for i, w in _choice(doc, "", v.file, store).items()}
             links = scored(weights, {i: {v.file} for i in weights})
             v.redownload = number({v.file: [k.id for k in links]}, links, seed)
             if lowest is None or v.redownload < lowest[0].redownload:
@@ -106,18 +119,22 @@ def rate(doc, store, target=""):
         counted = [e for e in s.episodes if e.on_nas or e.missing != "unconfirmed"]
         mine = {f"{e.key}|{e.file}": e.covered_by.split() for e in counted}
         unit = f"S{s.number:02d}"
-        held = {}
+        held, choices = {}, {}
         for e in counted:
             for i in e.covered_by.split():
                 held.setdefault(i, []).append(e.key)
+            for i, w in _choice(doc, e.key, "", store).items():
+                choices[i] = w
+                mine[f"{e.key}|{e.file}"] = [*(x for x in e.covered_by.split() if x != i), i]
         # A pack is judged against the season, even one that lacks some of it; a link for single episodes against those.
         weights = {i: _weight(doc, live[i], unit, "season", None, store, target)
                    if live[i].kind in search.PACK_KINDS or search._covers(live[i], unit)
                    else min(_weight(doc, live[i], key, "episode", None, store, target) for key in keys)
                    for i, keys in sorted(held.items())}
+        weights |= {i: max(w, weights.get(i, 0)) for i, w in choices.items()}
         for i in [i for i, w in weights.items() if w < 1]:
             files = (link_files(store, live[i].infohash) or {}).get("files")
-            own = [f"{e.key}|{e.file}" for e in counted if e.key in held[i] and our_file(e.size, files)]
+            own = [f"{e.key}|{e.file}" for e in counted if e.key in held.get(i, ()) and our_file(e.size, files)]
             for u in own:
                 mine[u].append(i + SURE)
             if own:

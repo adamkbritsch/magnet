@@ -25,6 +25,7 @@ from .match import _SAMPLE, CUT_ATTRS, RUNTIME_SPREAD, SAME_FILE_MIN, our_file
 from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .probe import HEAD_BYTES
 from .types import Check
+from .units import chosen_for
 
 WORKER_LOG = f"{WORKER_ROOT}/worker.log"
 WORKER_LOG_LIMIT = 1 << 20          # the worker keeps its last 256 KiB
@@ -1246,8 +1247,8 @@ def _primary_units(doc, live):
 
 
 def primary_links(doc, listed=None) -> list:
-    """Per movie version or covered TV unit, the live (alive or unchecked) link W1's `rank` puts first
-    against the NAS copy; with no NAS copy to rank against (an offloaded unit), the first one the .nfo
+    """Per movie version or covered TV unit, the link the owner chose, or the live (alive or unchecked) one W1's
+    `rank` puts first against the NAS copy; with no NAS copy to rank against (an offloaded unit), the first one the .nfo
     lists. W1 stores no rank, so W4 ranks. Each link once. listed: W6's episode list (a season's floor).
     After them, each live link no rule matches for a copy we have (a telesync copy's own torrent): it counts only
     if it holds our very file, and only its file list says so (the hub, 12-23)."""
@@ -1269,6 +1270,7 @@ def primary_links(doc, listed=None) -> list:
                 best = next((ln for ln in live if ln.infohash.lower() == ranked[0].infohash), None)
         if best is None and kind != "movie":
             best = next((ln for ln in live if search._covers(ln, unit)), None)
+        best = chosen_for(doc, unit, file or "") or best
         if best is not None and best.infohash.lower() not in seen:
             seen.add(best.infohash.lower())
             out.append(best)
