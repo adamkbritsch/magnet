@@ -13,18 +13,20 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from ..plex_items import LOCKS, SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
 from ..sorter import RelayError
-from .constants import ORGANIZE_BATCH_MAX, ORGANIZE_CHECK_POLL_S, ORGANIZE_CHECK_WAIT_S, VIDEO_EXTS
-from .organize_plan import Entry, Plan
+from .classify import is_film_video
+from .constants import NFO_MOVIE, ORGANIZE_BATCH_MAX, ORGANIZE_CHECK_POLL_S, ORGANIZE_CHECK_WAIT_S, VIDEO_EXTS
+from .organize_plan import Entry, Move, Plan
 from .plexinfo import PlexDown
 from .writer import SKIP_KEY, attention_clear, attention_post
 
 HOLDER = "automatic-organizer"
 HOLD_MIN, RENEW_S = 30, 600             # the NAS lock ends by itself unless it is renewed
 SCAN_SHOWS_S = 5                        # a scan can take a moment to show up
+DECLINED_KEY = "organize.declined"      # {video: [size, time]}: not offered again until it changes
 TRIES = 3                               # a step that keeps failing in a way nobody foresaw stops the run
 RUN_STATES = ("queued", "waiting", "moving", "checking", "done", "halted", "undoing", "undone")
 ENDED = ("done", "halted", "undone")
@@ -43,14 +45,16 @@ class Run:
     films_moved: int = 0
     batches: int = 0
     batches_done: int = 0
-    held: list = field(default_factory=list)        # films left where they are: {id, title, reason, detail}
+    held: list = field(default_factory=list)        # films left where they are: {entry, title, reason, detail}
     halt: dict | None = None                        # {film, reason, detail}
-    undo: dict | None = None
+    undo: dict | None = None                        # {put_back, left, folders_removed, folders_left}
     started_at: float = 0
     finished_at: float | None = None
     # what a restart needs
     todo: list = field(default_factory=list)        # the entries still to move
-    batch: dict | None = None                       # the batch that is not finished
+    batch: dict | None = None                       # the batch, or the slice of an Undo, that is not finished
+    lost: str | None = None                         # the batch after which Plex did not have everything
+    slices: int = 0                                 # of an Undo, finished
     stopping: bool = False
     keep_hold: bool = False
     tries: int = 0
@@ -152,7 +156,10 @@ class Runner:
         if run.state in ENDED:
             return run
         try:
-            self._batch(run)
+            if run.undo is None:
+                self._batch(run)
+            else:
+                self._undo_slice(run)
         except PlexDown as e:
             self._halt(run, "plex", "", str(e), keep_hold=self._begun(run))
         except Exception as e:
@@ -164,24 +171,25 @@ class Runner:
         return run
 
     def _batch(self, run):
-        open_batch = run.batch is not None
-        if not open_batch:
+        if run.batch is None:
             if run.stopping:
                 return self._halt(run, "stopped")
             if not run.todo:
                 return self._end(run, "done")
             if any(k.startswith("poster-guard") for k in self.store.get("attention.posted") or {}):
                 return self._halt(run, "poster-guard", "", "pictures changed in Plex; look at that first")
-        why = self._waits_for(run, open_batch)
+        why = self._waits_for(run)
         if why:
             run.state, run.note = "waiting", why
             return self._save(run)
         run.note = None
         failed = None
         try:
-            films = self._resume(run) if open_batch else None
+            films = self._resume(run) if run.batch else None
             if films is None:
                 films, failed = self._move_batch(run)
+            run.state, run.films_moved = "checking", run.batch["base"] + len(films)
+            self._save(run)
             self._check(run, films)
         except Loss as e:
             return self._halt(run, e.reason, e.film, e.detail, keep_hold=True)
@@ -199,13 +207,13 @@ class Runner:
         self._save(run)
 
     # -- the gates -------------------------------------------------------------------------
-    def _waits_for(self, run, open_batch):
+    def _waits_for(self, run):
         """What it has to wait for, or "" with both locks taken."""
         if self.streaming():
             return "Waiting for Plex to finish streaming"
         if not os.path.isdir(self._disk(run.root)):
             return f"Waiting for {run.root}, which is not there"
-        if not open_batch:
+        if run.batch is None:
             plan = self._entries(run)
             paths = [p for i in run.todo[:ORGANIZE_BATCH_MAX] for p in (*(m.src for m in plan[i].files), plan[i].folder)]
             try:
@@ -216,9 +224,9 @@ class Runner:
                 return f"Waiting: {why}"
             if self.items.scanning():
                 return "Waiting while Plex is scanning"
-        n = run.batch["n"] if open_batch else run.batches_done + 1
+        what = f"batch {run.batches_done + 1}" if run.undo is None else f"undo {run.slices + 1}"
         try:
-            if not self.nas_lock.try_take(f"batch {n} of run {run.id}", HOLD_MIN):
+            if not self.nas_lock.try_take(f"{what} of run {run.id}", HOLD_MIN):
                 return f"Waiting for the NAS lock ({self.nas_lock.holder()})"
         except OSError as e:
             return f"Waiting for the NAS lock, which can't be used: {e}"
@@ -248,13 +256,13 @@ class Runner:
         return {e.id: e for e in Plan.from_json(self._read(f"{run.id}.plan.json")).entries}
 
     def _hold_back(self, run, film, reason, detail):
-        run.held = [h for h in run.held if h["id"] != film.id]
-        run.held.append({"id": film.id, "title": film.title, "reason": reason, "detail": detail})
+        run.held = [h for h in run.held if h["entry"] != film.id]
+        run.held.append({"entry": film.id, "title": film.title, "reason": reason, "detail": detail})
 
     def _move_batch(self, run):
         """Moves the next films. Returns (those that moved, (film, detail) of one that could not or None)."""
         plan, ids = self._entries(run), run.todo[:ORGANIZE_BATCH_MAX]
-        run.batch = {"n": run.batches_done + 1, "ids": ids, "base": run.films_moved, "skipped": []}
+        run.batch = {"tag": f"b{run.batches_done + 1}", "ids": ids, "base": run.films_moved, "skipped": []}
         run.todo, run.state = run.todo[ORGANIZE_BATCH_MAX:], "moving"
         self._save(run)
         if self.planner.visionary:
@@ -291,22 +299,37 @@ class Runner:
     def _prepare(self, run, section, films):
         """Before anything moves: what Plex has of these films is on disk, its trash is not emptied, and the .nfo
         writer leaves their folders alone."""
-        items, trashed = [], []
+        items, ours, trashed = [], set(), []
         if section:
-            theirs = {self.paths.to_plex(m.src) for f in films for m in f.files}
             homes = tuple(self.paths.to_plex(f.folder) + "/" for f in films if f.join)
-            rks = sorted({rk for file, owners in self.items.walk(section, "movie").items()
-                          if file in theirs or file.startswith(homes) for rk, _ in owners})
+            owners = self.items.walk(section, "movie")
+            of = lambda fs: {rk for f in fs for m in f.files for rk, _ in owners.get(self.paths.to_plex(m.src), ())}
+            ours = of(films) | {rk for file, rks in owners.items() if file.startswith(homes) for rk, _ in rks}
+            before_loss, lost = self._before_the_loss(run, films)
+            rks = sorted(ours - of(lost) - {b["rk"] for b in before_loss})
             items = self.items.items(rks)
             if len(items) != len(rks):
                 raise PlexDown(f"Plex gave the details of {len(items)} of {len(rks)} films")
+            items += before_loss
+            ours |= {b["rk"] for b in before_loss}
             trashed = sorted(self.items.trashed(section, "movie"))
         self._write(self._before_name(run), {"at": self.clock(), "section": section, "films": [asdict(f) for f in films],
-                                             "items": items, "trashed": trashed})
+                                             "items": items, "ours": sorted(ours), "trashed": trashed})
         have = self.store.get(SKIP_KEY) or []
         run.batch["skipped"] = [f for f in dict.fromkeys(f.folder for f in films) if f not in have]
         self._save(run)
         self._quiet(run, section)
+
+    def _before_the_loss(self, run, films):
+        """(the items Plex had before the batch that lost something, the films of it that go back now): their Undo
+        is measured against what was there then, not against the loss."""
+        if run.undo is None or not run.lost:
+            return [], []
+        before = self._read(f"{run.id}-{run.lost}-before.json")
+        ids = {f["id"] for f in before["films"]}
+        lost = [f for f in films if f.id in ids]
+        places = {self.paths.to_plex(m.dst) for f in lost for m in f.files}
+        return [b for b in before["items"] if any(p["file"] in places for p in b["parts"])], lost
 
     def _quiet(self, run, section):
         mine = run.batch["skipped"]
@@ -321,14 +344,14 @@ class Runner:
 
     @staticmethod
     def _before_name(run):
-        return f"{run.id}-b{run.batch['n']}-before.json"
+        return f"{run.id}-{run.batch['tag']}-before.json"
 
     def _line(self, run, **what):
         """A line of the rollback file, on the disk when this returns."""
         path = self._path(f"{run.id}.rollback.jsonl")
         new = not os.path.exists(path)
         with open(path, "a") as f:
-            f.write(json.dumps({**what, "batch": run.batch["n"], "at": int(self.clock())}) + "\n")
+            f.write(json.dumps({**what, "batch": run.batch["tag"], "at": int(self.clock())}) + "\n")
             f.flush()
             os.fsync(f.fileno())
         if new:
@@ -427,7 +450,7 @@ class Runner:
 
     def _begun(self, run):
         """Whether anything of the open batch was about to move, or did."""
-        return run.batch is not None and any(line["op"] == "mv" and line["batch"] == run.batch["n"]
+        return run.batch is not None and any(line["op"] in ("mv", "back") and line["batch"] == run.batch["tag"]
                                              for line in self._lines(run))
 
     # -- after a restart -------------------------------------------------------------------
@@ -440,10 +463,10 @@ class Runner:
             run.todo, run.batch = run.batch["ids"] + run.todo, None
             return None
         self._quiet(run, self._read(self._before_name(run))["section"])
-        begun = [line for line in self._lines(run) if line["op"] == "mv" and line["batch"] == run.batch["n"]]
+        begun = [line for line in self._lines(run) if line["op"] == "mv" and line["batch"] == run.batch["tag"]]
         if begun and self._is_moved(begun[-1]["src"], begun[-1]["dst"]):
             self.record(begun[-1]["src"], begun[-1]["dst"])         # it may have stopped just before this
-        moved, later, held = [], [], {h["id"] for h in run.held}
+        moved, later, held = [], [], {h["entry"] for h in run.held}
         for film in films:
             there = [m for m in film.files if self._is_moved(m.src, m.dst)]
             if len(there) == len(film.files):
@@ -465,9 +488,6 @@ class Runner:
     # -- the check -------------------------------------------------------------------------
     def _check(self, run, films):
         """Plex has every item of the batch as it was, at its new place. Raises Loss."""
-        run.films_moved = run.batch["base"] + len(films)
-        run.state = "checking"
-        self._save(run)
         if not films:
             return
         before = self._read(self._before_name(run))
@@ -485,8 +505,7 @@ class Runner:
         self.sleep(SCAN_SHOWS_S)
         still = self._wait(lambda: self.items.scanning())
         self._settled(before, films, looked)
-        ours = {b["rk"] for b in before["items"]}
-        others = self.items.trashed(section, "movie") - ours - set(before["trashed"])
+        others = self.items.trashed(section, "movie") - set(before["ours"]) - set(before["trashed"])
         if still or others:
             run.keep_hold = True
             why = f"{len(others)} other films went missing from Plex meanwhile" if others else "Plex did not stop scanning"
@@ -556,13 +575,209 @@ class Runner:
     def _show_extras(self, section, before, films, now):
         """Plex's scans do not follow an extra that is a file beside the film: the item is refreshed, with its
         pictures locked first."""
-        moved = {self.paths.to_plex(m.src) for f in films for m in f.videos
-                 if any(x.role == "sidecar" and x.src.lower().endswith(tuple(VIDEO_EXTS)) for x in f.files)}
-        items = [{**b, "rk": now[b["rk"]]} for b in before["items"] if any(p["file"] in moved for p in b["parts"])]
+        theirs = {self.paths.to_plex(p) for f in films
+                  if any(x.role == "sidecar" and x.src.lower().endswith(VIDEO_EXTS) for x in f.files)
+                  for m in f.videos for p in (m.src, m.dst)}
+        items = [{**b, "rk": now[b["rk"]]} for b in before["items"] if any(p["file"] in theirs for p in b["parts"])]
         if items:
             self.items.lock_images(section, items)
             for b in items:
                 self.items.refresh_item(b["rk"])
+
+    # -- undoing ---------------------------------------------------------------------------
+    def undo(self, run_id):
+        """Puts the run's films back where they were, the last one first, in slices of a batch's size."""
+        with self._lock:
+            run = self._to_undo(run_id)
+            run.state = "undoing"
+            self._save(run)
+        return run
+
+    def _to_undo(self, run_id):
+        run = self.load(run_id)
+        if run is None or run.state not in ("done", "halted"):
+            raise ValueError("only a run that is done or stopped can be undone")
+        run.todo = [i for i, moves in self._moves(run) if any(not self._is_moved(dst, src) for src, dst in moves)]
+        run.undo = {"put_back": 0, "folders_removed": [], **(run.undo or {}), "left": [], "folders_left": []}
+        run.note, run.finished_at, run.stopping, run.keep_hold, run.tries = None, None, False, False, 0
+        return run
+
+    def _moves(self, run):
+        """[(entry, [(where a file was, where it is)])], the last one first."""
+        films = {}
+        for line in self._lines(run):
+            if line["op"] == "mv":
+                films.setdefault(line["entry"], {})[line["src"], line["dst"]] = True
+        return [(i, list(reversed(moves))) for i, moves in reversed(films.items())]
+
+    def _undo_slice(self, run):
+        if run.batch is None and not run.todo:
+            return self._undone(run)
+        run.note = self._waits_for(run) or None
+        if run.note:
+            return self._save(run)
+        try:
+            before = self._read(self._before_name(run)) if run.batch else None
+        except FileNotFoundError:
+            before = None
+        if before:
+            films = [Entry.from_json(f) for f in before["films"]]
+            self._quiet(run, before["section"])
+            last = [line for line in self._lines(run) if line["op"] == "back"][-1:]
+            if last and self._is_moved(last[0]["src"], last[0]["dst"]):
+                self.record(last[0]["src"], last[0]["dst"])         # it may have stopped just before this
+        else:
+            films = self._next_back(run)
+            if films:
+                self._prepare(run, self.planner.plex.section_for(self.paths.to_plex(run.root)), films)
+        back = self._all_back(run, films)
+        try:
+            self._check(run, back)
+        except Loss as e:
+            return self._halt(run, e.reason, e.film, e.detail, keep_hold=True)
+        for film in back:
+            for m in film.videos:
+                self.hooks.moved(m.src, m.dst, False)
+        for folder in dict.fromkeys(f.folder for f in back):
+            if not os.path.isdir(self._disk(folder)):
+                self.hooks.removed(folder)
+        self._close(run)
+        run.slices, run.tries = run.slices + 1, 0
+        self._save(run)
+        if not run.todo:
+            self._undone(run)
+
+    def _next_back(self, run):
+        """The next slice: its films with the files that can go back, as moves the other way. What can't is listed."""
+        if run.batch is None:
+            ids, run.todo = run.todo[:ORGANIZE_BATCH_MAX], run.todo[ORGANIZE_BATCH_MAX:]
+            run.batch = {"tag": f"u{run.slices + 1}", "ids": ids, "base": run.films_moved,
+                         "put_back": run.undo["put_back"], "skipped": []}
+            self._save(run)
+        if self.planner.visionary:
+            self.planner.visionary.refresh()
+        plan, moves, films = self._entries(run), dict(self._moves(run)), []
+        for i in run.batch["ids"]:
+            there, why = [], None
+            for src, dst in moves[i]:
+                if self._is_moved(dst, src):
+                    continue                                    # back already
+                try:
+                    st = os.stat(self._disk(dst))
+                except OSError:
+                    self._leave(run, "left", dst, "it is no longer there")
+                    continue
+                name = os.path.basename(src)
+                there.append(Move(dst, src, "video" if is_film_video(name) else "sidecar", st.st_size, st.st_mtime))
+                if os.path.lexists(self._disk(src)):
+                    why = f"{name} is in its old place again"
+                elif not os.path.isdir(self._disk(os.path.dirname(src))):
+                    why = "its old folder is gone"
+            if not there:
+                continue
+            folder = os.path.dirname(there[0].src)
+            used = self.planner.in_use(folder, [(m.src, m.mtime) for m in there])
+            why = why or (used[1] if used else None)
+            if why:                                             # whole or not at all
+                for m in there:
+                    self._leave(run, "left", m.src, why)
+            else:
+                films.append(replace(plan[i], folder=folder, files=tuple(there)))
+        self._save(run)
+        return films
+
+    @staticmethod
+    def _leave(run, where, path, why):
+        run.undo[where] = [x for x in run.undo[where] if x["path"] != path] + [{"path": path, "why": why}]
+
+    def _all_back(self, run, films, always=False):
+        """Moves the slice's films back and removes the folders that were made for them. Returns those it came to
+        before someone watched or the lock was lost."""
+        for n, film in enumerate(films):
+            if not always and (self.streaming() or not self._still_ours()):
+                run.todo = [f.id for f in films[n:]] + run.todo
+                films = films[:n]
+                break
+            for m in film.files:
+                if self._is_moved(m.src, m.dst):
+                    continue                                    # before a restart
+                if os.path.lexists(self._disk(m.dst)):
+                    self._leave(run, "left", m.src, f"{os.path.basename(m.dst)} is in its old place again")
+                    continue
+                self._line(run, op="back", src=m.src, dst=m.dst, entry=film.id)
+                try:
+                    self.rename(self._disk(m.src), self._disk(m.dst))
+                except OSError as e:
+                    self._leave(run, "left", m.src, f"it could not be moved: {e.strerror or e}")
+                    continue
+                self._record_back(Move(m.dst, m.src, m.role, m.size, m.mtime))
+            self._empty_out(run, film)
+        back = [f for f in films if all(self._is_moved(m.src, m.dst) for m in f.files)]
+        run.films_moved = run.batch["base"] - len(back)
+        run.undo["put_back"] = run.batch["put_back"] + sum(self._is_moved(m.src, m.dst) for f in films for m in f.files)
+        self._save(run)
+        declined = {m.dst: [m.size, m.mtime] for f in back for m in f.videos}
+        self.store.update(DECLINED_KEY, lambda have: {**(have or {}), **declined})
+        return films
+
+    def _empty_out(self, run, film):
+        """Removes a folder this run made, once its films are out. The .nfo Magnet wrote in it is kept beside the
+        run; anything else that is in it keeps the folder."""
+        folder, disk = film.folder, self._disk(film.folder)
+        if folder not in self._made(run) or not os.path.isdir(disk):
+            return
+        if os.listdir(disk) == [NFO_MOVIE] and self._wrote(f"{folder}/{NFO_MOVIE}"):
+            nfo, kept = os.path.join(disk, NFO_MOVIE), self._path(f"{run.id}-nfo")
+            os.makedirs(kept, exist_ok=True)
+            with open(nfo, "rb") as f, open(os.path.join(kept, f"{film.id}.nfo"), "wb") as g:
+                g.write(f.read())
+                g.flush()
+                os.fsync(g.fileno())
+            os.remove(nfo)
+        try:
+            os.rmdir(disk)
+            run.undo["folders_removed"].append(folder)
+        except OSError:
+            self._leave(run, "folders_left", folder, "something else is in it")
+
+    def _wrote(self, relay_nfo):
+        """Whether Magnet made this .nfo."""
+        try:
+            with open(self.created_log) as f:
+                return any(json.loads(line).get("path") == relay_nfo for line in f if line.endswith("}\n"))
+        except (OSError, ValueError):
+            return False
+
+    def _undone(self, run):
+        files, folders = run.undo["left"], run.undo["folders_left"]
+        said = []
+        if files:
+            said.append(f"{_count(files, 'file')} could not go back: {_first(files)}.")
+        if folders:
+            said.append(f"{_count(folders, 'folder')} stayed: {_first(folders)}.")
+        if said:
+            attention_post(self.store, "organize-undo-left", "Undo left something where it is", " ".join(said), self.clock)
+        for key in ("organize-halted", "organize-plex") + (() if said else ("organize-undo-left",)):
+            attention_clear(self.store, key)
+        run.halt = run.lost = None
+        self._end(run, "undone")
+
+    def undo_offline(self, run_id):
+        """Undo without Plex and without waiting, for when the service can't do its own."""
+        run = self._to_undo(run_id)
+        if not self.nas_lock.try_take(f"undo of run {run.id}", HOLD_MIN):
+            raise ValueError(f"the NAS lock is held by {self.nas_lock.holder()}")
+        try:
+            if not self.pipeline_lock.try_take():
+                raise ValueError("the library's maintenance is running")
+            while run.todo:
+                self._all_back(run, self._next_back(run), always=True)
+                run.batch, run.slices = None, run.slices + 1
+            self._undone(run)
+        finally:
+            self.pipeline_lock.release()
+            self.nas_lock.release()
+        return run
 
     # -- letting go ------------------------------------------------------------------------
     def _close(self, run, keep_hold=False):
@@ -591,10 +806,14 @@ class Runner:
             attention_clear(self.store, "organize-pipeline-pending")
 
     def _halt(self, run, reason, film="", detail="", keep_hold=False):
+        if keep_hold and run.batch and run.undo is None:
+            run.lost = run.batch["tag"]
         self._close(run, keep_hold)
         run.halt = {"film": film, "reason": reason, "detail": detail}
         if reason != "stopped":
             undo = " Undo puts this run's films back." if run.films_moved else ""
+            if run.undo is not None:
+                undo = " Undo carries on where it stopped."
             trash = " Until then Plex's trash is not emptied." if keep_hold else ""
             attention_post(self.store, "organize-plex" if reason == "plex" else "organize-halted",
                            "Putting films in folders stopped", f"{detail}.{undo}{trash}", self.clock)
@@ -605,6 +824,14 @@ class Runner:
         self._save(run)
         said = f": {run.halt['detail'] or run.halt['reason']}" if run.halt else ""
         self.log(f"organizer run {run.id}: {state}, {run.films_moved} of {run.total} films moved{said}")
+
+
+def _count(things, name):
+    return f"{len(things)} {name}{'' if len(things) == 1 else 's'}"
+
+
+def _first(things):
+    return "; ".join(f"{x['path']} ({x['why']})" for x in things[:3]) + (" and more" if things[3:] else "")
 
 
 def _batches(films):
