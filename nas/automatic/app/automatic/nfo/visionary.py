@@ -2,9 +2,9 @@
 moves an existing library file or folder it did not ask for.
 
 Its state page is read once a run and the answer is kept here, because the Mac is a laptop: while it is away, the
-last answer stands, and a file that changed in the last hours may still be on its way from it. Visionary follows
-renames through their record (renames.py), so a folder it keeps records under is free to go once nothing is being
-uploaded into it."""
+last answer stands (six hours long where it would hold every folder), and a file that changed in the last hours may
+still be on its way from it. Visionary follows renames through their record (renames.py), so a folder it keeps
+records under is free to go once nothing is being uploaded into it."""
 import json
 import os
 import time
@@ -90,7 +90,9 @@ class Visionary:
     def busy(self, folder, files) -> str:
         """Why the folder stays as it is for now, or "". files: {name: when it changed}."""
         saved = self._saved()
-        if saved.get("unnamed") or _spellings(os.path.basename(folder.rstrip("/"))) & set(saved.get("shows") or ()):
+        # What would hold every folder counts only while it is news: a Mac can leave in that state for weeks.
+        fresh = self.clock() - (saved.get("at") or 0) < RECENT_S
+        if (saved.get("unnamed") and fresh) or _spellings(os.path.basename(folder.rstrip("/"))) & set(saved.get("shows") or ()):
             return "Visionary is uploading an episode"
         work = set(saved.get("files") or ())
         for name, changed in files.items():
@@ -103,6 +105,6 @@ class Visionary:
         if self.keyed(folder):
             if not self.follows:
                 return "Visionary keeps records under this name and can't follow it: RENAMES_COPY is not set"
-            if saved.get("stuck"):
+            if saved.get("stuck") and fresh:
                 return f"Visionary can't follow a rename now: {saved['stuck']}"
         return ""

@@ -141,6 +141,29 @@ class Answers(Base):
         self.assertTrue(again.keyed(SHOW) and again.busy("/queue/Disk2/Movies/Quiet Bay (2015)", {FILM: 0}))
         self.assertEqual(again.status(), {"on": True, "answered": False, "saved_at": saved})
 
+    def test_an_old_answer_no_longer_holds_every_folder(self):
+        unnamed = {"orchestrator": {"finishing": {"ep": "S09E09", "stage": "upload"}}}
+        stuck = {"keyed_folders": [SHOW], "renames": {"error": "line 3: no such volume"}}
+        for state in (unnamed, stuck):
+            self.now = 1_800_000_000.0
+            self.assertTrue(self.why(**state))
+            self.answer = OSError("no route")
+            self.now += RECENT_S - 60
+            self.v.refresh()
+            self.assertTrue(self.v.busy(SHOW, {EP: 0}), state)
+            self.now += 120
+            self.v.refresh()
+            self.assertEqual(self.v.busy(SHOW, {EP: 0}), "", state)
+            self.assertTrue(self.why(**state), "it says so again")
+
+    def test_an_old_answer_still_holds_the_files_and_shows_it_names(self):
+        name = os.path.basename(SHOW)
+        self.why(movies={"selected": {"items": [{"name": FILM}]}}, orchestrator={"finishing": {"series": name, "stage": "upload"}})
+        self.answer = OSError("no route")
+        self.now += 30 * 86400
+        self.v.refresh()
+        self.assertTrue(self.v.busy(SHOW, {EP: 0}) and self.v.busy("/queue/Disk2/Movies/Quiet Bay (2015)", {FILM: 0}))
+
     def test_a_page_that_lacks_what_is_read_here_counts_as_no_answer(self):
         self.why(keyed_folders=[SHOW])
         bad = [b"<html>", b"[]", b"null"]
