@@ -1,5 +1,6 @@
 """The gate's memory: what it decided about each torrent, and every transfer asked for."""
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -73,6 +74,19 @@ CREATE TABLE IF NOT EXISTS tags (        -- titles that must stay on the NAS, by
     looked REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (guid, reason)
 );
+CREATE TABLE IF NOT EXISTS decider_runs (    -- every request to the AI; after a year only its numbers stay
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL, night TEXT NOT NULL,           -- the owner's date
+    job TEXT NOT NULL, part TEXT NOT NULL DEFAULT '',
+    connection TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+    versions TEXT NOT NULL DEFAULT '{}',             -- of the guides and the form
+    text TEXT NOT NULL DEFAULT '',                   -- the fixed part, by its hash in decider_texts
+    why TEXT NOT NULL DEFAULT '',                    -- why it was of no use; '' = it was
+    dropped TEXT NOT NULL DEFAULT '[]',              -- what the check left out of a usable answer
+    tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0,
+    page TEXT, form TEXT, answer TEXT                -- answer NULL: a fault, nothing came back
+);
+CREATE TABLE IF NOT EXISTS decider_texts (hash TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS nfo_items (
     path TEXT PRIMARY KEY,           -- the .nfo file, relay path
     kind TEXT NOT NULL,              -- movie | show
@@ -495,6 +509,47 @@ class Store:
         """This account's plays of episodes, oldest first."""
         return self._rows("SELECT * FROM plays WHERE kind='episode' AND account_id=? AND guid<>'' AND watched_s>0 "
                           "ORDER BY at, id", (account,))
+
+    # -- what was asked of the AI ----------------------------------------------------------
+    def decider_run_add(self, *, text, versions, dropped=(), **fields):
+        """The new row's id. text: the fixed part, kept once."""
+        fields |= {"text": hashlib.sha256(text.encode()).hexdigest(), "versions": json.dumps(versions), "dropped": json.dumps(list(dropped))}
+        with self._lock:
+            with self._db:
+                self._db.execute("INSERT OR IGNORE INTO decider_texts VALUES (?,?)", (fields["text"], text))
+                return self._db.execute(f"INSERT INTO decider_runs ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})",
+                                        tuple(fields.values())).lastrowid
+
+    @staticmethod
+    def _run(row):
+        return {**row, "versions": json.loads(row["versions"]), "dropped": json.loads(row["dropped"])}
+
+    def decider_runs(self, job=None, since=0, limit=50):
+        """The newest first, without what was asked and answered."""
+        return [self._run(r) for r in self._rows(
+            "SELECT id, at, night, job, part, connection, model, versions, why, dropped, tokens_in, tokens_out, seconds FROM decider_runs "
+            "WHERE at>=? AND (? IS NULL OR job=?) ORDER BY id DESC LIMIT ?", (since, job, job, limit))]
+
+    def decider_run(self, run):
+        """One run whole, or None. What is older than a year has None for its texts."""
+        rows = self._rows("SELECT * FROM decider_runs WHERE id=?", (run,))
+        if not rows:
+            return None
+        text = self._rows("SELECT body FROM decider_texts WHERE hash=?", (rows[0]["text"],))
+        return {**self._run(rows[0]), "text": text[0]["body"] if text else None}
+
+    def decider_nights(self, limit, but):
+        """[(night, did it go well), ...], the newest first: something usable came, and it didn't end in a fault.
+        but: a job that is no part of a night."""
+        return [(r["night"], bool(r["good"] and not r["fault"])) for r in self._rows(
+            "SELECT n.night, n.good, r.answer IS NULL fault FROM (SELECT night, SUM(why='') good, MAX(id) last FROM decider_runs "
+            "WHERE job<>? GROUP BY night ORDER BY night DESC LIMIT ?) n JOIN decider_runs r ON r.id=n.last ORDER BY n.night DESC", (but, limit))]
+
+    def decider_trim(self, before):
+        with self._lock:
+            with self._db:
+                self._db.execute("UPDATE decider_runs SET page=NULL, form=NULL, answer=NULL WHERE at<? AND page IS NOT NULL", (before,))
+                self._db.execute("DELETE FROM decider_texts WHERE hash NOT IN (SELECT text FROM decider_runs WHERE page IS NOT NULL)")
 
     def tags(self):
         return [{**r, "folders": json.loads(r["folders"])} for r in self._rows("SELECT * FROM tags ORDER BY until, guid")]
