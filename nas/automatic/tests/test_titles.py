@@ -134,6 +134,52 @@ class Rows(Library):
         self.assertEqual((self.titles.rows(), self.titles._read), ([], {}))
 
 
+class Room(Library):
+    """What fills each volume."""
+
+    def setUp(self):
+        super().setUp()
+        self.disks = {"/queue/Disk2": (1, 1000 * GB, 400 * GB), "/queue/Disk3": (2, 500 * GB, 500 * GB)}     # device, size, free
+        self.titles.disk = lambda path: self.disks[path]
+
+    def test_each_volume_says_what_fills_it(self):
+        self.add(f"{OWN_FILMS}/{BAY}", a_film())
+        self.add(f"{OWN_SHOWS}/{SHOW}", a_show())
+        self.add(f"{FILMS}/Gullwing (2022)", a_film(title="Gullwing", year=2022, imdb="tt0000022", size=30 * GB))
+        self.assertEqual(self.titles.room(), [
+            {"path": "/queue/Disk2", "size": 1000 * GB, "free": 400 * GB, "movies": 20 * GB, "shows": 8 * GB, "visiting": 30 * GB, "other": 542 * GB},
+            {"path": "/queue/Disk3", "size": 500 * GB, "free": 500 * GB, "movies": 0, "shows": 0, "visiting": 0, "other": 0}])
+
+    def test_a_title_on_two_volumes_counts_on_each_for_what_lies_there(self):
+        self.add(f"{SHOWS}/{SHOW}", a_show(seasons=(2,)))
+        self.add(f"/queue/Disk3/TV-Shows/{SHOW}", a_show(seasons=(1,)))
+        self.disks["/queue/Disk3"] = (2, 500 * GB, 400 * GB)
+        self.assertEqual([(v["shows"], v["visiting"]) for v in self.titles.room()], [(0, 4 * GB), (4 * GB, 0)])
+
+    def test_a_disk_that_was_changed_just_now_never_shows_less_than_nothing(self):
+        self.add(f"{OWN_FILMS}/{BAY}", a_film())
+        self.disks["/queue/Disk2"] = (1, 1000 * GB, 990 * GB)
+        self.assertEqual(self.titles.room()[0]["other"], 0)
+
+    def test_a_volume_that_cannot_be_read_is_left_out(self):
+        def disk(path):
+            if path == "/queue/Disk2":
+                raise OSError("not mounted")
+            return self.disks[path]
+        self.titles.disk = disk
+        self.assertEqual([v["path"] for v in self.titles.room()], ["/queue/Disk3"])
+
+    def test_two_paths_on_one_disk_are_one_volume(self):
+        self.disks["/queue/Disk3"] = self.disks["/queue/Disk2"]
+        self.assertEqual([v["path"] for v in self.titles.room()], ["/queue/Disk2"])
+
+    def test_the_real_disk_is_asked_where_the_volume_is_seen_here(self):
+        os.makedirs(self.paths.to_disk("/queue/Disk2"))
+        got = Titles(self.ctx).room()
+        self.assertEqual([v["path"] for v in got], ["/queue/Disk2"], "the other one isn't there")
+        self.assertGreater(got[0]["size"], got[0]["free"])
+
+
 class Route(Library):
     def setUp(self):
         super().setUp()
@@ -166,9 +212,16 @@ class Route(Library):
         self.assertEqual((status, len(json.loads(body)["titles"])), (200, 2))
         self.assertNotEqual(new["ETag"], headers["ETag"])
 
+    def test_the_room_has_a_route_of_its_own(self):
+        self.api.titles = self.titles
+        self.titles.disk = lambda path: (path, 100 * GB, 40 * GB)
+        status, _, body = self.get("/v1/room")
+        self.assertEqual((status, [(v["path"], v["free"]) for v in json.loads(body)["volumes"]]),
+                         (200, [("/queue/Disk2", 40 * GB), ("/queue/Disk3", 40 * GB)]))
+
     def test_only_with_the_token(self):
         self.api.titles = self.titles
         self.assertEqual(self.get("/v1/titles", token="no")[0], 401)
 
     def test_without_nfo_files_there_is_no_such_list(self):
-        self.assertEqual(self.get("/v1/titles")[0], 404)
+        self.assertEqual((self.get("/v1/titles")[0], self.get("/v1/room")[0]), (404, 404))

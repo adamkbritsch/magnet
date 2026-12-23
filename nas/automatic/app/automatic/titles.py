@@ -1,5 +1,6 @@
 """Every title that is on the NAS, once, for Magnet's screens. Read-only: what a screen says is worked out here, so the Mac shows it as it
 is. The .nfo files say what a title is; one is read again only after the writer has changed it."""
+import os
 import re
 import threading
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from .nfo.redo import _made_here
 from .sorter import _is_automated_folder
 
 STAYING, VISITING = "staying", "visiting"       # in the owner's own folder, or in an automated one
+SHELVES = {"movie": "movies", "show": "shows"}
 _FOLDER = re.compile(r"(.*?) \((\d{4})\)")
 
 
@@ -35,6 +37,14 @@ def _summary(doc, folder):
     return Summary(doc.title, doc.year, editions.pop() if len(editions) == 1 else "", tuple(f"{i.type}://{i.value}" for i in doc.ids if i.value),
                    sum({e.file: e.size or 0 for e in here}.values()), bool(here),
                    any(e.made_from and e.made_from.by == "visionary" or _made_here(e) for e in here))
+
+
+def _home(folder):
+    return VISITING if _is_automated_folder(folder.rsplit("/", 1)[0]) else STAYING
+
+
+def _volume(folder):
+    return "/".join(folder.split("/")[:3])
 
 
 class Titles:
@@ -86,10 +96,36 @@ class Titles:
         return sorted(map(self._row, self._together()), key=lambda r: (r["title"].casefold(), r["year"] or 0, r["edition"], r["id"]))
 
     def _row(self, group):
-        home = lambda item: VISITING if _is_automated_folder(item["path"].rsplit("/", 1)[0]) else STAYING
-        group = sorted(group, key=lambda one: (home(one[0]) != STAYING, one[0]["path"]))
+        group = sorted(group, key=lambda one: (_home(one[0]["path"]) != STAYING, one[0]["path"]))
         (first, s), folders = group[0], [item["path"] for item, _ in group]
         sizes = [x.size for _, x in group if x.size is not None]
         return {"id": folders[0], "folders": folders, "kind": first["kind"], "title": s.title, "year": s.year, "edition": s.edition,
-                "home": home(first), "volume": "/".join(folders[0].split("/")[:3]), "size": sum(sizes) if sizes else None,
+                "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None,
                 "made": any(x.made for _, x in group)}
+
+    # -- the room --------------------------------------------------------------------------
+    def disk(self, path):
+        """(its device, its size, what is free) of the disk a volume lies on."""
+        here = self.ctx.paths.to_disk(path)
+        st = os.statvfs(here)
+        return os.stat(here).st_dev, st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+
+    def room(self):
+        """What fills each volume, in bytes: the films and shows that stay, those that visit, and everything else. One that can't be read is
+        left out, and so is a second path to the same disk."""
+        filled, seen, out = {}, set(), []
+        for item, s in self._summaries():
+            shelf = "visiting" if _home(item["path"]) == VISITING else SHELVES[item["kind"]]
+            by = filled.setdefault(_volume(item["path"]), {})
+            by[shelf] = by.get(shelf, 0) + (s.size or 0)
+        for path in sorted(self.ctx.paths.relay_map):
+            try:
+                device, size, free = self.disk(path)
+            except OSError:
+                continue
+            if device in seen:
+                continue
+            seen.add(device)
+            by = {k: filled.get(path, {}).get(k, 0) for k in ("movies", "shows", "visiting")}
+            out.append({"path": path, "size": size, "free": free, **by, "other": max(0, size - free - sum(by.values()))})
+        return out

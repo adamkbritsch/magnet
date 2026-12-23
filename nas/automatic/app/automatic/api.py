@@ -1405,6 +1405,8 @@ def make_handler(api):
                     return self._json(200, api.post_attention(body))
                 if method == "GET" and path == "/v1/titles" and api.titles:
                     return self._changed({"titles": api.titles.rows()})
+                if method == "GET" and path == "/v1/room" and api.titles:
+                    return self._changed({"volumes": api.titles.room()})
                 if method == "GET" and path == "/v1/library":
                     return self._json(200, api.library())
                 if method == "POST" and path == "/v1/follow":
