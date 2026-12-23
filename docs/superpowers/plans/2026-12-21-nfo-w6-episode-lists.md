@@ -75,6 +75,10 @@ These come from the design and master plan as they stand now. Where an older lin
 - Each list says whether its show has ended (`EpisodeList.ended`): its source says so, and no air date is still to
   come. Any other status counts as running; `None` is a list kept before this was asked. A running show is asked for
   daily, an ended one (or one neither source knows) weekly. The first tick after the update makes every list due once.
+- Sonarr can have another show of the same name in a folder. `same_show(series, doc)` decides everywhere its series is
+  looked up by folder: one id both have must agree; with none to compare, the title and the year must both agree.
+- A list that changes takes back what the one before it wrote: its titles and dates, and the entries made from it that
+  the new one lacks. What was set by hand, and what a file that was here left, stays. (`was` in the kept list.)
 
 ## Review Focus
 

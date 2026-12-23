@@ -14,7 +14,7 @@ from unittest import mock
 
 from automatic.nfo import queue
 from automatic.nfo.magnets import public_magnet
-from automatic.nfo.doc import MovieDoc
+from automatic.nfo.doc import MovieDoc, ShowDoc
 from automatic.nfo.paths import Paths, Roots
 from automatic.api import API, make_handler
 from automatic.nfo.doc import MadeFrom, read_doc
@@ -88,7 +88,7 @@ class Endpoints(unittest.TestCase):
         self.lib = FakeLibrary()
         self.writer = NfoWriter(self.store, self.roots, None, None, lambda m: None, paths=self.paths)
         self.imdb = {}
-        self.nfo = Nfo(self.ctx, env_rename=False, series_imdb=lambda target: self.imdb.get(target, ""))
+        self.nfo = Nfo(self.ctx, env_rename=False, series_imdb=lambda target, doc: self.imdb.get(target, ""))
         gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""),
                                      known={})
         self.api = API(gate, None, self.store, "tok", ("/downloads/", "/seedbox/downloads/"), log=lambda m: None)
@@ -425,10 +425,13 @@ class Endpoints(unittest.TestCase):
         class FakeSonarr:
             def get(self, path, **params):
                 calls.append(path)
-                return [{"path": "/tv/Example Show", "imdbId": "tt0000002"}, {"path": "/tv/Other", "imdbId": ""}]
+                return [{"path": "/tv/Example Show", "title": "Example Show", "year": 2009, "imdbId": "tt0000002"},
+                        {"path": "/tv/Other", "title": "Example Show", "year": 2009, "imdbId": ""}]
         paths = types.SimpleNamespace(from_sonarr=lambda p: p.replace("/tv/", f"{TV}/"))
         look = sonarr_imdb(FakeSonarr(), paths, clock=lambda: 0.0)
-        self.assertEqual((look(f"{TV}/Example Show"), look(f"{TV}/Other"), look(f"{TV}/Missing")), ("tt0000002", "", ""))
+        doc = ShowDoc(title="Example Show", year=2009)
+        self.assertEqual([look(f"{TV}/{t}", doc) for t in ("Example Show", "Other", "Missing")], ["tt0000002", "", ""])
+        self.assertEqual(look(f"{TV}/Example Show", ShowDoc(title="Example Show", year=1999)), "", "another show of that name")
         self.assertEqual(calls, ["series"], "one series list per 10 minutes")
 
     def test_posted_attention_items_show_and_clear(self):
@@ -632,7 +635,7 @@ class Startup(unittest.TestCase):
         self.assertIs(started[1][1]["finder"], sorter.torrent_for)
         writer = targets[0].__self__
         self.assertEqual(writer.created_log, os.path.join(tmp, "nfo-created.jsonl"), "G1's rollback list")
-        self.assertEqual((writer.series(f"{TV}/Example Show"), asked), (None, ["series"]), "Sonarr is asked who a show is")
+        self.assertEqual((writer.series(f"{TV}/Example Show", ShowDoc()), asked), (None, ["series"]), "Sonarr is asked who a show is")
         here = f"{MOVIES}/Quiet Bay (2015)"
         self.assertEqual(writer.moving([here]), "")
         jobs.append({"src": here, "dest_dir": "/queue/Disk2/movies-automated"})

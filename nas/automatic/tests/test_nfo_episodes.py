@@ -6,9 +6,9 @@ import os
 import unittest
 from dataclasses import replace
 
-from automatic.nfo.doc import Episode, MadeFrom, Quality, Season, ShowDoc, derive
+from automatic.nfo.doc import Episode, MadeFrom, Quality, Season, ShowDoc, UniqueId, derive
 from automatic.nfo.episodes import (EpisodeList, Held, Listed, ListUnavailable, TVMaze, align, apply_list, from_sonarr,
-                                    from_tvmaze)
+                                    from_tvmaze, same_show)
 from automatic.nfo.release import parse_release
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "tvmaze")
@@ -166,6 +166,28 @@ def on_nas(key, title="", aired="", file=""):
     if key[0] != "S":
         return Held(None, None, key, title, aired, file or f"{key}.mkv")
     return Held(int(key[1:3]), int(key[4:]), "", title, aired, file or f"{key}.mkv")
+
+
+class SameShow(unittest.TestCase):
+    def same(self, series, title="Example Show", year=2009, **ids):
+        return same_show(series, ShowDoc(title=title, year=year, ids=[UniqueId(t, v) for t, v in ids.items()]))
+
+    def test_an_id_both_have_decides(self):
+        series = {"title": "Example Show", "year": 2009, "tvdbId": 99, "imdbId": "tt9900001", "tmdbId": 0}
+        self.assertTrue(self.same(series, title="Another Name", year=1990, tvdb="99"))
+        self.assertTrue(self.same(series, tvdb="100", imdb="tt9900001"), "one that agrees is enough")
+        self.assertFalse(self.same(series, tvdb="100"), "the same name and year, but another show")
+        self.assertFalse(self.same(series, tvdb="100", imdb="tt9900002"))
+
+    def test_with_no_id_to_compare_title_and_year_must_both_agree(self):
+        series = {"title": "The Example Show (2009)", "year": 2009, "tvdbId": 99}
+        self.assertTrue(self.same(series, imdb="tt9900001"), "Sonarr has no IMDb id for it")
+        self.assertTrue(self.same(series, year=2010), "a year one off is the same show")
+        self.assertFalse(self.same(series, year=2004), "the same name, another year")
+        self.assertFalse(self.same(series, title="Example Show Two"))
+        self.assertFalse(self.same(series, year=None))
+        self.assertFalse(self.same({"title": "", "year": 2009}, title=""))
+        self.assertTrue(self.same({"title": "42", "year": 2009}, title="42"), "a show can be named by a number")
 
 
 class Align(unittest.TestCase):
@@ -460,6 +482,31 @@ class Apply(unittest.TestCase):
         doc = show(ep("S01E01"), ep("S01E07", on_nas=False), ep("S01E08", on_nas=False, release="Example.Show.S01E08-GRP"))
         apply_list(doc, aired("S01E01"), TODAY)
         self.assertEqual(self.off(doc), {"S01E07": "unconfirmed", "S01E08": "unconfirmed"})
+
+    def test_a_changed_list_replaces_what_the_last_one_said(self):
+        last = listing(row("S01E01", "TBA", "2011-01-03"), row("S01E02", "Alpha", "2011-01-10"), row("S01E03", "Bravo", "2011-01-17"),
+                       row("S01E04", "Charlie", "2011-01-24"))
+        doc = show(ep("S01E01"), ep("S01E02-E03"), ep("S01E04"))
+        apply_list(doc, last, TODAY)
+        self.entry(doc, "S01E04").title = "By hand"
+        new = listing(row("S01E01", "Arrival", "2011-01-04"), row("S01E02", "Alpha", "2011-01-10"), row("S01E03", "Delta", "2011-01-17"),
+                      row("S01E04", "Echoes", "2011-01-25"))
+        apply_list(doc, new, TODAY, was=last.episodes)
+        self.assertEqual([(e.title, e.aired) for s in doc.seasons for e in s.episodes],
+                         [("Arrival", "2011-01-04"), ("Alpha / Delta", "2011-01-10"), ("By hand", "2011-01-25")])
+
+    def test_an_entry_made_from_the_last_list_goes_when_the_new_one_lacks_it(self):
+        last = aired("S01E01", "S01E02", "S01E03", "S01E04", "S01E05")
+        doc = show(ep("S01E01"), ep("S01E04", on_nas=False, release="Example.Show.S01E04-GRP"), ep("S01E07", on_nas=False))
+        apply_list(doc, last, TODAY)
+        self.assertEqual(sorted(self.off(doc)), ["S01E02", "S01E03", "S01E04", "S01E05", "S01E07"])
+        doc.seasons[0].episodes.append(replace(ep("S01E09", on_nas=False), key="a note"))
+        self.entry(doc, "S01E02").title = "By hand"
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY, pins={"S01E05": ""}, was=last.episodes)
+        self.assertEqual((self.off(doc).pop("a note"), self.entry(doc, "S01E02").title), ("unconfirmed", "By hand"))
+        doc.seasons[0].episodes = [e for e in doc.seasons[0].episodes if e.key != "a note"]
+        self.assertEqual(self.off(doc), {"S01E02": "", "S01E04": "unconfirmed", "S01E05": "", "S01E07": "unconfirmed"},
+                         "what a file here left, what was set by hand and what no list gave stay")
 
     def test_a_removed_file_keeps_its_own_quality(self):
         doc = show(ep("S01E01"), ep("S01E02", WEB, on_nas=False, release="Example.Show.S01E02-GRP"))

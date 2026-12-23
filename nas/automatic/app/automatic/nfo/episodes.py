@@ -180,12 +180,39 @@ class Held:
         return self.date or episode_key(self.season, (self.number,), None)
 
 
-def _plain(title):
-    """A title to compare: no case, accents, punctuation or leading article; "" when it is no title."""
-    t = "".join(c for c in unicodedata.normalize("NFKD", title or "") if not unicodedata.combining(c))
+def _letters(name):
+    """A name to compare: no case, accents, punctuation or leading article."""
+    t = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))
     t = re.sub(r"^(?:the|an?)\s+", "", t.casefold().replace("&", " and ").strip())
-    t = "".join(c for c in t if c.isalnum())
+    return "".join(c for c in t if c.isalnum())
+
+
+def _plain(title):
+    """An episode's title to compare; "" when it is no title."""
+    t = _letters(title)
     return "" if NO_TITLE.fullmatch(t) else t
+
+
+def _both_ids(series, doc):
+    """[(kind, the document's id, Sonarr's)] for every kind of id both have."""
+    ids = {"tvdb": series.get("tvdbId"), "imdb": series.get("imdbId"), "tmdb": series.get("tmdbId")}
+    return [(i.type, str(i.value), str(ids[i.type])) for i in doc.ids if i.value and ids.get(i.type)]
+
+
+def another_show(series, doc):
+    """What a log says of a series that same_show refused."""
+    ids = ", ".join(f"{kind} {theirs} and not {ours}" for kind, ours, theirs in _both_ids(series, doc))
+    return f"{series.get('title')} ({series.get('year')}), {ids or 'with no id to compare'}"
+
+
+def same_show(series, doc):
+    """Whether one of Sonarr's series is this document's show; Sonarr can have another of the same name in its folder.
+    An id both have decides. With none to compare, the title and the year must both agree."""
+    both = _both_ids(series, doc)
+    if both:
+        return any(ours == theirs for _, ours, theirs in both)
+    ours, theirs = (_letters(re.sub(r"\s*\([^()]*\)\s*$", "", t or "")) for t in (doc.title, series.get("title")))
+    return bool(ours and ours == theirs and doc.year and series.get("year") and abs(doc.year - series["year"]) <= 1)
 
 
 def _days_apart(a, b):
@@ -361,11 +388,34 @@ def _describe(e, rows, target=None):
         e.quality = target
 
 
-def apply_list(doc, lst, today, pins=None, others=(), carries=True, away=False):
+def _forget(doc, was, lst, pins):
+    """What the list before this one said goes, so that this one's word is taken: the titles, dates and numbers it
+    gave, and the entries made from it that this one lacks. What was set by hand stays."""
+    before, now = {}, {n for r in lst.episodes for n in _numbers(r.key)}
+    for r in was:
+        for n in _numbers(r.key):
+            before.setdefault(n, []).append(r)
+    for e in _entries(doc) + doc.extras:
+        rows = [r for n in sorted(_numbers(e.key)) for r in before.get(n, ())]
+        if rows:
+            said = Episode(key=e.key)
+            _describe(said, rows)
+            for name in ("title", "aired", "abs"):
+                if getattr(e, name) == getattr(said, name):
+                    setattr(e, name, "")
+
+    def dropped(e):
+        ns = _numbers(e.key)
+        return _made_here(e) and e.key not in pins and ns and all(n in before and n not in now for n in ns)
+    for s in doc.seasons:
+        s.episodes = [e for e in s.episodes if not dropped(e)]
+
+
+def apply_list(doc, lst, today, pins=None, others=(), carries=True, away=False, was=()):
     """Bring a show's entries off the NAS in line with its episode list; the files' own entries keep all they
     have. `others` are the same show's documents in the other TV roots; only the one that `carries` them has the
     missing entries, beside what each still says of its own files that are gone. away: the show is offloaded, or
-    on its way back, so nothing of it is missing."""
+    on its way back, so nothing of it is missing. was: the episodes of the list before this one, where it differed."""
     doc.episode_list = lst.source if lst else "none"
     if away:
         for e in _entries(doc):
@@ -377,6 +427,7 @@ def apply_list(doc, lst, today, pins=None, others=(), carries=True, away=False):
     elif lst is None:
         return
     else:
+        _forget(doc, was, lst, pins or {})
         _apply(doc, lst, today, pins or {}, others, carries)
     doc.seasons = [s for s in doc.seasons if s.episodes]
 

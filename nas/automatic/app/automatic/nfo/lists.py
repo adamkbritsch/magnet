@@ -12,8 +12,8 @@ from ..sonarr import SonarrError
 from ..sorter import _is_automated_folder
 from . import queue
 from .doc import NfoUnreadable, render
-from .episodes import (EpisodeList, Held, Listed, ListUnavailable, _numbers, aired_by, align, apply_list, from_sonarr,
-                       from_tvmaze, unnumbered)
+from .episodes import (EpisodeList, Held, Listed, ListUnavailable, _numbers, aired_by, align, another_show, apply_list,
+                       from_sonarr, from_tvmaze, same_show, unnumbered)
 from .units import key_parts
 
 CHECK_EVERY_DAYS = 7            # a show that has ended, or that neither source knows; one that runs, every day
@@ -69,6 +69,7 @@ class Lists:
     def __init__(self, ctx, sonarr, tvmaze, every_days=CHECK_EVERY_DAYS):
         self.ctx, self.store, self.sonarr, self.tvmaze = ctx, ctx.store, sonarr, tvmaze
         self.every_s = every_days * DAY_S
+        self._refused = set()           # folders where Sonarr has another show, once the log says so
 
     # ---- what is kept ------------------------------------------------------------------------
     def get(self, target):
@@ -86,6 +87,13 @@ class Lists:
         return EpisodeList(row["source"], body["fetched"], body["usual_runtime"],
                            tuple(Listed(**e) for e in body["episodes"]), body.get("ended"))
 
+    @staticmethod
+    def _was(row, rows):
+        """The episodes of the list before the one with these rows, where it said otherwise: the .nfo may still say it."""
+        kept = json.loads(row["body"]) if row and row["body"] else {}
+        said = lambda es: [(e["key"], e["title"], e["aired"], e["abs"]) for e in es]
+        return kept.get("was", []) if not kept or said(kept["episodes"]) == said(rows) else kept["episodes"]
+
     # ---- what the writer calls ---------------------------------------------------------------
     def apply(self, target, doc):
         """Bring the show's entries off the NAS in line with its list, what was set by hand first."""
@@ -100,11 +108,12 @@ class Lists:
         fetched = bool(row and row["fetched"])
         if not (fetched or away or doc.cuts):
             return                              # not asked for yet
-        was = doc.episode_list
+        source = doc.episode_list
+        was = tuple(Listed(**e) for e in json.loads(row["body"]).get("was", ())) if fetched and row["body"] else ()
         apply_list(doc, self._list(row) if fetched else None, aired_by(self.ctx.clock()),
-                   pins, tuple(others.values()), self._carries(target, others), away)
+                   pins, tuple(others.values()), self._carries(target, others), away, was)
         if not fetched:
-            doc.episode_list = was
+            doc.episode_list = source
 
     def _pin(self, target, doc, row):
         """An entry off the NAS that says other than what Magnet wrote last was set by hand: that stays until its
@@ -248,7 +257,13 @@ class Lists:
             self._later(target)                 # its .nfo, or one of its other folders', can't be read now
             return False
         ids = {"tvdb": _id(doc, "tvdb"), "imdb": _id(doc, "imdb")}
-        mine = series[0].get(target) or series[1].get(ids["tvdb"])
+        mine = series[0].get(target)
+        if mine and not same_show(mine, doc):
+            if target not in self._refused:
+                self._refused.add(target)
+                self.ctx.log(f"nfo: Sonarr has another show in {target}: {another_show(mine, doc)}")
+            mine = None
+        mine = mine or series[1].get(ids["tvdb"])
         source, now = "Sonarr" if mine else "TVmaze", self.ctx.clock()
         if source in down:
             return False
@@ -269,8 +284,9 @@ class Lists:
         if lst is not None:
             rows = [replace(r, file=r.file and (self.ctx.paths.from_sonarr(r.file) or r.file)) for r in lst.episodes]
             lst = align(replace(lst, episodes=tuple(rows)), held)
+            kept = [{**asdict(r), "file": at.get(r.key, "")} for r in lst.episodes]
             body = json.dumps({"fetched": lst.fetched, "usual_runtime": lst.usual_runtime, "ended": lst.ended,
-                               "episodes": [{**asdict(r), "file": at.get(r.key, "")} for r in lst.episodes],
+                               "episodes": kept, "was": self._was(self.store.nfo_list(target), kept),
                                "held": sorted({h.key for h in held}), "unnumbered": sorted(loose.values())})
         due = now + (self.every_s if lst is None or lst.ended else DAY_S)
         self.store.nfo_list_set(target, source=lst.source if lst else "none", fetched=now, due=due, body=body)

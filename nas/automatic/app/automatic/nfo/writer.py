@@ -319,7 +319,7 @@ class NfoWriter:
         self.streaming = streaming      # someone is watching on Plex: the backlog's writes wait
         self.clock, self.batch_folders, self.plex_calls, self.rename = clock, batch_folders, plex_calls, rename
         self.paths = paths              # relay path -> the container's path; None: they are the same
-        self.series = series or (lambda target: None)       # a show's folder -> Sonarr's series record
+        self.series = series or (lambda target, doc: None)  # (a show's folder, its document) -> Sonarr's series record
         self.moving = moving or (lambda paths: "")          # why a move has a hand in one of these folders, or ""
         self.lists = lists              # lists.Lists: every show's episode list, or None
         self._gone = set()
@@ -987,11 +987,11 @@ class NfoWriter:
                 doc.ids = _unique_ids(streams.show_guids) or doc.ids
         if not doc.ids:
             try:
-                s = self.series(o.target) or {}
+                s = self.series(o.target, ShowDoc(title=doc.title or name, year=doc.year or year)) or {}
             except Exception as e:                      # Sonarr may be paused: the folder's name for now
                 self.log(f"nfo: Sonarr does not say what {o.target} is: {e}")
                 s = {}
-            if s.get("title") and _near(year, s.get("year")):
+            if s:
                 doc.title, doc.year = _show_name(s["title"])[0], s.get("year") or year
                 doc.ids = _unique_ids(f"{t}://{s[k]}" for t, k in (("imdb", "imdbId"), ("tmdb", "tmdbId"),
                                                                     ("tvdb", "tvdbId")) if s.get(k))

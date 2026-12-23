@@ -10,12 +10,13 @@ from typing import Any, Callable
 from . import levers, queue
 from .check import META_FIRST_KEY
 from .constants import NFO_MOVIE, NFO_SHOW
-from .doc import MovieDoc, read_doc
+from .doc import MovieDoc, ShowDoc, read_doc
+from .episodes import same_show
 from .magnets import public_magnet
 from .match import match
 from .release import parse_release
 from .watch import NfoHooks
-from .writer import _all_entries, _link_units, attention_clear, attention_post
+from .writer import _all_entries, _link_units, _show_name, attention_clear, attention_post
 
 NOTE_FIELDS = {"moved": ("from", "to"), "arrived": ("path",), "removed": ("path",),
                "expect": ("src", "dest_dir", "hash")}
@@ -77,7 +78,7 @@ class Nfo:
         """checks: W4's searches and link checks run on this NAS (NFO_CHECK); without them nothing can be asked for now."""
         self.ctx, self.env_rename, self.checks = ctx, bool(env_rename), bool(checks)
         self.hooks = hooks or NfoHooks(ctx.store, ctx.roots, ctx.paths, ctx.log)
-        self.series_imdb = series_imdb     # show folder -> "tt..." from Sonarr's series record, or None
+        self.series_imdb = series_imdb     # (show folder, its document) -> "tt..." from Sonarr's series record, or None
 
     # -- settings ------------------------------------------------------------------------
     def settings(self):
@@ -347,7 +348,8 @@ class Nfo:
         imdb = next((u.value for u in doc.ids if u.type == "imdb" and u.value), "") if doc else ""
         if not imdb and self.series_imdb:
             try:
-                imdb = self.series_imdb(target) or ""
+                title, year = _show_name(target)
+                imdb = self.series_imdb(target, doc or ShowDoc(title=title, year=year)) or ""
             except Exception as e:
                 self.ctx.log(f"nfo: Sonarr's IMDb id for {target}: {e}")
         return dict(item, imdb=imdb) if imdb else item
@@ -360,17 +362,17 @@ def live_held() -> bool:
 
 
 def sonarr_imdb(sonarr, paths, clock=time.time, ttl=600):
-    """show folder (relay path) -> Sonarr's imdbId for it, "" when it has none."""
+    """(show folder as a relay path, its document) -> Sonarr's imdbId for it, "" when it has none."""
     look = sonarr_series(sonarr, paths, clock, ttl)
-    return lambda target: (look(target) or {}).get("imdbId") or ""
+    return lambda target, doc: (look(target, doc) or {}).get("imdbId") or ""
 
 
 def sonarr_series(sonarr, paths, clock=time.time, ttl=600):
-    """show folder (relay path) -> Sonarr's series record for it, or None; the series list is read
-    at most once every `ttl` seconds."""
+    """(show folder as a relay path, its document) -> Sonarr's series record for it; None when Sonarr has none there,
+    or another show (same_show). The series list is read at most once every `ttl` seconds."""
     cache = {"at": None, "by": {}}
 
-    def look(target):
+    def look(target, doc):
         if cache["at"] is None or clock() - cache["at"] > ttl:
             by = {}
             for s in sonarr.get("series") or []:
@@ -378,5 +380,6 @@ def sonarr_series(sonarr, paths, clock=time.time, ttl=600):
                 if relay:
                     by[relay.rstrip("/")] = s
             cache.update(at=clock(), by=by)
-        return cache["by"].get(target.rstrip("/"))
+        s = cache["by"].get(target.rstrip("/"))
+        return s if s and same_show(s, doc) else None
     return look

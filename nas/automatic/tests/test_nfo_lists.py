@@ -33,9 +33,10 @@ class FakeSonarr:
     def __init__(self):
         self.series, self.episodes, self.calls, self.down = [], {}, [], set()
         self.files, self.aired = {}, {}         # {(season, number): its file's path}, {(season, number): its air date}
+        self.titles = {}                        # {(season, number): its title}
 
     def add(self, id, tvdb, path, *episodes):
-        self.series.append({"id": id, "tvdbId": tvdb, "title": "Example Show", "path": path, "runtime": 44,
+        self.series.append({"id": id, "tvdbId": tvdb, "title": "Example Show", "year": 2009, "path": path, "runtime": 44,
                             "status": "ended"})
         self.episodes[id] = list(episodes)
 
@@ -47,7 +48,7 @@ class FakeSonarr:
             return self.series
         if path == "episodefile":
             return [{"id": 100 * s + n, "path": f} for (s, n), f in self.files.items()]
-        return [{"seasonNumber": s, "episodeNumber": n, "title": f"T {s}x{n}", "airDate": self.aired.get((s, n), "2011-01-03"),
+        return [{"seasonNumber": s, "episodeNumber": n, "title": self.titles.get((s, n), f"T {s}x{n}"), "airDate": self.aired.get((s, n), "2011-01-03"),
                  "runtime": 44, "episodeFileId": 100 * s + n if (s, n) in self.files else 0}
                 for s, n in self.episodes[params["seriesId"]]]
 
@@ -169,6 +170,59 @@ class Refresh(Base):
         self.sonarr.add(7, 100001, "/auto/Example Show", (1, 1), (1, 2))
         self.refresh()
         self.assertEqual((self.doc().episode_list, self.tvmaze.calls), ("sonarr", []))
+
+    def test_another_show_sonarr_has_in_the_folder_is_not_its_list(self):
+        self.put(SHOW, ep("S01E01"))
+        self.sonarr.add(7, 999, "/tv/Example Show", (1, 1), (1, 2), (1, 3))         # the same name, another show
+        self.sonarr.series[0]["imdbId"] = "tt9900009"
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        self.assertEqual((self.doc().episode_list, self.off()), ("tvmaze", {"S01E02": ""}))
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual([m for m in self.log if "another show" in m],
+                         [f"nfo: Sonarr has another show in {SHOW}: Example Show (2009), tvdb 999 and not 100001"], "said once")
+        self.sonarr.add(8, 100001, "/auto/Example Show", (1, 1))
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual((self.doc().episode_list, self.off()), ("sonarr", {}), "the right one, wherever Sonarr has it")
+
+    def test_a_show_with_no_id_to_compare_takes_sonarrs_list_only_when_title_and_year_agree(self):
+        for ids, theirs, source in (([], {}, "sonarr"), ([], {"year": 2001}, "none"), ([], {"title": "Another Show"}, "none"),
+                                    ([UniqueId("imdb", "tt9900001")], {}, "sonarr"),
+                                    ([UniqueId("imdb", "tt9900001")], {"imdbId": "tt9900002"}, "none")):
+            with self.subTest(ids=ids, theirs=theirs):
+                self.put(SHOW, ep("S01E01"), tvdb="")
+                doc = self.doc()
+                doc.ids = ids
+                self.save(SHOW, doc)
+                self.sonarr.series.clear()
+                self.sonarr.add(7, 999, "/tv/Example Show", (1, 1), (1, 2))
+                self.sonarr.series[0].update(theirs)
+                self.now += 8 * DAY
+                self.refresh()
+                self.assertEqual(self.store.nfo_list(SHOW)["source"], source)
+        self.assertEqual([m.split(": ", 2)[2] for m in self.log if "another show" in m],
+                         ["Example Show (2001), with no id to compare"], "once a folder")
+
+    def test_what_another_shows_list_wrote_goes_once_the_right_one_is_in(self):
+        self.put(SHOW, ep("S01E01"), tvdb="100001")
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1), (1, 2), (1, 3))
+        self.sonarr.titles[1, 1], self.sonarr.aired[1, 1] = "Of the other show", "2010-05-05"
+        self.refresh()
+        said = lambda: next((e.title, e.aired) for s in self.doc().seasons for e in s.episodes if e.on_nas)
+        self.assertEqual((said(), sorted(self.off())), (("Of the other show", "2010-05-05"), ["S01E02", "S01E03"]))
+        self.sonarr.series[0]["tvdbId"] = 999
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual((said(), self.off(), self.counts()["n"]), (("T 1x1", "2011-01-03"), {"S01E02": ""}, 1))
+        body = self.store.nfo_list(SHOW)["body"]
+        self.now += 8 * DAY
+        self.lists.tick()
+        self.writer.tick()
+        self.assertEqual(json.loads(self.store.nfo_list(SHOW)["body"])["was"], json.loads(body)["was"],
+                         "kept while nothing changes: the writer may not have come to it yet")
 
     def test_stale_lists_refresh_and_queue_an_episodes_row(self):
         self.put(SHOW, ep("S01E01"))

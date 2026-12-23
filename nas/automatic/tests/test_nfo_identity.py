@@ -14,6 +14,7 @@ from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.plexinfo import PlexLibrary
 from automatic.nfo.release import parse_release
 from automatic.nfo.search import _unit, query_for
+from automatic.nfo.episodes import same_show
 from automatic.nfo.service import Nfo, sonarr_series
 from automatic.nfo.writer import NfoWriter, _same_name, show_mark
 from automatic.store import Store
@@ -33,8 +34,12 @@ class Base(unittest.TestCase):
         self.paths = Paths({"/queue/Disk2": os.path.join(self.tmp, "Disk2")}, {}, None)
         self.now, self.lib, self.series, self.moving = 1_800_000_000.0, FakeLibrary(), {}, ""
         self.w = NfoWriter(self.store, lambda: Roots([MOVIES, MOVIES_A], [TV]), self.lib, None, lambda m: None,
-                           clock=lambda: self.now, paths=self.paths, series=lambda t: self.series.get(t),
+                           clock=lambda: self.now, paths=self.paths, series=self.of_sonarr,
                            moving=lambda paths: self.moving)
+
+    def of_sonarr(self, target, doc):
+        s = self.series.get(target)
+        return s if s and same_show(s, doc) else None
 
     def arrive(self, target, name, got, season=""):
         rel = f"{season}/{name}" if season else name
@@ -83,6 +88,11 @@ class Shows(Base):
         self.series[t] = {"title": "Example Show (2015)", "year": 2015, "imdbId": "tt0000009", "tvdbId": 99, "tmdbId": 0}
         self.assertEqual(self.show("Example Show (2015)", "", None, ()),
                          ("Example Show", 2015, [("imdb", "tt0000009", "true"), ("tvdb", "99", "")]))
+
+    def test_another_show_sonarr_has_in_the_folder_gives_no_ids(self):
+        t = f"{TV}/Example Show (2015)"
+        self.series[t] = {"title": "Example Show", "year": 1999, "imdbId": "tt0000009", "tvdbId": 99}
+        self.assertEqual(self.show("Example Show (2015)", "", None, ()), ("Example Show", 2015, []))
 
     def test_the_folder_name_is_the_last_resort_and_never_replaces_a_match(self):
         self.assertEqual(self.show("Example Show (2015)", "", None, ()), ("Example Show", 2015, []))
@@ -326,12 +336,14 @@ class Series(unittest.TestCase):
         class Sonarr:
             def get(self, what):
                 asked.append(what)
-                return [{"path": "/tv/Example Show", "title": "Example Show", "imdbId": "tt1"}]
+                return [{"path": "/tv/Example Show", "title": "Example Show", "year": 2009, "imdbId": "tt1"}]
+        doc = ShowDoc(title="Example Show", year=2009)
         look = sonarr_series(Sonarr(), type("P", (), {"from_sonarr": staticmethod(lambda p: "/queue/D" + p)})(), clock=lambda: now[0])
-        self.assertEqual((look("/queue/D/tv/Example Show/")["imdbId"], look("/queue/D/tv/Other")), ("tt1", None))
+        self.assertEqual((look("/queue/D/tv/Example Show/", doc)["imdbId"], look("/queue/D/tv/Other", doc)), ("tt1", None))
+        self.assertIsNone(look("/queue/D/tv/Example Show", ShowDoc(title="Example Show", year=1999)), "another show of that name")
         self.assertEqual(len(asked), 1)
         now[0] = 700.0
-        look("/queue/D/tv/Example Show")
+        look("/queue/D/tv/Example Show", doc)
         self.assertEqual(len(asked), 2)
 
 
