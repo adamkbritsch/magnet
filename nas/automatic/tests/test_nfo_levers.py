@@ -439,12 +439,16 @@ class PastedLink(Levers):
             self.assertIn(says, doubt)
 
     def test_a_fake_is_refused_whatever_he_says(self):
-        for files, says in (((("a.mkv", 9 * GB), ("Setup.exe", 5)), "program"), ((("a.7z", 9 * GB),), "7z"), ((("a.txt", 5),), "no video")):
+        for files, says in (((("a.mkv", 9 * GB), ("Setup.exe", 5)), "program"), ((("a.7z", 9 * GB),), "7z"), ((("a.txt", 5),), "no video"),
+                            ((("a.mkv", 2 * GB), ("b/a.r00", GB), ("b/a.r01", GB), ("b/a.rar", GB)), "archive")):
             self.ctx.store.kv.clear()
             self.assertIn(says, self.look(files=files, verdict="wrong")["fake"])
             with self.assertRaisesRegex(ValueError, says):
                 levers.use(self.ctx, MOVIE, "", hx(7), anyway=True)
         self.assertEqual(self.ctx.rows, [])
+
+    def test_a_small_archive_beside_the_video_is_just_not_used(self):
+        self.assertEqual(self.look(files=(("a.mkv", 9 * GB), ("subs.7z", 10 ** 6), ("subs.zip", 10 ** 6)))["fake"], "")
 
     def test_what_a_pack_holds_and_lacks(self):
         got = self.look(SHOW, "S01", **self.pack(1, 2))

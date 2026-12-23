@@ -28,15 +28,17 @@ def number(units, links, seed):
 def _weight(doc, ln, unit, kind, file, store, target):
     """1, 0.5 or 0: how far this link counts for this movie version, season or episode."""
     from . import search
-    from .check import link_files
+    from .check import fake, link_files
     if awaits_check(ln):
         return 0.0
+    stored = link_files(store, ln.infohash)
+    if fake((stored or {}).get("files")):
+        return 0.0                          # refused on its way back, even where our file came from it
     if ln.found.how == "original-download":
         return 1.0                          # the file on the NAS came from it
     got = search._unit(doc, unit, kind, file, target=target, store=store)
     if got is None:
         return 0.5
-    stored = link_files(store, ln.infohash)
     how, states = match_detail(got[0], parse_release(ln.name or ""), stand_in=got[5], cand_name=ln.name,
                                evidence=link_evidence(ln), learned=learned_rules(store), nas_size=got[1],
                                cand_size=ln.size, season=got[6], cand_files=(stored or {}).get("files"))

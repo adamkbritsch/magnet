@@ -1188,7 +1188,8 @@ class SearchRunnerTest(SearchFixture):
         return sr[3]["next"][:10]
 
     def test_a_site_that_does_not_carry_a_kind_has_not_failed(self):
-        """EZTV answers for numbered episodes of a show with an IMDb id, and is skipped for all else."""
+        """EZTV answers for numbered episodes of a show with an IMDb id, and is skipped for all else. What apibay has,
+        Knaben has too: its silence counts only when Knaben didn't answer either."""
         ep = Episode(key="S01E01", file="Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", on_nas=True, size=9)
         month, day = "2027-01-20", "2026-12-22"
         for target, unit, kind, query, ids, said, want in (
@@ -1197,8 +1198,10 @@ class SearchRunnerTest(SearchFixture):
                 (SHOW, "S01E01", "episode", "Example Show S01E01", "", {"eztv": "skipped"}, month),
                 (SHOW, "S01E01", "episode", "Example Show S01E01", "tt0000001", {"eztv": "skipped"}, day),
                 (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "network"}, day),
-                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "skipped"}, day),
-                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "rate-limited"}, day)):
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "skipped"}, month),
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "rate-limited"}, month),
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "apibay": "skipped", "knaben": "network"}, day),
+                (MOVIE, "", "movie", QUERY, "tt0000001", {"eztv": "skipped", "torrents-csv": "network"}, day)):
             with self.subTest(kind=kind, ids=ids, said=said):
                 self.setUp()
                 self.ctx.docs[SHOW] = ShowDoc(title="Example Show", year=2017, ids=[UniqueId("tvdb", "5")] + [UniqueId("imdb", ids)] * bool(ids),

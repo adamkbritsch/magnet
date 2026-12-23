@@ -205,7 +205,7 @@ def _next(ctx, doc, entry, job) -> tuple:
 
 def _weigh(ctx, doc, entry, ln, job, chosen, listed) -> tuple:
     """Can this link's file take the place of ours? ("yes" | "wait" | "unsure" | "no", why)"""
-    from .levers import _fake, _within
+    from .levers import _within
     now = check.now_of(ctx)
     waits = _within(now, job["since"].setdefault(ln.infohash, check._iso(now)), READ_WAIT_S)
     row = _row(ctx, ln.infohash)
@@ -215,7 +215,7 @@ def _weigh(ctx, doc, entry, ln, job, chosen, listed) -> tuple:
     files = got.get("files")
     if not files:
         return ("wait", "what is in it is being read") if waits else ("no", "")
-    if _fake(files) or our_file(entry.size, files) or not _one_file(ctx, job, files):
+    if check.fake(files) or our_file(entry.size, files) or not _one_file(ctx, job, files):
         return "no", ""
     if chosen:
         return "yes", ""

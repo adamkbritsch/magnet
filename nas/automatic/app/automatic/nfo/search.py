@@ -1101,9 +1101,13 @@ SHORT_KEY = "nfo.search.short"
 
 def _failed(rows, query, doc) -> bool:
     """Did a site leave this question unanswered? EZTV is only asked for a numbered episode of a show with an IMDb
-    id (the worker's _eztv_want): skipped for all else, it hasn't failed."""
+    id (the worker's _eztv_want): skipped for all else, it hasn't failed. Nor has apibay where Knaben answered: of
+    2,906 links only 8 were apibay's alone (measured 12-23)."""
     carried = _imdb(doc) and re.search(r"\bS\d{1,2}E\d{1,3}\b", query, re.I)
-    return any(isinstance(r, dict) and r.get("error") and (carried or (r.get("site"), r["error"]) != ("eztv", "skipped")) for r in rows)
+    rows = [r for r in rows if isinstance(r, dict)]
+    by_knaben = any(r.get("site") == "knaben" and not r.get("error") for r in rows)
+    return any(r.get("error") and not (r.get("site") == "apibay" and by_knaben)
+               and (carried or (r.get("site"), r["error"]) != ("eztv", "skipped")) for r in rows)
 
 
 def _ask_shorter(ctx, query, doc, row, now, errored) -> bool:

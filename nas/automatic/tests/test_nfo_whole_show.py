@@ -122,7 +122,7 @@ class Steps(ShowFixture):
         search.tick(self.ctx)
         [jid] = self.ctx.store.get(search.SEARCH_JOBS_KEY)
         rows = self.site_rows([], query=COMPLETE) + self.site_rows([], query=RANGE)
-        rows[0]["error"] = "network"
+        next(r for r in rows if r["site"] == "knaben")["error"] = "network"
         self.put_result(jid, rows)
         search.tick(self.ctx)
         self.assertEqual(self.ctx.store.get(search.SHOW_PREFIX + SHOW)["next"], "2026-12-22T12:00:00+00:00")
@@ -330,6 +330,12 @@ class Reading(ShowFixture):
         self.assertEqual(self.read(whole, [["Example.Show/01.mkv", 1], ["Example.Show/02.mkv", 1]])[1], ["wrong"], "two files for six episodes")
         self.assertEqual(self.read(whole, [[f"Example.Show/{n:02d}.mkv", 1] for n in range(6)]), ([], []))
 
+    def test_a_fake_goes_whatever_episodes_it_holds(self):
+        pack, held = link("L1", 1, "S01", "season-pack"), self.files("S01E01", "S01E02")
+        self.assertEqual(self.read(pack, held + [["Setup.exe", 5]])[1], ["wrong"])
+        self.assertEqual(self.read(pack, held + [["a.7z", 10 ** 6]])[1], ["wrong"], "the archive is the bigger part")
+        self.assertEqual(self.read(pack, held + [["subs.zip", 5]])[1], [])
+
     def test_an_episodes_link_stays_what_it_says(self):
         self.assertEqual(self.read(link("L1", 1, "S01E01", "episode"), self.files("S01E01")), ([], []))
 
@@ -355,6 +361,16 @@ class Counting(unittest.TestCase):
         files = [[f"Example.Show.S{s:02d}E{n:02d}.mkv", 2 * 10 ** 9 + 1] for s in (1, 2, 3) for n in (1, 2)]
         read = {check.META_FILES_PREFIX + hx(1): {"files": files}}
         self.assertTrue(min(self.rate(doc, read)) > 80, self.rate(doc, read))
+
+    def test_a_fake_gives_nothing_back(self):
+        """No download with a program in it, or one that is mostly an archive, is ever taken in."""
+        doc = show([ep(1, 1)], links=[link("L1", 1, "S01", "season-pack", odds=0.9)])
+        video = [["Example.Show.S01E01.mkv", 2 * 10 ** 9 + 1]]
+        for more, counts in (([], True), ([["Setup.exe", 5]], False), ([["a.7z", 3 * 10 ** 9]], False), ([["subs.zip", 5]], True)):
+            read = {check.META_FILES_PREFIX + hx(1): {"files": video + more}}
+            for how in ("search", "original-download"):     # a fake is refused on its way back, even where our file came from it
+                doc.links[0].found.how = how
+                self.assertEqual(self.rate(doc, read)[0] > 0, counts, (more, how))
 
     def test_half_a_season_pack_is_judged_against_its_season(self):
         """Its size is a season's, not an episode's: a poor one must not pass for a good episode."""

@@ -15,6 +15,7 @@ import urllib.parse
 import uuid
 from types import SimpleNamespace
 
+from .. import rules
 from . import detail
 from . import queue as nfoqueue
 from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHECKS_KEPT, DEAD_CHECKS,
@@ -244,6 +245,24 @@ def _covered_units(covers):
         else:
             return None
     return want
+
+
+_ARCHIVE = re.compile(r"7z|rar|zip|tar|gz|bz2|xz|ace|[rz]\d\d|\d{3}")     # by extension, the parts of a split one too
+
+
+def fake(files) -> str:
+    """Why a torrent is no release at all, by its file list; "" for one that is, or that nobody read. A small archive
+    beside the video is just not used."""
+    if not files:
+        return ""
+    fine, why, _ = rules.executables([(str(n), s) for n, s in files])
+    if not fine:
+        return f"it {why}: a program, not a video"
+    packed = [(s or 0, rules.extension(str(n))) for n, s in files if _ARCHIVE.fullmatch(rules.extension(str(n)))]
+    shown = [s or 0 for n, s in files if _is_video(str(n))]
+    if packed and sum(s for s, _ in packed) > sum(shown):
+        return f"it is packed in an archive (.{max(packed)[1]})"
+    return "" if shown else "it has no video in it"
 
 
 def metadata_verdict(files, nas_size, covers) -> str:
@@ -1173,7 +1192,7 @@ def _save_metadata(ctx, done, now) -> None:
                                                            "at": _iso(now), **({"covers": covers} if read else {})}))
         if r.get("status") == "dead-a-month":
             continue
-        verdict = "ok" if all_ours or holds else "wrong" if holds is False else done.get("verdict")
+        verdict = "ok" if all_ours else "wrong" if fake(files) else "ok" if holds else "wrong" if holds is False else done.get("verdict")
         if verdict == "ok" and _lacks_episodes(ctx, r, name, done.get("files") or []):
             verdict = "wrong"
         ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)

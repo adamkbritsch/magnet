@@ -7,7 +7,6 @@ import os
 import threading
 from dataclasses import asdict
 
-from .. import rules
 from . import check, queue, search
 from .doc import MovieDoc, Quality
 from .magnets import public_magnet
@@ -128,7 +127,7 @@ def choose(ctx, target, unit, infohash, file="") -> None:
     if infohash:
         ln = _find(doc, infohash)
         infohash = ln.infohash
-        if fake := _fake((check.link_files(ctx.store, infohash) or {}).get("files")):
+        if fake := check.fake((check.link_files(ctx.store, infohash) or {}).get("files")):
             raise Refused(fake)
         if ln.removed:
             raise ValueError("that link is removed: put it back first")
@@ -302,18 +301,6 @@ def look(ctx, target, unit, uri, file="") -> dict:
     return {"infohash": h, "waits": _waits(ctx)}
 
 
-def _fake(files) -> str:
-    """Why a torrent is no release at all, by its file list; "" for one that is, or that nobody read."""
-    if not files:
-        return ""
-    fine, why, _ = rules.executables([(str(n), s) for n, s in files])
-    if not fine:
-        return f"it {why}: a program, not a video"
-    if any(rules.extension(str(n)) == "7z" for n, _ in files):
-        return "it is packed in a .7z file"
-    return "" if any(check._is_video(str(n)) for n, _ in files) else "it has no video in it"
-
-
 def _covers(doc, name, files, unit) -> tuple:
     """(what a TV torrent holds, by its files, else by its name, else what he wants it for; where that comes from)."""
     held = check.pack_covers(doc, files)
@@ -368,7 +355,7 @@ def _inside(ctx, target, unit, file, h, got) -> dict:
         doubts.append(f"It has nothing of {what}." if len(missing) == len(wanted) else f"It lacks {', '.join(missing)}.")
     return {"name": name, "title": r.title or "", "year": r.year, "size": sum(s or 0 for _, s in files), "videos": len(videos),
             "quality": {k: v for k, v in asdict(Quality.from_release(r)).items() if v}, "holds": held, "holds_from": source,
-            "missing": missing, "match": how, "fake": _fake(files), "doubts": doubts}
+            "missing": missing, "match": how, "fake": check.fake(files), "doubts": doubts}
 
 
 def seen(ctx, infohash) -> dict:
