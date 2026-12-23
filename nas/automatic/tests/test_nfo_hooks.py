@@ -198,6 +198,16 @@ class FolderNotes(Base):
     """A note for a moved folder that doesn't say so (Magnet's MCP move tool sends is_dir false): the
     destination on disk is a folder, so it is a folder move, and the rows still to do follow it."""
 
+    def test_the_same_move_made_again_is_a_new_row(self):
+        a, b = f"{MOVIES}/Quiet Bay (2015)", f"{MOVIES}/Quiet Bay (2016)"
+        for src, dest, is_dir in ((a, b, True), (f"{a}/{FILM}", f"{a}/Extras/{FILM}", False)):
+            before = len(self.rows("moved"))
+            for n in range(1, 6):               # there, back, there, back, there
+                first, again = (self.hooks.moved(src, dest, is_dir) for _ in "ab")     # noted by the mover, and by whoever asked for it
+                self.assertEqual((first, again, len(self.rows("moved")) - before), (1, 0, n))
+                self.assertEqual((self.rows("moved")[-1]["body"]["src"], self.rows("moved")[-1]["body"]["dest"]), (src, dest))
+                src, dest = dest, src
+
     def test_a_show_folder_moved_with_a_note_that_says_file_is_a_folder_move(self):
         auto = "/queue/Disk2/tv-automated"
         os.makedirs(os.path.join(self.disk, "tv-automated"))

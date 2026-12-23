@@ -300,6 +300,11 @@ class Store:
             self._db.commit()
             return cur.rowcount == 1
 
+    def nfo_moved(self, src, dest):
+        """The number of the last row that moved src to dest; 0 when none is remembered."""
+        return self._rows("SELECT COALESCE(MAX(id), 0) AS id FROM nfo_queue WHERE kind='moved' "
+                          "AND json_extract(body, '$.src')=? AND json_extract(body, '$.dest')=?", (src, dest))[0]["id"]
+
     def nfo_ahead(self, target, kind, hash):
         """Puts a row before every other row still to do for its folder."""
         self._exec("UPDATE nfo_queue SET created = MIN(created, (SELECT MIN(created) FROM nfo_queue WHERE target=? "

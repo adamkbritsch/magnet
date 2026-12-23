@@ -180,7 +180,8 @@ class NfoHooks:
             if have is None:
                 return 0
             target = have[0]
-        row = queue.moved(target, src, dest, is_dir, replaced=replaced, mtime=int(at))
+        # The same move, made again after one back, is a new row; noted twice it stays one.
+        row = queue.moved(target, src, dest, is_dir, replaced=replaced, mtime=int(at) or self.store.nfo_moved(dest, src))
         new = self.store.nfo_enqueue(*row)
         if new and target == src:
             self.store.nfo_ahead(*row[:3])       # else the rows before it look for their files in the old folder
