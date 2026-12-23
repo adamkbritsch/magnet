@@ -96,7 +96,7 @@ class Tags:
         if not quiet or not self.folders:
             return
         for t in self.store.tags():
-            if t["ended"] or t["until"] < today:
+            if t["ended"] or t["until"] and t["until"] < today:
                 self._take_out(t, today)
             elif t["reason"] == WATCHING and now - t["looked"] >= (SOON_S if t["state"] == QUEUED else LOOK_S):
                 _, _, file, when = watched.get(t["guid"], ("", "", "", 0))
@@ -136,7 +136,7 @@ class Tags:
         today, titles = self.clock.now().date().isoformat(), self.store.titles()
         return [{"guid": t["guid"], "title": titles.get(t["guid"], {}).get("title", ""),
                  **{k: t[k] for k in ("reason", "start", "until", "by", "state", "folders")}}
-                for t in self.store.tags() if not t["ended"] and t["until"] >= today and t["state"] != OUTSIDE]
+                for t in self.store.tags() if not t["ended"] and (not t["until"] or t["until"] >= today) and t["state"] != OUTSIDE]
 
     def then(self, at):
         """{guid: [(reason, last day or "")]} of what held at that moment. What the owner watches is counted again from the plays until

@@ -52,6 +52,9 @@
 - **R10. The Plex watchlist is left out for now.** It isn't on the owner's server but at plex.tv, so reading it would send his token there every week. The hub decides.
 - **R11. Look waits for a decision.** The film database's terms of use don't allow its data in connection with an AI application. Everything that needs a source of new titles is in Task 16, behind `Source`, and no other task depends on it. Until then "New" isn't on the page, and "Bring in" has the offloaded titles only.
 
+- **R13. Stopping in the middle protects for 6 months.** L3 names "a resume point" without an end, and Plex keeps resume points for years, while the hub's page has a show that was stopped at 25% six months ago under "May go". After 6 months it counts as given up, and the score says so.
+- **R14. A show leaves whole or not at all.** One season that has to stay keeps the show. So "seasons 1 to 3 of 5 may go" is never on the page. The other reading would need a list line, a yes and a comeback for each season.
+
 ## What the others provide
 
 | From | What this plan calls | State |
@@ -242,8 +245,8 @@ One function. The page's lists, the weekly list, "Ask about" and the last look b
 - Create: `app/automatic/decider/stays.py`, `tests/test_decider_stays.py`
 
 **Interfaces:**
-- Produces: `Reason(code, text, asks)`; `why(title: Title, now, week: Week | None) -> list[Reason]`. `asks`: may the owner be asked about it (`tag`, `kept`), or is it a plain no.
-- Codes: `manual`, `not_known`, `tag`, `kept`, `held`, `unchecked`, `playing`, `partway`, `played_90`, `added_90`, `own_arrival_28`, `brought_back_180`, `made_here` (a Visionary master or a file no link describes), `visionary` (queued or being worked on), `protected` (a collection), `airing`, `season_of_year`, `fading` (the best links lost more than half of their seeders over the last 8 checks).
+- Produces: `Reason(code, text, asks)`; `why(title: Title, around: Around) -> list[Reason]`; `Around(at, today, playing, arrivals, back, visionary, roles, airing, coming, zone)`: what is known beside the title. `asks`: may the owner be asked about it (`tag`, `kept`), or is it a plain no.
+- Codes: `kept` (his own folder, or the tag `keeping`), `not_known`, `tag`, `playing`, `partway`, `played_90`, `added_90`, `own_arrival_28`, `brought_back_180`, `made_here` (a Visionary master), `unchecked`, `no_link` (a file no link describes), `unverified` (only links nobody could verify), `fading` (its links together lost more than half of their seeders over the last 8 checks), `visionary` (queued or being worked on, or its list was never read), `protected` (a collection), `airing`, `season_of_year`. Task 3 adds `held`.
 
 - [ ] **Step 1: Write the failing tests**, one for each code, with the day before and the day after its limit:
 
@@ -257,7 +260,7 @@ def test_never_checked_says_so_and_not_unhealthy(self): ...
 def test_links_that_lose_half_their_seeders_hold_it(self): ...        # only once there are 8 checks
 def test_nothing_known_stays(self): ...                      # no units, no last play known, unreadable .nfo
 def test_a_plain_title_has_no_reason(self):
-    self.assertEqual(why(title(last=DAYS(200), added=DAYS(400)), NOW, None), [])
+    self.assertEqual(why(title(last=DAYS(200), added=DAYS(400)), AROUND), [])
 def test_only_a_tag_or_a_keep_may_be_asked_about(self):
     self.assertEqual({r.code for r in ALL if r.asks}, {"tag", "kept"})
 ```

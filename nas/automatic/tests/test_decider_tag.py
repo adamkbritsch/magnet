@@ -317,6 +317,19 @@ class Folders(unittest.TestCase):
         self.assertEqual(self.f(SHOW), ([], False))
 
 
+class NoEnd(Base):
+    def test_a_tag_without_an_end_is_not_taken_out(self):
+        self.store.tag_put(SHOW, "keeping", "2027-04-20", "", "viewer")
+        self.store.tag_seen(SHOW, "keeping", "in the .nfo", [A], "2027-04-20", 0)
+        self.now = noon("2028-04-20")
+        self.tags.tick(quiet=True)
+        self.assertEqual(self.rows, [])
+        self.assertEqual([t["reason"] for t in self.tags.listed()], ["keeping"])
+        self.tags.end(SHOW, "keeping")
+        self.tags.tick(quiet=True)
+        self.assertEqual(len(self.rows), 1, "only the owner ends it")
+
+
 class Alone(unittest.TestCase):
     def test_the_tag_knows_nothing_of_an_ai(self):
         code = ("import sys, automatic.decider.tag\n"
