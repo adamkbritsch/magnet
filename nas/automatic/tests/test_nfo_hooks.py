@@ -463,6 +463,40 @@ class SweepIndex(Base):
         self.assertEqual(sweep(), {})
         self.assertEqual([i["path"] for i in self.store.nfo_items()], [names[0]], "ten or fewer are taken as gone")
 
+    def test_many_that_stay_gone_for_a_week_with_their_drive_there_leave_the_index(self):
+        films = [f"{MOVIES}/Example Film {i} (2001)" for i in range(12)]
+        shows = [f"{TV}/Example Show {i}" for i in range(3)]
+        for t in films + shows:
+            self.store.nfo_index(t, "movie", None, "", 1, 1)
+        self.put(f"{MOVIES}/Quiet Bay (2015)/Quiet Bay (2015).mkv")
+        os.makedirs(self.paths.to_host(TV), exist_ok=True)      # nothing at all in it: it may be a drive that died
+        now, day = 1_800_000_000, 86400
+
+        def sweep(at):
+            self.store.put("nfo.sweep_at", 0)
+            Sweep(self.store, self.roots, lambda: False, lambda m: None, paths=self.paths, clock=lambda: at).tick()
+            return {i["path"] for i in self.store.nfo_items()}
+        self.assertEqual(sweep(now), set(films + shows))
+        self.put(f"{films[0]}/Example Film 0 (2001).mkv")       # it was away for a while
+        sweep(now + day)
+        shutil.rmtree(self.paths.to_host(films[0]))
+        sweep(now + 2 * day)
+        self.assertEqual(sweep(now + 7 * day - 1), set(films + shows))
+        self.assertIn("nfo-folders-gone", self.store.get("attention.posted"))
+        self.assertEqual(sweep(now + 7 * day), {films[0], *shows}, "the one that was back starts its week again")
+        self.assertEqual(sweep(now + 7 * day + 1), set(), "ten or fewer are taken as gone")
+        self.assertEqual(self.store.get("attention.posted") or {}, {})
+
+    def test_a_drive_that_died_keeps_its_index_however_long(self):
+        films = [f"{MOVIES}/Example Film {i} (2001)" for i in range(12)]
+        for t in films:
+            self.store.nfo_index(t, "movie", None, "", 1, 1)
+        os.makedirs(self.paths.to_host(MOVIES), exist_ok=True)
+        for at in (1_800_000_000, 1_800_000_000 + 30 * 86400, 1_800_000_000 + 60 * 86400):
+            self.store.put("nfo.sweep_at", 0)
+            Sweep(self.store, self.roots, lambda: False, lambda m: None, paths=self.paths, clock=lambda: at).tick()
+        self.assertEqual(len(self.store.nfo_items()), 12)
+
     def test_the_sweep_keeps_the_index_when_the_volume_is_missing(self):
         self.store.nfo_index(f"{MOVIES}/Quiet Bay (2015)", "movie", None, "", 1, 1)
         shutil.rmtree(self.disk)

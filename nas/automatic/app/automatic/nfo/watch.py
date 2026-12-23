@@ -15,7 +15,8 @@ from .writer import WRITER_AT, attention_clear, attention_post
 
 RELAY_SEEN_KEPT = 2000
 WRITER_LATE_S, WRITER_KEY = 30 * 60, "nfo-writer-stuck"
-GONE_MAX, GONE_KEY = 10, "nfo-folders-gone"      # more folders than this gone in one sweep: nothing changes
+GONE_MAX, GONE_KEY = 10, "nfo-folders-gone"      # more folders than this gone in one sweep wait for a week
+GONE_WAIT_S, GONE_SINCE_KEY = 7 * 86400, "nfo.gone_since"
 WORKER = "/.magnet-worker"
 FINISHED = ("done", "failed", "cancelled", "stopped")
 
@@ -279,33 +280,44 @@ class Sweep:
             return 0
         if self.streaming():
             return 0                            # deferred, not skipped: the next tick tries again
-        n, gone = 0, []
+        n, gone, empty = 0, [], []
         roots = self.roots()
         for root, kind in [(m, "movie") for m in roots.movies] + [(t, "show") for t in roots.tv]:
             host = self._host(root)
             if not host or not os.path.isdir(host):
                 continue
-            for rel in self._targets(host, kind):
+            targets = self._targets(host, kind)
+            for rel in targets:
                 n += self._folder(f"{root}/{rel}", kind)
+            if not targets:
+                empty.append(root.rstrip("/") + "/")
             gone += [i["path"] for i in self.store.nfo_items() if i["path"].startswith(root.rstrip("/") + "/")
                      and not os.path.isdir(self._host(i["path"]) or "")]
-        self._drop_gone(gone)
+        self._drop_gone(gone, empty, now)
         self.store.put("nfo.sweep_at", now)
         return n
 
-    def _drop_gone(self, gone):
-        """Folders under a mounted root that are no longer there leave the index. Many at once is a drive
-        that died or a wrong mount, not a clean-out: nothing changes, and it is reported."""
+    def _drop_gone(self, gone, empty, now):
+        """Folders under a mounted root that are no longer there leave the index. Many at once can be a drive that
+        died or a wrong mount, not a clean-out: that is reported, and each leaves once it has been gone for a week
+        beside folders that are there. Under a root with nothing in it (`empty`) they stay."""
+        since, left = {}, gone
+        if len(gone) > GONE_MAX:
+            before = self.store.get(GONE_SINCE_KEY) or {}
+            since = {p: before.get(p, now) for p in gone if not p.startswith(tuple(empty))}
+            left = [p for p, at in since.items() if now - at >= GONE_WAIT_S]
+        self.store.put(GONE_SINCE_KEY, since)
+        for path in left:
+            self.store.nfo_gone(path)
         if len(gone) <= GONE_MAX:
             attention_clear(self.store, GONE_KEY)
-            for path in gone:
-                self.store.nfo_gone(path)
             return
         title = f"{len(gone)} film and show folders are gone"
         posted = (self.store.get("attention.posted") or {}).get(GONE_KEY)
         if not posted or posted["title"] != title:
             attention_post(self.store, GONE_KEY, title,
-                           f"Magnet keeps their entries and links as they were. Among them: {', '.join(gone[:5])}",
+                           "Magnet keeps their entries for a week, in case a drive is away, and their links for good. "
+                           f"Among them: {', '.join(gone[:5])}",
                            self.clock)
 
     @staticmethod
