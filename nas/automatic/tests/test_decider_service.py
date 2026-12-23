@@ -13,13 +13,14 @@ import urllib.request
 from datetime import datetime, timezone
 from unittest import mock
 
-from automatic.__main__ import make_decider
+from automatic.__main__ import make_decider, make_rows
 from automatic.api import API, make_handler
 from automatic.decider import service
-from automatic.decider.ask import Asker
+from automatic.decider.ask import NOTICE, Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import KeyFile, load
 from automatic.decider.service import COMPANY, Decider
+from automatic.nfo.writer import attention_post
 from automatic.plays import Libraries
 from automatic.store import Store
 from fake_ai import FakeAI
@@ -222,7 +223,7 @@ class Testing(Service):
         self.connect()
         got = self.run_test()
         self.assertEqual([(s["ok"], s["why"]) for s in got["steps"].values()], [(False, "the key was refused"), (False, "not asked"), (False, "not asked")])
-        self.assertEqual((len(self.ai.seen), self.store.get("attention.posted")), (1, None))
+        self.assertEqual((len(self.ai.seen), self.store.get("attention.posted") or {}), (1, {}))
 
     def test_a_long_thinker_gets_more_room_and_keeps_it(self):
         self.ai.answers = ["good", "cut off"]
@@ -259,7 +260,7 @@ class Testing(Service):
 
     def test_the_owners_limit_holds_for_a_test_too(self):
         self.connect(tokens_month=100)
-        self.store.put("decider.tokens", {"2027-04": [80, 20]})
+        self.store.put("decider.tokens", {"2027-04": {self.ai.url: [80, 20]}})
         self.assertEqual(self.run_test()["steps"]["key"]["why"], "its limit of 100 tokens a month is reached")
         self.assertEqual(self.ai.seen, [])
 
@@ -362,6 +363,38 @@ class TheViewer(Service):
         berlin = datetime(2027, 4, 13, 22, 30, tzinfo=timezone.utc).timestamp()         # the 14th there
         words, _, lately = self.decider.viewer(berlin)
         self.assertEqual((words, [t["title"] for t in lately]), (["2027-04-14: no westerns"], ["Quiet Orbit"]))
+
+
+class TheNotice(Service):
+    """It goes when what it says is over, not only with the next good night."""
+
+    def post(self):
+        attention_post(self.store, NOTICE, "The AI couldn't be asked", "The key was refused.")
+
+    def there(self):
+        return NOTICE in (self.store.get("attention.posted") or {})
+
+    def test_a_test_that_passes_takes_it_away(self):
+        self.connect()
+        self.post()
+        self.ai.answers = [401]
+        self.run_test()
+        self.assertTrue(self.there(), "still so")
+        self.run_test()
+        self.assertFalse(self.there())
+
+    def test_a_new_connection_takes_it_away(self):
+        self.post()
+        self.connect()
+        self.assertFalse(self.there())
+
+    def test_the_rows_switched_off_take_it_away(self):
+        self.post()
+        make_rows(self.decider)
+        self.assertTrue(self.there())
+        self.make(on=False)
+        self.assertIsNone(make_rows(self.decider))
+        self.assertFalse(self.there())
 
 
 class RowsNow(Service):

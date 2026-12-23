@@ -75,6 +75,12 @@ class ThePage(unittest.TestCase):
         odd = rows_cells(film(year="soon", genres="drama", minutes="two hours", came="yesterday", score="good", plays=[], episodes=[1], series=[2], note=5), NOW, 0)
         self.assertEqual([odd[c] for c in ("year", "genres", "length", "came", "score", "played", "series", "note")], ["?"] * 6 + ["-", "5"])
 
+    def test_a_number_that_is_none_is_not_known(self):
+        for n in (float("nan"), float("inf"), float("-inf")):
+            odd = rows_cells(film(year=n, minutes=n, came=n, score=n, plays=n, series={"part": n, "of": n}), NOW, 0)
+            self.assertEqual([odd[c] for c in ("year", "length", "came", "score", "played", "series")], ["?"] * 5 + ["-"])
+            self.assertEqual(rows_cells(show(episodes=[n, 62], seasons=n), NOW, 0)["played"], "?")
+
     def test_the_genres_are_the_forms_words(self):
         with open(os.path.join(GUIDES, "..", "forms", "look.json")) as f:
             words = json.load(f)["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
@@ -100,6 +106,8 @@ class ThePage(unittest.TestCase):
         self.assertEqual(plain("  The Café: “Größe” & Mister Halloway's Map!"), "the cafe grosse mister halloways map")
         self.assertEqual(plain("静かな軌道"), plain("静かな軌道 "))
         self.assertNotEqual(plain("静かな軌道"), "")
+        for mark in "’‘ʼʻ´`′＇":
+            self.assertEqual(plain(f"Don{mark}t Look"), plain("Don't Look"), mark)
 
     def test_the_owners_words_are_whole_lines_and_nothing_else(self):
         text = rows_page("Today.", (["more {counted} ships\n# Your form"], ["Films {words}"]), [], [{"id": 1, **rows_cells(film(), NOW, 0)}])

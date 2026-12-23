@@ -9,7 +9,8 @@ import time
 from dataclasses import asdict, replace
 from datetime import datetime
 
-from .ask import TEST_JOB, TIME_LIMIT_S, TOKENS
+from ..nfo.writer import attention_clear
+from .ask import NOTICE, TEST_JOB, TIME_LIMIT_S, TOKENS
 from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
 from .page import columns, form_for, own_words, rows_page, system_text
@@ -116,7 +117,7 @@ class Decider:
                      "test": {"running": running, **{k: test.get(k) for k in ("passed", "at", "steps", "month")}} if test or running else None}
         return {"rows": {"on": self.rows, "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
                          "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running)},
-                "connection": shown, "tokens": {"month": month, "used": self.asker.used(), "limit": conn.tokens_month if conn else 0},
+                "connection": shown, "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},
                 "timezone": self.zone}
 
     def connect(self, body):
@@ -140,6 +141,7 @@ class Decider:
             if body.get("agreed") is not True:
                 raise Conflict(COMPANY)
         save(self.store, Connection(secrets.token_hex(8), style, address, model, home, max_tokens=max_tokens, tokens_month=tokens_month))
+        attention_clear(self.store, NOTICE)             # it was about the one before
         self.log("decider: a new AI is connected; it is asked for nothing before its test has passed")
         return self.status()
 
@@ -199,6 +201,7 @@ class Decider:
             if passed:
                 tested = asdict(replace(settled, tested=at))
                 self.store.update(CONNECTION, lambda now: tested if now and now["id"] == conn.id else now)
+                attention_clear(self.store, NOTICE)
             self.store.put(TEST, {"connection": conn.id, "key": key, "passed": passed, "at": at, "steps": steps, "month": month})
             self.log(f"decider: the AI's test {'passed' if passed else 'did not pass'}")
         finally:

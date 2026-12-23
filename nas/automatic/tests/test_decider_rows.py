@@ -256,6 +256,24 @@ class Stopping(Night):
         self.night()
         self.assertEqual((list(self.order()["rows"]), self.result()), (["films"], {"films": "ordered", "shows": "it can't be reached"}))
 
+    def test_a_row_that_breaks_off_leaves_the_other_alone(self):
+        self.candidates()
+        self.ai.answers = [ZeroDivisionError("Quiet Bay")]
+        self.night()
+        self.assertEqual((list(self.order()["rows"]), self.result()), (["shows"], {"films": "it broke off", "shows": "ordered"}))
+        self.assertNotIn("Quiet Bay", "".join(self.lines))
+
+    def test_a_connection_that_changes_between_the_rows_is_not_asked(self):
+        self.candidates()
+        send = self.ai.send
+
+        def changed(*a):
+            self.why_not = "its test hasn't passed"
+            return send(*a)
+        self.job.asker.send = changed
+        self.night()
+        self.assertEqual((len(self.ai.asked), self.result()), (1, {"films": "ordered", "shows": "its test hasn't passed"}))
+
     def test_the_first_row_fails_in_a_fault_and_the_second_is_not_asked(self):
         self.candidates()
         self.ai.answers = [402]
@@ -437,8 +455,8 @@ class TheScriptsSide(Night):
 class Off(unittest.TestCase):
     def test_off_means_no_thread_no_request_and_no_file(self):
         from automatic.__main__ import make_rows
-        with tempfile.TemporaryDirectory() as tmp:
-            d = types.SimpleNamespace(rows=False, store=None, asker=None, clock=None, viewer=None, ready=None, private=tmp)
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as data:
+            d = types.SimpleNamespace(rows=False, store=Store(os.path.join(data, "a.db")), asker=None, clock=None, viewer=None, ready=None, private=tmp)
             with mock.patch.dict(os.environ, {"ROWS_DIR": tmp}):
                 self.assertIsNone(make_rows(d))
                 d.rows = True

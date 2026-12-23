@@ -4,6 +4,7 @@ A request never offers a tool. What comes back is text for the job's own check t
 fault's words, for a provider's error can repeat what it was sent."""
 import http.client
 import json
+import re
 import socket
 import time
 import urllib.parse
@@ -55,7 +56,7 @@ def claude_shape(form):
 def request(conn, key, system, page, form):
     """(path, headers, body)."""
     path = urllib.parse.urlsplit(conn.address).path
-    path += "" if path.endswith("/v1") else "/v1"
+    path += "" if re.search(r"/v\d[^/]*(/|$)", path) else "/v1"          # some end otherwise: /v1beta/openai
     headers = {"Content-Type": "application/json"}
     if conn.style == "claude":
         if key:
@@ -85,7 +86,8 @@ def reply(style, body):
     body = _dict(body)
     usage = _dict(body.get("usage"))
     if style == "claude":
-        texts = [b.get("text") for b in body.get("content") or () if _dict(b).get("type") == "text"]
+        parts = body.get("content")
+        texts = [b.get("text") for b in (parts if isinstance(parts, list) else ()) if _dict(b).get("type") == "text"]
         text, end = texts[-1] if texts else "", body.get("stop_reason")
         whole, cut = end == "end_turn", end in ("max_tokens", "model_context_window_exceeded")
         tokens, known = ("input_tokens", "output_tokens"), "stop_reason" in body
@@ -102,7 +104,7 @@ def reply(style, body):
         why = "refused"
     else:
         why = "" if known and text.strip() else "blank"
-    used = [usage.get(t) if isinstance(usage.get(t), int) else 0 for t in tokens]
+    used = [n if type(n) is int and n > 0 else 0 for n in map(usage.get, tokens)]
     return Reply("" if why == "blank" else text, why, *used)
 
 

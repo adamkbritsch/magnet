@@ -511,10 +511,11 @@ class Store:
     def plays(self, since=0):
         return self._rows("SELECT * FROM plays WHERE at>=? ORDER BY id", (since,))
 
-    def episode_plays(self, account):
-        """This account's plays of episodes, oldest first."""
-        return self._rows("SELECT * FROM plays WHERE kind='episode' AND account_id=? AND guid<>'' AND watched_s>0 "
-                          "ORDER BY at, id", (account,))
+    def episode_plays(self, account, since):
+        """This account's plays of episodes, oldest first: all of a show's, when one was since then."""
+        those = "kind='episode' AND account_id=? AND guid<>'' AND watched_s>0"
+        return self._rows(f"SELECT * FROM plays WHERE {those} AND guid IN (SELECT guid FROM plays WHERE {those} AND COALESCE(last, at)>=?) "
+                          "ORDER BY at, id", (account, account, since))
 
     # -- what was asked of the AI ----------------------------------------------------------
     def decider_run_add(self, *, text, versions, dropped=(), **fields):

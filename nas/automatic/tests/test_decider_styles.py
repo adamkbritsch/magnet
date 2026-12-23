@@ -46,7 +46,9 @@ class Requests(unittest.TestCase):
     def test_an_address_that_already_ends_in_the_version(self):
         for style, end in (("openai", "/chat/completions"), ("claude", "/messages")):
             for address, path in (("https://ai.example.com", "/v1" + end), ("https://ai.example.com/v1", "/v1" + end),
-                                  ("https://ai.example.com/api/v1", "/api/v1" + end), ("https://ai.example.com/api", "/api/v1" + end)):
+                                  ("https://ai.example.com/api/v1", "/api/v1" + end), ("https://ai.example.com/api", "/api/v1" + end),
+                                  ("https://ai.example.com/v1beta/openai", "/v1beta/openai" + end), ("https://ai.example.com/api/v3", "/api/v3" + end),
+                                  ("https://ai.example.com/vault", "/vault/v1" + end)):
                 self.assertEqual(request(conn(style, address), KEY, "g", "p", FORM)[0], path)
 
     def test_no_key_sends_no_header_for_one(self):
@@ -89,8 +91,12 @@ class Replies(unittest.TestCase):
         for style in ("openai", "claude"):
             for body in ({}, [], None, "x", 5, {"choices": []}, {"choices": [None]}, {"choices": [{"finish_reason": "stop"}]}, {"error": "x"},
                          {"choices": [{"finish_reason": "stop", "message": {"content": None}}]}, {"stop_reason": "end_turn", "content": [None, "x"]},
-                         {"stop_reason": "end_turn", "content": []}, {"choices": [{"finish_reason": "stop", "message": {"content": ["x"]}}], "usage": "x"}):
+                         {"stop_reason": "end_turn", "content": []}, {"stop_reason": "end_turn", "content": 5}, {"choices": [{"finish_reason": "stop", "message": {"content": ["x"]}}], "usage": "x"}):
                 self.assertEqual(reply(style, body), Reply("", "blank", 0, 0), body)
+
+    def test_a_count_below_nothing_is_no_count(self):
+        body = {"choices": [{"finish_reason": "stop", "message": {"content": "x"}}], "usage": {"prompt_tokens": -900, "completion_tokens": True}}
+        self.assertEqual(reply("openai", body), Reply("x", "", 0, 0))
 
 
 class Sending(unittest.TestCase):

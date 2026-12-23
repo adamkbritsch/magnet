@@ -69,7 +69,7 @@ class Asking(unittest.TestCase):
         return list(self.store.get("attention.posted") or {})
 
     def used(self):
-        return self.store.get("decider.tokens")
+        return {month: tokens.get(self.ai.url) for month, tokens in self.store.get("decider.tokens").items()}
 
 
 class Twice(Asking):
@@ -173,6 +173,14 @@ class Limits(Asking):
         self.assertIsNone(self.ask())
         self.assertEqual(len(self.ai.seen), 1)
 
+    def test_the_limit_is_for_one_provider(self):
+        self.store.put("decider.tokens", {"2027-04": {"http://192.168.1.9:8080": [9_000_000, 0]}})
+        self.connect(tokens_month=100_000)
+        self.assertEqual((self.ask(), self.asker.used("http://192.168.1.9:8080")), (GOOD, 9_000_000), "the one before was another one")
+        self.connect(tokens_month=1)
+        self.assertIsNone(self.ask(), "connected again, it is still the same one")
+        self.assertIn("limit", self.asker.why)
+
     def test_no_usage_is_counted_by_the_letters(self):
         self.ai.answers = [{"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(GOOD)}}]}]
         self.ask()
@@ -180,7 +188,7 @@ class Limits(Asking):
         self.assertEqual(self.used(), {"2027-04": [sent // 3, len(json.dumps(GOOD)) // 3]})
 
     def test_a_year_and_a_month_of_numbers(self):
-        self.store.put("decider.tokens", {f"{y}-{m:02d}": [1, 1] for y in (2025, 2026) for m in range(1, 13)})
+        self.store.put("decider.tokens", {f"{y}-{m:02d}": {"https://ai.example.com": [1, 1]} for y in (2025, 2026) for m in range(1, 13)})
         self.ask()
         self.assertEqual((len(self.used()), min(self.used())), (13, "2026-01"))
 

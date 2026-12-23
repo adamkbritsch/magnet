@@ -37,9 +37,9 @@ class Asker:
         self.night_over, self.why = False, ""
         self.store.decider_trim((self.clock.now() - timedelta(days=TEXTS_KEPT_DAYS)).timestamp())
 
-    def used(self):
-        """This month's tokens."""
-        return sum((self.store.get(TOKENS) or {}).get(self.clock.month(), (0, 0)))
+    def used(self, address):
+        """This month's tokens at this provider: a limit is about its bill, and another AI's work is no part of that."""
+        return sum((self.store.get(TOKENS) or {}).get(self.clock.month(), {}).get(address, (0, 0)))
 
     def ask(self, job, part, system, page, form, check, versions, until=None, least=LEAST_S):
         """The checked answer, or None when this question is skipped, with the reason in self.why. check(text) -> (kept | None,
@@ -77,7 +77,7 @@ class Asker:
 
     def once(self, conn, job, part, system, page, form, check, versions, timeout):
         """One request, recorded and counted. Raises the Fault; also when the owner's limit is reached, before anything is sent."""
-        if conn.tokens_month and self.used() >= conn.tokens_month:
+        if conn.tokens_month and self.used(conn.address) >= conn.tokens_month:
             raise styles.Fault("stop", f"its limit of {conn.tokens_month:,} tokens a month is reached")
         key = self.keys.read(conn.address)
 
@@ -97,19 +97,20 @@ class Asker:
         kept, said = (None, [reply.why]) if reply.why else check(reply.text)
         said = [clean(w) for w in said]
         why = "; ".join(said) if kept is None else ""
-        self._count(reply)
+        self._count(conn.address, reply)
         self.store.decider_run_add(**run, answer=clean(reply.text).encode()[:ANSWER_KEPT].decode(errors="ignore"), why=why,
                                    dropped=[] if kept is None else said, tokens_in=reply.tokens_in, tokens_out=reply.tokens_out,
                                    seconds=seconds)
         return Answer(kept, why, reply)
 
-    def _count(self, reply):
+    def _count(self, address, reply):
         month = self.clock.month()
 
         def add(months):
             months = months or {}
-            was = months.get(month, (0, 0))
-            months[month] = [was[0] + reply.tokens_in, was[1] + reply.tokens_out]
+            by = months.get(month, {})
+            was = by.get(address, (0, 0))
+            months[month] = {**by, address: [was[0] + reply.tokens_in, was[1] + reply.tokens_out]}
             return {m: months[m] for m in sorted(months)[-MONTHS_KEPT:]}
         self.store.update(TOKENS, add)
 

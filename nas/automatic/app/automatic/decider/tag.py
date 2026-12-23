@@ -86,7 +86,8 @@ class Tags:
         now, today = self.clock.clock(), self.clock.now().date().isoformat()
         with self._lock:
             have = {t["guid"]: t for t in self.store.tags() if t["reason"] == WATCHING}
-            watched = self._watched(self.store.episode_plays(self.owner), {g: t["ended"] for g, t in have.items()})
+            recent = self.store.episode_plays(self.owner, now - (TAG_DAYS + 2) * 86400)     # an older one keeps nothing now
+            watched = self._watched(recent, {g: t["ended"] for g, t in have.items()})
             for guid, (start, until, _, _) in watched.items():
                 old = have.get(guid)
                 if until >= today and (not old or old["ended"] or until > old["until"]):

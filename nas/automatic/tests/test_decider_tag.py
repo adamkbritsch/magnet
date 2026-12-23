@@ -75,6 +75,15 @@ class When(Base):
         self.watch("2027-06-01", episode="e2")
         self.assertEqual(self.live(), [("2027-04-20", "2027-10-01")])
 
+    def test_a_show_nobody_played_for_months_is_not_read_each_minute(self):
+        def plays(guid, *days):
+            for d in days:
+                self.store.play_add(self.now - d * 86400, last=self.now - d * 86400, kind="episode", account_id="1", guid=guid, watched_s=900.0)
+        plays("plex://show/old", 700, 200)
+        plays("plex://show/new", 700, 100)
+        got = self.store.episode_plays("1", self.now - 124 * 86400)
+        self.assertEqual([p["guid"] for p in got], ["plex://show/new"] * 2, "all of its plays: the tag's start may be long ago")
+
     def test_after_a_long_break_it_starts_anew(self):
         self.watch("2027-01-05")
         self.watch("2027-06-01", episode="e2")

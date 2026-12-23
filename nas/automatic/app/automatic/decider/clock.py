@@ -24,7 +24,8 @@ class OwnerClock:
         return self.now().strftime("%Y-%m")
 
     def due(self, start: str, end: str, last: str) -> str:
-        """Today's date when the wall clock is in [start, end) and the last run wasn't today, else ""."""
+        """Today's date when the wall clock is in [start, end) and the last run wasn't today, else "". On a day that skips
+        that hour (03:00 to 04:00 in Helsinki, in March) there is none."""
         now = self.now()
         today = now.date().isoformat()
         return today if start <= now.strftime("%H:%M") < end and last != today else ""

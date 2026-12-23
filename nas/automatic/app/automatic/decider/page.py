@@ -10,6 +10,7 @@ import unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__))
 CELL, OWN_LINE = 140, 500
 OLD_DAYS = 60
+APOSTROPHES = dict.fromkeys(map(ord, "’‘ʼʻ´`′"))         # None: left out
 GENRES = 3
 # Plex's genre names that aren't the form's own words. A name that is in neither is left out.
 OTHER_WORDS = {"sci-fi & fantasy": ("science fiction", "fantasy"), "sci-fi": ("science fiction",), "action & adventure": ("action", "adventure"),
@@ -23,7 +24,7 @@ def _read(name, folder=HERE):
 
 
 def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return type(value) in (int, float) and abs(value) < 1e15        # json reads NaN and Infinity too
 
 
 def cut(text, most):
@@ -40,8 +41,8 @@ def one_line(text, most=CELL):
 
 
 def plain(title):
-    """A title for comparing: without case, accents and punctuation."""
-    text = unicodedata.normalize("NFKD", str(title)).casefold()
+    """A title for comparing: without case, accents and punctuation. An AI rarely copies the very apostrophe."""
+    text = unicodedata.normalize("NFKD", str(title).translate(APOSTROPHES)).casefold()
     return " ".join(re.findall(r"[^\W_]+", "".join(c for c in text if not unicodedata.combining(c)).replace("'", "")))
 
 

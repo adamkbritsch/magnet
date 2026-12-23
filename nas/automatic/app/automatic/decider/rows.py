@@ -187,16 +187,23 @@ class RowsJob:
         order = {}
         self.asker.new_night()
         for name, (_, titles) in run.rows.items():
-            ordered, why = None, "nothing to order"
-            if len(titles) > 1:
-                ordered = self._order(run, name, titles)
-                why = "" if ordered else self.asker.why
-                if ordered:
-                    order[name] = ordered
-                    why = self._write(run.day, run.made, order)
-                self.store.decider_order_put(run.day, name, why, [[t["id"], one_line(t["title"]), t.get("year")] for t in titles[:PART]],
-                                             ordered and ordered[:PART])
-            result[name] = why or "ordered"
+            try:
+                result[name] = self._order_one(run, name, titles, order) if len(titles) > 1 else "nothing to order"
+            except Exception as e:              # its words could hold a title
+                self.log(f"decider: the row {name} broke off ({type(e).__name__})")
+
+    def _order_one(self, run, name, titles, order):
+        """order: what the file holds so far; this row is added to it."""
+        ordered, why = None, self.ready()       # again for each: the connection may be another one by now
+        if not why:
+            ordered = self._order(run, name, titles)
+            why = "" if ordered else self.asker.why
+        if ordered:
+            order[name] = ordered
+            why = self._write(run.day, run.made, order)
+        self.store.decider_order_put(run.day, name, why, [[t["id"], one_line(t["title"]), t.get("year")] for t in titles[:PART]],
+                                     ordered and ordered[:PART])
+        return why or "ordered"
 
     def _order(self, run, name, titles):
         """The ids in the AI's order and then the plain one, or None."""

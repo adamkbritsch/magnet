@@ -198,9 +198,12 @@ def make_decider(store, data, plex):
 
 def make_rows(decider):
     """The nightly job for the two rows, or None: it is off, or it has no folder to meet the rows' script in."""
+    from .decider.ask import NOTICE
     from .decider.clock import today_line
     from .decider.rows import RowsJob
+    from .nfo.writer import attention_clear
     if not decider.rows:
+        attention_clear(decider.store, NOTICE)          # nobody asks the AI now
         return None
     folder, days = (os.environ.get(name, "").strip() for name in ("ROWS_DIR", "DECIDER_DAYS"))
     if not folder:
