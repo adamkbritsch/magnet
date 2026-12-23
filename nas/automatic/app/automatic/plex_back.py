@@ -40,7 +40,8 @@ def found_again(items, section, kind, before, folder):
 
 
 def put_back(items, section, before, now):
-    """Labels, collections and what somebody had written over, and a play or a resume point that did not come by itself."""
+    """Labels, collections, the date it was added and what somebody had written over, and a play or a resume point that did
+    not come by itself."""
     after = {i["rk"]: i for i in items.items(sorted(set(now.values())))}
     for b in before:
         a = after.get(now[b["rk"]])
@@ -48,6 +49,8 @@ def put_back(items, section, before, now):
             continue
         tags = {field: sorted({*b[t], *a[t]}) for t, field in TAGS.items() if not set(b[t]) <= set(a[t])}
         edits = {f: v for f, v in b.get("edits", {}).items() if a["edits"].get(f) != v}
+        if b["added"] and a["added"] != b["added"]:     # else it comes up as a new arrival
+            edits["addedAt"] = b["added"]
         if tags or edits:
             items.edit(section, b, a["rk"], tags, edits)
         if b["type"] in PLAYED and b["views"] and not a["views"]:
@@ -68,6 +71,8 @@ def not_as_before(items, before, now, folder):
                "locks": [x for x in b["locks"] if x in b.get("edits", {})],
                **{t: a[t] for t in TAGS if set(b[t]) <= set(a[t])}}         # more of them is no loss
         out += [f"{b['title']}: {d}" for d in differences(was, a)]
+        if b["added"] and a["added"] != b["added"]:
+            out.append(f"{b['title']}: the date it was added changed")
         parts = {p["file"]: p for p in a["parts"]}
         for p in _here(b, folder):
             q = parts.get(p["file"])

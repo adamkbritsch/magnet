@@ -929,8 +929,8 @@ def _files_of(series):
 
 
 def exact_files(disk):
-    """[{"path" inside the folder, "size", "mtime" in ns}] of every file, but what the NAS or a Mac left there: what the
-    Trash's owner says yes to. Refused when there is something the remover would not delete."""
+    """[{"path" inside the folder, "size", "mtime" in ns}] of every file, but what the NAS or a Mac left there (the remover's
+    junk): what the Trash's owner says yes to. Refused when there is something the remover would not delete."""
     out = []
     if os.path.islink(disk) or not os.path.isdir(disk):
         raise Refused("there is no such folder")
@@ -939,23 +939,18 @@ def exact_files(disk):
         raise Refused(f"it can't be read: {e.strerror}")
     for d, dirs, names in os.walk(disk, onerror=failed):
         links = [n for n in dirs if os.path.islink(os.path.join(d, n))]
-        dirs[:] = [n for n in dirs if not _junk(n)]
+        dirs[:] = [n for n in dirs if n.lower() != "@eadir"]
         for n in sorted(names + links):
-            if _junk(n):
-                continue
             path = os.path.join(d, n)
             st, inside = os.lstat(path), os.path.relpath(path, disk)
+            if stat.S_ISREG(st.st_mode) and (n.startswith("._") or n.lower() == ".ds_store"):
+                continue
             if not stat.S_ISREG(st.st_mode):
                 raise Refused(f"{inside} is a link or no plain file")
             out.append({"path": inside, "size": st.st_size, "mtime": st.st_mtime_ns})
     if not out:
         raise Refused("there is nothing in it")
     return sorted(out, key=lambda f: f["path"])
-
-
-def _junk(name):
-    """What the remover sweeps away with the folder."""
-    return name.startswith("._") or name.lower() in (".ds_store", "@eadir")
 
 
 def first_change(his, now):

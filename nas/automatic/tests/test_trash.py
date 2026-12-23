@@ -419,6 +419,26 @@ class Leaves(Base):
         self.assertEqual((self.items(), self.there(SHOW)), ([], True))
 
 
+class NamedLikeJunk(Base):
+    def test_the_question_names_what_only_has_the_name_of_junk(self):
+        before = self.ask()[1]["bytes"]
+        self.put(f"{SHOW}/._extras/Making It.mkv", "x" * 70)
+        self.put(f"{SHOW}/.DS_Store/a.mkv", "x" * 7)
+        self.put(f"{SHOW}/Season 02/@eaDir", "x" * 3)
+        got = self.ask()[1]
+        self.assertEqual((got["bytes"], got["folders"][0]["files"]), (before + 80, 6))
+        folder = self.in_the_trash()
+        self.yes(folder, "now")
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.items()), (False, []))
+
+    def test_a_link_is_never_junk(self):
+        for name in ("@eaDir", "._link", ".DS_Store"):
+            os.symlink(self.disk(f"{FILM}/a.mkv"), self.disk(f"{SHOW}/{name}"))
+            self.assertIn(f"{name} is a link", self.ask()[1]["error"])
+            os.remove(self.disk(f"{SHOW}/{name}"))
+
+
 class Stays(Base):
     """A job the remover has begun and not ended is about one stay in the Trash, and never about a later one."""
 

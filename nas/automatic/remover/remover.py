@@ -26,9 +26,12 @@ JOB = re.compile(r"([A-Za-z0-9_-]{1,80})(\.taken)?\.json")
 FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def junk(name):
-    """What the NAS or a Mac leaves in a folder by itself."""
-    return name.startswith("._") or name.lower() in (".ds_store", "@eadir")
+def junk(name, mode):
+    """What the NAS or a Mac leaves in a folder by itself: a folder @eaDir, a file .DS_Store or ._something. The same name
+    on anything else is somebody's own."""
+    if stat.S_ISDIR(mode):
+        return name.lower() == "@eadir"
+    return stat.S_ISREG(mode) and (name.startswith("._") or name.lower() == ".ds_store")
 
 
 def shape(job, id):
@@ -181,9 +184,9 @@ class Remover:
         """({path: (size, mtime)}, [what is neither a file nor a folder]), without what the NAS or a Mac left there."""
         files, odd = {}, []
         for name in sorted(os.listdir(fd)):
-            if junk(name):
-                continue
             st, path = os.stat(name, dir_fd=fd, follow_symlinks=False), inside + name
+            if junk(name, st.st_mode):
+                continue
             if stat.S_ISDIR(st.st_mode):
                 sub = os.open(name, FOLDER, dir_fd=fd)
                 try:
@@ -251,9 +254,10 @@ class Remover:
         fd = os.open(name, FOLDER, dir_fd=up)
         try:
             for n in os.listdir(fd):
-                if stat.S_ISDIR(os.stat(n, dir_fd=fd, follow_symlinks=False).st_mode):
-                    self._sweep(fd, n, all or junk(n))
-                elif all or junk(n):
+                mode = os.stat(n, dir_fd=fd, follow_symlinks=False).st_mode
+                if stat.S_ISDIR(mode):
+                    self._sweep(fd, n, all or junk(n, mode))
+                elif all or junk(n, mode):
                     os.unlink(n, dir_fd=fd)
         finally:
             os.close(fd)

@@ -26,6 +26,7 @@ class ForgetfulPlex(FakePlex):
     def __init__(self, paths):
         super().__init__(paths)
         self.known, self.plays, self.takes_for = {}, True, {}       # takes_for: {title: the guid it gives it by itself}
+        self.late = False                                           # True: it doesn't take another added date
 
     def empty(self):
         old = {rk: json.loads(json.dumps(i)) for rk, i in self.items.items()}
@@ -71,11 +72,11 @@ class ForgetfulPlex(FakePlex):
         self.add(self.next_rk, old["type"], old.get("found", old["title"]), list(files), guid=guid, index=old["index"],
                  parent=old["parent"], show=of, edition=old["edition"], subs=old["subs"], extras=old["extras"],
                  views=old["views"] if self.plays else 0, offset=old["offset"] if self.plays else 0,
-                 images={k: v if v.startswith("metadata") else f"metadata://{k}/new" for k, v in old["images"].items() if v})
+                 added=2000, images={k: v if v.startswith("metadata") else f"metadata://{k}/new" for k, v in old["images"].items() if v})
         return str(self.next_rk)
 
     def _meta(self, it, extras=False):
-        return {**super()._meta(it, extras), "titleSort": it.get("sort", "")}
+        return {**super()._meta(it, extras), "titleSort": it.get("sort", ""), "addedAt": it.get("added", 1000)}
 
     def put(self, path):
         p = urllib.parse.urlsplit(path)
@@ -93,6 +94,8 @@ class ForgetfulPlex(FakePlex):
             for field, tags in (("label", "labels"), ("collection", "collections")):
                 got = [v for k, v in q.items() if k.startswith(field + "[")]
                 it[tags] = got or it[tags]
+            if "addedAt.value" in q and not self.late:
+                it["added"] = int(q["addedAt.value"])
             it.update({name: q[f"{k}.value"] for k, name in (("title", "title"), ("titleSort", "sort")) if f"{k}.value" in q})
 
     def scrobble(self, rk):
@@ -317,6 +320,18 @@ class BackHome(TrashBase):
         self.assertClean()
         self.assertEqual((self.sonarr.series["path"], self.attention()), (f"/tv1-automated/{SHOW}", []))
         self.assertIn(("POST", "command", None), self.sonarr.calls)
+
+    def test_it_is_no_new_arrival(self):
+        self.plex.items["12"]["added"] = 1500
+        got = self.away()
+        self.back(got)
+        self.assertEqual({t: self.item(t).get("added") for t in ("Example Show", "Season 1", "One", "Two")},
+                         {"Example Show": 1000, "Season 1": 1000, "One": 1500, "Two": 1000})
+
+    def test_a_date_plex_does_not_take_is_told(self):
+        self.plex.late = True
+        self.assertIn("Example Film: the date it was added changed",
+                      self.back(self.away(self.film))["note"])
 
     def test_its_nfo_is_read_and_listed_again(self):
         got = self.away(self.film)

@@ -376,6 +376,23 @@ class Jobs(Base):
         self.assertEqual(len(self.left()), 3, "one file, and no more")
         self.assertEqual(sum("Error" in s for s in self.said), 0)
 
+    def test_what_only_has_the_name_of_junk_is_not_junk(self):
+        for path in ("._extras/Making It.mkv", ".DS_Store/a.mkv", "Season 01/@eaDir"):
+            with self.subTest(path):
+                job = self.job()
+                self.put(f"{SHOW}/{path}")
+                self.refused(job, "not on the list")
+                self.assertTrue(os.path.exists(self.disk(f"{SHOW}/{path}")))
+                os.remove(self.disk(f"{SHOW}/{path}"))
+                if "/" in path and not path.startswith("Season"):
+                    os.rmdir(os.path.dirname(self.disk(f"{SHOW}/{path}")))
+        for name in ("@eaDir", "._link", ".DS_Store"):
+            job, link = self.job(), self.disk(f"{SHOW}/{name}")
+            os.symlink(self.disk(OWN), link)
+            self.refused(job, name)
+            self.assertTrue(os.path.islink(link))
+            os.remove(link)
+
     def test_a_folder_with_nothing_left_in_it_goes(self):
         for f in self.files(SHOW):
             os.remove(self.disk(f["path"]))
