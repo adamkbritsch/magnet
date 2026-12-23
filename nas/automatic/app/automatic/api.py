@@ -14,6 +14,7 @@ when the automatic one has given up.
 """
 
 import datetime as dt
+import hashlib
 import hmac
 import http.server
 import json
@@ -151,6 +152,7 @@ class API:
         self.nfo = None          # nfo.watch.NfoHooks: each import queued for its .nfo; None = off
         self.tags = None         # decider.tag.Tags: the titles that must stay on the NAS; None = no play log
         self.decider = None      # decider.service.Decider: the /v1/decider routes; None = off (they answer 404)
+        self.titles = None       # titles.Titles: every title on the NAS; None without .nfo files (404)
         self.nfo_api = None      # nfo.service.Nfo: the /v1/nfo routes; None = off (they answer 404)
         self._transfer_lock = threading.Lock()
         self._episodes = {}       # episode id -> (when, episode record), for naming seedbox rows
@@ -1264,6 +1266,21 @@ def make_handler(api):
             self.end_headers()
             self.wfile.write(body)
 
+        def _changed(self, obj):
+            """The answer, or 304 when the Mac has this very one already: for what is asked often and seldom changes."""
+            body = json.dumps(obj, default=str).encode()
+            tag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
+            same = self.headers.get("If-None-Match") == tag
+            self.send_response(304 if same else 200)
+            self.send_header("ETag", tag)
+            self.send_header("Cache-Control", "private, no-cache")
+            if not same:
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not same:
+                self.wfile.write(body)
+
         def _authed(self):
             auth = self.headers.get("Authorization", "")
             return auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].encode(), api.token.encode())
@@ -1386,6 +1403,8 @@ def make_handler(api):
                     return self._json(404, {"error": "no such endpoint"})
                 if method == "POST" and path == "/v1/attention":
                     return self._json(200, api.post_attention(body))
+                if method == "GET" and path == "/v1/titles" and api.titles:
+                    return self._changed({"titles": api.titles.rows()})
                 if method == "GET" and path == "/v1/library":
                     return self._json(200, api.library())
                 if method == "POST" and path == "/v1/follow":

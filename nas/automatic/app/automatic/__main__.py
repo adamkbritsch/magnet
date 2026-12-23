@@ -23,6 +23,7 @@ from .plays import Libraries, PlayLog, plex_sessions
 from .sonarr import Sonarr, read_api_key
 from .sources import Prowlarr, ProwlarrError, SourceSync, read_api_key as prowlarr_key
 from .store import Store
+from .titles import Titles
 
 
 def log(msg):
@@ -417,6 +418,8 @@ def main():
     if nfo_enabled() and sorter and api.mover:
         nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
         start_organize(nfo, api)
+        api.titles = Titles(nfo)
+        threading.Thread(target=api.titles.warm, name="titles", daemon=True).start()
     start_catalogue(store, api, data)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
