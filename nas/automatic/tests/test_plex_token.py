@@ -14,7 +14,7 @@ TOKEN = "tok-not-a-real-one-123"
 
 
 class _Recorder(http.server.BaseHTTPRequestHandler):
-    seen = []
+    seen, posted = [], []
     status = 200
     body = {"MediaContainer": {"size": 0, "Directory": []}}
 
@@ -27,13 +27,18 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_POST(self):
+        type(self).posted.append((self.headers.get("Content-Type"),
+                                  self.rfile.read(int(self.headers["Content-Length"]))))
+        self.do_GET()
+
     def log_message(self, *a):
         pass
 
 
 class TokenOnlyInTheHeader(unittest.TestCase):
     def setUp(self):
-        _Recorder.seen, _Recorder.status = [], 200
+        _Recorder.seen, _Recorder.posted, _Recorder.status = [], [], 200
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -52,6 +57,11 @@ class TokenOnlyInTheHeader(unittest.TestCase):
     def test_the_library_client_sends_the_token_as_a_header(self):
         Plex(self.url, TOKEN).get("/library/sections")
         Plex(self.url, TOKEN).get("/library/sections/4/all?includeGuids=1")
+        self.assert_header_only()
+
+    def test_a_picture_is_sent_as_it_is_not_as_a_form(self):
+        Plex(self.url, TOKEN).post("/library/metadata/12/posters", b"\xff\xd8 a=b&c")
+        self.assertEqual(_Recorder.posted, [("application/octet-stream", b"\xff\xd8 a=b&c")])
         self.assert_header_only()
 
     def test_the_stream_check_sends_the_token_as_a_header(self):

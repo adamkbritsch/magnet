@@ -7,8 +7,8 @@ while a copy or an episode is on its way into the folder, or while Visionary has
 asked). An upscale never goes into an automated folder. Before it: every file and Plex item is written to
 a journal, the .nfo writer and Sonarr leave the show alone, and Plex's automatic trash emptying is held off.
 After it: only the new folder is scanned, and unless every item is there under its own key with the same
-labels, images, watch state and subtitles, the folder is renamed back. Only then is the old folder scanned
-and Sonarr told.
+labels, watch state and subtitles, the folder is renamed back. Only then is the old folder scanned and Sonarr
+told. A picture Plex changed by itself meanwhile undoes nothing: it is put back from a copy made before.
 
 One at a time. Each step is saved before it starts and can be run again, so a restart carries on.
 """
@@ -16,6 +16,7 @@ One at a time. Each step is saved before it starts and can be run again, so a re
 import http.client
 import json
 import os
+import shutil
 import threading
 import time
 
@@ -23,6 +24,7 @@ from .nfo.constants import NFO_MOVIE, NFO_SHOW
 from .nfo.names import upscaled
 from .nfo.release import is_visionary_master, parse_release
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
+from .pictures import Pictures
 from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, differences, lost_subtitles
 from .sonarr import SonarrError
 from .sorter import RelayError, _is_automated_folder
@@ -30,7 +32,8 @@ from .sorter import RelayError, _is_automated_folder
 HOLDER = "automatic-mover"
 JOBS_KEY, ID_KEY = "library.moves", "library.move_id"
 KEPT = 50                       # finished moves remembered
-STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "sonarr", "finish")
+STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "pictures", "sonarr",
+         "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
 VERIFY_S = 1800                 # Plex lists the new folder by then, or the move is undone
 EXTRAS_S = SCAN_S = SONARR_S = 900
@@ -115,6 +118,7 @@ class LibraryMove:
         self.visionary, self.record = visionary, record
         self.clock, self.sleep = clock, sleep
         self.items = PlexItems(plex)
+        self.pictures = Pictures(self.items, sleep)
         self.hold = AutoEmptyHold(plex, holds_dir, HOLDER, clock)
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._jobs = list(store.get(JOBS_KEY, []) or [])
@@ -378,7 +382,7 @@ class LibraryMove:
             raise Halt(str(e)) from None
 
     def _snapshot(self, job):
-        """The journal: every file and every Plex item, before anything moves."""
+        """The journal: every file and every Plex item, before anything moves, with a copy of each picture."""
         old = self.paths.to_plex(job["src"])
         rks = self.items.family(job["top"][0]) if job["kind"] == "show" else job["top"]
         items = self.items.items(rks)
@@ -397,8 +401,10 @@ class LibraryMove:
                    "plex": {"section": job["section"], "items": items, "extras": extras,
                             "trashed": sorted(self.items.trashed(job["section"], self._leaf(job)))}}
         os.makedirs(self.journal_dir, exist_ok=True)
+        self.pictures.save(items, self._copies(job))
         path = self._journal_path(job)
-        with open(path + ".tmp", "w") as f:
+        # Read by the group, and so by the nightly backup, whatever the umask.
+        with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w") as f:
             json.dump(journal, f, indent=1)
             f.flush()
             os.fsync(f.fileno())
@@ -406,6 +412,10 @@ class LibraryMove:
 
     def _journal_path(self, job):
         return os.path.join(self.journal_dir, f"library-move-{job['id']}.json")
+
+    def _copies(self, job):
+        """Where the copies of its pictures are, until the move has ended with all of them right."""
+        return os.path.join(self.journal_dir, f"library-move-{job['id']}-pictures")
 
     def _journal(self, job):
         with open(self._journal_path(job)) as f:
@@ -490,11 +500,6 @@ class LibraryMove:
                     out.append(f"{b['title']}: a file of it cannot be opened")
                 elif lost_subtitles(p["subs"], q["subs"]):
                     out.append(f"{b['title']}: a subtitle was lost")
-            for image, ref in b["images"].items():
-                if ref and a["images"].get(image) != ref:
-                    if a["rk"] != b["rk"] and not a["images"].get(image):
-                        self.items.choose(a["rk"], image, ref)      # a recreated film loses its art
-                    out.append(f"{b['title']}: an image of it changed")
         job["now"] = now
         return out
 
@@ -531,12 +536,6 @@ class LibraryMove:
             found.update({(x["rel"], x["title"]): x for x in self.items.extras(rks, new)})
             return [x["title"] for x in extras if (x["rel"], x["title"]) not in found]
         warn = [f"the extra {t} did not come back" for t in self._until(EXTRAS_S, missing)]
-        after = {i["rk"]: i for i in self.items.items(rks)}
-        for b in before:
-            a = after.get(now[b["rk"]])
-            for image, ref in b["images"].items():
-                if a and ref and a["images"].get(image) != ref and not self.items.choose(a["rk"], image, ref):
-                    warn.append(f"{b['title']} has another image, and its old one is no longer offered")
         for x in extras:
             y = found.get((x["rel"], x["title"]))
             if y and x["views"] and not y["views"]:
@@ -561,6 +560,21 @@ class LibraryMove:
             job["keep_hold"] = True
             job["warnings"].append(f"{len(others)} other items went missing from Plex meanwhile, so its automatic trash "
                                    "emptying was left off")
+
+    def _pictures(self, job):
+        """Both scans are done, and Plex is quiet: each picture shows what it did, or is put back and locked."""
+        left = self._put_back(job)
+        job["warnings"] += [w for w in left if w not in job["warnings"]]
+
+    def _put_back(self, job):
+        """Returns the pictures that could not be put back, in words; their copies then stay."""
+        plex = self._journal(job)["plex"]
+        put, left = self.pictures.put_back(job["section"], plex["items"], job["now"], self._copies(job))
+        if put:
+            self.log(f"library move {job['id']}: {put} pictures Plex had changed were put back and locked")
+        if left:
+            job["keep_copies"] = True
+        return left
 
     def _sonarr_put(self, job, **change):
         s = self.sonarr.call("GET", f"series/{job['series']['id']}")
@@ -609,6 +623,8 @@ class LibraryMove:
             self.store.update(SKIP_KEY, lambda have: [p for p in have or [] if p not in mine])
         if not job.get("keep_hold"):
             self.hold.release()
+        if not job.get("keep_copies"):
+            shutil.rmtree(self._copies(job), ignore_errors=True)
 
     # -- undoing ---------------------------------------------------------------------------
     def _rollback(self, job):
@@ -616,7 +632,7 @@ class LibraryMove:
         if os.path.isdir(dest) and not os.path.lexists(src):
             os.rename(dest, src)
         if os.path.lexists(dest):
-            job["keep_hold"] = True
+            job["keep_hold"] = job["keep_copies"] = True
             job["why"] += "; it could not be put back, because a folder of that name is in the old place again"
             job.update(step="unwind", then="failed")
             return
@@ -625,8 +641,10 @@ class LibraryMove:
         journal = self._journal(job)
         left = self._until(VERIFY_S, lambda: self._problems(job, journal, job["src"], set()))
         if left:
-            job["keep_hold"] = True
+            job["keep_hold"] = job["keep_copies"] = True
             job["why"] += f"; it was renamed back, but Plex does not have it as it was: {left[0]}"
+        else:
+            job["why"] = "; ".join([job["why"], *self._put_back(job)])
         job.update(step="unwind", then="failed" if left else "rolled_back")
 
     def _unwind(self, job):

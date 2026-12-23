@@ -3,14 +3,17 @@ and the hold on Plex's "empty trash automatically after every scan", shared with
 import datetime
 import json
 import os
+import urllib.error
 import urllib.parse
 from collections import Counter
 
 PAGE = 500                  # one page of a section walk
 BATCH = 50                  # items per details call
 TYPES = {"movie": 1, "show": 2, "season": 3, "episode": 4}
-IMAGES = {"posters": "poster", "arts": "art", "themes": "theme", "banners": "banner"}     # list -> how one is chosen
-LOCKS = {"posters": "thumb", "arts": "art"}
+IMAGES = {"posters": "poster", "arts": "art", "clearLogos": "clearLogo", "squareArts": "squareArt",
+          "themes": "theme", "banners": "banner"}           # list -> how one is chosen
+LOCKS = {"posters": "thumb", "arts": "art"}                 # what a season and an episode have, and a refresh changes
+FIELDS = {**IMAGES, "posters": "thumb"}                     # list -> the item's field: what it shows, what is locked
 SCANNING = ("library.update.section", "library.update.item.metadata")
 SUBTITLES = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi")
 
@@ -136,12 +139,26 @@ class PlexItems:
                 self.plex.put(f"/library/sections/{section}/all?type={TYPES[kind]}&id={','.join(rks[n:n + BATCH])}&"
                               + "&".join(f"{name}.locked=1" for name in names))
 
+    def lock(self, section, kind, rk, image):
+        self.plex.put(f"/library/sections/{section}/all?type={TYPES[kind]}&id={rk}&{FIELDS[image]}.locked=1")
+
+    def picture(self, rk, image):
+        """The bytes of the picture an item shows, or None when Plex has none to show."""
+        try:
+            return self.plex.fetch(f"/library/metadata/{rk}/{FIELDS[image]}")
+        except urllib.error.HTTPError:
+            return None
+
+    def upload(self, rk, image, data):
+        """Gives an item a picture of its own, which Plex then shows."""
+        self.plex.post(f"/library/metadata/{rk}/{image}", data)
+
     def refresh_item(self, rk):
         self.plex.put(f"/library/metadata/{rk}/refresh")
 
     def choose(self, rk, image, ref):
-        """Chooses an image again. False when Plex no longer offers it."""
-        if ref not in {str(x.get("ratingKey")) for x in self._list(f"/library/metadata/{rk}/{image}")}:
+        """Chooses an image again. False when Plex no longer offers it, or for a theme, which it lets nobody choose."""
+        if image == "themes" or ref not in {str(x.get("ratingKey")) for x in self._list(f"/library/metadata/{rk}/{image}")}:
             return False
         self.plex.put(f"/library/metadata/{rk}/{IMAGES[image]}?url={urllib.parse.quote(ref, safe='')}")
         return True

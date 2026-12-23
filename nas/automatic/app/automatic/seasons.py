@@ -101,10 +101,12 @@ class Plex:
         self.timeout = timeout
         self._shows = (0.0, {})
 
-    def _open(self, path, method="GET"):
+    def _open(self, path, method="GET", data=None):
         # The token goes in a header, never the URL: a URL ends up in error text and logs.
-        req = urllib.request.Request(f"{self.url}{path}", method=method,
-                                     headers={"Accept": "application/json", "X-Plex-Token": self.token})
+        headers = {"Accept": "application/json", "X-Plex-Token": self.token}
+        if data is not None:                    # else urllib calls it a web form
+            headers["Content-Type"] = "application/octet-stream"
+        req = urllib.request.Request(f"{self.url}{path}", method=method, data=data, headers=headers)
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             return r.read()
 
@@ -113,6 +115,13 @@ class Plex:
 
     def put(self, path):
         self._open(path, "PUT")
+
+    def fetch(self, path):
+        """What is there, as it is (a picture)."""
+        return self._open(path)
+
+    def post(self, path, data):
+        self._open(path, "POST", data)
 
     def shows(self, tvdb):
         """[(section key, show rating key)] for a TVDB id. Cached; looked up again on a miss."""

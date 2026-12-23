@@ -1,11 +1,13 @@
 """The library move: a whole show or film folder between a library folder and its "-automated" twin
 (made-up titles only). FakePlex scans a real temporary folder the way Plex does."""
+import hashlib
 import json
 import os
 import shutil
 import tempfile
 import types
 import unittest
+import urllib.error
 import urllib.parse
 
 from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, in_flight
@@ -21,6 +23,7 @@ Q = "/queue/Disk2"
 SHOW, FILM = "Example Show (2016)", "Example Film (2001)"
 LONG_AGO = 1_700_000_000        # when a test's files were made
 VIDEO = (".mkv", ".mp4")
+ONE = {"poster": "posters", "art": "arts", "clearLogo": "clearLogos", "squareArt": "squareArts", "theme": "themes"}
 
 
 class FakePlex:
@@ -34,6 +37,8 @@ class FakePlex:
         self.on_refresh = None          # called as (self, rk) by an item refresh
         self.new_film_items = False     # a moved film is recreated under a new key
         self.watching = lambda: None    # called at the first scan after a rename
+        self.pictures = {}              # {ref: its bytes}; one not in here is its own ref's letters
+        self.deaf = False               # True: it answers a picture's change and changes nothing
 
     # -- building ----------------------------------------------------------------
     def add(self, rk, kind, title, files=(), **more):
@@ -168,8 +173,27 @@ class FakePlex:
                         x.update(file=moved, rk=str(self.next_rk), views=0, offset=0)
             if self.on_refresh:
                 self.on_refresh(self, bits[2])
-        else:
-            self.items[bits[2]]["images"][{"poster": "posters", "art": "arts"}[bits[3]]] = q["url"]
+        elif bits[3] == "theme":
+            raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+        elif not self.deaf:
+            self.items[bits[2]]["images"][ONE[bits[3]]] = q["url"]
+
+    def fetch(self, path):
+        """A picture as a player gets it: /library/metadata/<item>/<thumb, art, ...>."""
+        self.calls.append(("fetch", path))
+        _, _, rk, field = path.strip("/").split("/")
+        ref = self.items[rk]["images"].get(ONE.get(field, "posters" if field == "thumb" else field), "")
+        if not ref or self.pictures.get(ref, b"") is None:
+            raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+        return self.pictures.get(ref, ref.encode())
+
+    def post(self, path, data):
+        self.calls.append(("post", path))
+        _, _, rk, image = path.strip("/").split("/")
+        if not self.deaf:
+            ref = f"upload://{image}/{hashlib.sha1(data).hexdigest()}"
+            self.pictures[ref] = data
+            self.items[rk]["images"][image] = ref
 
     def _extra(self, rk):
         return next(x for i in self.items.values() for x in i["extras"] if x["rk"] == rk)
@@ -551,12 +575,6 @@ class Rollbacks(Base):
         self.plex.on_scan = lose
         self.assertIn("label", self.rolled_back()["error"])
 
-    def test_an_image_that_changed(self):
-        def change(plex, path):
-            plex.items["12"]["images"]["posters"] = "metadata://posters/" + ("x" if self.there(self.dest) else "12")
-        self.plex.on_scan = change
-        self.rolled_back()
-
     def test_a_watched_mark_that_was_lost(self):
         def lose(plex, path):
             plex.items["12"]["views"] = 0 if self.there(self.dest) else 2
@@ -634,13 +652,6 @@ class Extras(Base):
         self.assertEqual(self.plex.items["12"]["images"]["posters"], "metadata://posters/12")
         self.assertEqual(self.attention(), [])
 
-    def test_an_image_no_longer_offered_is_reported(self):
-        def change(plex, rk):
-            plex.items["12"]["images"]["posters"] = "metadata://posters/new"
-        self.plex.on_refresh = change
-        self.assertEqual(self.move()["state"], "moved")
-        self.assertIn("One", self.attention()[0]["detail"])
-
     def test_views_on_other_accounts_are_reported_never_carried(self):
         self.plex.history = {"50": [1, 7, 7]}
         self.assertEqual(self.move()["state"], "moved")
@@ -654,6 +665,154 @@ class Extras(Base):
         self.assertEqual(self.move()["state"], "moved")
         self.assertIn("Making It", self.attention()[0]["detail"])
         self.assertClean()
+
+
+class Pictures(Base):
+    """Plex can change a picture by itself during a move."""
+    NEW = "metadata://posters/new"
+
+    def change(self, when=None, rk="12", image="posters", offered=True):
+        """At the first scan of `when` (the new folder), Plex gives the item another picture."""
+        when, was = when or f"/media/tv/{SHOW}", self.plex.items[rk]["images"][image]
+
+        def on_scan(plex, path):
+            if path == when and not done:
+                done.append(path)
+                plex.items[rk]["images"][image] = self.NEW
+                plex.items[rk]["offered"][image] = [self.NEW] + ([was] if offered else [])
+        done = []
+        self.plex.on_scan = on_scan
+        return done
+
+    def copies(self):
+        return sorted(n for _, _, names in os.walk(self.journal) for n in names if not n.endswith(".json"))
+
+    def served(self, rk="12", field="thumb"):
+        return self.plex.fetch(f"/library/metadata/{rk}/{field}")
+
+    def assertPutBack(self, rk="12", field="thumb", was=b"metadata://posters/12"):
+        self.assertEqual(self.served(rk, field), was)
+        self.assertIn(field, self.plex.items[rk]["locks"])
+        self.assertEqual(self.attention(), [])
+        self.assertClean()
+
+    def test_one_the_scan_changed_is_chosen_again_and_locked_and_the_move_stands(self):
+        self.change()
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertTrue(self.there(self.dest))
+        self.assertEqual(self.plex.items["12"]["images"]["posters"], "metadata://posters/12")
+        self.assertPutBack()
+
+    def test_one_plex_no_longer_offers_is_uploaded_from_the_copy(self):
+        self.change(offered=False)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertPutBack()
+
+    def test_one_that_changes_only_when_the_old_folder_is_scanned(self):
+        done = self.change(when="/media/tv-automated")
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertTrue(done)
+        self.assertPutBack()
+
+    def test_one_chosen_again_that_now_shows_something_else_is_uploaded(self):
+        self.change()
+        swap = self.plex.put
+
+        def put(path):
+            swap(path)
+            if "/poster?" in path:
+                self.plex.pictures["metadata://posters/12"] = b"another picture under the old name"
+        self.plex.put = put
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertPutBack()
+
+    def test_a_shows_logo_square_background_and_theme_too(self):
+        for image, field in (("clearLogos", "clearLogo"), ("squareArts", "squareArt"), ("themes", "theme")):
+            with self.subTest(image):
+                self.setUp()
+                self.plex.items["10"]["images"][image] = f"metadata://{image}/10"
+                self.change(rk="10", image=image)
+                self.assertEqual(self.move()["state"], "moved")
+                self.assertPutBack("10", field, f"metadata://{image}/10".encode())
+
+    def test_one_that_did_not_change_is_left_alone(self):
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual([c for c in self.plex.calls if c[0] == "post" or c[0] == "put" and "autoEmpty" not in c[1]], [])
+
+    def test_the_same_picture_under_another_name_is_no_change(self):
+        self.change()
+        self.plex.pictures[self.NEW] = b"metadata://posters/12"
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.plex.items["12"]["images"]["posters"], self.plex.items["12"]["locks"]), (self.NEW, []))
+        self.assertEqual(self.attention(), [])
+
+    def test_one_that_cannot_be_put_back_is_reported_its_copy_kept_and_the_move_stands(self):
+        self.change()
+        self.plex.deaf = True
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertIn("One: its poster", self.attention()[0]["detail"])
+        self.assertIn("12-posters", self.copies())
+        self.assertClean()
+
+    def test_the_copies_go_once_everything_is_right(self):
+        self.change()
+        seen = []
+        self.plex.watching = lambda: seen.extend(self.copies())
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertIn("12-posters", seen)
+        self.assertEqual(self.copies(), [])
+
+    def test_one_plex_cannot_show_before_the_move_does_not_stop_it(self):
+        self.plex.pictures["metadata://posters/12"] = None
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(self.attention(), [])
+
+    def test_a_plex_away_while_they_are_compared_is_asked_again(self):
+        self.change()
+        fetch, away = self.plex.fetch, [1]
+
+        def once(path):
+            if self.plex.items["12"]["images"]["posters"] == self.NEW and away:
+                away.pop()
+                raise OSError("no route")
+            return fetch(path)
+        self.plex.fetch = once
+        got = self.go_on(self.mover.enqueue(self.src, "test")["id"])
+        self.assertEqual((got["state"], away), ("moved", []), got)
+        self.assertEqual((self.served(), self.plex.items["12"]["locks"]), (b"metadata://posters/12", ["thumb"]))
+
+    def test_a_plex_away_just_as_one_is_locked_leaves_it_locked_in_the_end(self):
+        self.change()
+        put, away = self.plex.put, [1]
+
+        def once(path):
+            if "thumb.locked" in path and away:
+                away.pop()
+                raise OSError("no route")
+            put(path)
+        self.plex.put = once
+        got = self.go_on(self.mover.enqueue(self.src, "test")["id"])
+        self.assertEqual((got["state"], away), ("moved", []), got)
+        self.assertEqual((self.served(), self.plex.items["12"]["locks"]), (b"metadata://posters/12", ["thumb"]))
+
+    def test_after_a_move_is_undone_they_are_put_back_too(self):
+        def on_scan(plex, path):
+            if self.there(self.dest):
+                plex.items["10"]["labels"] = []
+                plex.items["12"]["images"]["posters"] = self.NEW
+            else:
+                plex.items["10"]["labels"] = ["Keep"]
+        self.plex.on_scan = on_scan
+        self.assertEqual(self.move()["state"], "rolled_back")
+        self.assertEqual(self.served(), b"metadata://posters/12")
+        self.assertIn("thumb", self.plex.items["12"]["locks"])
+        self.assertEqual(self.copies(), [])
+        self.assertUntouched()
+
+    def test_the_backup_tool_can_read_the_journal(self):
+        self.move()
+        path = os.path.join(self.journal, "library-move-1.json")
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o640")
 
 
 class FilmMoves(Base):
@@ -681,6 +840,14 @@ class FilmMoves(Base):
         self.assertEqual(got["state"], "moved", got)
         new = [i for k, i in self.plex.items.items() if k not in ("20", "21") and i["type"] == "movie"]
         self.assertEqual(sorted(i["images"]["arts"] for i in new), ["metadata://art/20", "metadata://art/21"])
+
+    def test_a_film_plex_recreates_without_its_old_art_gets_it_from_the_copy(self):
+        self.plex.new_film_items = True
+        got = self.move()
+        self.assertEqual(got["state"], "moved", got)
+        new = [k for k, i in self.plex.items.items() if k not in ("20", "21") and i["type"] == "movie"]
+        self.assertEqual(sorted(self.plex.fetch(f"/library/metadata/{k}/art") for k in new),
+                         [b"metadata://art/20", b"metadata://art/21"])
 
     def test_two_editions_that_became_one_are_rolled_back(self):
         def one(plex, path):
