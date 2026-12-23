@@ -328,7 +328,7 @@ class ShowsWait(SearchFixture):
 
     def test_it_is_searched_once_it_has_them(self):
         self.ctx.docs[SHOW].ids = [UniqueId("tvdb", "5")]
-        self.assertEqual(self.asked(), ["Example Show S01", "Example Show S01E01"])
+        self.assertEqual(self.asked(), ["Example Show S01"])      # its episode, once no pack covers it
         self.assertEqual(self.waits(), [])
 
     def test_the_count_is_logged_when_it_changes(self):

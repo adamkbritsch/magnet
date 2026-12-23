@@ -1050,7 +1050,7 @@ class SearchRunnerTest(SearchFixture):
         self.ctx.store.items.append({"path": show + "/tvshow.nfo", "kind": "show", "redownload": None})
         self.films(25)
         search.tick(self.ctx)
-        self.assertEqual([len(q) for q in self.asked()], [25, 2])
+        self.assertEqual([len(q) for q in self.asked()], [25, 1])
         self.assertEqual({q[:4] for q in self.asked()[0]}, {"Film"})
 
     def test_a_target_just_searched_waits_for_the_writer(self):
@@ -1150,6 +1150,59 @@ class SearchRunnerTest(SearchFixture):
         search.tick(self.ctx)
         self.assertEqual(sorted((r[3]["unit"], r[3]["result"]) for r in self.ctx.kinds("search")),
                          [("S01E01", "no-match"), ("S01E02", "no-match")])
+
+    def season_of_two(self):
+        self.eps = [Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n} [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=900)
+                    for n in (1, 2)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", ids=[UniqueId("tvdb", "1")], seasons=[Season(number=1, episodes=self.eps)])
+        self.ctx.store.items = [{"path": SHOW + "/tvshow.nfo", "kind": "show", "redownload": None}]
+
+    def queries_out(self):
+        return sorted(q for job in self.ctx.store.get(search.SEARCH_JOBS_KEY, {}).values() if not job.get("saved") for q in job["queries"])
+
+    def answer_all(self):
+        """The worker answers every job out with nothing found, and the writer writes what the tick recorded."""
+        for jid, job in self.ctx.store.get(search.SEARCH_JOBS_KEY).items():
+            self.put_result(jid, sum((self.site_rows([], query=q) for q in job["queries"]), []))
+        self.ctx.rows.clear()
+        search.tick(self.ctx)
+        for r in self.ctx.kinds("search"):
+            for e in self.eps:
+                if e.key == r[3]["unit"]:
+                    e.search = Search(last=self.ctx.now.isoformat(), result=r[3]["result"], next=r[3]["next"], rules=RULES)
+
+    def test_an_episode_is_asked_once_by_itself_after_its_seasons_search_found_no_pack(self):
+        # the season's miss is recorded on each episode, 30 days: it said nothing about their own releases
+        self.season_of_two()
+        search.tick(self.ctx)
+        season, own = ["Example Show S01"], ["Example Show S01E01", "Example Show S01E02"]
+        self.assertEqual(self.queries_out(), season, "a pack may cover them: they wait for it")
+        self.answer_all()
+        self.assertEqual(self.queries_out(), [], "until the writer has the season's result")
+        self.ctx.now += datetime.timedelta(minutes=5)
+        search.tick(self.ctx)
+        self.assertEqual(self.queries_out(), own)
+        self.answer_all()
+        for days in (0, 1, 29):
+            self.ctx.now = NOW + datetime.timedelta(days=days, hours=1)
+            search.tick(self.ctx)
+            self.assertEqual(self.queries_out(), [], f"asked again on day {days}")
+        self.ctx.now = NOW + datetime.timedelta(days=31)
+        search.tick(self.ctx)
+        self.assertEqual(self.queries_out(), season)
+        self.answer_all()
+        self.ctx.now += datetime.timedelta(minutes=5)
+        search.tick(self.ctx)
+        self.assertEqual(self.queries_out(), own, "and once after each search for the season")
+
+    def test_an_episode_its_season_pack_covers_is_not_asked(self):
+        self.season_of_two()
+        search.tick(self.ctx)
+        self.answer_all()
+        self.eps[0].covered_by = "L1"
+        self.ctx.now += datetime.timedelta(minutes=5)
+        search.tick(self.ctx)
+        self.assertEqual(self.queries_out(), ["Example Show S01E02"])
 
     def test_backfill_idles_for_an_hour_when_nothing_is_due(self):
         self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=ago(days=1), result="matched", rules=RULES), redownload=90)

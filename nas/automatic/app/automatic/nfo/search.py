@@ -1025,6 +1025,9 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
             continue
         nxt = next_search(matched, now) if matched or not (errored or short and short["errored"]) else \
             (now + datetime.timedelta(days=PARTIAL_RETRY_DAYS)).isoformat(timespec="seconds")
+        if kind != "movie" and not live:
+            asked = set(ctx.store.get(OWN_PREFIX + target, []) or [])
+            ctx.store.put(OWN_PREFIX + target, sorted(asked | {unit} if kind == "episode" else asked - set(record)))
         for u in record:
             got = acc.setdefault((target, u), {"matched": False, "next": None})
             got["matched"] = got["matched"] or matched
@@ -1135,6 +1138,7 @@ def _target_of(path):
 
 RECENT_KEY = "nfo.search.recent"     # {"target|unit": searched at}: recorded, not yet in the .nfo
 RECENT_HOLD_DAYS = 1
+OWN_PREFIX = "nfo.search.own:"       # + target: the episodes asked for by themselves since their season's last search
 
 
 def _last_of(doc, unit):
@@ -1154,6 +1158,27 @@ def _record_units(it, doc):
         season = next((x for x in getattr(doc, "seasons", []) if f"S{x.number:02d}" == unit), None)
         return [e.key for e in season.episodes if e.on_nas] if season else []
     return [unit]
+
+
+def _own_search(ctx, target, doc, items, waits, now) -> list:
+    """The items with each uncovered episode's own search told apart from its season's, which is recorded on every
+    episode and says nothing about their own releases (12-23: they would wait 30 days with it). While the season is
+    due, out or not yet written (waits(item)), its episodes are left out, since a pack may cover them; after that
+    each is asked once by itself."""
+    if hasattr(doc, "versions"):
+        return items
+    season_of = {e.key: f"S{x.number:02d}" for x in doc.seasons for e in x.episodes}
+    held = {it["_where"][1] for it in items if it["kind"] == "season" and (waits(it) or backfill_targets([it], now, 1))}
+    own = set(ctx.store.get(OWN_PREFIX + target, []) or [])
+    out = []
+    for it in items:
+        if it["kind"] == "episode" and not it["covered"]:
+            if season_of.get(it["_where"][1]) in held:
+                continue
+            if it["_where"][1] not in own:
+                it = dict(it, search=None)
+        out.append(it)
+    return out
 
 
 def _log_waiting(ctx, waits, waiting, now):
@@ -1206,8 +1231,11 @@ def _targets(ctx, now, flying=frozenset()):
             if last is not None and last >= _when(recent[key]):
                 del recent[key]                          # the writer has it
         own = []
-        for it in _items(target, doc):
-            if tuple(it["_where"]) in flying or any(f"{target}|{u}" in recent for u in _record_units(it, doc)):
+
+        def waits_for(it):
+            return tuple(it["_where"]) in flying or any(f"{target}|{u}" in recent for u in _record_units(it, doc))
+        for it in _own_search(ctx, target, doc, _items(target, doc), waits_for, now):
+            if waits_for(it):
                 continue
             items[it["id"]] = it
             own.append(it)
@@ -1217,7 +1245,9 @@ def _targets(ctx, now, flying=frozenset()):
     ctx.store.put(RECENT_KEY, recent)
     _log_waiting(ctx, waits, waiting, now)
     found = backfill_targets(chosen, now, SEARCH_JOB_MAX)
-    if not found and not flying:                         # what is out may still ask for more: a film's shorter titles
+    # What is out, or not yet written, may ask for more: a film's shorter titles, the episodes no pack covered.
+    fresh = any(now - _when(v) < datetime.timedelta(seconds=SCAN_IDLE_S) for v in recent.values())
+    if not found and not flying and not fresh:
         ctx.store.put(SCAN_IDLE_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))
     for t in found:
         t["where"] = items[t["id"]]["_where"]
