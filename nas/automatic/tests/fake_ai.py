@@ -2,7 +2,6 @@
 import http.server
 import json
 import threading
-import time
 
 BLANK = {"blank": "", "spaces": "  \n \t "}
 ENDS = {"openai": {"cut off": "length", "refused": "content_filter", "": "stop"},
@@ -30,7 +29,7 @@ class FakeAI:
     def __init__(self, style, good="ok"):
         self.style, self.answers, self.refuses, self.seen = style, [], set(), []
         self.make = good if callable(good) else lambda body: good
-        self.good = ""
+        self.good, self.closed = "", threading.Event()
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -46,6 +45,7 @@ class FakeAI:
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
 
     def close(self):
+        self.closed.set()                   # a drip ends too
         self.server.shutdown()
         self.server.server_close()
 
@@ -88,7 +88,8 @@ class FakeAI:
             if wait:
                 for n in range(len(raw)):
                     request.wfile.write(raw[n:n + 1])
-                    time.sleep(wait)
+                    if self.closed.wait(wait):
+                        return
             else:
                 request.wfile.write(raw[:len(raw) // 2] if how == "half" else raw)
         except OSError:
