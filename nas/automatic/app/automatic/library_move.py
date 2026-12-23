@@ -279,7 +279,7 @@ class LibraryMove:
                     if not self.streaming():        # stream-guard pauses Sonarr while someone watches
                         job["tries"] += 1
                     job["note"] = f"trying again: {_said(e)}"
-                    if job["tries"] >= TRIES and job["to"] in WAYS and step != steps[-1]:
+                    if job["tries"] >= TRIES and job["to"] in WAYS and step in GIVEN_UP:
                         self._warn(job, [f"{GIVEN_UP[step]} ({_said(e)})"])
                         job.update(step=steps[steps.index(step) + 1], tries=0, keep_copies=True)
                     elif job["tries"] >= TRIES:

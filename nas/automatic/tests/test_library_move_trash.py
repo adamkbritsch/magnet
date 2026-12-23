@@ -694,6 +694,37 @@ class GivenUp(TrashBase):
                 self.assertEqual(back["state"], "moved")
                 self.assertRegex(back["note"], rf"{words}.* \(not answering: no route\)")
 
+    def test_a_way_back_to_how_it_was_that_fails_ends_it_with_a_notice(self):
+        def broken(job):
+            raise OSError("no route")
+
+        def stops(job):
+            raise Wait("someone is watching on Plex")
+        for step in ("_unwind", "_rollback"):
+            for to in ("trash", "back"):
+                with self.subTest(f"{to}: {step}"):
+                    self.setUp()
+                    more = {"name": f"{SHOW} #1", "files": exact_files(self.paths.to_disk(self.home))}
+                    if to == "back":
+                        got = self.away()
+                        more = {"journal": got["id"]}
+                    setattr(self.mover, step, broken)
+                    if step == "_unwind":
+                        self.mover._snapshot = stops
+                    else:                                   # it had been moved already
+                        def moved(job):
+                            job["touched"] = True
+                            stops(job)
+                        self.mover._rename = moved
+                    jid = self.mover.enqueue(self.home if to == "trash" else self.bin, "test", to=to, **more)["id"]
+                    got = self.go_on(jid, 2 * TRIES)
+                    self.assertEqual(got["state"], "failed", got)
+                    self.assertIn(f"stopped at {step[1:]}", got["error"])
+                    self.assertIn("stopped", self.attention()[0]["title"])
+                    for whole in (step, "_snapshot", "_rename"):
+                        vars(self.mover).pop(whole, None)
+                    self.assertEqual(self.move(self.film, to="automated")["state"], "moved", "the next one has its turn")
+
 
 class CutShort(TrashBase):
     def cut(self, step, path, **how):
