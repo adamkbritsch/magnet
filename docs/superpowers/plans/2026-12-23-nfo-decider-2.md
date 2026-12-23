@@ -50,10 +50,46 @@
 - **R8. Keep and the hold by hand are one lever.** Keep moves a title to the owner's own folder. From his press until the move is done, a tag with the reason `keeping` and no end date protects it. With the mover off or waiting, the tag simply stays.
 - **R9. Collections count only when the owner gave them a role.** `protected`, `leaning`, `friendly` or `set` (parts that belong together). Until then they are neutral, and the page says nothing about parts of a set.
 - **R10. The Plex watchlist is left out for now.** It isn't on the owner's server but at plex.tv, so reading it would send his token there every week. The hub decides.
-- **R11. Look waits for a decision.** The film database's terms of use don't allow its data in connection with an AI application. Everything that needs a source of new titles is in Task 16, behind `Source`, and no other task depends on it. Until then "New" isn't on the page, and "Bring in" has the offloaded titles only.
+- **R11. No data of the film database reaches an AI page.** Its terms don't allow that, and Plex's own genres, scores, makers and series are mixed with it. They come from a catalogue of the library's own titles instead, by IMDb id: IMDb's non-commercial lists and Wikidata (CC0). A title it doesn't know shows "?". The credit "Information courtesy of IMDb (https://www.imdb.com). Used with permission." stands where its data is shown. Loading the lists is off until the owner has said yes.
 
 - **R13. Stopping in the middle protects for 6 months.** L3 names "a resume point" without an end, and Plex keeps resume points for years, while the hub's page has a show that was stopped at 25% six months ago under "May go". After 6 months it counts as given up, and the score says so.
 - **R14. A show leaves whole or not at all.** One season that has to stay keeps the show. So "seasons 1 to 3 of 5 may go" is never on the page. The other reading would need a list line, a yes and a comeback for each season.
+
+## As built
+
+What differs from the tasks below. Where the two disagree, this section and the code win.
+
+**Not built, and not planned:** whatever chooses titles that aren't in the library, or fetches copies of them. That is Task 14, Task 16, Task 18, "Bring in" on the Choose page, bringing back a started show's next season (Task 12), and replacing seasons. The offload of W9 isn't deployed, so the list of what may leave ends at the list: `week.OnlyPlans` shows each title's files and refuses every yes.
+
+**The stage.** `DECIDER_CHOOSE` in `site.env` is the limit, `off` or `paper`. `ask` and `auto` are refused there until something can offload a title. The owner's own switch is `PUT /v1/decider/stage`.
+
+**Sunday (Task 11, `sunday.py`)**
+- It runs from 04:30 to 10:00 in the owner's zone. A Sunday without a run is made up for on the next night.
+- A volume over 95% is asked about on any night, for letting go only, and only until it is under 95% again. Those picks wait one day for his no and don't count toward the week's 500 GB.
+- What the page says may still leave this week is 500 GB less what the AI has listed in the last seven days.
+- When the second question frees too little, it is asked again about the rest, up to three times and only while the last one brought something.
+- Each question is three requests with the rows in another order. What two answers have counts. With fewer than two usable answers nothing is picked, and the next night tries again. No Plex or a fault: every 30 minutes until 10:00.
+- On paper `keep_longer` is written, since it only ever adds time. "Staying" is on the page, but no question is opened: no yes could do anything.
+- What the plain rule would have picked is kept beside the AI's picks.
+- One notice, "A volume is too full", when a volume stays over 95% or everything on one over its goal stays.
+- Going back to paper after a new connection isn't built. It belongs to `ask` and `auto`.
+
+**The week (Task 9)**
+- His no is a tag that holds 8 weeks. Any play or new tag takes a line off within a minute, also after his yes, until deleting has begun.
+- Rows he puts there by hand don't count toward the 500 GB. There is no lever that skips the wait.
+- A rule that wasn't there when the line was listed is shown to him before his yes counts, for questions too.
+
+**Keep (Task 12, `keeping.py`)**
+- Keep takes a title off the list first, and is refused once deleting has begun. The tag then holds until the library move is done. A move that was refused is tried again once a day.
+- Stop Keeping ends the tag and his own no. It leaves what he is watching alone. A title in his own folder goes through the mover's checks, and those refuse an upscale.
+- Neither needs an AI or the list.
+
+**Rows**
+- Of all the candidates 120 are asked about, by score, with at most 40 of one main genre. An order has 20 to 30 titles.
+- "Up front" counts only nights on which the row was our own order.
+- The plus for titles like one just finished is left out.
+
+**Holidays** come only from collections the owner gave that role.
 
 ## What the others provide
 
