@@ -79,6 +79,20 @@ def reread(target, nfo_path, size=0, mtime=0):
                                                                              "mtime": mtime}
 
 
+# ---- W6 kinds ----------------------------------------------------------------------------
+def episodes(target, why):
+    """A show whose episode list, or whose other folder, changed: its missing entries are worked out again.
+    why: what changed and when, so that each change is one row."""
+    return target, "episodes", why, {}
+
+
+def mark(target, at, cuts=None, wanted=None):
+    """What the owner decided about a show: cuts "kept" (merged cuts: no episode is looked for) or "", wanted a
+    covers list ("" = every episode). None leaves it as it is."""
+    body = {k: v for k, v in (("cuts", cuts), ("wanted", wanted)) if v is not None}
+    return target, "mark", f"{at}:{cuts}:{wanted}", body
+
+
 # ---- W4 kinds ----------------------------------------------------------------------------
 def link(target, unit, link):
     # A known record of a master's source with no torrent (P9) has no infohash: keyed by its file,

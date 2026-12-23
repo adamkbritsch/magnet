@@ -5,6 +5,7 @@ Each tick takes the due rows folder by folder, applies them in order to that fol
 derives the computed parts, and writes the file only when its bytes change. Plex is never waited
 on: a file Plex has not analysed yet goes back to the queue with a later due time, and after the
 last wait it is described from its name alone."""
+import copy
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ from . import queue
 from .constants import CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
                        parse_states)
+from .lists import counts
 from .magnets import public_magnet
 from .match import FLOOR_ATTRS
 from .doc import (Found, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Search, Season, ShowDoc, Episode,
@@ -46,6 +48,7 @@ SPLIT_SINCE_KEY = "nfo.split_since"     # {target: when its hold began}
 SPLIT_HOLD_S = 24 * 3600
 YEARS_APART = 1              # Plex's, Sonarr's and a folder's year for one show may differ by this much
 LOOKUP_COST = 5                # the requests one Plex lookup may take; one for a file the index has
+QUIET_KINDS = ("episodes", "mark")      # rows that wait while someone watches on Plex, as the backlog does
 BACKLOG_REASONS = ("sweep", "backfill", "plex-listed", "again")    # process rows that wait while someone watches on Plex
 NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind}}: entries written from the name alone
 NAME_ONLY_EVERY_S = 3600            # how often Plex's index is asked about them (it is cached an hour)
@@ -333,7 +336,7 @@ def _ts(iso):
 
 class NfoWriter:
     def __init__(self, store, roots, plex, qbit, log, clock=time.time, batch_folders=20, plex_calls=40, rename=None,
-                 paths=None, streaming=None, created_log=None, series=None, moving=None):
+                 paths=None, streaming=None, created_log=None, series=None, moving=None, lists=None):
         self.store, self.roots, self.plex, self.qbit, self.log = store, roots, plex, qbit, log
         # G1's rollback list: every .nfo this writer creates, as JSON lines {"at", "path"} (the
         # relay path), each written before its file is made. Never pruned. None: no list.
@@ -343,6 +346,7 @@ class NfoWriter:
         self.paths = paths              # relay path -> the container's path; None: they are the same
         self.series = series or (lambda target: None)       # a show's folder -> Sonarr's series record
         self.moving = moving or (lambda paths: "")          # why a move has a hand in one of these folders, or ""
+        self.lists = lists              # lists.Lists: every show's episode list, or None
         self._gone = set()
         self._name_only_at = float("-inf")
 
@@ -370,7 +374,7 @@ class NfoWriter:
         self._gone = set()              # rows a move absorbed this tick: no other folder applies them
         self._refresh_name_only(now)
         folders = {}
-        wait = BACKLOG_REASONS if self._streaming() else ()     # each write makes Plex scan its folder
+        wait = BACKLOG_REASONS + QUIET_KINDS if self._streaming() else ()       # each write makes Plex scan its folder
         for row in self.store.nfo_due(now, self.batch_folders * 50, but=wait):
             if row["target"] in folders or len(folders) < self.batch_folders:
                 folders.setdefault(row["target"], []).append(row)
@@ -606,7 +610,12 @@ class NfoWriter:
             self._hold_split(o)
         wrote = 0
         why = (self.store.nfo_item(o.target) or {}).get("reason") or ""
-        if not index_only or o.on_disk is None:
+        whole = not index_only or o.on_disk is None
+        if whole:
+            if self.lists and o.kind == "show":
+                doc = copy.deepcopy(o.doc)
+                if self._with_lists(o.target, "apply", doc) is not False:       # else: as it was before it failed
+                    o.doc = doc
             derive(o.doc, files_of=self._files_of)
             why = rate(o.doc, self.store, o.target)
             if self.rename:
@@ -631,12 +640,23 @@ class NfoWriter:
                     raise
                 o.on_disk, wrote = data, 1
         st = os.stat(o.nfo)
-        self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, why, st.st_size, st.st_mtime)
+        self.store.nfo_index(o.target, o.kind, o.doc.summary.redownload, why, st.st_size, st.st_mtime,
+                             counts(o.doc) if o.kind == "show" else "")
         self.store.nfo_links_set(o.target, self._link_rows(o.doc))
         self.store.nfo_keep(o.target, [(ln.id, False, link_xml(ln)) for ln in o.doc.links]
                             + [(ln.id, True, link_xml(ln, True)) for ln in o.doc.history])
         self.store.nfo_ids_set(o.target, _ids(o.doc))
+        if whole and self.lists and o.kind == "show":
+            self._with_lists(o.target, "saved", o.doc, bool(wrote))
         return wrote
+
+    def _with_lists(self, target, call, *args):
+        """One call to the episode lists; False when it fails, which never keeps a .nfo from being written."""
+        try:
+            return getattr(self.lists, call)(target, *args)
+        except Exception as e:
+            self.log(f"nfo: the episode list of {target} ({call}): {type(e).__name__}: {e}")
+            return False
 
     def _refresh_name_only(self, now):
         """Entries written from the name alone (Plex did not list the file in time) are written again
@@ -773,8 +793,12 @@ class NfoWriter:
                 if doc is not None:
                     st = os.stat(nfo)
                     why = (self.store.nfo_item(old) or {}).get("reason") or ""
-                    self.store.nfo_index(new, got[1], doc.summary.redownload, why, st.st_size, st.st_mtime)
+                    self.store.nfo_index(new, got[1], doc.summary.redownload, why, st.st_size, st.st_mtime,
+                                         counts(doc) if got[1] == "show" else "")
                     self.store.nfo_links_set(new, self._link_rows(doc))
+                    if self.lists and got[1] == "show":     # in another root, it may be another folder's turn
+                        self.store.nfo_enqueue(*queue.episodes(new, f"{old}@{self.clock()}"))
+            self.store.nfo_list_move(old, new)
             self.store.nfo_links_set(old, [])
             self.store.nfo_unindex(old)
         self.store.nfo_keep_move(src, dest)
@@ -801,7 +825,14 @@ class NfoWriter:
             expect[dest] = {"infohash": b["infohash"], "at": now}
             self.store.put("nfo.expect", expect)
         elif kind == "reread":
-            return
+            if self.lists and o.kind == "show" and o.on_disk is not None:
+                o.touched = bool(self._with_lists(o.target, "pin_hand_edits", o.doc)) or o.touched
+        elif kind == "episodes":
+            return                              # _save applies the show's list to every write
+        elif kind == "mark":
+            for a in ("cuts", "wanted"):
+                if a in b and o.kind == "show":
+                    setattr(o.doc, a, b[a])
         elif kind == "link":
             self._add_link(o, b)
         elif kind == "rejudge":

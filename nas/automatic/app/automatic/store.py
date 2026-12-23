@@ -85,6 +85,14 @@ CREATE TABLE IF NOT EXISTS nfo_ids (       -- the writer's index of each .nfo's 
     id TEXT NOT NULL, target TEXT NOT NULL,
     PRIMARY KEY (id, target)
 );
+CREATE TABLE IF NOT EXISTS nfo_lists (     -- each show's episode list, as last fetched, in Plex's order (nfo/lists.py)
+    target TEXT PRIMARY KEY,
+    source TEXT NOT NULL DEFAULT 'none',   -- sonarr | tvmaze | none
+    fetched REAL NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0,
+    body TEXT NOT NULL DEFAULT '',         -- the EpisodeList as JSON, with the keys held when it was fetched
+    derived TEXT NOT NULL DEFAULT '{}',    -- key -> the missing value Magnet last wrote
+    pins TEXT NOT NULL DEFAULT '{}'        -- key -> the missing value the owner set by hand
+);
 CREATE TABLE IF NOT EXISTS nfo_checks (    -- the check log: every result, never pruned
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recorded REAL NOT NULL,
@@ -93,6 +101,7 @@ CREATE TABLE IF NOT EXISTS nfo_checks (    -- the check log: every result, never
     trackers INTEGER NOT NULL, method TEXT NOT NULL, confirmed INTEGER NOT NULL
 );
 """
+NFO_ITEM_COLUMNS = {"missing": "TEXT NOT NULL DEFAULT ''"}      # a show's missing episodes, as JSON (nfo/lists.counts)
 
 
 class Store:
@@ -103,6 +112,14 @@ class Store:
         with self._lock:
             self._db.executescript(SCHEMA)
             self._db.execute("PRAGMA journal_mode=WAL")
+            self._columns("nfo_items", NFO_ITEM_COLUMNS)
+
+    def _columns(self, table, columns):
+        """Adds the columns an older database lacks. An older service still works on it: its INSERTs name theirs."""
+        have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+        for name, declaration in columns.items():
+            if name not in have:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
 
     def _rows(self, sql, args=()):
         with self._lock:
@@ -320,12 +337,12 @@ class Store:
         rows = self._rows("SELECT * FROM nfo_items WHERE path=?", (path,))
         return rows[0] if rows else None
 
-    def nfo_index(self, path, kind, redownload, reason, size, mtime):
-        self._exec("INSERT INTO nfo_items (path, kind, redownload, reason, size, mtime, written) "
-                   "VALUES (?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET kind=excluded.kind, "
+    def nfo_index(self, path, kind, redownload, reason, size, mtime, missing=""):
+        self._exec("INSERT INTO nfo_items (path, kind, redownload, reason, size, mtime, written, missing) "
+                   "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET kind=excluded.kind, "
                    "redownload=excluded.redownload, reason=excluded.reason, size=excluded.size, "
-                   "mtime=excluded.mtime, written=excluded.written",
-                   (path, kind, redownload, reason, size, mtime, time.time()))
+                   "mtime=excluded.mtime, written=excluded.written, missing=excluded.missing",
+                   (path, kind, redownload, reason, size, mtime, time.time(), missing))
 
     def nfo_unindex(self, path):
         """A folder that moved or went: its index row goes (its links: nfo_links_set(path, []))."""
@@ -370,6 +387,27 @@ class Store:
         rows = self._rows(f"SELECT DISTINCT target FROM nfo_ids WHERE id IN ({marks}) AND target<>? ORDER BY target",
                           (*ids, target))
         return [r["target"] for r in rows]
+
+    def nfo_list(self, target):
+        """A show's episode list row (nfo/lists.py), or None."""
+        rows = self._rows("SELECT * FROM nfo_lists WHERE target=?", (target,))
+        return rows[0] if rows else None
+
+    def nfo_list_set(self, target, **fields):
+        """Sets these columns of a show's row; the others keep what they have."""
+        names = list(fields)
+        self._exec(f"INSERT INTO nfo_lists (target, {', '.join(names)}) VALUES ({', '.join('?' * (len(names) + 1))}) "
+                   f"ON CONFLICT(target) DO UPDATE SET {', '.join(f'{n}=excluded.{n}' for n in names)}",
+                   (target, *fields.values()))
+
+    def nfo_list_move(self, old, new):
+        self._exec("UPDATE OR REPLACE nfo_lists SET target=? WHERE target=?", (new, old))
+
+    def nfo_lists_due(self, now, limit):
+        """The shows whose list is due: never fetched first, then the oldest."""
+        return [r["path"] for r in self._rows(
+            "SELECT i.path FROM nfo_items i LEFT JOIN nfo_lists l ON l.target = i.path WHERE i.kind='show' "
+            "AND COALESCE(l.due, 0) <= ? ORDER BY COALESCE(l.fetched, 0), i.path LIMIT ?", (now, limit))]
 
     def nfo_items(self, kind=None):
         if kind is None:

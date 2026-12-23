@@ -1,0 +1,447 @@
+"""The episode lists: kept, refreshed weekly, and applied by the writer (made-up titles only)."""
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import unittest
+
+from automatic.nfo import queue
+from automatic.nfo.doc import Episode, Link, Quality, Season, ShowDoc, UniqueId, read_doc, render
+from automatic.nfo.episodes import ListUnavailable
+from automatic.nfo.lists import Lists
+from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.release import parse_release
+from automatic.nfo.service import NfoContext
+from automatic.nfo.writer import NfoWriter
+from automatic.seasons import LibraryMap
+from automatic.sonarr import SonarrError
+from automatic.store import Store
+
+TV, AUTO, TV3 = "/queue/Disk2/TV-Shows", "/queue/Disk2/tv-automated", "/queue/Disk3/TV-Shows"
+AWAY = "/queue/Disk2/tv-offloaded"
+SHOW = f"{TV}/Example Show"
+HD = Quality.from_release(parse_release("Example.Show.S01E01.1080p.BluRay.x264.DTS.5.1-GRP"))
+DAY = 86400
+
+
+class FakeSonarr:
+    """Sonarr's series, and each one's episodes as (season, number)."""
+
+    def __init__(self):
+        self.series, self.episodes, self.calls, self.down = [], {}, [], set()
+
+    def add(self, id, tvdb, path, *episodes):
+        self.series.append({"id": id, "tvdbId": tvdb, "title": "Example Show", "path": path, "runtime": 44})
+        self.episodes[id] = list(episodes)
+
+    def get(self, path, **params):
+        self.calls.append((path, params.get("seriesId")))
+        if path in self.down:
+            raise SonarrError("Sonarr unreachable: timed out")
+        if path == "series":
+            return self.series
+        if path == "episodefile":
+            return []
+        return [{"seasonNumber": s, "episodeNumber": n, "title": f"T {s}x{n}", "airDate": "2011-01-03", "runtime": 44}
+                for s, n in self.episodes[params["seriesId"]]]
+
+
+class FakeTVMaze:
+    """{tvdb id: [(season, number)]}, or an exception for every call."""
+
+    def __init__(self):
+        self.shows, self.calls, self.error = {}, [], None
+
+    def show(self, tvdb, imdb):
+        self.calls.append((tvdb, imdb))
+        if self.error:
+            raise self.error
+        return {"id": int(tvdb), "averageRuntime": 44} if tvdb in self.shows else None
+
+    def episodes(self, show_id):
+        return [{"name": f"T {s}x{n}", "season": s, "number": n, "type": "regular", "airdate": "2011-01-03", "runtime": 44}
+                for s, n in self.shows[str(show_id)]]
+
+
+class FakePlex:
+    def __init__(self):
+        self.titles, self.error = {}, None
+
+    def episodes(self, folder):
+        if self.error:
+            raise self.error
+        return {f: v for f, v in self.titles.items() if f.startswith(folder + "/")}
+
+
+def ep(key, on_nas=True, **kw):
+    return Episode(**{**dict(key=key, on_nas=on_nas, quality=HD, size=500 if on_nas else None,
+                             file=f"Season {key[1:3]}/Example Show - {key} [1080p BluRay x264 DTS 5.1]-GRP.mkv" if on_nas else "",
+                             release=f"Example.Show.{key}.1080p.BluRay.x264.DTS.5.1-GRP" if on_nas else ""), **kw})
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.store = Store(os.path.join(self.tmp, "s.db"))
+        disks = {d: os.path.join(self.tmp, d) for d in ("Disk2", "Disk3")}
+        for r in (TV, AUTO, TV3, AWAY):
+            os.makedirs(r.replace("/queue", self.tmp))
+        lib = LibraryMap(f"{disks['Disk2']}/TV-Shows>/tv>/data/tv|{disks['Disk2']}/tv-automated>/auto>/data/auto")
+        self.paths = Paths({f"/queue/{d}": p for d, p in disks.items()}, {}, lib)
+        self.now, self.watching, self.log = 1_800_000_000.0, False, []
+        self.sonarr, self.tvmaze, self.plex = FakeSonarr(), FakeTVMaze(), FakePlex()
+        roots = lambda: Roots([], [TV, AUTO, TV3, AWAY])
+        self.ctx = NfoContext(store=self.store, relay=None, qbit=None, paths=self.paths, roots=roots, plex=self.plex,
+                              log=self.log.append, streaming=lambda: self.watching, clock=lambda: self.now)
+        self.lists = self.ctx.lists = Lists(self.ctx, self.sonarr, self.tvmaze)
+        self.writer = NfoWriter(self.store, roots, None, None, self.log.append, clock=lambda: self.now, paths=self.paths,
+                                streaming=lambda: self.watching, lists=self.lists)
+
+    def nfo(self, target):
+        return os.path.join(self.paths.to_host(target), "tvshow.nfo")
+
+    def put(self, target, *episodes, tvdb="100001", links=(), **kw):
+        """A show's folder with its tvshow.nfo, in the index as the writer leaves it."""
+        doc = ShowDoc(title="Example Show", year=2009, ids=[UniqueId("tvdb", tvdb, "true")] if tvdb else [],
+                      links=list(links), **kw)
+        for e in episodes:
+            n = int(e.key[1:3])
+            if not doc.seasons or doc.seasons[-1].number != n:
+                doc.seasons.append(Season(number=n, folder=f"Season {n:02d}"))
+            doc.seasons[-1].episodes.append(e)
+        os.makedirs(os.path.dirname(self.nfo(target)), exist_ok=True)
+        self.save(target, doc)
+        self.store.nfo_index(target, "show", None, "", 1, 1)
+        self.store.nfo_ids_set(target, [f"tvdb://{tvdb}"] if tvdb else [])
+        return target
+
+    def save(self, target, doc):
+        with open(self.nfo(target), "wb") as f:
+            f.write(render(doc))
+
+    def doc(self, target=SHOW):
+        return read_doc(self.nfo(target))
+
+    def off(self, target=SHOW):
+        return {e.key: e.missing for s in self.doc(target).seasons for e in s.episodes if not e.on_nas}
+
+    def counts(self, target=SHOW):
+        return json.loads(self.store.nfo_item(target)["missing"] or "{}")
+
+    def pending(self, kind="episodes"):
+        return [r["target"] for r in self.store.nfo_due(self.now, 100) if r["kind"] == kind]
+
+    def refresh(self):
+        """One refresh, then the writer until nothing is due."""
+        self.lists.tick()
+        for _ in range(5):
+            self.now += 1
+            self.writer.tick()
+
+    def edit(self, target, key, missing):
+        """The owner changes one entry by hand."""
+        doc = self.doc(target)
+        next(e for s in doc.seasons for e in s.episodes if e.key == key).missing = missing
+        self.save(target, doc)
+
+
+class Refresh(Base):
+    def test_sonarr_shows_use_sonarr_and_others_tvmaze(self):
+        self.put(SHOW, ep("S01E01"))
+        self.put(f"{TV}/Other Show", ep("S01E01"), tvdb="100002")
+        self.put(f"{TV}/Unknown Show", ep("S01E01"), tvdb="100003")
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1), (1, 2))
+        self.tvmaze.shows["100002"] = [(1, 1), (1, 2), (1, 3)]
+        self.refresh()
+        self.assertEqual([(self.doc(t).episode_list, self.off(t)) for t in (SHOW, f"{TV}/Other Show", f"{TV}/Unknown Show")],
+                         [("sonarr", {"S01E02": ""}), ("tvmaze", {"S01E02": "", "S01E03": ""}), ("none", {})])
+        self.assertEqual(self.sonarr.calls.count(("series", None)), 1, "read once a tick")
+
+    def test_a_show_sonarr_knows_in_another_root_uses_its_list(self):
+        self.put(SHOW, ep("S01E01"))
+        self.sonarr.add(7, 100001, "/auto/Example Show", (1, 1), (1, 2))
+        self.refresh()
+        self.assertEqual((self.doc().episode_list, self.tvmaze.calls), ("sonarr", []))
+
+    def test_stale_lists_refresh_and_queue_an_episodes_row(self):
+        self.put(SHOW, ep("S01E01"))
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1))
+        self.assertEqual((self.lists.tick(), self.pending()), (1, [SHOW]))
+        self.writer.tick()
+        self.now += 6 * DAY
+        self.assertEqual((self.lists.tick(), self.pending()), (0, []), "a week, not less")
+        self.sonarr.episodes[7].append((1, 2))
+        self.now += DAY
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": ""})
+
+    def test_never_fetched_shows_come_first_and_twenty_a_tick(self):
+        self.put(SHOW, ep("S01E01"))
+        self.lists.tick()
+        self.now += 8 * DAY
+        for i in range(25):
+            self.put(f"{TV}/Show {i:02d}", ep("S01E01"), tvdb=str(200000 + i))
+        self.assertEqual(self.lists.tick(), 20)
+        self.assertNotIn(("100001", ""), self.tvmaze.calls[1:])
+        self.lists.tick()
+        self.assertIn(("100001", ""), self.tvmaze.calls[1:])
+
+    def test_a_failed_lookup_keeps_the_last_list(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        self.now += 8 * DAY
+        self.tvmaze.error = ListUnavailable("TVmaze answered 429")
+        self.assertEqual((self.lists.tick(), self.pending()), (0, []))
+        self.assertEqual([r.key for r in self.lists.get(SHOW)[0].episodes], ["S01E01", "S01E02"])
+        self.assertEqual(self.off(), {"S01E02": ""})
+        calls = len(self.tvmaze.calls)
+        self.lists.tick()
+        self.assertEqual(len(self.tvmaze.calls), calls, "not asked again within the hour")
+        self.now += 3601
+        self.tvmaze.error = None
+        self.assertEqual(self.lists.tick(), 1)
+
+    def test_one_failure_leaves_that_source_alone_for_the_tick(self):
+        for i in range(3):
+            self.put(f"{TV}/Maze {i}", ep("S01E01"), tvdb=str(200000 + i))
+            self.put(f"{TV}/Sonarr {i}", ep("S01E01"), tvdb=str(300000 + i))
+            self.sonarr.add(i, 300000 + i, f"/tv/Sonarr {i}", (1, 1))
+        self.tvmaze.error = ListUnavailable("TVmaze answered 429")
+        self.assertEqual((self.lists.tick(), len(self.tvmaze.calls)), (3, 1), "Sonarr's three still come")
+        self.sonarr.down, self.sonarr.calls, self.tvmaze.error = {"series"}, [], None
+        self.now += 8 * DAY
+        self.assertEqual((self.lists.tick(), self.sonarr.calls), (0, [("series", None)]), "whose show it is, is unknown")
+
+    def test_plex_down_keeps_the_last_list(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1)]
+        self.plex.error = OSError("refused")
+        self.assertEqual((self.lists.tick(), self.pending(), self.lists.get(SHOW)[0]), (0, [], None))
+
+    def test_nothing_is_refreshed_while_streaming(self):
+        self.put(SHOW, ep("S01E01"))
+        self.watching = True
+        self.assertEqual((self.lists.tick(), self.sonarr.calls, self.tvmaze.calls), (0, [], []))
+
+    def test_the_list_is_matched_to_plexs_titles(self):
+        self.put(SHOW, ep("S01E01"), ep("S02E00"))
+        self.tvmaze.shows["100001"] = [(1, 1), (0, 3)]
+        name = "Example Show - %s [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+        self.plex.titles = {f"{SHOW}/Season 02/{name % 'S02E00'}": ((2, 0, "T 0x3", "2011-01-03"),)}
+        self.refresh()
+        self.assertEqual((self.off(), self.doc().seasons[1].episodes[0].listed), ({}, "S00E03"))
+
+    def test_an_arrival_off_the_list_makes_its_show_due_once_a_day(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1)]
+        self.refresh()
+
+        def arrive(key):
+            doc = self.doc()
+            doc.seasons[0].episodes.append(ep(key))
+            self.save(SHOW, doc)
+            self.store.nfo_enqueue(*queue.mark(SHOW, self.now))
+            self.writer.tick()
+        arrive("S01E02")
+        self.assertEqual(self.lists.tick(), 0, "asked less than a day ago")
+        self.now += DAY + 1
+        arrive("S01E03")
+        self.assertEqual(self.lists.tick(), 1)
+        self.writer.tick()
+        self.assertEqual(self.lists.tick(), 0)
+
+
+class Written(Base):
+    def test_a_hand_confirmed_entry_survives_a_refresh(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E09"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3)]
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": "unconfirmed", "S01E03": "unconfirmed"})
+        self.edit(SHOW, "S01E02", "")
+        self.store.nfo_enqueue(*queue.reread(SHOW, f"{SHOW}/tvshow.nfo", size=1))
+        self.writer.tick()
+        self.assertEqual((self.off(), self.counts()["n"], self.doc().summary.missing),
+                         ({"S01E02": "", "S01E03": "unconfirmed"}, 1, 1), "and it counts at once")
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": "", "S01E03": "unconfirmed"})
+
+    def test_a_write_before_the_reread_keeps_the_hand_edit(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E09"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        self.edit(SHOW, "S01E02", "")
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": ""})
+
+    def test_a_pin_goes_when_its_episode_lands(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E09"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        self.edit(SHOW, "S01E02", "")
+        self.store.nfo_enqueue(*queue.episodes(SHOW, "a"))
+        self.writer.tick()
+        self.assertEqual(self.lists.get(SHOW)[1], {"S01E02": ""})
+        self.put(SHOW, ep("S01E01"), ep("S01E02"), ep("S01E09"))
+        self.store.nfo_enqueue(*queue.episodes(SHOW, "b"))
+        self.writer.tick()
+        self.assertEqual(self.lists.get(SHOW)[1], {})
+
+    def test_a_mark_made_by_hand_is_followed_at_the_reread(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        doc = self.doc()
+        doc.cuts = "kept"
+        self.save(SHOW, doc)
+        self.store.nfo_enqueue(*queue.reread(SHOW, f"{SHOW}/tvshow.nfo", size=1))
+        self.writer.tick()
+        self.assertEqual((self.off(), self.counts()["n"]), ({}, 0))
+
+    def test_a_mark_row_sets_wanted_and_cuts(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (2, 1)]
+        self.refresh()
+        self.store.nfo_enqueue(*queue.mark(SHOW, self.now, wanted="S01"))
+        self.writer.tick()
+        self.assertEqual((self.doc().wanted, self.off()), ("S01", {"S01E02": ""}))
+        self.now += 1
+        self.store.nfo_enqueue(*queue.mark(SHOW, self.now, cuts="kept"))
+        self.writer.tick()
+        self.assertEqual((self.doc().wanted, self.doc().cuts, self.off()), ("S01", "kept", {}))
+
+    def test_the_index_carries_missing_counts_and_bytes(self):
+        name = "Example.Show.%s.1080p.BluRay.x264.DTS.5.1-GRP"
+
+        def link(i, covers, size, kind):
+            return Link(id=f"L{i}", kind=kind, covers=covers, infohash=str(i) * 40, name=name % covers, size=size,
+                        status="alive", match="exact", quality=Quality.from_release(parse_release(name % covers)))
+        self.put(SHOW, ep("S01E01"), ep("S02E01"), ep("S02E09"),
+                 links=[link(1, "S01", 4000, "season-pack"), link(2, "S01E02", 900, "episode")])
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2), (3, 1)]
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": "", "S01E03": "", "S01E04": "", "S02E02": "unconfirmed", "S03E01": ""})
+        self.assertEqual(self.counts(), {"n": 4, "linked": 3, "bytes": 900 + 1000 + 1000, "unconfirmed": 1})
+
+    def test_a_show_in_both_tv_roots_is_matched_by_its_ids(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E02"))
+        auto = self.put(f"{AUTO}/Example Show (2009)", ep("S01E03"))
+        self.put(f"{AUTO}/Other Show", ep("S01E01"), tvdb="100002")
+        self.assertEqual(self.lists.siblings(SHOW, self.doc()), (auto,))
+        self.assertEqual(self.lists.siblings(auto, self.doc(auto)), (SHOW,))
+        self.tvmaze.shows["100001"] = [(1, n) for n in range(1, 5)]
+        self.refresh()
+        self.assertEqual((self.off(), self.off(auto)), ({"S01E04": ""}, {}))
+        # it lands in the automated root: the manual folder's entry goes without another refresh
+        self.put(auto, ep("S01E03"), ep("S01E04"))
+        self.store.nfo_enqueue(*queue.mark(auto, self.now))
+        for _ in range(3):
+            self.now += 1
+            self.writer.tick()
+        self.assertEqual((self.off(), self.pending()), ({}, []), "and the two do not wake each other for ever")
+
+    def test_two_manual_roots_hold_the_missing_entries_once(self):
+        self.put(SHOW, ep("S01E01"))
+        third = self.put(f"{TV3}/Example Show", ep("S02E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (2, 1)]
+        self.refresh()
+        self.assertEqual((self.off(), self.off(third)), ({"S01E02": ""}, {}))
+
+    def test_an_unreadable_sibling_stops_the_check(self):
+        self.put(SHOW, ep("S01E01"))
+        auto = self.put(f"{AUTO}/Example Show", ep("S01E02"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        with open(self.nfo(auto), "w") as f:
+            f.write("<tvshow><broken")
+        self.refresh()
+        self.assertEqual(self.off(), {}, "what it holds is unknown")
+
+    def test_a_show_being_brought_back_has_nothing_missing(self):
+        self.put(SHOW, ep("S01E01", on_nas=False), ep("S01E02", on_nas=False))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3)]
+        self.ctx.bringing = lambda: {SHOW}
+        self.refresh()
+        self.assertEqual((self.off(), self.counts()["n"]), ({"S01E01": "offloaded", "S01E02": "offloaded"}, 0))
+
+    def test_a_show_under_an_offloaded_root_has_nothing_missing(self):
+        away = self.put(f"{AWAY}/Example Show", ep("S01E01", on_nas=False))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        self.assertEqual(self.off(away), {"S01E01": "offloaded"})
+
+    def test_a_moved_show_keeps_its_list_and_counts(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E09"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3)]
+        self.refresh()
+        self.edit(SHOW, "S01E02", "")
+        self.store.nfo_enqueue(*queue.episodes(SHOW, "a"))
+        self.writer.tick()
+        new = f"{TV3}/Example Show"
+        os.rename(self.paths.to_host(SHOW), self.paths.to_host(new))
+        self.store.nfo_enqueue(*queue.moved(SHOW, SHOW, new, True))
+        self.writer.tick()
+        self.assertEqual((len(self.lists.get(new)[0].episodes), self.lists.get(new)[1]), (3, {"S01E02": ""}))
+        self.assertEqual((self.counts(new)["n"], self.lists.get(SHOW)), (1, (None, {})))
+
+    def test_an_unchanged_show_is_not_written_again(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        before = os.stat(self.nfo(SHOW)).st_mtime_ns
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual((self.doc().episode_list, os.stat(self.nfo(SHOW)).st_mtime_ns), ("tvmaze", before))
+
+    def test_a_show_with_no_list_yet_is_left_as_it_is(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E05", on_nas=False))
+        self.store.nfo_enqueue(*queue.mark(SHOW, self.now))
+        self.writer.tick()
+        self.assertEqual((self.doc().episode_list, self.off()), ("", {"S01E05": ""}))
+
+    def test_episode_rows_wait_during_a_stream(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.lists.tick()
+        self.watching = True
+        self.assertEqual((self.writer.tick(), self.off()), (0, {}), "each write makes Plex scan the folder")
+        self.watching = False
+        self.writer.tick()
+        self.assertEqual(self.off(), {"S01E02": ""})
+
+    def test_a_list_that_breaks_never_stops_the_writer(self):
+        self.put(SHOW, ep("S01E01"))
+
+        def broken(*a):
+            raise RuntimeError("no")
+        self.lists.apply = self.lists.saved = broken
+        self.store.nfo_enqueue(*queue.mark(SHOW, self.now, wanted="S01"))
+        self.writer.tick()
+        self.assertEqual((self.doc().wanted, self.store.nfo_due(self.now, 10)), ("S01", []))
+        self.assertTrue(any("RuntimeError" in line for line in self.log))
+
+
+class Database(unittest.TestCase):
+    def test_an_older_database_gains_the_column_once(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        path = os.path.join(tmp, "s.db")
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE nfo_items (path TEXT PRIMARY KEY, kind TEXT NOT NULL, redownload INTEGER, "
+                   "reason TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, mtime REAL NOT NULL DEFAULT 0, "
+                   "written REAL NOT NULL DEFAULT 0)")
+        db.execute("INSERT INTO nfo_items (path, kind) VALUES ('/queue/Disk2/TV-Shows/Example Show', 'show')")
+        db.commit()
+        db.close()
+        for _ in range(2):
+            store = Store(path)
+            self.assertEqual([i["missing"] for i in store.nfo_items()], [""])
+        store.nfo_index("/queue/Disk2/TV-Shows/Example Show", "show", None, "", 1, 1, '{"n": 1}')
+        self.assertEqual(Store(path).nfo_items()[0]["missing"], '{"n": 1}')
+
+
+if __name__ == "__main__":
+    unittest.main()

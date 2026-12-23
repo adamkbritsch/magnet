@@ -478,7 +478,7 @@ class Startup(unittest.TestCase):
             with mock.patch.dict(os.environ, {"NFO_WRITE": write, "NFO_CHECK": check}):
                 self.assertEqual(main.nfo_check_enabled(), on, (write, check))
 
-    def _started(self, env, plex=None):
+    def _started(self, env, plex=None, sonarr_slow=None):
         from unittest import mock
         import automatic.__main__ as main
         started = []
@@ -499,7 +499,8 @@ class Startup(unittest.TestCase):
         with mock.patch.object(main.threading, "Thread", Thread), \
                 mock.patch.dict(os.environ, dict(env, DATA_DIR=tmp)), \
                 mock.patch.object(main, "plex_access", lambda: plex):
-            ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, None, LibraryMap(""), None)
+            ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, None, LibraryMap(""), None,
+                                 sonarr_slow)
         self.api, self.data = api, tmp
         return ctx, started
 
@@ -554,6 +555,14 @@ class Startup(unittest.TestCase):
                     mock.patch.object(check, "tick", lambda c: ran.append(("check", c)) or 1), self.assertRaises(Stop):
                 target(*args, sleep=stop)
             self.assertEqual(ran, [({"nfo-check": "search", "nfo-links": "check"}[name], ctx)], name)
+
+    def test_the_episode_lists_ask_the_patient_sonarr_in_a_thread_of_their_own(self):
+        slow = object()
+        ctx, started = self._started({"NFO_WRITE": "true", "NFO_CHECK": ""}, sonarr_slow=slow)
+        self.assertEqual([n for n, _, _ in started], ["nfo", "nfo-watch", "nfo-lists"])
+        self.assertEqual((started[2][1].__self__, ctx.lists.sonarr), (ctx.lists, slow))
+        self.assertIs(started[0][1].__self__.lists, ctx.lists, "the writer applies them")
+        self.assertEqual(ctx.lists.tvmaze.gap, 1.0, "TVmaze: one call a second at most")
 
     def test_start_nfo_wires_every_hook_and_starts_both_threads(self):
         from unittest import mock

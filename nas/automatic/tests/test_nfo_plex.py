@@ -131,6 +131,23 @@ class Library(unittest.TestCase):
         self.plex = StubPlex(data)
         return PlexLibrary(self.plex, Paths(RELAY, PLEX, None), clock=clock)
 
+    def test_episodes_give_plexs_title_and_date_per_file(self):
+        def leaf(rk, n, file, **kw):
+            return {"ratingKey": rk, "parentIndex": 1, "index": n, "title": f"T{n}", "originallyAvailableAt": f"2011-01-0{n}",
+                    "Media": [media(f"/data/disk2/TV-Shows/{file}", streams=False)], **kw}
+        page = index_page("2", "show", 0)
+        lib = self.lib({page: {"Metadata": [
+            leaf("1", 1, "Example Show/Season 01/e01.mkv"), leaf("2", 2, "Example Show/Season 01/e02-e03.mkv"),
+            leaf("3", 3, "Example Show/Season 01/e02-e03.mkv"), leaf("4", 1, "Example Show 2/e01.mkv"),
+            {"ratingKey": "5", "Media": [media("/data/disk2/TV-Shows/Example Show/e09.mkv", streams=False)]}]}})
+        want = {f"{TV}/Example Show/Season 01/e01.mkv": ((1, 1, "T1", "2011-01-01"),),
+                f"{TV}/Example Show/Season 01/e02-e03.mkv": ((1, 2, "T2", "2011-01-02"), (1, 3, "T3", "2011-01-03")),
+                f"{TV}/Example Show/e09.mkv": ((None, None, "", ""),)}
+        self.assertEqual(lib.episodes(f"{TV}/Example Show"), want)
+        self.assertEqual(len(lib.episodes(f"{TV}/Example Show 2")), 1)
+        self.assertEqual(self.plex.calls.count(page), 1, "from the hourly index: no request of its own")
+        self.assertEqual(lib.episodes("/queue/Elsewhere/Example Show"), {})
+
     def test_find_returns_the_part_with_this_file_among_two_versions(self):
         other = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"
         both = item("77", media(other), media(self.PLEX_FILE, 3840, "4k", "hevc", dovi=True), edition="IMAX")

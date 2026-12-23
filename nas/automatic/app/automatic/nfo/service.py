@@ -44,6 +44,8 @@ class NfoContext:
     clock: Callable[[], float]
     torrents: Any = None             # api's Torrents (W4's metadata-only adds), or None
     sonarr: Any = None               # automatic.sonarr.Sonarr: a show title's TVDB lookup (A35), or None
+    lists: Any = None                # nfo.lists.Lists: every show's episode list, or None
+    bringing: Callable[[], set] | None = None    # the show folders on their way back to the NAS, or None
 
     def read(self, target):
         """The target folder's MovieDoc or ShowDoc, or None when it has no .nfo yet.

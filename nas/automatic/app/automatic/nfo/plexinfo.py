@@ -115,6 +115,7 @@ class PlexLibrary:
         self.clock = clock
         self._sections = (float("-inf"), [])
         self._index = {}              # (section, kind) -> (built at, {Plex part file: ratingKey})
+        self._episodes = {}           # section -> {Plex part file: ((season, number, title, aired), ...)}, with its index
         self._shows = {}              # show ratingKey -> (read at, its metadata)
 
     def section_for(self, plex_path):
@@ -169,7 +170,7 @@ class PlexLibrary:
 
     def _indexed(self, plex_path, kind):
         """The file's item in a full index read within the hour, without asking Plex."""
-        return next((index[plex_path] for (_, k), (when, index) in self._index.items()
+        return next((index[plex_path] for (_, k), (when, index) in list(self._index.items())
                      if k == kind and self.clock() - when <= INDEX_TTL_S and plex_path in index), None)
 
     def at_hand(self, relay_file, kind):
@@ -190,11 +191,21 @@ class PlexLibrary:
         section = self.section_for(plex_path)
         return bool(section) and plex_path in self._full_index(section, kind)
 
+    def episodes(self, relay_folder):
+        """What Plex calls each episode file under this show's folder: {relay file: ((season, number, title, aired),
+        ...)}, several for a file of several episodes. From the full index (at most an hour old)."""
+        folder = (self.paths.to_plex(relay_folder) or "").rstrip("/") + "/"
+        section = self.section_for(folder[:-1])
+        if not section:
+            return {}
+        self._full_index(section, "show")
+        return {self.paths.from_plex(f): said for f, said in self._episodes[section].items() if f.startswith(folder)}
+
     def _full_index(self, section, kind):
         when, index = self._index.get((section, kind), (float("-inf"), None))
         if index is not None and self.clock() - when <= INDEX_TTL_S:
             return index
-        index, start = {}, 0
+        index, episodes, start = {}, {}, 0
         while True:
             data = self.plex.get(f"/library/sections/{section}/all?type={LIST_TYPE[kind]}"
                                  f"&X-Plex-Container-Start={start}&X-Plex-Container-Size={INDEX_PAGE}") or {}
@@ -203,9 +214,15 @@ class PlexLibrary:
                 for _, p in _parts(meta):
                     if p.get("file"):
                         index[p["file"]] = meta.get("ratingKey")
+                        if kind == "show":
+                            episodes[p["file"]] = episodes.get(p["file"], ()) + (
+                                (meta.get("parentIndex"), meta.get("index"), meta.get("title") or "",
+                                 meta.get("originallyAvailableAt") or ""),)
             if len(items) < INDEX_PAGE:
                 break
             start += INDEX_PAGE
+        if kind == "show":
+            self._episodes[section] = episodes
         self._index[(section, kind)] = (self.clock(), index)
         return index
 

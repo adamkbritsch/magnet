@@ -65,10 +65,13 @@ def library_move_enabled():
     return os.environ.get("LIBRARY_MOVE", "").strip().lower() == "true"
 
 
-def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
+def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=None):
     """The .nfo files beside every film and show: one writer thread, fed by the sorter, Sonarr's
     imports, the mover, the season tidy, Files' notes, the relay's finished jobs and a sweep.
+    sonarr_slow: a client with time to answer, for the episode lists; without it there are none.
     Returns the context W4's runners share."""
+    from .nfo.episodes import TVMaze
+    from .nfo.lists import Lists
     from .nfo.paths import Paths, Roots
     from .nfo.plexinfo import PlexLibrary
     from .nfo.service import Nfo, NfoContext, sonarr_imdb, sonarr_series
@@ -97,12 +100,16 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr):
         from .library_move import in_flight
         lib = getattr(api, "library_move", None)
         return in_flight(sorter.relay, api.mover)(folders) or (lib.busy(folders) if lib else "")
-    writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming,
+    if sonarr_slow:
+        ctx.lists = Lists(ctx, sonarr_slow, TVMaze())
+    writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming, lists=ctx.lists,
                        created_log=os.path.join(env("DATA_DIR", "/data"), "nfo-created.jsonl"),
                        series=sonarr_series(sonarr, paths), moving=moving)
     threading.Thread(target=writer.run, name="nfo", daemon=True).start()
     threading.Thread(target=watch_run, args=(ctx,), name="nfo-watch", daemon=True, kwargs={
         "finder": sorter.torrent_for, "archive_dir": os.path.join(env("DATA_DIR", "/data"), "nfo-archive")}).start()
+    if ctx.lists:
+        threading.Thread(target=ctx.lists.run, name="nfo-lists", daemon=True).start()
     if nfo_check_enabled():
         from .nfo import check, search
         threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
@@ -225,7 +232,7 @@ def main():
     # mounted at their relay paths (the mover's), where the files can be read. Off: /v1/nfo is 404.
     nfo = None
     if nfo_enabled() and sorter and api.mover:
-        nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr)
+        nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
