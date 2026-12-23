@@ -230,6 +230,17 @@ class NfoHooks:
         return n
 
     @_guarded(int)
+    def returned(self, folder, at):
+        """A folder is back out of the Trash, asked for at `at`, with the .nfo it left with: that is read and listed again."""
+        n = 0
+        for name in (NFO_MOVIE, NFO_SHOW):
+            path = os.path.join(self._host(folder) or "", name)
+            if os.path.isfile(path):
+                n += int(bool(self.store.nfo_enqueue(*queue.reread(folder, f"{folder}/{name}", os.stat(path).st_size,
+                                                                   int(at)))))
+        return n
+
+    @_guarded(int)
     def expect(self, src, dest_dir, dest_name, infohash):
         """A copy from the seedbox is on its way (a Mac note): its torrent, for when it lands."""
         dest = dest_dir.rstrip("/") + "/" + (dest_name or _base(src))

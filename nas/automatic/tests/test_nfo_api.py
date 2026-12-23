@@ -591,16 +591,12 @@ class Startup(unittest.TestCase):
         self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "AUTOEMPTY_HOLDS_DIR": "/shared/holds"}, px)
         self.assertEqual(self.api.library_move.holds_dir, "/shared/holds")
 
-    def test_the_trash_needs_its_switch_and_a_mover_that_can_do_it(self):
-        from unittest import mock
-        from automatic.library_move import LibraryMove
+    def test_the_trash_needs_its_switch_and_the_mover(self):
         from automatic.trash import Trash
         px = ("http://127.0.0.1:9", "token")
-        for value, move, can, on in (("", "true", True, False), ("yes", "true", True, False), ("true", "", True, False),
-                                     ("true", "true", False, False), ("true", "true", True, True)):
-            with mock.patch.object(LibraryMove, "forget", lambda *a: None, create=True) if can else mock.patch.dict({}):
-                _, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": move, "TRASH": value}, px)
-            self.assertEqual("trash" in [n for n, _, _ in started], on, (value, move, can))
+        for value, move, on in (("", "true", False), ("yes", "true", False), ("true", "", False), ("true", "true", True)):
+            _, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": move, "TRASH": value}, px)
+            self.assertEqual("trash" in [n for n, _, _ in started], on, (value, move))
             self.assertEqual(isinstance(self.api.trash, Trash), on)
         trash = self.api.trash
         self.assertIs(trash.mover, self.api.library_move)

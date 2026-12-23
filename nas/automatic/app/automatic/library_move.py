@@ -11,14 +11,20 @@ and unless every item is there under its own key with the same labels, watch sta
 renamed back. Only then is the old folder scanned and Sonarr told. A picture Plex changed by itself meanwhile
 undoes nothing: it is put back from a copy made before.
 
+A title its owner puts in the Trash (trash.py) goes to its volume's magnet-trash folder, where Plex forgets it, and comes
+home from there the same way. Its journal is then what Plex gets back. Once such a folder has moved it stays moved, and
+what doesn't work after that is only told.
+
 One at a time. Each step is saved before it starts and can be run again, so a restart carries on.
 """
 
+import contextlib
 import http.client
 import json
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 
@@ -30,6 +36,7 @@ from .nfo.rename import HALTED_KEY, STOPPED_KEY, off
 from .nfo.subtitles import UNREAD, idx_tracks, renamed, sidecars
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
 from .pictures import Pictures
+from .plex_back import found_again, not_as_before, put_back
 from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
 from .sonarr import SonarrError
 from .sorter import RelayError, _is_automated_folder
@@ -40,7 +47,13 @@ KEPT = 50                       # finished moves remembered
 STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "pictures", "sonarr",
          "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
+TRASH = "magnet-trash"          # each volume's folder for what its owner threw away
+WAYS = {"trash": (*BEFORE, "left", "finish"), "back": (*BEFORE, "listed", "extras", "pictures", "sonarr", "finish")}
+WORDS = {"files": ("new names for its files", "{}: its files have new names", "{}: a rename stopped"),
+         "trash": ("move to the Trash", "{} is in the Trash", "{}: its move to the Trash stopped"),
+         "back": ("way back from the Trash", "{} is back from the Trash", "{}: its way back from the Trash stopped")}
 VERIFY_S = 1800                 # Plex lists the new folder by then, or the move is undone
+MATCH_S = 300                   # Plex finds out by itself by then what a title is that is back
 EXTRAS_S = SCAN_S = SONARR_S = 900
 POLL_S = (5, 10, 20, 30)
 WAIT_S = 60                     # between looks while a move waits, and between tries of a step
@@ -74,6 +87,10 @@ def destination(roots, path, to, name=None):
     for kind, folders in (("show", roots.tv), ("movie", roots.movies)):
         if parent not in folders or not now:
             continue
+        if to == "trash":
+            if not _name_fits(name):
+                raise Refused("that is no name for a folder")
+            return kind, f"{trash_of(path)}/{name}"
         if name is not None:
             if kind != "show":
                 raise Refused("only a show's folder is given another name")
@@ -88,6 +105,11 @@ def destination(roots, path, to, name=None):
             raise Refused(f"its volume has {len(twins)} folders it could go to, not one")
         return kind, f"{twins[0]}/{now}"
     raise Refused("only a folder directly inside a Movies or TV library folder moves")
+
+
+def trash_of(path):
+    """The trash folder of a path's volume."""
+    return "/".join(path.split("/")[:3]) + f"/{TRASH}"
 
 
 def in_flight(relay, mover):
@@ -138,8 +160,13 @@ class LibraryMove:
         self._jobs = list(store.get(JOBS_KEY, []) or [])
 
     # -- asking ----------------------------------------------------------------------------
-    def enqueue(self, path, by="", to="library", name=None):
-        """name: the folder's new name where it is, instead of a move."""
+    def enqueue(self, path, by="", to="library", name=None, files=None, journal=None):
+        """name: the folder's new name where it is, instead of a move. Only for the Trash: to="trash" with the folder's name
+        there and the exact files its owner said yes to; to="back" with the id of the move that took it there."""
+        if to == "trash" and name and files:
+            return self._enqueue(path, by, to, name, files=files)
+        if to == "back" and journal is not None:
+            return self._enqueue(path, by, to, None, journal=int(journal))
         if to not in ("library", "automated"):
             raise ValueError('"to" is library or automated')
         return self._enqueue(path, by, to if name is None else "rename", name)
@@ -148,7 +175,7 @@ class LibraryMove:
         """names: {a video in this film's folder: the name it gets}. What is named after a video goes with it."""
         return self._enqueue(folder, by, "files", dict(names))
 
-    def _enqueue(self, path, by, to, name):
+    def _enqueue(self, path, by, to, name, **more):
         src, roots = str(path).rstrip("/"), self.roots()
         with self._lock:
             same = next((j for j in self._jobs if (j["src"], j["to"], j.get("name")) == (src, to, name)
@@ -159,10 +186,11 @@ class LibraryMove:
             self.store.put(ID_KEY, jid + 1)
             job = {"id": jid, "state": "queued", "step": "check", "src": src, "dest": None, "to": to, "name": name,
                    "by": str(by), "kind": None, "note": None, "error": None, "warnings": [], "tries": 0,
-                   "at": self.clock()}
+                   "at": self.clock(), **more}
             self._jobs.append(job)
             try:
-                job["kind"], job["dest"] = _film(roots, src) if to == "files" else destination(roots, src, to, name)
+                job["kind"], job["dest"] = (_film(roots, src) if to == "files" else self._home(roots, job) if to == "back"
+                                            else destination(roots, src, to, name))
                 self._still_possible(job)
             except Refused as e:
                 self._end(job, "refused", str(e))
@@ -180,6 +208,17 @@ class LibraryMove:
         with self._lock:
             job = next((j for j in self._jobs if j["id"] == int(jid)), None)
             return {k: job[k] for k in ("id", "state", "step", "src", "dest", "note", "error")} if job else None
+
+    def forget(self, jid):
+        """The title a move took to the Trash is home or deleted: its journal and picture copies go. They stay when it came
+        home without something that is in them."""
+        with self._lock:
+            if any(j.get("journal") == int(jid) and j.get("keep_copies") for j in self._jobs):
+                return
+        job = {"id": int(jid)}
+        shutil.rmtree(self._copies(job), ignore_errors=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self._journal_path(job))
 
     def names(self, folder=None):
         """The renames of files it remembers, the newest first, and how each stands."""
@@ -221,6 +260,7 @@ class LibraryMove:
         return WAIT_S
 
     def _work(self, job):
+        steps = WAYS.get(job["to"], STEPS)
         while job["state"] == "running":
             step = job["step"]
             try:
@@ -236,13 +276,16 @@ class LibraryMove:
                     if not self.streaming():        # stream-guard pauses Sonarr while someone watches
                         job["tries"] += 1
                     job["note"] = f"trying again: {_said(e)}"
-                    if job["tries"] >= TRIES:
+                    if job["tries"] >= TRIES and job["to"] in WAYS and step != steps[-1]:
+                        self._warn(job, [_said(e)])
+                        job.update(step=steps[steps.index(step) + 1], tries=0, keep_copies=True)
+                    elif job["tries"] >= TRIES:
                         self._end(job, "failed", f"stopped at {step}: {_said(e)}; what was put on hold for it is left so")
                     self._save()
                     return
             else:
-                if job["step"] == step and step in STEPS and job["state"] == "running":
-                    job["step"] = STEPS[STEPS.index(step) + 1]
+                if job["step"] == step and step in steps and job["state"] == "running":
+                    job["step"] = steps[steps.index(step) + 1]
                 job.update(tries=0, note=job["note"] if job["state"] != "running" else None)
             self._save()
 
@@ -260,23 +303,26 @@ class LibraryMove:
 
     def _end(self, job, state, error=None, note=None):
         job.update(state=state, error=error, note=note)
-        name = os.path.basename(job["src"]) or job["src"]
+        job.pop("files", None)
+        name = os.path.basename(job["dest"] or "" if job["to"] == "back" else job["src"]) or job["src"]
         said, files = error or note or "", job["to"] == "files"
-        what = "new names for its files" if files else "library move"
+        what, done, stopped = WORDS.get(job["to"], ("library move", "{} moved", "{}: a library move stopped"))
         self.store.event("move", "", f"{name}: {what} {state.replace('_', ' ')}" + (f" -- {said}" if said else ""))
         self.log(f"library move {job['id']}: {state}" + (f" -- {said}" if said else ""))
         told, key = ([error] if error and state != "refused" else []) + job["warnings"], f"library-move-{job['id']}"
-        titles = {"moved": f"{name} moved, with something to check", "rolled_back": f"{name} was put back where it was"}
+        titles = {"moved": f"{done.format(name)}, with something to check", "rolled_back": f"{name} was put back where it was"}
         if files:
-            titles = {"moved": f"{name}: its files have new names, with something to check",
-                      "rolled_back": f"{name}: its files have their old names back"}
+            titles["rolled_back"] = f"{name}: its files have their old names back"
             if job.get("touched") and state in ("failed", "rolled_back"):
                 key = STOPPED_KEY
                 self.store.put(HALTED_KEY, {"reason": f"{name}: {error}", "at": self.clock()})
                 told.append("New films keep their names until renaming is switched on again")
         if told:
-            stopped = f"{name}: a {'rename' if files else 'library move'} stopped"
-            attention_post(self.store, key, titles.get(state, stopped), "; ".join(told), self.clock)
+            attention_post(self.store, key, titles.get(state, stopped.format(name)), "; ".join(told), self.clock)
+
+    @staticmethod
+    def _warn(job, words):
+        job["warnings"] += [w for w in words if w not in job["warnings"]]
 
     def _until(self, seconds, look):
         """Looks until nothing is missing. Returns what still is when the time is up."""
@@ -316,6 +362,14 @@ class LibraryMove:
             self._names_possible(job)
         elif os.path.lexists(self._disk(job["dest"])):
             raise Refused("a folder of that name is already where it would go")
+        if job["to"] == "trash":
+            if not os.path.isdir(self._disk(trash_of(job["src"]))):
+                raise Refused("its volume has no Trash folder")
+            other = first_change(job["files"], exact_files(self._disk(job["src"])))
+            if other:
+                raise Refused(f"{other} is not as it was when it was put in the Trash")
+        if job["to"] in WAYS:                       # two tracks in one file were a warning in his question
+            return
         for p in _listing(self._disk(job["src"])):
             name = os.path.basename(p)
             if name.startswith(".") or not name.lower().endswith(".idx"):
@@ -393,7 +447,7 @@ class LibraryMove:
             why = self._busy(job)
             if why:
                 return why
-            if self._series(job) and not self._sonarr_path(job):
+            if job["to"] not in WAYS and self._series(job) and not self._sonarr_path(job):
                 raise Refused("Sonarr does not have the folder it would go to")
             self._find(job)
             return self._upscaler(job)
@@ -420,25 +474,44 @@ class LibraryMove:
         """Sonarr's series in this folder, or None."""
         if job["kind"] != "show" or not self.sonarr:
             return None
+        home = job["dest" if job["to"] == "back" else "src"]
         return next((s for s in self.sonarr.call("GET", "series") or []
-                     if self.paths.from_sonarr((s.get("path") or "").rstrip("/")) == job["src"]), None)
+                     if self.paths.from_sonarr((s.get("path") or "").rstrip("/")) == home), None)
+
+    def _home(self, roots, job):
+        """(kind, where it was) for a folder in the Trash, by the journal of the move that took it there; or Refused."""
+        try:
+            was = self._journal(job)
+        except (OSError, ValueError):
+            was = {}
+        if not was or was["dest"] != job["src"]:
+            raise Refused("the journal of its move to the Trash is not there, so nobody knows where it was")
+        root = os.path.dirname(was["src"])
+        if root not in (*roots.tv, *roots.movies):
+            raise Refused("the folder it was in is no library folder any more")
+        return "show" if root in roots.tv else "movie", was["src"]
 
     def _find(self, job):
         """The folder's items in Plex: job["section"] and job["rks"]."""
+        if job["to"] == "back":
+            job["section"] = self.items.section(self.paths.to_plex(job["dest"]) or "")
+            if not job["section"]:
+                raise Refused("Plex does not have the folder it was in")
+            return
         old = self.paths.to_plex(job["src"])
         section = self.items.section(old) if old else None
-        new = self.paths.to_plex(job["dest"])
+        new = old if job["to"] == "trash" else self.paths.to_plex(job["dest"])
         if not section or not new or self.items.section(new) != section:
             raise Refused("Plex does not have both folders in one library")
         mine = {i for f, items in self.items.walk(section, self._leaf(job)).items() if f.startswith(old + "/")
                 for i in items}
-        if not mine:
+        if not mine and job["to"] != "trash":
             raise Refused("Plex does not list anything in it")
         if job["kind"] == "show":
             shows = {show for _, show in mine}
-            if len(shows) != 1:
+            if len(shows) != 1 and job["to"] != "trash":
                 raise Refused(f"Plex files it as {len(shows)} shows, not one")
-            job["top"] = [shows.pop()]
+            job["top"] = sorted(shows)
         else:
             job["top"] = sorted({rk for rk, _ in mine})
         editions = self._editions(job)
@@ -461,10 +534,18 @@ class LibraryMove:
             series = self._series(job)
             job["series"] = {"id": series["id"], "monitored": bool(series.get("monitored")),
                              "files": _files_of(series)} if series else None
+            if job["to"] == "back":                 # as it was before the Trash; until it is home nothing is looked for
+                was = self._journal(job)["series"]
+                if was and not series:
+                    self._warn(job, ["Sonarr no longer has it"])
+                job["series"] = {**was, "id": series["id"], "monitored": was["monitored"] or bool(series.get("monitored"))} \
+                    if was and series else None
             self._save()
         self.store.update(SKIP_KEY, lambda have: (have or []) + [p for p in job["skipped"] if p not in (have or [])])
-        if job["series"] and job["series"]["monitored"]:
+        if job["series"] and job["series"]["monitored"] and job["to"] != "back":
             self._sonarr_put(job, monitored=False)
+        if job["to"] in WAYS:                       # Plex shall forget it, and finds it new later
+            return
         try:
             self.hold.take(f"library move {job['id']} for {job['by'] or 'Magnet'}")
         except AWAY as e:
@@ -472,8 +553,10 @@ class LibraryMove:
 
     def _snapshot(self, job):
         """The journal: every file and every Plex item, before anything moves, with a copy of each picture."""
+        if job["to"] == "back":
+            return                                  # the one of its move to the Trash
         old = self.paths.to_plex(job["src"])
-        rks = self.items.family(job["top"][0]) if job["kind"] == "show" else job["top"]
+        rks = [rk for top in job["top"] for rk in self.items.family(top)] if job["kind"] == "show" else job["top"]
         items = self.items.items(rks)
         if len(items) != len(rks):
             raise Halt(f"Plex gave the details of {len(items)} of its {len(rks)} items")
@@ -487,6 +570,8 @@ class LibraryMove:
         if job["to"] == "files":
             job["pairs"] = self._pairs(job)
             undo = "give each file in names its old name back, then scan the folder in Plex"
+        if job["to"] == "trash":
+            undo = "Put Back in the Trash; by hand, rename dest back to src, then scan src in Plex"
         journal = {"id": job["id"], "at": self.clock(), "by": job["by"], "src": job["src"], "dest": job["dest"],
                    "names": job.get("pairs"), "visionary": asked, "undo": undo,
                    "files": _listing(self._disk(job["src"])), "series": job["series"],
@@ -503,11 +588,11 @@ class LibraryMove:
         os.replace(path + ".tmp", path)
 
     def _journal_path(self, job):
-        return os.path.join(self.journal_dir, f"library-move-{job['id']}.json")
+        return os.path.join(self.journal_dir, f"library-move-{job.get('journal') or job['id']}.json")
 
     def _copies(self, job):
         """Where the copies of its pictures are, until the move has ended with all of them right."""
-        return os.path.join(self.journal_dir, f"library-move-{job['id']}-pictures")
+        return os.path.join(self.journal_dir, f"library-move-{job.get('journal') or job['id']}-pictures")
 
     def _journal(self, job):
         with open(self._journal_path(job)) as f:
@@ -614,6 +699,46 @@ class LibraryMove:
         stems = [os.path.splitext(p["file"][len(old) + 1:])[0] for p in item["parts"] if p["file"].startswith(old + "/")]
         return any(f.lower().endswith(SUBTITLES) and f.startswith(s + ".") for s in stems for f in journal["files"])
 
+    # -- the Trash -------------------------------------------------------------------------
+    def _left(self, job):
+        """It is in the Trash: Plex and the .nfo index let it go. Sonarr stays as _quiet left it."""
+        self.hooks.removed(job["src"])
+        old = self.paths.to_plex(job["src"]) + "/"
+        self._scan(job, job["src"])
+        self._scan(job, os.path.dirname(job["src"]))
+
+        def listed():
+            return [f for f in self.items.walk(job["section"], self._leaf(job)) if f.startswith(old)]
+        if self._until(SCAN_S, listed):
+            self._warn(job, ["Plex still lists it as missing, until its own trash is emptied"])
+
+    def _listed(self, job):
+        """It is home: Plex lists it again as what it was, and gets back what it forgot."""
+        self.hooks.returned(job["dest"], job["at"])
+        self._scan(job, job["dest"])
+        before, folder = self._journal(job)["plex"]["items"], self.paths.to_plex(job["dest"])
+
+        job["now"], other = {}, []
+
+        def look(guids=True):
+            job["now"], missing, other[:] = found_again(self.items, job["section"], self._leaf(job), before, folder)
+            return [f"{missing} of its files are not listed in Plex"] if missing else \
+                [f"Plex takes {b['title']} for something else" for b in other] if guids else []
+        left = self._until(VERIFY_S, lambda: look(False)) or self._until(MATCH_S, look)
+        wrong = [b for b in other if b["type"] in ("show", "movie")]
+        for b in wrong:
+            self.items.match(job["now"][b["rk"]], b["guid"], b["title"])
+        if wrong:
+            left = self._until(MATCH_S, look)
+        now = job["now"]
+        job["top"] = [now[b["rk"]] for b in before if b["type"] in ("show", "movie") and b["rk"] in now]
+        here = [b for b in before if b["rk"] in now]
+        put_back(self.items, job["section"], here, now)
+        left += self._until(MATCH_S, lambda: not_as_before(self.items, here, now, folder))
+        if left:
+            job["keep_copies"] = True
+            self._warn(job, [left[0] + (f" (and {len(left) - 1} more)" if left[1:] else "")])
+
     # -- after -----------------------------------------------------------------------------
     def _record(self, job):
         """The permanent record's line, which Visionary follows with its own records; one for each file."""
@@ -630,11 +755,11 @@ class LibraryMove:
 
     def _extras(self, job):
         """Plex's scans do not follow local extras: the item is refreshed, with its images locked first."""
-        plex = self._journal(job)["plex"]
-        extras, before = plex["extras"], plex["items"]
+        plex, now = self._journal(job)["plex"], job.get("now") or {}
+        extras, before = [x for x in plex["extras"] if x["of"] in now], [b for b in plex["items"] if b["rk"] in now]
         if not extras:
             return
-        now, new = job["now"], self.paths.to_plex(job["dest"])
+        new = self.paths.to_plex(job["dest"])
         rks = list(now.values())
         if job["to"] == "files" and {x["rel"] for x in extras} <= {x["rel"] for x in self.items.extras(rks, new)}:
             return                                  # they lie where they lay, and are still its own
@@ -657,7 +782,7 @@ class LibraryMove:
             if x["others"]:
                 warn.append(f"plays of the extra {x['title']} by other accounts did not follow it: "
                             + ", ".join(f"{n} {c}" for n, c in sorted(x["others"].items())))
-        job["warnings"] += [w for w in warn if w not in job["warnings"]]
+        self._warn(job, warn)
 
     def _old_scan(self, job):
         """Plex sees that the old folder is gone. Its trash is only let go if nothing but this is in it."""
@@ -676,13 +801,13 @@ class LibraryMove:
 
     def _pictures(self, job):
         """Both scans are done, and Plex is quiet: each picture shows what it did, or is put back and locked."""
-        left = self._put_back(job)
-        job["warnings"] += [w for w in left if w not in job["warnings"]]
+        self._warn(job, self._put_back(job))
 
     def _put_back(self, job):
         """Returns the pictures that could not be put back, in words; their copies then stay."""
-        plex = self._journal(job)["plex"]
-        put, left = self.pictures.put_back(job["section"], plex["items"], job["now"], self._copies(job))
+        now = job.get("now") or {}
+        items = [b for b in self._journal(job)["plex"]["items"] if b["rk"] in now]
+        put, left = self.pictures.put_back(job["section"], items, now, self._copies(job))
         if put:
             self.log(f"library move {job['id']}: {put} pictures Plex had changed were put back and locked")
         if left:
@@ -738,6 +863,8 @@ class LibraryMove:
         mine = job.get("skipped") or []
         if mine:
             self.store.update(SKIP_KEY, lambda have: [p for p in have or [] if p not in mine])
+        if job["to"] in WAYS:                       # no hold was taken, and forget() is told when the copies can go
+            return
         if not job.get("keep_hold"):
             self.hold.release()
         if not job.get("keep_copies"):
@@ -771,9 +898,11 @@ class LibraryMove:
         job.update(step="unwind", then="failed" if left else "rolled_back")
 
     def _unwind(self, job):
-        if job.get("series") and job["series"]["monitored"]:
+        if job.get("series") and job["series"]["monitored"] and job["to"] != "back":
             self._sonarr_put(job, monitored=True)
         self._let_go(job)
+        if job["to"] == "trash":                    # it did not go, so there is no way back to keep them for
+            shutil.rmtree(self._copies(job), ignore_errors=True)
         then, why = job.pop("then"), job.pop("why")
         for k in ("skipped", "series", "now", "pairs"):
             job.pop(k, None)
@@ -797,6 +926,42 @@ def _said(e):
 
 def _files_of(series):
     return (series.get("statistics") or {}).get("episodeFileCount")
+
+
+def exact_files(disk):
+    """[{"path" inside the folder, "size", "mtime" in ns}] of every file, but what the NAS or a Mac left there: what the
+    Trash's owner says yes to. Refused when there is something the remover would not delete."""
+    out = []
+    if os.path.islink(disk) or not os.path.isdir(disk):
+        raise Refused("there is no such folder")
+
+    def failed(e):
+        raise Refused(f"it can't be read: {e.strerror}")
+    for d, dirs, names in os.walk(disk, onerror=failed):
+        links = [n for n in dirs if os.path.islink(os.path.join(d, n))]
+        dirs[:] = [n for n in dirs if not _junk(n)]
+        for n in sorted(names + links):
+            if _junk(n):
+                continue
+            path = os.path.join(d, n)
+            st, inside = os.lstat(path), os.path.relpath(path, disk)
+            if not stat.S_ISREG(st.st_mode):
+                raise Refused(f"{inside} is a link or no plain file")
+            out.append({"path": inside, "size": st.st_size, "mtime": st.st_mtime_ns})
+    if not out:
+        raise Refused("there is nothing in it")
+    return sorted(out, key=lambda f: f["path"])
+
+
+def _junk(name):
+    """What the remover sweeps away with the folder."""
+    return name.startswith("._") or name.lower() in (".ds_store", "@eadir")
+
+
+def first_change(his, now):
+    """The first file that is not the same in both of these lists, or "". The folder's .nfo is written to until it leaves."""
+    his, now = ([f for f in files if f["path"] not in (NFO_MOVIE, NFO_SHOW)] for files in (his, now))
+    return next(iter(sorted({f["path"] for f in now if f not in his} | {f["path"] for f in his if f not in now})), "")
 
 
 def _listing(folder):

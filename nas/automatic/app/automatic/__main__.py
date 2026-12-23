@@ -152,14 +152,14 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
     if renamer:
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
-        if trash_enabled() and hasattr(api.library_move, "forget"):     # a mover that knows the Trash
+        if trash_enabled():
             from .removals import Removals
             from .trash import Trash
             api.trash = Trash(store, paths, roots, api.library_move, Removals("/jobs", log=log),
                               libraries=api.library_move.items.folders, streaming=api.streaming, log=log)
             threading.Thread(target=api.trash.run, name="trash", daemon=True).start()
     if trash_enabled() and not api.trash:
-        log("trash: off: it needs LIBRARY_MOVE=true, Plex, and a mover that can take a title there and back")
+        log("trash: off: it needs LIBRARY_MOVE=true and Plex")
     return ctx
 
 

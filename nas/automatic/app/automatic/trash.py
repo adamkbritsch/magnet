@@ -9,18 +9,15 @@ his yes. Whatever isn't as it was stops the thirty days for that title, and it w
 import hashlib
 import json
 import os
-import stat
 import threading
 import time
 
-from .library_move import Refused
-from .nfo.constants import NFO_MOVIE, NFO_SHOW
+from .library_move import Refused, exact_files, first_change, trash_of
 from .nfo.paths import overlap
 from .nfo.release import is_visionary_master
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import attention_clear, attention_post
 
-NAME = "magnet-trash"
 ITEMS_KEY, ID_KEY = "trash.items", "trash.id"
 DAYS, DAY = 30, 86400
 TOLD_S = 2 * DAY                # how long a move into it that didn't work is shown
@@ -60,7 +57,7 @@ class Trash:
     def view(self):
         with self._lock:
             items = [_seen(i) for i in self._items]
-        return {"days": DAYS, "off": self._shown_in_plex(sorted({_bin(r) for r in self._roots()})), "items": items}
+        return {"days": DAYS, "off": self._shown_in_plex(sorted({trash_of(r) for r in self._roots()})), "items": items}
 
     def put_in(self, folder, confirm=None):
         """Without his yes to exactly this: what he is asked. With it: the moves begin."""
@@ -73,7 +70,7 @@ class Trash:
         for c in copies:
             if any(i["from"] == c and i["state"] in ("moving", "going back") for i in self._items):
                 raise Refused("it is on its way already")
-        if why := self._shown_in_plex([_bin(c) for c in copies]):
+        if why := self._shown_in_plex([trash_of(c) for c in copies]):
             raise Refused(why)
         lists = {c: self._list(c) for c in copies}
         plan = _question("in", name, lists)
@@ -185,12 +182,9 @@ class Trash:
             now = self._list(folder)
         except Refused as e:
             return self._stop(item, str(e))
-        # The .nfo was written to until it left; everything else is as he saw it.
-        same = [f for f in now if f["path"] not in (NFO_MOVIE, NFO_SHOW)]
-        his = [f for f in item["list"] if f["path"] not in (NFO_MOVIE, NFO_SHOW)]
-        if same != his:
-            other = sorted({f["path"] for f in same if f not in his} | {f["path"] for f in his if f not in same})
-            return self._stop(item, f"{other[0]} is not as it was when you put it in the Trash")
+        other = first_change(item["list"], now)
+        if other:
+            return self._stop(item, f"{other} is not as it was when you put it in the Trash")
         item["list"] = now
         self._said(f"{folder}: in the Trash for {DAYS} days")
 
@@ -199,7 +193,7 @@ class Trash:
             if item["state"] != "deleting":             # put back meanwhile
                 return
             folder = item["folder"]
-            if not os.path.isdir(self._disk(_bin(folder))):
+            if not os.path.isdir(self._disk(trash_of(folder))):
                 item["why"] = "its volume is not there now"
                 return self._save()
             try:
@@ -232,7 +226,7 @@ class Trash:
 
     def _gone(self, folder):
         """Its volume is there, and it isn't."""
-        return os.path.isdir(self._disk(_bin(folder))) and not os.path.lexists(self._disk(folder))
+        return os.path.isdir(self._disk(trash_of(folder))) and not os.path.lexists(self._disk(folder))
 
     def _stop(self, item, why):
         """Nothing happens to it by itself any more: he looks at it and decides."""
@@ -267,28 +261,7 @@ class Trash:
         return ""
 
     def _list(self, folder):
-        """[{"path" inside the folder, "size", "mtime"}] of every file, but what the NAS or a Mac left there. Refused when
-        there is something the remover would not delete."""
-        disk, out = self._disk(folder), []
-        if os.path.islink(disk) or not os.path.isdir(disk):
-            raise Refused("there is no such folder")
-
-        def failed(e):
-            raise Refused(f"it can't be read: {e.strerror}")
-        for d, dirs, names in os.walk(disk, onerror=failed):
-            links = [n for n in dirs if os.path.islink(os.path.join(d, n))]
-            dirs[:] = [n for n in dirs if not _junk(n)]
-            for n in sorted(names + links):
-                if _junk(n):
-                    continue
-                path = os.path.join(d, n)
-                st, inside = os.lstat(path), os.path.relpath(path, disk)
-                if not stat.S_ISREG(st.st_mode):
-                    raise Refused(f"{inside} is a link or no plain file")
-                out.append({"path": inside, "size": st.st_size, "mtime": st.st_mtime_ns})
-        if not out:
-            raise Refused("there is nothing in it")
-        return sorted(out, key=lambda f: f["path"])
+        return exact_files(self._disk(folder))
 
     def _next_id(self):
         n = int(self.store.get(ID_KEY) or 1)
@@ -301,16 +274,6 @@ class Trash:
     def _said(self, what):
         self.log(f"trash: {what}")
         self.store.event("trash", "", what)
-
-
-def _junk(name):
-    """What the remover sweeps away with the folder."""
-    return name.startswith("._") or name.lower() in (".ds_store", "@eadir")
-
-
-def _bin(path):
-    """The trash folder of a path's volume."""
-    return "/".join(path.split("/")[:3]) + f"/{NAME}"
 
 
 def _stay(item):

@@ -14,6 +14,8 @@ IMAGES = {"posters": "poster", "arts": "art", "clearLogos": "clearLogo", "square
           "themes": "theme", "banners": "banner"}           # list -> how one is chosen
 LOCKS = {"posters": "thumb", "arts": "art"}                 # what a season and an episode have, and a refresh changes
 FIELDS = {**IMAGES, "posters": "thumb"}                     # list -> the item's field: what it shows, what is locked
+EDITS = ("title", "titleSort", "originalTitle", "summary", "tagline", "studio", "contentRating",
+         "originallyAvailableAt")                           # what somebody can write over, which then locks it
 SCANNING = ("library.update.section", "library.update.item.metadata")
 SUBTITLES = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi")
 
@@ -82,6 +84,9 @@ class PlexItems:
         return [show] + [str(m["ratingKey"]) for path in ("children", "allLeaves")
                          for m in self._list(f"/library/metadata/{show}/{path}")]
 
+    def seasons(self, show):
+        return self._list(f"/library/metadata/{show}/children")
+
     def look_again(self, rk):
         """Has Plex check one video's folder for sidecar subtitles: a scan alone does not attach them."""
         self._list(f"/library/metadata/{rk}?checkFiles=1")
@@ -103,6 +108,8 @@ class PlexItems:
                 "index": m.get("index"), "parent": m.get("parentIndex"), "edition": m.get("editionTitle") or "",
                 "added": m.get("addedAt"), "labels": _tags(m, "Label"), "collections": _tags(m, "Collection"),
                 "locks": sorted(f.get("name") for f in m.get("Field") or [] if f.get("locked")),
+                "edits": {f["name"]: m[f["name"]] for f in m.get("Field") or []
+                          if f.get("locked") and f.get("name") in EDITS and m.get(f["name"])},
                 "views": m.get("viewCount") or 0, "offset": m.get("viewOffset") or 0,
                 "images": self._images(rk, kind),
                 "parts": [{"file": p.get("file") or "", "there": bool(p.get("exists") and p.get("accessible")),
@@ -159,6 +166,19 @@ class PlexItems:
     def upload(self, rk, image, data):
         """Gives an item a picture of its own, which Plex then shows."""
         self.plex.post(f"/library/metadata/{rk}/{image}", data)
+
+    def edit(self, section, item, rk, tags, fields):
+        """Gives an item exactly these tags ({"label": [...]}) and these values of its own ({"title": ...}), locked."""
+        q = {f"{t}[{n}].tag.tag": name for t, names in tags.items() for n, name in enumerate(names)}
+        q.update({f"{f}.value": value for f, value in fields.items()})
+        q.update({f"{name}.locked": 1 for name in (*tags, *fields)})
+        self.plex.put(f"/library/sections/{section}/all?type={TYPES[item['type']]}&id={rk}&"
+                      + urllib.parse.urlencode(q, quote_via=urllib.parse.quote))
+
+    def match(self, rk, guid, title):
+        """Tells Plex what a film or show is."""
+        self.plex.put(f"/library/metadata/{rk}/match?" + urllib.parse.urlencode({"guid": guid, "name": title},
+                                                                                quote_via=urllib.parse.quote))
 
     def refresh_item(self, rk):
         self.plex.put(f"/library/metadata/{rk}/refresh")

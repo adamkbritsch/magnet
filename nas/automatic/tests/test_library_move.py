@@ -262,6 +262,8 @@ def uploading(show):
 
 
 class Base(unittest.TestCase):
+    PLEX = FakePlex
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -275,7 +277,7 @@ class Base(unittest.TestCase):
         self.paths = Paths({Q: d}, {f"{d}/Movies": "/media/movies", f"{d}/movies-automated": "/media/movies-automated"},
                            LibraryMap(f"{d}/TV-Shows>/tv1>/media/tv|{d}/tv-automated>/tv1-automated>/media/tv-automated"))
         self.roots = lambda: Roots([f"{Q}/Movies", f"{Q}/movies-automated"], [f"{Q}/TV-Shows", f"{Q}/tv-automated"])
-        self.plex, self.sonarr = FakePlex(self.paths), FakeSonarr()
+        self.plex, self.sonarr = self.PLEX(self.paths), FakeSonarr()
         self.now, self.watching, self.copying = 1_800_000_000.0, False, ""
         self.page, self.recorded = free(), []       # Visionary's state page (None: it does not answer)
         self.make()
