@@ -176,8 +176,9 @@ private struct AutoBanners: View {
 
     var body: some View {
         let copies = model.attention.filter { $0.key.hasPrefix("copy-") }
+        let organizer = model.attention.filter(\.isOrganizer)
         let show = model.error != nil || model.needsSeedboxLogin || model.notice != nil || model.paused
-            || !copies.isEmpty
+            || !copies.isEmpty || !organizer.isEmpty
         VStack(spacing: 8) {
             if model.paused && model.error == nil {
                 AutoBanner(symbol: "pause.circle",
@@ -188,6 +189,12 @@ private struct AutoBanners: View {
             ForEach(copies.prefix(3)) { a in
                 AutoBanner(symbol: "exclamationmark.triangle", text: "\(a.title). \(a.detail)", tint: Tint.bad,
                            action: ("Show", { model.closeShow(); model.filesPane = nil }))
+            }
+            ForEach(organizer) { a in
+                AutoBanner(symbol: a.isOrganizerStop ? "exclamationmark.triangle" : "folder", text: "\(a.title). \(a.detail)",
+                           tint: a.isOrganizerStop ? Tint.bad : Tint.warn,
+                           action: a.opensOrganizer
+                               ? ("Review\u{2026}", { Task { await OrganizeReview.shared.open() } }) : nil)
             }
             if let err = model.error {
                 AutoBanner(symbol: "wifi.exclamationmark", text: err, tint: Tint.bad,

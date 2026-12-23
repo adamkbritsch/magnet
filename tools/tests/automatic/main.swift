@@ -285,5 +285,23 @@ do {
     check("a save the NAS cannot confirm puts the box back", refused.shown == off && refused.error != nil)
 }
 
+print("Test 8 - the folder organizer")
+do {
+    let body = AutoClient.organizeApproveBody(plan: "p1", exclude: ["a"])
+    check("organize approve body carries plan and exclude",
+          NSDictionary(dictionary: body) == NSDictionary(dictionary: ["plan": "p1", "exclude": ["a"]]))
+    check("organize paths",
+          AutoClient.url(URL(string: "http://nas:1")!, "v1/organize/plan", query: [URLQueryItem(name: "id", value: "a b&c")])
+              .absoluteString == "http://nas:1/v1/organize/plan?id=a%20b%26c"
+              && AutoClient.url(URL(string: "http://nas:1")!, "v1/organize", query: []).absoluteString
+                  == "http://nas:1/v1/organize")
+    let all = ["organize-review", "organize-halted", "organize-plex", "organize-trash", "organize-pipeline-pending",
+               "organize-undo-left", "copy-1", "nfo-held", "reorganize-x"]
+        .map { AutoAttention(key: $0, title: "t", detail: "d") }
+    check("organizer notes are banners", all.filter(\.isOrganizer).map(\.key) == Array(all.prefix(6)).map(\.key))
+    check("review and a stopped run open the sheet",
+          all.filter(\.opensOrganizer).map(\.key) == ["organize-review", "organize-halted"])
+}
+
 print(failures == 0 ? "\nALL PASS" : "\n\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

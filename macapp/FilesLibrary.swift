@@ -60,6 +60,17 @@ final class FileTagsFeed {
                                                           overwrite: overwrite, keep: keep))
             },
             act: { id, action in try await Self.client().moveAction(id, action) })
+        // The folder organizer's review sheet: Automatic's service plans and moves, Files shows it.
+        OrganizeReview.service = OrganizeService(
+            overview: { try Wire.decoder.decode(OrganizeOverview.self, from: await Self.client().organizeJSON()) },
+            plan: { try Wire.decoder.decode(OrganizePlan.self, from: await Self.client().organizePlanJSON($0)) },
+            approve: { plan, exclude in
+                struct Started: Decodable { let run: String? }
+                let reply = try await Self.client().organizeApprove(plan: plan, exclude: exclude)
+                return try Wire.decoder.decode(Started.self, from: reply).run
+            },
+            run: { try Wire.decoder.decode(OrganizeRun.self, from: await Self.client().organizeRunJSON($0)) },
+            undo: { try await Self.client().organizeUndo($0) })
     }
 
     /// Looks at the NAS every 20 seconds while Files is on screen.

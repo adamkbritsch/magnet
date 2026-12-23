@@ -147,6 +147,14 @@ struct AutoAttention: Codable, Hashable, Identifiable {
     var id: String { key }
 }
 
+/// The folder organizer's notes, which are banners above every Automatic view.
+extension AutoAttention {
+    var isOrganizer: Bool { key.hasPrefix("organize-") }
+    /// Something to approve, or a run that stopped and can be undone: Files' sheet shows it.
+    var opensOrganizer: Bool { key == "organize-review" || isOrganizerStop }
+    var isOrganizerStop: Bool { key == "organize-halted" }
+}
+
 struct AutoActivityFeed: Codable {
     let events: [AutoActivity]
     let latest: Int
@@ -645,11 +653,15 @@ struct AutoClient: Sendable {
         return URLSession(configuration: c)
     }()
 
-    func request(_ method: String, _ path: String, query: [URLQueryItem] = [],
-                         body: [String: Any]? = nil, timeout: TimeInterval = 30) async throws -> Data {
+    static func url(_ base: URL, _ path: String, query: [URLQueryItem]) -> URL {
         var comps = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
-        var req = URLRequest(url: comps.url!, timeoutInterval: timeout)
+        return comps.url!
+    }
+
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = [],
+                         body: [String: Any]? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        var req = URLRequest(url: Self.url(base, path, query: query), timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -750,6 +762,31 @@ struct AutoClient: Sendable {
 
     func moveAction(_ id: Int, _ action: String) async throws {
         _ = try await request("POST", "v1/moves", body: ["id": id, "action": action])
+    }
+
+    /// The folder organizer. Its replies are Files' to read too (`OrganizePlan`, `OrganizeRun`).
+    func organizeJSON() async throws -> Data {
+        try await request("GET", "v1/organize")
+    }
+
+    func organizePlanJSON(_ id: String) async throws -> Data {
+        try await request("GET", "v1/organize/plan", query: [URLQueryItem(name: "id", value: id)])
+    }
+
+    static func organizeApproveBody(plan: String, exclude: [String]) -> [String: Any] {
+        ["plan": plan, "exclude": exclude]
+    }
+
+    func organizeApprove(plan: String, exclude: [String]) async throws -> Data {
+        try await request("POST", "v1/organize/approve", body: Self.organizeApproveBody(plan: plan, exclude: exclude))
+    }
+
+    func organizeRunJSON(_ id: String) async throws -> Data {
+        try await request("GET", "v1/organize/run", query: [URLQueryItem(name: "id", value: id)])
+    }
+
+    func organizeUndo(_ run: String) async throws {
+        _ = try await request("POST", "v1/organize/undo", body: ["run": run])
     }
 
     func unmatched() async throws -> AutoUnmatched {
