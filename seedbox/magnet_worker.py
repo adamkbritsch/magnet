@@ -63,7 +63,9 @@ PROTOCOL_ID = 0x41727101980
 CONN_TTL_S = 55             # a BEP 15 connection id lasts a minute
 USER_AGENT = "magnet-worker/1"
 
-QUERY_GAP_S = 3             # one query every 3 s per site
+QUERY_GAP_S = 3             # one query every 3 s per site, unless its own "gap" says longer
+SLOW_SURE = 3               # a job's first questions to such a site are asked even when that holds the job up
+RESULT_KEEP_S = 3 * 86400   # a result is taken away once it is saved; one still here after this was missed
 LOOP_TIMEOUT_S = 285        # the screen loop's `timeout` on each run (w4-seedbox.md); a run must end before it
 COOLDOWN_S = 3600           # a site that rate-limits or challenges rests this long, across runs ...
 COOLDOWN_MAX_S = 86400      # ... doubling on each repeat, up to a day
@@ -611,7 +613,8 @@ def _parse_eztv(data, base, item=None):
 
 
 SITES = {
-    "apibay": {"base": "https://apibay.org", "request": _req_apibay, "parse": _parse_apibay},
+    # It answered one question every 3 s for 80 minutes, then 429 (2026-12-23).
+    "apibay": {"base": "https://apibay.org", "request": _req_apibay, "parse": _parse_apibay, "gap": 10},
     "torrents-csv": {"base": "https://torrents-csv.com", "request": _req_torrents_csv, "parse": _parse_torrents_csv},
     "limetorrents": {"base": "https://www.limetorrents.fun", "request": _req_limetorrents, "parse": _parse_limetorrents},
     "knaben": {"base": "https://api.knaben.org", "request": _req_knaben, "parse": _parse_knaben},
@@ -668,6 +671,11 @@ def _cooldown_s(strikes, retry_after):
     return min(COOLDOWN_S * 2 ** max(strikes - 1, 0), COOLDOWN_MAX_S)
 
 
+def _gap(key):
+    """Seconds between two requests to a site (SITES), or to any other host."""
+    return (SITES.get(key) or {}).get("gap", QUERY_GAP_S)
+
+
 def _per_site(items):
     """I4 items {"query", "sites": [...], "imdb"?} -> one {"query", "site", "imdb"} per site."""
     rows = []
@@ -682,7 +690,8 @@ def _per_site(items):
 def search(items, deadline, sleep=time.sleep, now=time.time, run=None, state=None):
     """I4 search: each item {"query", "sites": [...]} (or one "site") gives one
     {"query", "site", "error", "results"} per site, in item order.
-    Sites are taken round-robin, one query every QUERY_GAP_S per site. A challenge page or a
+    Sites are taken round-robin, one query every _gap per site; one with a longer gap holds up no other: what
+    it had no time for when they are done is "skipped", after its first SLOW_SURE. A challenge page or a
     429 stops that site for the rest of the run (run: main()'s, across jobs) and rests it across
     runs (state["site_cooldown"]: Retry-After, else COOLDOWN_S doubling per repeat); a reply whose
     shape the parser doesn't recognise is an error, never an empty result. error "" means
@@ -700,7 +709,7 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None, state=Non
             continue
         first_seen.setdefault(site, len(first_seen))
         queues.setdefault(site, []).append(i)
-    next_ok, stopped = run["next_ok"], run["stopped"]
+    next_ok, stopped, asked = run["next_ok"], run["stopped"], {}
     cool = state.setdefault("site_cooldown", {}) if state is not None else {}
     for site, c in list(cool.items()):
         if not isinstance(c, dict):
@@ -715,6 +724,10 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None, state=Non
             out[i] = _search_row(it, stopped[site])
             continue
         wait = next_ok.get(site, 0.0) - now()
+        if wait > QUERY_GAP_S and asked.get(site, 0) >= SLOW_SURE and not any(q for s, q in queues.items() if s != site):
+            out[i] = _search_row(it, "skipped")
+            continue
+        asked[site] = asked.get(site, 0) + 1
         if wait > 0:
             sleep(wait)
         if now() >= deadline:
@@ -729,7 +742,7 @@ def search(items, deadline, sleep=time.sleep, now=time.time, run=None, state=Non
             out[i] = _search_row(it, "network")
             continue
         finally:
-            next_ok[site] = now() + QUERY_GAP_S
+            next_ok[site] = now() + _gap(site)
         if _is_challenge(hdrs, data) or status == 429:
             stopped[site] = out_err = "challenge" if status != 429 else "rate-limited"
             strikes = int((cool.get(site) or {}).get("strikes") or 0) + 1
@@ -812,7 +825,7 @@ def _detail_text(how, data):
 def detail(items, deadline, sleep=time.sleep, now=time.time, run=None, state=None):
     """W4 Task 21: each item {"infohash", "url"} gives {"infohash", "url", "error", "text"}, in item
     order: the page's description, for what a link's name leaves out. Paced and rested like search
-    (one request every QUERY_GAP_S per site or host; a challenge page or a 429 stops it for the run and
+    (one request every _gap per site or host; a challenge page or a 429 stops it for the run and
     rests it across runs). A bot check is never solved: it is only reported."""
     run = _new_run() if run is None else run
     next_ok, stopped = run["next_ok"], run["stopped"]
@@ -843,7 +856,7 @@ def detail(items, deadline, sleep=time.sleep, now=time.time, run=None, state=Non
             stopped[key] = row["error"] = "network"
             continue
         finally:
-            next_ok[key] = now() + QUERY_GAP_S
+            next_ok[key] = now() + _gap(key)
         if _is_challenge(hdrs, data) or status == 429:
             stopped[key] = row["error"] = "challenge" if status != 429 else "rate-limited"
             strikes = int((cool.get(key) or {}).get("strikes") or 0) + 1
@@ -922,6 +935,19 @@ def run_job(job, state, deadline, run=None, root=None):
     return out
 
 
+def _clear_results(root):
+    """Removes this worker's own results older than RESULT_KEEP_S, by their names, and nothing else."""
+    folder, before = os.path.join(root, "results"), time.time() - RESULT_KEEP_S
+    try:
+        with os.scandir(folder) as found:
+            old = [e.path for e in found if re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.(json|head)", e.name)
+                   and e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < before]
+        for path in old:
+            os.remove(path)
+    except OSError:
+        pass                    # the next run tries again
+
+
 def _trim_log(root):
     """Keep worker.log small. In place, so the loop's `>>` still points at the same file."""
     path = os.path.join(root, LOG_NAME)
@@ -990,6 +1016,7 @@ def main(root, now=time.time):
         return 0                # another run holds it; this one has nothing to do
     try:
         _trim_log(root)
+        _clear_results(root)
         deadline = now() + RUN_BUDGET_S
         state = _load_state(root)
         run = _new_run()

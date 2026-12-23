@@ -277,9 +277,23 @@ class SitesTest(unittest.TestCase):
         for site in ("apibay", "knaben"):
             times = [t for s, t in stamps if s == site]
             self.assertEqual(len(times), 3)
-            self.assertTrue(all(b - a >= magnet_worker.QUERY_GAP_S for a, b in zip(times, times[1:])), times)
+            self.assertTrue(all(b - a >= magnet_worker._gap(site) for a, b in zip(times, times[1:])), times)
         # interleaved: the two sites' first queries don't wait on each other
         self.assertEqual(stamps[0][1], stamps[1][1])
+
+    def test_a_site_with_a_slower_pace_never_holds_the_others_up(self):
+        """apibay limited us at one question every 3 s for 80 minutes: it gets one every 10 s, and what it had no time
+        for is skipped once the others are done."""
+        self.assertEqual((magnet_worker._gap("apibay"), magnet_worker._gap("knaben"), magnet_worker._gap("a.host")), (10, 3, 3))
+        self.fake.replies["apibay"] = (200, JSON, fixture("apibay-none.json"))
+        self.fake.replies["knaben"] = (200, JSON, fixture("knaben-none.json"))
+        t0 = self.clock.now()
+        out = self.run_search([{"query": "Film %d" % i, "sites": ["apibay", "knaben"]} for i in range(25)])
+        self.assertLessEqual(self.clock.now() - t0, 25 * magnet_worker.QUERY_GAP_S)
+        said = {s: [o["error"] for o in out if o["site"] == s] for s in ("apibay", "knaben")}
+        self.assertEqual(said["knaben"], [""] * 25)
+        self.assertEqual(said["apibay"], [""] * 8 + ["skipped"] * 17)
+        self.assertEqual(len([h for h in self.fake.hits if h[0] == "apibay"]), 8)
 
     def run_main(self, jobs, root=None):
         """Jobs through the worker's own loop, as the box runs them; returns {id: result}.
@@ -369,7 +383,7 @@ class SitesTest(unittest.TestCase):
         t0 = self.clock.now()
         out = self.run_search(items)
         self.assertEqual(len(out), 125)
-        self.assertEqual({o["error"] for o in out}, {""})
+        self.assertEqual({o["error"] for o in out if o["site"] != "apibay"}, {""})
         self.assertLess(self.clock.now() - t0, 25 * magnet_worker.QUERY_GAP_S + 5)     # sites interleave
 
     def test_a_run_fits_inside_the_loop_timeout(self):

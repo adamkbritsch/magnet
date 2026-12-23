@@ -77,6 +77,22 @@ class JobLoopTest(unittest.TestCase):
             magnet_worker.main(self.root)
         self.assertEqual((exists(self.root, "results/j1.json"), exists(self.root, "jobs/j2.json")), (True, True))
 
+    def test_results_nobody_took_away_are_cleared_after_three_days(self):
+        """The service's delete can miss a file the relay's mount doesn't show."""
+        with tempfile.TemporaryDirectory() as root:
+            results = os.path.join(root, "results")
+            os.makedirs(os.path.join(root, "jobs"))
+            os.makedirs(os.path.join(results, "a folder.json"))
+            old, new = time.time() - 3 * 86400 - 60, time.time() - 3 * 86400 + 600
+            for name, at in (("srch-1.json", old), ("hd-1.head", old), ("srch-2.json", new), ("notes.txt", old), ("a b.json", old)):
+                path = os.path.join(results, name)
+                open(path, "w").close()
+                os.utime(path, (at, at))
+            os.utime(os.path.join(results, "a folder.json"), (old, old))
+            with mock.patch.object(magnet_worker, "_log"):
+                magnet_worker.main(root)
+            self.assertEqual(sorted(os.listdir(results)), ["a b.json", "a folder.json", "notes.txt", "srch-2.json"])
+
     def test_a_run_that_leaves_work_says_so_and_a_busy_box_gets_its_long_rest(self):
         # the loop rests 20 s on this code and 5 minutes on any other, so the loop itself never changes again
         self.assertEqual(magnet_worker.JOBS_WAIT, 75)
