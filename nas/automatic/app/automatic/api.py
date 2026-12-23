@@ -1367,6 +1367,8 @@ def make_handler(api):
                             d.goals.set(body.get("path"), body.get("goal"))
                         if method in ("GET", "PUT"):
                             return self._json(200, d.goals.listed())
+                    if path == "/v1/decider/week" and d.week:
+                        return self._json(200, d.week.view() if method == "GET" else d.week.act(body))
                     if path == "/v1/decider/runs" and method == "GET":
                         return self._json(200, d.runs(q.get("job"), float(q.get("since") or 0), int(q.get("limit") or 50)))
                     if path.startswith("/v1/decider/runs/") and method == "GET":

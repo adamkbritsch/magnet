@@ -71,6 +71,7 @@ class Decider:
         self.owner = owner
         self.job = None                 # rows.RowsJob, when the rows are on
         self.goals = None               # goal.Goals, when the volumes can be seen from here
+        self.week = None                # week.Week: what may leave
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
         self._rests = {}                # {job: (until, why)}, after a fault

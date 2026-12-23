@@ -3,6 +3,7 @@ all ask why(). What isn't known is a reason too.
 
 Some reasons are a plain no. The others are the rules of forms/PAGES.md, and each gives way to something more important: A, B, C or D
 of its table. Their words are for the AI's page, where "you" is the AI and the owner is "the viewer"."""
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
@@ -13,7 +14,7 @@ DAY = 86400
 MONTH, PLAYED, PARTWAY, UNSEEN, YEAR = 30, 90, 183, 183, 365               # days, the last one included
 ARRIVED, SEASON, HOLIDAY = 27, 92, 42
 CHECKS, TWO_YEARS, COMFORT = 8, 2, 3
-KEEPING, WATCHING, LONGER, PROTECTED = "keeping", "watching", "longer", "protected"
+KEEPING, WATCHING, LONGER, PROTECTED, NO = "keeping", "watching", "longer", "protected", "no"
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,14 @@ class Reason:
     def gives(self):
         """What it gives way to; "" for a plain no."""
         return GIVES.get(self.code, "")
+
+    @property
+    def told(self):
+        """The same for the owner, who is "you" there."""
+        if not self.gives:
+            return self.text
+        words = re.sub(r"\byou\b", "the AI", self.text)
+        return words.replace("the viewer", "you").replace("hasn't", "haven't") if "the viewer" in words else words
 
 
 def _ago(at, around):
@@ -96,7 +105,8 @@ def tag(t, around):
     if held:
         until, reason = max(held, key=lambda one: one[0] or "9999")
         end = f" until {(day := date.fromisoformat(until)).day} {day:%B} {day.year}" if until else ""
-        return Reason("tag", ("you are watching it, so it stays" if reason == WATCHING else "it stays") + end, asks=True)
+        words = {WATCHING: "you are watching it, so it stays", NO: "you said that it stays"}.get(reason, "it stays")
+        return Reason("tag", words + end, asks=all(one != NO for _, one in held))
 
 
 def playing(t, around):

@@ -160,6 +160,21 @@ class Why(unittest.TestCase):
         self.assertEqual(self.codes(title(tags=(("keeping", ""),))), ["kept"])
         self.assertEqual(self.codes(title(tags=(("a word of a later version", ""),))), ["tag"], "what isn't known stays")
 
+    def test_the_owners_no_stays_a_no(self):
+        said_no = title(tags=(("no", "2027-06-15"),))
+        self.assertEqual([self.codes(said_no, waits) for waits in ("", *"ABCD")], [["tag"]] * 5)
+        reason = why(said_no, Around(NOW, date(2027, 4, 20)))[0]
+        self.assertEqual((reason.text, reason.asks), ("you said that it stays until 15 June 2027", False), "and isn't asked again until then")
+        both = title(tags=(("watching", "2027-07-01"), ("no", "2027-06-15")))
+        self.assertFalse(why(both, Around(NOW, date(2027, 4, 20)))[0].asks)
+
+    def test_the_same_reason_told_to_the_owner(self):
+        told = lambda t: why(t, Around(NOW, date(2027, 4, 20)))[0].told
+        self.assertEqual(told(title(added=100, last=None)), "you added it 3 months ago and haven't seen it yet")
+        self.assertEqual(told(title(last=5)), "you played it 5 days ago")
+        self.assertEqual(told(title(tags=(("longer", "2027-05-14"),))), "the AI kept it longer, until 14 May")
+        self.assertEqual(told(title(tags=(("watching", "2027-07-01"),))), "you are watching it, so it stays until 1 July 2027")
+
     def test_a_title_in_his_own_folder_is_kept(self):
         mine = title(folder="/queue/Disk1/Movies/Example Film (2019)", pool=False, units={})
         self.assertEqual(self.codes(mine), ["kept"])

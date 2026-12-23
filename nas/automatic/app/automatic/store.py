@@ -93,6 +93,17 @@ CREATE TABLE IF NOT EXISTS decider_orders (  -- what a night's row was, beside w
     plain TEXT NOT NULL, ordered TEXT,               -- the front of each: [[id, title, year], ...] and [id, ...]
     PRIMARY KEY (night, row)
 );
+CREATE TABLE IF NOT EXISTS decider_week (    -- what may leave: decider/week.py
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guid TEXT NOT NULL, folder TEXT NOT NULL, title TEXT NOT NULL,
+    files TEXT NOT NULL,                             -- [{"path", "size"}], as the offload gave them; a yes is to exactly these
+    units INTEGER NOT NULL,                          -- films' versions, or seasons
+    "by" TEXT NOT NULL,                              -- ai | you
+    waits TEXT NOT NULL, why TEXT NOT NULL, codes TEXT NOT NULL,     -- what the room is for (A to D), its line, the rules that gave way
+    state TEXT NOT NULL, said TEXT NOT NULL,         -- listed | agreed | going | gone | off | refused, and why
+    at REAL NOT NULL, due REAL NOT NULL,             -- since when these files are on the list, and when they may go by themselves
+    looked REAL NOT NULL, agreed REAL NOT NULL DEFAULT 0, changed REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS nfo_items (
     path TEXT PRIMARY KEY,           -- the .nfo file, relay path
     kind TEXT NOT NULL,              -- movie | show
@@ -511,6 +522,9 @@ class Store:
     def plays(self, since=0):
         return self._rows("SELECT * FROM plays WHERE at>=? ORDER BY id", (since,))
 
+    def played_since(self, guid, at):
+        return bool(self._rows("SELECT 1 FROM plays WHERE guid=? AND COALESCE(last, at)>? LIMIT 1", (guid, at)))
+
     def episode_plays(self, account, since):
         """This account's plays of episodes, oldest first: all of a show's, when one was since then."""
         those = "kind='episode' AND account_id=? AND guid<>'' AND watched_s>0"
@@ -559,6 +573,22 @@ class Store:
         """From that night on, the oldest first."""
         return [{**r, "plain": json.loads(r["plain"]), "ordered": json.loads(r["ordered"])} for r in self._rows(
             "SELECT * FROM decider_orders WHERE night>=? ORDER BY night, row", (since,))]
+
+    def decider_week_add(self, **fields):
+        names = ", ".join(f'"{k}"' for k in fields)
+        return self._exec(f"INSERT INTO decider_week ({names}) VALUES ({', '.join('?' * len(fields))})", tuple(fields.values()))
+
+    def decider_week_set(self, line, **fields):
+        self._exec(f"UPDATE decider_week SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), line))
+
+    def decider_week_line(self, line):
+        rows = self._rows("SELECT * FROM decider_week WHERE id=?", (line,))
+        return rows[0] if rows else None
+
+    def decider_week(self, since=None):
+        """The open lines; with since also those that changed from then on."""
+        return self._rows("SELECT * FROM decider_week WHERE state IN ('listed', 'agreed', 'going') OR changed>=? ORDER BY id",
+                          (since if since is not None else float("inf"),))
 
     def decider_trim(self, before):
         with self._lock:

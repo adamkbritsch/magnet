@@ -20,7 +20,7 @@ from automatic.decider.ask import NOTICE, Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import KeyFile, load
 from automatic.decider.goal import Goals
-from automatic.decider.service import COMPANY, Decider
+from automatic.decider.service import COMPANY, Conflict, Decider
 from automatic.nfo.writer import attention_post
 from automatic.plays import Libraries
 from automatic.store import Store
@@ -494,6 +494,31 @@ class TheGoals(Service):
     def test_without_volumes_there_is_nothing_to_ask(self):
         self.decider.goals = None
         self.assertEqual(self.call("GET", "/v1/decider/goals")[0], 404)
+
+
+class TheWeek(Service):
+    """The list's own rules are tested in test_decider_week.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.did = []
+        self.decider.week = types.SimpleNamespace(view=lambda: {"leaving": []}, act=self.act)
+
+    def act(self, body):
+        self.did.append(body)
+        if body.get("id") == 9:
+            raise Conflict("it has begun")
+        return {"id": 1}
+
+    def test_it_is_shown_and_changed_by_hand(self):
+        self.assertEqual(self.call("GET", "/v1/decider/week"), (200, {"leaving": []}))
+        self.assertEqual(self.call("POST", "/v1/decider/week", {"do": "off", "id": 1}), (200, {"id": 1}))
+        self.assertEqual(self.call("POST", "/v1/decider/week", {"do": "off", "id": 9}), (409, {"error": "it has begun"}))
+        self.assertEqual(len(self.did), 2)
+
+    def test_without_it_there_is_no_such_route(self):
+        self.decider.week = None
+        self.assertEqual(self.call("GET", "/v1/decider/week")[0], 404)
 
 
 class Question(Service):
