@@ -47,6 +47,7 @@ def _high_fps(r, name=None):
 
 FLOOR_ATTRS = ("resolution", "source", "hdr", "dv", "audio", "channels", "atmos")
 STATES = ("stated", "evidenced", "inferred", "unknown")
+SAME_FILE_MIN = 256 * 1024 * 1024       # two files this big and of exactly one size are one file (the hub, 12-23)
 WEB_DL_MBPS, WEB_DL_MBPS_4K = 5, 18     # a WEB this fast is a WEB-DL: step1._source's steps for our own files
 BITRATE_FLOOR = 0.5     # a candidate under half the NAS file's size (same runtime: half its bitrate) is worse
 RUNTIME_SPREAD = 1.5    # a set's summed runtime, at most this times its episodes' listed total (recaps, credits)
@@ -426,6 +427,11 @@ def _values(cand, cand_name, evidence, learned):
     return out
 
 
+def our_file(size, files) -> bool:
+    """Does a torrent's file list ([[name, size], ...]) hold a file of exactly our file's size? Then it is our file."""
+    return bool(size) and size >= SAME_FILE_MIN and any(s == size for _, s in files or ())
+
+
 def _mbps(nas, cand, size, runtime, files):
     """A candidate's rate in Mbit/s, None while unknown: its size over its own runtime; else over our file's, for the
     same film or episode; else that of its episodes' files over ours, for the episodes we have."""
@@ -600,11 +606,15 @@ def match_detail(nas, cand, *, stand_in=False, cand_name=None, evidence=None, le
 
     Sizes: a candidate under BITRATE_FLOOR of the NAS file's size is worse, when both are known
     and cover the same thing (_same_cover), never for a stand-in. season (a SeasonFloor, a season unit's)
-    adds the per-minute floor: _season_floor, with cand_files the candidate's file list ([name, size]).
+    adds the per-minute floor: _season_floor, with cand_files the candidate's file list ([name, size]). A list that
+    holds the NAS file itself (our_file) settles everything: 'exact', with nothing left to state.
 
     cand_name, the candidate's full name, is where a frame-rate word or a DV profile the parse
     keeps no field for is read (rank passes it)."""
+    if not stand_in and our_file(nas_size, cand_files):
+        return "exact", {}
     states = {}
+    cand_size = cand_size or sum(s for _, s in cand_files or () if isinstance(s, int)) or None     # a record has none
     if cand_runtime is None and str((evidence or {}).get("runtime") or "").strip().isdigit():
         cand_runtime = int(str(evidence["runtime"]).strip())     # the release's own, summed (P3)
     if nas.version:

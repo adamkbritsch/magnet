@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS
 from .doc import Quality
 from .magnets import PUBLIC_TRACKERS, public_magnet
-from .match import RULES, SeasonFloor, alive, match, match_detail, rank, version_words
+from .match import RULES, SeasonFloor, alive, match, match_detail, our_file, rank, version_words
 from .names import SEASON_WORDS, country_off, only_extras, other_name, own_release, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
@@ -583,13 +583,26 @@ def _master_release(file, kind, doc=None):
 
 def _measured(nas, entry):
     """The NAS parse with what the .nfo keeps from Plex for its file: the audio language (the
-    hub's P1), the frame rate and scan type (A33, A38)."""
+    hub's P1), the frame rate and scan type (A33, A38), and its length."""
     q = getattr(entry, "quality", None) if entry is not None else None
     if q is None:
         return nas
     lang = getattr(q, "language", "") or ""
     return replace(nas, languages=(lang,) if lang else nas.languages, fps=getattr(q, "fps", "") or nas.fps,
-                   scan=getattr(q, "scan", "") or nas.scan)
+                   scan=getattr(q, "scan", "") or nas.scan, lengths=_lengths([entry]))
+
+
+def _lengths(entries) -> tuple:
+    """((key, "" for a film; seconds), ...) of the files whose length Plex gave."""
+    said = [(getattr(e, "key", "") or "", str(getattr(e.quality, "runtime", "") or "")) for e in entries]
+    return tuple((key, int(s)) for key, s in said if s.isdigit() and int(s))
+
+
+def own_files(doc, covers, files) -> list:
+    """For each of our files a link with these covers stands for: does its file list hold that very file?"""
+    ours = doc.versions if hasattr(doc, "versions") else [e for s in getattr(doc, "seasons", []) for e in s.episodes
+                                                          if e.on_nas and unit_held(covers, e.key)]
+    return [our_file(e.size, files) for e in ours]
 
 
 # {show title key: {"n": TVDB shows by that title, "at": iso, "countries": {tvdb id: the country its title ends in}}}
@@ -815,7 +828,7 @@ def _unit_of(doc, unit, kind, file, listed=None):
             return None
         else:
             nas = parse_release(_base(rel))
-        nas = _measured(nas, (plain or eps)[0])
+        nas = replace(_measured(nas, (plain or eps)[0]), lengths=_lengths(eps))
         return (nas, None, [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key for e in eps], stand_in,
                 None if stand_in else _season_floor_of(season, listed))
     e = next((e for x in seasons for e in x.episodes if e.key == unit), None)
@@ -932,15 +945,16 @@ def _short_targets(ctx, now) -> list:
 def _rejudge(ctx, target, doc, unit, now_iso) -> set:
     """The links an older version of the match rules chose for this unit, judged by today's against every copy
     each stands for: one that still matches some is renewed, one that matches none is abandoned as wrong. One that
-    also covers a unit with no copy left to judge it by stays as it was. Returns the abandoned hashes. The file's
-    own download and a known record were chosen by no search."""
+    also covers a unit with no copy left to judge it by stays as it was, and so does one that holds any of our very
+    files. Returns the abandoned hashes. The file's own download and a known record were chosen by no search."""
     from . import check, queue as nfoqueue
     from .evidence import link_evidence
     dropped, listed = set(), _listed(ctx, target)
     for ln in doc.links:
         if ln.found.how != "search" or (ln.rules or 0) >= RULES or not (unit == "" or _covers(ln, unit)):
             continue
-        how, states, unsure, r = None, None, False, parse_release(ln.name or "")
+        files = (check.link_files(ctx.store, ln.infohash) or {}).get("files")
+        how, states, unsure, r = None, None, any(own_files(doc, ln.covers, files)), parse_release(ln.name or "")
         for u, kind, file in check._primary_units(doc, [ln]):
             if how or (kind != "movie" and not (_covers(ln, u) and _names_unit(ln.name, u) is not False)):
                 continue
@@ -949,7 +963,7 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
                 unsure = True
             else:
                 how, states = match_detail(got[0], r, stand_in=got[5], cand_name=ln.name, evidence=link_evidence(ln),
-                                           nas_size=got[1], cand_size=ln.size, season=got[6])
+                                           nas_size=got[1], cand_size=ln.size, season=got[6], cand_files=files)
         if how or unsure:
             ctx.enqueue(nfoqueue.rejudge(target, ln.infohash, how or ln.match, RULES, states if how else None))
         else:

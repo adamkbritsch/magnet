@@ -61,10 +61,12 @@ class Numbers(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
 
-    def rate(self, doc, *read):
+    def rate(self, doc, *read, **files):
         for h in read:
             self.store.put(META_FILES_PREFIX + h, {"at": "2026-12-22", "verdict": "ok", "files": []})
-        derive(doc)
+        for i, sizes in files.items():
+            self.store.put(META_FILES_PREFIX + i[1:] * 40, {"at": "2026-12-22", "verdict": "ok", "files": [[f"{n}.mkv", s] for n, s in enumerate(sizes)]})
+        derive(doc, files_of=lambda h: (self.store.get(META_FILES_PREFIX + h) or {}).get("files"))
         return scoring.rate(doc, self.store)
 
     def test_a_film_whose_own_download_still_works(self):
@@ -78,6 +80,52 @@ class Numbers(unittest.TestCase):
         doc = film(link(1, name, 0.8, "original-download"), file="Quiet Bay (2015) [1080p TELESYNC HEVC AAC 2.0]-GRP.mkv")
         self.rate(doc)
         self.assertEqual(doc.summary.redownload, 80)
+
+    def test_a_plain_web_as_fast_as_a_web_dl_counts_in_full(self):
+        # 8 GB: 10.7 Mbit/s over our file's 100 minutes, 3.6 over 300; a 1080p WEB-DL has 5 (the hub, 12-23)
+        doc = film(link(1, "Quiet.Bay.2015.1080p.WEB.AAC2.0.H.264-ABC", 0.8), file="Quiet Bay (2015) [1080p WEB-DL x264 AAC 2.0]-GRP.mkv")
+        for runtime, number in (("6000", 80), ("18000", 40), ("", 40)):
+            doc.versions[0].quality.runtime = runtime
+            self.rate(doc, H1)
+            self.assertEqual(doc.summary.redownload, number, runtime)
+
+    def test_a_plain_web_pack_goes_by_its_files(self):
+        doc = show({1: 2}, link(1, "Example.Show.2015.S01.1080p.WEB.AAC2.0.H.264-ABC", 0.8, "search", "S01", "season-pack"))
+        for runtime, number in (("1500", 80), ("3000", 40)):
+            for e in doc.seasons[0].episodes:
+                e.quality.runtime = runtime
+            self.store.put(META_FILES_PREFIX + H1, {"at": "2026-12-22", "verdict": "ok", "files": [
+                [f"Example.Show.S01E0{n}.1080p.WEB.H.264-ABC.mkv", 10 ** 9 + 5] for n in (1, 2)]})
+            self.rate(doc)
+            self.assertEqual(doc.summary.redownload, number, runtime)
+
+    def test_a_link_that_holds_our_very_file_counts_in_full(self):
+        # a telesync no search would offer, and one whose name is silent (the hub, 12-23)
+        for name in ("Quiet.Bay.2015.1080p.TELESYNC.HEVC.AAC2.0-GRP", SILENT):
+            doc = film(link(1, name, 0.8, "known-record"))
+            self.rate(doc, L1=[7_999_999_999])
+            self.assertLess(doc.summary.redownload, 50, name)
+            self.rate(doc, L1=[8_000_000_000, 300])
+            self.assertEqual((doc.versions[0].covered_by, doc.summary.redownload), ("L1", 80), name)
+
+    def test_each_episode_of_a_pack_counts_by_its_own_file(self):
+        worse = "Example.Show.2015.S01.720p.WEB-DL.AAC2.0.x264-GRP"
+        doc = show({1: 2}, link(1, worse, 0.8, "search", "S01", "season-pack"))
+        doc.seasons[0].episodes[1].size += 1
+        self.assertEqual(self.rate(doc, L1=[1_000_000_000, 5]), "uncovered: S01E02; weakest: Season 01")
+        self.assertEqual([e.covered_by for e in doc.seasons[0].episodes], ["L1", ""])
+        self.assertEqual(self.rate(doc, L1=[1_000_000_000, 1_000_000_001]), "")
+        self.assertEqual((doc.seasons[0].redownload, doc.summary.redownload), (80, 80))
+
+    def test_a_half_sure_pack_is_sure_of_the_episode_whose_file_it_holds(self):
+        silent = "Example.Show.2015.S01.1080p.WEB-DL.x264-ABC"
+        doc = show({1: 2}, link(1, silent, 0.8, "search", "S01", "season-pack"),
+                   link(2, "Example.Show.S01E02.1080p.WEB-DL.AAC2.0.x264-GRP", 0.8, "original-download", "S01E02", "episode"))
+        doc.seasons[0].episodes[1].size += 1
+        self.rate(doc, L1=[900_000_000, 900_000_000])
+        self.assertEqual(doc.seasons[0].redownload, 40)
+        self.rate(doc, L1=[1_000_000_000, 900_000_000])
+        self.assertEqual((doc.seasons[0].redownload, doc.summary.redownload), (72, 72))        # 0.4 + 0.4 x 0.8
 
     def test_a_pack_that_names_no_season_counts_only_once_its_files_are_read(self):
         doc = show({1: 2}, link(1, "Example.Show.COMPLETE.1080p.WEB-DL.AAC2.0.x264-GRP", 0.8, "search", "S01", "season-pack"))
@@ -236,6 +284,26 @@ class Wired(unittest.TestCase):
         self.w.tick()
         self.assertEqual((self.doc().versions[0].redownload, self.store.nfo_item(self.t)["reason"]), (0, "no links"))
         self.assertTrue(due())
+
+    def test_the_files_a_check_read_decide_what_a_link_covers_and_it_moves_with_its_file(self):
+        big, name = 300 * 1024 * 1024, "Quiet.Bay.2015.720p.HDTS.x264-ABC"
+        src, dest = f"{self.t}/{FILM}", f"{MOVIES}/Quieter Bay (2015)/{FILM}"
+        with open(self.paths.to_host(src), "wb") as f:
+            f.truncate(big)
+        self.store.nfo_enqueue(*queue.arrival(self.t, src, H2, "", name, "sorter", size=big, mtime=2))
+        for at, size in (("2026-12-22T03:00:00+00:00", big + 1), ("2026-12-23T03:00:00+00:00", big)):
+            self.store.put(META_FILES_PREFIX + H2, {"at": at, "verdict": "ok", "files": [["a.mkv", size]]})
+            self.store.nfo_enqueue(*queue.evidence(self.t, H2, {"name": "", "attrs": {}, "at": at}))
+            self.w.tick()
+            [ln] = [ln for ln in self.doc().links if ln.infohash == H2]
+            self.assertEqual(ln.id in self.doc().versions[0].covered_by.split(), size == big)
+        os.makedirs(os.path.dirname(self.paths.to_host(dest)))
+        os.rename(self.paths.to_host(src), self.paths.to_host(dest))
+        self.store.nfo_enqueue(*queue.moved(self.t, src, dest, False, size=big, mtime=2))
+        self.now += 2 * 86400
+        self.w.tick()
+        there = self.doc(f"{MOVIES}/Quieter Bay (2015)")
+        self.assertIn(H2, [ln.infohash for ln in there.links if ln.id in there.versions[0].covered_by.split()])
 
     def test_a_moved_folder_keeps_its_number_and_its_reason(self):
         self.check(0.3)

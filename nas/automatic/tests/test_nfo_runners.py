@@ -16,6 +16,7 @@ UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 MOVIE = "/queue/Vol/Movies/Example Film (2017)"
 OTHER = "/queue/Vol/Movies/Other Film (2019)"
+GB = 10 ** 9
 WEB = "Example Film (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"
 
 
@@ -571,6 +572,72 @@ class CheckRunnerTest(unittest.TestCase):
                                                    "text": text}]))
         self.assertEqual(self.ctx.kinds("evidence"), [])
         self.assertEqual(check.link_files(self.ctx.store, hx(1))["text"], text)
+
+    def big(self, *links):
+        d = self.ctx.docs[MOVIE] = movie_doc(links)
+        for x in [d.versions[0], *links]:
+            x.size = 2 * GB
+        return d
+
+    def test_a_list_that_holds_our_very_file_has_the_nfo_written_again_once(self):
+        # its number counts the link in full from then on (the hub, 12-23)
+        self.big()
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=[
+            Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n}.mkv", size=GB + n) for n in (1, 2)])])
+        self.ctx.store.links = [row(MOVIE, "L1", 1), row(SHOW, "L1", 2, covers="S01")]
+        read = lambda n, *sizes: {"infohash": hx(n), "verdict": "ok", "files": [[f"Example.Show.S01E0{i}.mkv", s] for i, s in enumerate(sizes, 1)]}
+        check.tick(self.ctx, checker=FakeChecker([read(1, 2 * GB, 5), read(2, 7, GB + 2)]))
+        self.assertEqual([(r[0], r[3]["infohash"], r[3]["name"], r[3]["attrs"]) for r in self.ctx.kinds("evidence")],
+                         [(MOVIE, hx(1), "", {}), (SHOW, hx(2), "", {})])
+        self.ctx.rows.clear()
+        check.tick(self.ctx, checker=FakeChecker([read(1, 2 * GB, 5)]))
+        self.assertEqual(self.ctx.rows, [], "read before")
+        check.tick(self.ctx, checker=FakeChecker([read(3, 2 * GB + 1)]))
+        self.assertEqual(self.ctx.rows, [])
+
+    def test_a_list_that_holds_our_very_file_is_never_wrong(self):
+        self.big()                              # a site's page may give another size, so its check says "wrong"
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=[
+            Episode(key=f"S01E0{n}", file=f"Season 01/Example Show - S01E0{n}.mkv", size=GB + n) for n in (1, 2)])])
+        for r, sizes, kinds in ((row(MOVIE, "L1", 1), [2 * GB], []), (row(MOVIE, "L1", 1), [GB], ["abandon"]),
+                                (row(SHOW, "L1", 1, covers="S01"), [GB + 1, GB + 2], []),
+                                (row(SHOW, "L1", 1, covers="S01"), [GB + 1, 7], ["abandon"])):
+            self.ctx.rows.clear()
+            self.ctx.store.links = [r]
+            check.tick(self.ctx, checker=FakeChecker([{"infohash": hx(1), "verdict": "wrong", "files": [[f"{i}.mkv", s] for i, s in enumerate(sizes)]}]))
+            self.assertEqual([x[1] for x in self.ctx.rows if x[1] == "abandon"], kinds, (r["covers"], sizes))
+
+    def test_a_kept_link_no_rule_matches_has_its_files_read_after_the_primary(self):
+        kept, off = link_obj("L1", 1, "GRP", 3), link_obj("L2", 2, "OTHER", 30)
+        kept.name = "Example.Film.2017.1080p.HDTS.x264-GRP"
+        self.big(kept, off)
+        self.ctx.store.links = [row(MOVIE, "L1", 1), row(MOVIE, "L2", 2)]
+        self.assertEqual([ln.id for ln in check.primary_links(self.ctx.docs[MOVIE])], ["L2", "L1"])
+        self.ctx.docs[MOVIE].versions[0].file = "Example Film (2017) [2160p WEB-DL HEVC DDP 5.1]-GRP HDR10 DV upscaled.mkv"
+        self.assertEqual([ln.id for ln in check.primary_links(self.ctx.docs[MOVIE])], ["L2"], "a master's size is no download's")
+
+    def test_a_plain_web_source_asks_for_no_text(self):
+        web = link_obj("L1", 1, "GRP", 3)
+        web.name = "Example.Film.2017.1080p.WEB.x264.DDP5.1-ABC"
+        self.big(web)
+        self.ctx.store.links = [row(MOVIE, "L1", 1)]
+        self.assertEqual(check.link_unknowns(self.ctx.docs[MOVIE], web), ["source"])
+        checker = FakeChecker()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(([q[0] for q in checker.queued], checker.texts), ([hx(1)], []), "no text says which it is")
+
+    def test_a_link_that_holds_our_very_files_leaves_nothing_unknown(self):
+        ln = link_obj("L1", 1, "GRP", 3)
+        ln.name, ln.states = "Example.Film.2017.1080p.HDTS.x264-GRP", "audio=unknown"
+        d = self.big(ln)
+        self.assertNotEqual(check.link_unknowns(d, ln, gating=True, files=[["a.mkv", 5]]), [])
+        self.assertEqual(check.link_unknowns(d, ln, gating=True, files=[["a.mkv", 2 * GB]]), [])
+        pack = Link(id="L1", kind="season-pack", covers="S01", status="alive", infohash=hx(1), name="Example.Show.S01.1080p.WEB-DL.x264-ABC")
+        d = ShowDoc(title="Example Show", seasons=[Season(number=1, episodes=[
+            Episode(key=f"S01E0{n}", file=f"Example Show - S01E0{n} [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=GB + n) for n in (1, 2)])])
+        both = [["a.mkv", GB + 1], ["b.mkv", GB + 2]]
+        self.assertEqual(check.link_unknowns(d, pack, gating=True, files=both), [])
+        self.assertIn("audio", check.link_unknowns(d, pack, gating=True, files=both[:1]))
 
     def test_the_checker_reads_text_through_the_relay_under_the_seedbox_downloads(self):
         self.ctx.qbit = self.ctx.torrents = object()

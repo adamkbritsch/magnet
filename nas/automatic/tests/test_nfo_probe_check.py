@@ -446,6 +446,14 @@ class ProbeRunnerTest(unittest.TestCase):
         self.setup_gate()
         self.assertEqual(self.tick().probes, [hx(1)])
 
+    def test_a_gating_link_that_holds_our_very_file_needs_no_probe(self):
+        for ours, probes in ((SHOW_LIKE[0][1], []), (SHOW_LIKE[0][1] + 1, [hx(1)])):
+            self.setup_gate()
+            self.ctx.store.put(check.META_SEEN_KEY, {})
+            for x in (self.ctx.docs[MOVIE].versions[0], self.ctx.docs[MOVIE].links[0]):
+                x.size = ours
+            self.assertEqual(self.tick().probes, probes)
+
     def test_a_link_no_delete_waits_on_is_never_probed(self):
         self.setup_gate(gating=False)
         self.assertEqual(self.tick().probes, [])

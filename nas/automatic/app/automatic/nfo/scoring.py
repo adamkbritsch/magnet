@@ -1,14 +1,18 @@
 """The re-download number of a .nfo (design 11b), from its links' odds. The hub's rules (12-22): a link that is
 unconfirmed, or whose files nobody has read, counts half; one whose identity is unknown counts nothing, nor does
-one whose name says no season or episode until its file list is read."""
+one whose name says no season or episode until its file list is read. A link whose file list holds a file of
+exactly our file's size counts in full for that file (12-23)."""
+from dataclasses import replace
+
 from .constants import LOW_SCORE
 from .doc import MovieDoc
 from .evidence import learned_rules, link_evidence
-from .match import match_detail, unconfirmed
+from .match import match_detail, our_file, unconfirmed
 from .release import parse_release
 from .score import ScoredLink, dep_key, link_odds, redownload
 
 KEYS_NAMED = 10
+SURE = "="              # after a link's id: the part of it that holds our very files, sure where the rest is not
 
 
 def number(units, links, seed):
@@ -17,20 +21,19 @@ def number(units, links, seed):
     one = {}
     for unit, ids in units.items():
         one.setdefault(frozenset(ids), unit)
-    return redownload(list(one.values()), [ScoredLink(k.id, k.covers & set(one.values()), k.odds, k.dep_key)
-                                           for k in links], seed)
+    return redownload(list(one.values()), [replace(k, covers=k.covers & set(one.values())) for k in links], seed)
 
 
 def _weight(doc, ln, unit, kind, file, store, target):
     """1, 0.5 or 0: how far this link counts for this movie version, season or episode."""
     from . import search
-    from .check import META_FILES_PREFIX
+    from .check import link_files
     if ln.found.how == "original-download":
         return 1.0                          # the file on the NAS came from it
     got = search._unit(doc, unit, kind, file, target=target, store=store)
     if got is None:
         return 0.5
-    stored = store.get(META_FILES_PREFIX + (ln.infohash or "").lower())
+    stored = link_files(store, ln.infohash)
     how, states = match_detail(got[0], parse_release(ln.name or ""), stand_in=got[5], cand_name=ln.name,
                                evidence=link_evidence(ln), learned=learned_rules(store), nas_size=got[1],
                                cand_size=ln.size, season=got[6], cand_files=(stored or {}).get("files"))
@@ -69,13 +72,14 @@ def rate(doc, store, target=""):
     """Fill the numbers of a doc that derive() just went over. Returns why the lowest one is low, for the weak
     list ("" when it is not). Nothing looked for yet: no numbers, for that is unknown, not zero."""
     from . import search
+    from .check import link_files
     live = {ln.id: ln for ln in doc.links if ln.status != "abandoned"}
     seed = f"{doc.title} ({doc.year})"      # the same after a move or a rename
 
     def scored(weights, covers):
-        return [ScoredLink(i, frozenset(covers[i]), _odds(live[i]) * w,
-                           dep_key(parse_release(live[i].name or "").group, live[i].size, live[i].infohash))
-                for i, w in weights.items() if w > 0]
+        parts = [(i, w, live[i.removesuffix(SURE)]) for i, w in weights.items() if w > 0]
+        return [ScoredLink(i, frozenset(covers[i]), _odds(ln) * w,
+                           dep_key(parse_release(ln.name or "").group, ln.size, ln.infohash), ln.id) for i, w, ln in parts]
     if isinstance(doc, MovieDoc):
         if not _looked(doc, doc.versions):
             return ""
@@ -110,6 +114,13 @@ def rate(doc, store, target=""):
         weights = {i: _weight(doc, live[i], unit, "season", None, store, target) if search._covers(live[i], unit)
                    else min(_weight(doc, live[i], key, "episode", None, store, target) for key in keys)
                    for i, keys in sorted(held.items())}
+        for i in [i for i, w in weights.items() if w < 1]:
+            files = (link_files(store, live[i].infohash) or {}).get("files")
+            own = [f"{e.key}|{e.file}" for e in counted if e.key in held[i] and our_file(e.size, files)]
+            for u in own:
+                mine[u].append(i + SURE)
+            if own:
+                weights[i + SURE] = 1.0
         mine = {u: [i for i in ids if weights[i] > 0] for u, ids in mine.items()}
         for u, ids in mine.items():
             for i in ids:

@@ -36,3 +36,4 @@ class ScoredLink:
     covers: frozenset         # unit keys
     odds: float
     dep_key: str              # links sharing this fail together (same group, else same size)
+    of: str = ""              # the link this is a part of: its parts live and die together (the likeliest last)

@@ -22,7 +22,7 @@ class Basics(unittest.TestCase):
         self.assertEqual(Candidate("n", "h", None, 1, 0, 10, None, "s").size_tol, 0)
         self.assertEqual([f.name for f in fields(Check)],
                          ["at", "seeders", "leechers", "completed", "trackers", "method", "confirmed"])
-        self.assertEqual([f.name for f in fields(ScoredLink)], ["id", "covers", "odds", "dep_key"])
+        self.assertEqual([f.name for f in fields(ScoredLink)], ["id", "covers", "odds", "dep_key", "of"])
         with self.assertRaises(FrozenInstanceError):
             Check("t", 1, 0, 0, 1, "qb", 1).seeders = 2
 

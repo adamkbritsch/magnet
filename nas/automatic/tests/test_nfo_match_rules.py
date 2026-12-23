@@ -5,7 +5,7 @@ An outcome is "refuse", "unknown" (kept, but something is unconfirmed: ranked la
 import unittest
 from dataclasses import replace
 
-from automatic.nfo.match import match_detail, name_numbers, rank, show_title, unconfirmed
+from automatic.nfo.match import SAME_FILE_MIN, match_detail, name_numbers, rank, show_title, unconfirmed
 from automatic.nfo.names import other_name, own_release
 from automatic.nfo.release import parse_release
 from automatic.nfo.types import Candidate
@@ -318,6 +318,31 @@ class OwnRelease(unittest.TestCase):
         self.own("", sdr, "Example.Show.S02E03.The.Pier.2160p.AMZN.WEB-DL.DDP5.1.H.265-GRP", "Example.Show.S02.2160p.AMZN.WEB-DL.DDP5.1.H.265-GRP",
                  "Example.Show.S02.720p.WEB-DL.DDP5.1.H.264-GRP", "Example.Show.S03.720p.AMZN.WEB-DL.DDP5.1.H.264-GRP")
         self.own("", "A Film (2019) [2160p WEB-DL x265 DDP 5.1]-GRP HDR10 DV upscaled.mkv", "A.Film.2019.2160p.WEB-DL.DDP5.1.x265-GRP")
+
+
+class OurFile(Case):
+    """A torrent that holds a file of exactly our file's size holds our file (the hub, 12-23)."""
+    TS = "A.Film.2019.1080p.HDTS.x264.AC3-GRP"
+
+    def got(self, nas, name, size, *sizes, **kw):
+        files = [[f"{name}/{n}.mkv", s] for n, s in enumerate(sizes)]
+        return match_detail(parse_release(nas), parse_release(name), cand_name=name, nas_size=size, cand_files=files, **kw)
+
+    def test_nothing_its_name_says_or_leaves_out_matters_then(self):
+        for name in (self.TS, "A.Film.2019.x264-ABC", "A.Film.2019.720p.HDTV.x264-ABC"):
+            self.assertEqual(self.got(FILM, name, 2 * GB, 10 ** 6, 2 * GB), ("exact", {}), name)
+            self.assertNotEqual(self.got(FILM, name, 2 * GB, 2 * GB + 1), ("exact", {}), name)
+        self.assertIsNone(self.got(FILM, self.TS, 2 * GB, 2 * GB + 1)[0])
+
+    def test_a_small_file_says_nothing(self):
+        self.assertEqual(self.got(FILM, self.TS, SAME_FILE_MIN, SAME_FILE_MIN)[0], "exact")
+        self.assertIsNone(self.got(FILM, self.TS, SAME_FILE_MIN - 1, SAME_FILE_MIN - 1)[0])
+        self.assertIsNone(self.got(FILM, self.TS, None, 2 * GB)[0])
+
+    def test_a_record_without_a_size_has_its_files(self):
+        web = ("A Film (2019) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", "A.Film.2019.1080p.WEB.DDP5.1.x265-SML")
+        self.assertEqual(self.got(*web, 6 * GB, 2 * GB)[1].get("refused"), "size")
+        self.assertEqual(self.got(*web, 6 * GB, 4 * GB)[0], "exact")
 
 
 class PlainWeb(Case):

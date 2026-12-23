@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .constants import CHECKS_KEPT, SCHEMA_VERSION
-from .match import match
+from .match import match, our_file
 from .release import Release, parse_release
 from .types import Check
 from .units import covers
@@ -519,15 +519,17 @@ def _master_source(doc, entry, key):
     return _master_release(entry.file, "show") if key else _master_release(entry.file, "movie", doc)
 
 
-def derive(doc, match_fn=match):
+def derive(doc, match_fn=match, files_of=None):
     """Regenerate covered_by, the counts and the trimmed checks from the rest of the doc.
-    redownload stays empty: scoring.rate fills it."""
+    redownload stays empty: scoring.rate fills it. files_of(infohash) gives a link's file list, or None: a link
+    that holds an entry's very file (match.our_file) covers it, whatever either name says."""
     live = [ln for ln in doc.links if ln.status != "abandoned"]
     for ln in doc.links + doc.history:
         ln.checks = sorted(ln.checks, key=lambda c: _when(c.at), reverse=True)[:CHECKS_KEPT]
     newest = max((c for ln in live for c in ln.checks), key=lambda c: _when(c.at), default=None)
     link_releases = [(ln, ln.quality.to_release(edition=parse_release(ln.name).edition if ln.name else ""))
                      for ln in live]
+    lists = {ln.id: files_of(ln.infohash) for ln in live} if files_of else {}
 
     def covered_by(key, entry, edition=""):
         made_from, size = entry.made_from, entry.size
@@ -544,7 +546,8 @@ def derive(doc, match_fn=match):
             if ln.match == "stand-in":
                 return original is not None and match_fn(original, parse_release(ln.name), None, ln.size, True) is not None
             return match_fn(mine, theirs, size, ln.size) is not None
-        return " ".join(ln.id for ln, theirs in link_releases if covers(ln.covers, key) and fits(ln, theirs))
+        return " ".join(ln.id for ln, theirs in link_releases
+                        if covers(ln.covers, key) and (our_file(size, lists.get(ln.id)) or fits(ln, theirs)))
 
     checked = newest.at if newest else ""
     if isinstance(doc, MovieDoc):

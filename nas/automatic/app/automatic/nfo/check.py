@@ -20,7 +20,7 @@ from .constants import (ALIVE_MIN_SEEDERS, CHECK_CATEGORY, CHECK_EVERY_DAYS, CHE
                         METADATA_TIMEOUT_S, RECHECK_MONTHS, REVIVE_CHECKS, REVIVE_SEEDERS, VIDEO_EXTS,
                         WORKER_ROOT)
 from .doc import MovieDoc
-from .match import _SAMPLE, CUT_ATTRS, RUNTIME_SPREAD
+from .match import _SAMPLE, CUT_ATTRS, RUNTIME_SPREAD, SAME_FILE_MIN, our_file
 from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .probe import HEAD_BYTES
 from .types import Check
@@ -38,7 +38,7 @@ PROBE_TIMEOUT_S = 3600      # its first pieces, then the worker's copy, by then,
 PROBE_POLL_S = 15           # while its pieces come (sequential, capped), the runner looks this often
 PROBE_LIMIT = 4 * 1024 * 1024       # its download cap, bytes a second (the hub: 4 MiB/s)
 PROBE_ATTRS = ("resolution", "hdr", "dv", "audio", "channels", "fps", "language")   # what a header can give
-PROBE_SHARE_MIN = 256 * 1024 * 1024  # a probed file whose exact size another torrent holds is the same encode
+PROBE_SHARE_MIN = SAME_FILE_MIN     # a probed file whose exact size another torrent holds is the same encode
 _MATROSKA = (".mkv", ".webm")
 _VIDEO = _MATROSKA + (".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".mov", ".wmv")
 
@@ -920,6 +920,20 @@ def _save_scrape(ctx, job, result, checker, now):
     ctx.store.put(RECENT_KEY, recent)
 
 
+def _our_files(ctx, r, files):
+    """(any, all): does a file list hold the very files a link stands for? A film's holds all with any version's."""
+    from . import search
+    if not files or max((s for _, s in files if isinstance(s, int)), default=0) < SAME_FILE_MIN:
+        return False, False
+    try:
+        doc = ctx.read(r["target"])
+    except Exception as e:
+        ctx.log(f"nfo: the files of {r['infohash']} were not compared with {r['target']}: {e}")
+        return False, False
+    own = search.own_files(doc, r.get("covers") or "", files) if doc is not None else []
+    return any(own), any(own) if isinstance(doc, MovieDoc) else bool(own) and all(own)
+
+
 def _lacks_episodes(ctx, r, name, files) -> bool:
     """A link recorded for a season its name doesn't say (the hub, 12-22): does its file list hold fewer episodes of
     that season than the NAS does? Files that name their episodes are counted by them, others one each, samples
@@ -957,6 +971,7 @@ def _metadata(ctx, checker, now):
     for done in checker.tick() or []:
         h = str(done.get("infohash") or "").lower()
         name = str(done.get("name") or "")
+        before = (link_files(ctx.store, h) or {}).get("files")
         text = done.get("text") if isinstance(done.get("text"), dict) else None
         probe = done.get("probe") if isinstance(done.get("probe"), dict) else None
         if done.get("files"):
@@ -973,11 +988,14 @@ def _metadata(ctx, checker, now):
         for said in (text, probe):
             if said is not None and not said.get("error"):
                 attrs.update({a: {"value": v, "source": said.get("source")} for a, v in (said.get("attrs") or {}).items()})
+        files = (link_files(ctx.store, h) or {}).get("files") if done.get("files") else None
         for r in ctx.store.nfo_links():
             if (r.get("infohash") or "").lower() != h:
                 continue
             fresh = bool(name) and name != (r.get("name") or "")
-            if fresh or attrs:
+            ours, all_ours = _our_files(ctx, r, files)
+            # One that holds our very file counts in full from now on: the .nfo is written again (the hub, 12-23).
+            if fresh or attrs or (ours and files != before):
                 # The torrent's own name and what its own text says, for W1's writer (W4 Task 21): the
                 # name replaces a cut site title and fills what it states; the text fills what the name
                 # left unknown. W4 never writes the .nfo itself.
@@ -985,7 +1003,7 @@ def _metadata(ctx, checker, now):
                                                                "at": _iso(now)}))
             if r.get("status") == "dead-a-month":
                 continue
-            verdict = done.get("verdict")
+            verdict = "ok" if all_ours else done.get("verdict")
             if verdict == "ok" and _lacks_episodes(ctx, r, name, done.get("files") or []):
                 verdict = "wrong"
             ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)
@@ -1016,7 +1034,7 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
     metadata read's [name, size]) settle, never a text read; the coverage of a TV link whose name says no
     season, until its file list is read (_metadata judges it then); and the edition. An unknown identity (a
     film's year one off or missing, a shortened title; a show's shared title or country, which target and store
-    give) is listed for any link: its own text may name it."""
+    give) is listed for any link: its own text may name it. One that holds our very files leaves nothing open."""
     from . import search
     from .evidence import link_evidence, parse_states
     from .match import FLOOR_ATTRS, HIGH_FPS, match_detail, unconfirmed
@@ -1030,20 +1048,28 @@ def link_unknowns(doc, ln, learned=None, gating=False, listed=None, files=None, 
         if not getattr(ln.quality, "language", "") and states_now.get("language") not in ("stated", "evidenced"):
             out.add("language")
     cand = parse_release(ln.name or "")
+    ours = rest = False
     for unit, kind, file in _primary_units(doc, [ln]):
         if kind != "movie" and not search._covers(ln, unit):
             continue
         got = search._unit(doc, unit, kind, file, listed=listed, target=target, store=store)
         if got is None:
             continue
+        own = search.own_files(doc, unit, files) if kind == "season" else [not got[5] and our_file(got[1], files)]
+        if own and all(own):
+            ours = True
+            continue
         match_kind, states = match_detail(got[0], cand, stand_in=got[5], cand_name=ln.name,
                                           evidence=link_evidence(ln), learned=learned, nas_size=got[1],
                                           cand_size=ln.size, season=got[6], cand_files=files)
         if match_kind is not None:
+            rest = True
             unknown = set(unconfirmed(states))
             if store is None and kind != "movie":
                 unknown.discard("identity")             # nobody to ask whether TVDB knows another show by its title
             out |= unknown
+    if ours and not rest:
+        return []
     if files is not None:
         out.discard("coverage")
     return [a for a in FLOOR_ATTRS + ("identity",) + (("edition",) + GATE_ATTRS + CUT_ATTRS if gating else ()) if a in out]
@@ -1062,11 +1088,13 @@ def _primary_units(doc, live):
 def primary_links(doc, listed=None) -> list:
     """Per movie version or covered TV unit, the live (alive or unchecked) link W1's `rank` puts first
     against the NAS copy; with no NAS copy to rank against (an offloaded unit), the first one the .nfo
-    lists. W1 stores no rank, so W4 ranks. Each link once. listed: W6's episode list (a season's floor)."""
+    lists. W1 stores no rank, so W4 ranks. Each link once. listed: W6's episode list (a season's floor).
+    After them, each live link no rule matches for a copy we have (a telesync copy's own torrent): it counts only
+    if it holds our very file, and only its file list says so (the hub, 12-23)."""
     from . import search
     from .match import rank
     live = [ln for ln in getattr(doc, "links", []) if ln.status in _LIVE and ln.infohash]
-    out, seen = [], set()
+    out, seen, fits, judged = [], set(), set(), []
     for unit, kind, file in _primary_units(doc, live):
         best = None
         got = search._unit(doc, unit, kind, file, listed=listed)
@@ -1074,6 +1102,9 @@ def primary_links(doc, listed=None) -> list:
             nas, size, existing, stand_in = got[0], got[1], got[2], got[5]
             held = {e["infohash"]: e for e in existing if e["alive"] or e["unchecked"]}
             ranked = rank(nas, size, [e["candidate"] for e in held.values()], stand_in, floor=False, season=got[6])
+            fits |= {c.infohash for c in ranked}
+            if not stand_in:
+                judged.append(unit)
             if ranked:
                 best = next((ln for ln in live if ln.infohash.lower() == ranked[0].infohash), None)
         if best is None and kind != "movie":
@@ -1081,7 +1112,7 @@ def primary_links(doc, listed=None) -> list:
         if best is not None and best.infohash.lower() not in seen:
             seen.add(best.infohash.lower())
             out.append(best)
-    return out
+    return out + [ln for ln in live if ln.infohash.lower() not in seen | fits and any(search._covers(ln, u) for u in judged)]
 
 
 def _signature(rows) -> str:
@@ -1143,7 +1174,7 @@ def _first_record(ctx, checker) -> None:
                 if got is None or ("text" not in got and text_file(got.get("files")) is not None):
                     unknown = [a for a in link_unknowns(doc, ln, learned, gating=target in firsts, listed=listed,
                                                         files=(got or {}).get("files"), target=target, store=ctx.store)
-                               if a not in CUT_ATTRS]          # a probe's runtime settles it, not a text
+                               if a not in CUT_ATTRS and a != "source"]     # a runtime settles these, not a text
                     if unknown and not detail.pending(ctx, target, h, ln.found.page):
                         told = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
                         text = any(a not in told for a in unknown)
@@ -1181,7 +1212,7 @@ def _wants_probe(ctx, doc, ln, got, learned, target, rows):
     said = set((detail.tried(ctx.store, h) or {}).get("attrs") or [])
     text = got.get("text") if isinstance(got.get("text"), dict) else {}
     said |= set(text.get("attrs") or {})
-    left = [a for a in link_unknowns(doc, ln, learned, gating=True) if a in PROBE_ATTRS and a not in said]
+    left = [a for a in link_unknowns(doc, ln, learned, gating=True, files=got.get("files")) if a in PROBE_ATTRS and a not in said]
     mode = "all" if _merged_cut(doc, ln, got) else bool(left)
     if not mode:
         return False

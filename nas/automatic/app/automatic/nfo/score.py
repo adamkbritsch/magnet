@@ -60,14 +60,26 @@ def _covered(units, alive):
     return all(u in have for u in units)
 
 
+def _by_link(group):
+    """A group's links, each as the list of its parts (ScoredLink.of): nearly always itself alone."""
+    by = {}
+    for link in group:
+        by.setdefault(link.of or link.id, []).append(link)
+    return list(by.values())
+
+
+def _p_together(links, alive_ids):
+    """P(exactly these are alive) when one draw u decides them all: each is alive iff u < its odds."""
+    inside = [l.odds for l in links if l.id in alive_ids]
+    outside = [l.odds for l in links if l.id not in alive_ids]
+    return max(0.0, (min(inside) if inside else 1.0) - (max(outside) if outside else 0.0))
+
+
 def _p_group(group, alive_ids):
-    """P(exactly these links of one group are alive): half coupled (one draw u, link alive iff
-    u < odds), half independent."""
-    inside = [l.odds for l in group if l.id in alive_ids]
-    outside = [l.odds for l in group if l.id not in alive_ids]
-    coupled = max(0.0, (min(inside) if inside else 1.0) - (max(outside) if outside else 0.0))
-    apart = math.prod(inside) * math.prod(1 - p for p in outside)
-    return SHARED_FATE_P * coupled + (1 - SHARED_FATE_P) * apart
+    """P(exactly these links of one group are alive): half coupled (one draw for all of them), half independent
+    (one for each link)."""
+    apart = math.prod(_p_together(parts, alive_ids) for parts in _by_link(group))
+    return SHARED_FATE_P * _p_together(group, alive_ids) + (1 - SHARED_FATE_P) * apart
 
 
 def _exact(units, links) -> float:
@@ -85,16 +97,16 @@ def _exact(units, links) -> float:
 
 def _monte_carlo(units, links, seed) -> float:
     rng = random.Random(seed)
-    groups = _groups(links)
+    groups = [(g, _by_link(g)) for _, g in _groups(links)]
     hits = 0
     for _ in range(MC_DRAWS):
         alive = []
-        for _, g in groups:
+        for g, apart in groups:
             if rng.random() < SHARED_FATE_P:
                 u = rng.random()
                 alive.extend(l for l in g if u < l.odds)
             else:
-                alive.extend(l for l in g if rng.random() < l.odds)
+                alive.extend(l for parts in apart for u in (rng.random(),) for l in parts if u < l.odds)
         hits += _covered(units, alive)
     return hits / MC_DRAWS
 

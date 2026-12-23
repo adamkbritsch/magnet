@@ -1,6 +1,7 @@
 """W4 Task 9: a link's odds of still being downloadable, and the re-download score (I2)."""
 import math
 import unittest
+from unittest import mock
 
 from automatic.nfo import score
 from automatic.nfo.score import dep_key, link_odds, redownload, score_movie, score_show
@@ -57,6 +58,17 @@ class RedownloadTest(unittest.TestCase):
         apart = [sl(f"l{i}", ["v"], 0.5, f"g:grp{i}") for i in range(5)]
         self.assertEqual(redownload(["v"], same, "seed"), 73)
         self.assertEqual(redownload(["v"], apart, "seed"), 97)
+
+    def test_the_parts_of_one_link_live_and_die_together(self):
+        def part(id, covers, odds, of, dep="g:a"):
+            return ScoredLink(id, frozenset(covers), odds, dep, of)
+        parts = [part("a", ["x", "y"], 0.4, "a"), part("a=", ["x"], 0.8, "a")]
+        self.assertEqual(redownload(["x"], parts, "seed"), 80, "the surer part, no more")
+        self.assertEqual(redownload(["x", "y"], parts, "seed"), 40, "the weaker part, no less")
+        both = parts + [sl("b", ["y"], 0.8, "g:b")]
+        self.assertEqual(redownload(["x", "y"], both, "seed"), 72)          # 0.4 + 0.4 x 0.8
+        with mock.patch.object(score, "EXACT_MAX_LINKS", 0):
+            self.assertAlmostEqual(redownload(["x", "y"], both, "seed"), 72, delta=1)
 
     def test_exact_and_monte_carlo_agree_within_one_point(self):
         units = [f"S01E{e:02d}" for e in range(1, 7)]

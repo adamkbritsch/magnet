@@ -227,6 +227,15 @@ class Derive(unittest.TestCase):
         derive(d)
         self.assertEqual([e.covered_by for s in d.seasons for e in s.episodes], ["L1", ""])
 
+    def test_a_link_that_holds_a_file_of_exactly_this_size_covers_it_whatever_its_name(self):
+        big = 300 * 1024 * 1024
+        d = show_doc([Season(1, "Season 01", [ep("S01E01", size=big), ep("S01E02", size=big + 1)]), Season(2, "Season 02", [ep("S02E01", size=big)])],
+                     [link(kind="season-pack", covers="S01", quality=Q720)])
+        derive(d, files_of={H1: [["a.mkv", big], ["b.mkv", 5]]}.get)
+        self.assertEqual([e.covered_by for s in d.seasons for e in s.episodes], ["L1", "", ""])
+        derive(d, files_of={}.get)
+        self.assertEqual([e.covered_by for s in d.seasons for e in s.episodes], ["", "", ""])
+
     def test_a_worse_pack_does_not_cover_a_better_file(self):
         d = show_doc([Season(1, "Season 01", [ep("S01E01")])],
                      [link(kind="season-pack", covers="S01", quality=Q720)])

@@ -595,6 +595,11 @@ class NfoWriter:
         disk = self._disk(target)
         return bool(disk) and any(os.path.exists(os.path.join(disk, n)) for n in (NFO_MOVIE, NFO_SHOW))
 
+    def _files_of(self, infohash):
+        """The file list a check read for a torrent ([[name, size], ...]), else None."""
+        from .check import link_files
+        return (link_files(self.store, infohash) or {}).get("files")
+
     def _save(self, o, now, index_only=False):
         """Derive, render, and write when the bytes change. Returns 1 when the file was written."""
         if o.on_disk is None and not _all_entries(o.doc) and not o.doc.links and not o.doc.history:
@@ -604,7 +609,7 @@ class NfoWriter:
         wrote = 0
         why = (self.store.nfo_item(o.target) or {}).get("reason") or ""
         if not index_only or o.on_disk is None:
-            derive(o.doc)
+            derive(o.doc, files_of=self._files_of)
             why = rate(o.doc, self.store, o.target)
             if self.rename:
                 self.rename(o.target, o.doc)
@@ -1222,7 +1227,7 @@ class NfoWriter:
         if not src_t:
             return
         so = self._doc(src_t[0])
-        derive(so.doc)
+        derive(so.doc, files_of=self._files_of)
         rel = _rel(so.target, src)
         entry = next((e for e in _all_entries(so.doc) if e.file == rel), None)
         if entry is None:

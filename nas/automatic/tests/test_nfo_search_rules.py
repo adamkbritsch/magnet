@@ -457,6 +457,28 @@ class RulesVersion(SearchFixture):
         self.assertEqual([(r[3]["infohash"], r[3]["reason"]) for r in self.ctx.kinds("abandon")], [(hx(2), "wrong")])
         self.assertEqual(self.ctx.kinds("link"), [], "nor is it found again")
 
+    def test_an_older_link_that_holds_our_very_file_is_never_dropped(self):
+        big = 2 * 10 ** 9
+        bad = self.found(2, "Example.Film.2017.1080p.HDTS.x264-BBB", None)
+        self.film(None, bad).versions[0].size = big
+        for size, kinds in ((big, ["rejudge"]), (big + 1, ["abandon"])):
+            self.ctx.rows.clear()
+            self.ctx.store.put(check.META_FILES_PREFIX + hx(2), {"at": ago(days=1), "verdict": "ok", "files": [["a.mkv", size]]})
+            search._rejudge(self.ctx, MOVIE, self.ctx.docs[MOVIE], "", ago())
+            self.assertEqual([r[1] for r in self.ctx.rows], kinds)
+
+    def test_nor_is_an_older_pack_that_holds_one_of_our_episodes(self):
+        big = 10 ** 9
+        pack = self.found(1, "Example.Show.S01.720p.WEB-DL.DDP5.1.x264-AAA", None)
+        pack.covers, pack.kind = "S01", "season-pack"
+        eps = [Episode(key=f"S01E0{n}", file=f"Example Show - S01E0{n} [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=big + n) for n in (1, 2)]
+        self.ctx.docs[SHOW] = ShowDoc(title="Example Show", links=[pack], seasons=[Season(number=1, episodes=eps)])
+        for size, kinds in ((big + 2, ["rejudge"]), (big, ["abandon"])):
+            self.ctx.rows.clear()
+            self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"at": ago(days=1), "verdict": "ok", "files": [["a.mkv", 5], ["b.mkv", size]]})
+            search._rejudge(self.ctx, SHOW, self.ctx.docs[SHOW], "S01", ago())
+            self.assertEqual([r[1] for r in self.ctx.rows], kinds)
+
     def test_an_older_link_that_also_covers_an_offloaded_season_stays(self):
         # it isn't S01's any more, but no copy of S02 is left to judge it by: unknown is not a no
         pack = self.found(1, "Example.Show.S01-S02.720p.WEB-DL.DDP5.1.x264-AAA", None)
