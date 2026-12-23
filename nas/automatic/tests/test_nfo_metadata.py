@@ -283,6 +283,17 @@ class MetadataCheckTest(unittest.TestCase):
         self.checker.tick()
         self.assertEqual([c[1] for c in self.qb.calls], ["/api/v2/torrents/info"])     # none has its metadata yet
 
+    def test_starting_many_checks_asks_qb_each_thing_once(self):
+        # one call to the seedbox takes about half a second
+        for n in range(AT_ONCE):
+            self.checker.queue(h(n), magnet(n), [], 1000)
+        self.checker.tick()
+        paths = [c[1] for c in self.qb.calls if c[1] != "/api/v2/auth/login"]
+        self.assertEqual(paths.count("/api/v2/torrents/add"), AT_ONCE)
+        self.assertEqual({p: paths.count(p) for p in paths if p != "/api/v2/torrents/add"}, {
+            "/api/v2/torrents/info": 3,                  # already there? the owner's downloads; the look itself
+            "/api/v2/torrents/categories": 1, "/api/v2/torrents/createCategory": 1, "/api/v2/app/defaultSavePath": 1})
+
     def test_a_check_moved_since_the_look_began_is_left_alone(self):
         self.checker.queue(h(4), magnet(4), [], 1000)
         self.checker.tick()

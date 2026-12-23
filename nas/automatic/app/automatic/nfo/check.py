@@ -407,14 +407,18 @@ class MetadataChecker:
         """qB's own path for magnet-check's folder: its default save path, then magnet-check."""
         return self._base() + "/" + CHECK_CATEGORY
 
-    def _add(self, h, magnet):
+    def _category(self):
+        """magnet-check's folder, its category made if qB doesn't have it."""
+        root = self._check_root()
+        if CHECK_CATEGORY not in (self.qbit.get_json("/api/v2/torrents/categories") or {}):
+            self.qbit.post("/api/v2/torrents/createCategory", {"category": CHECK_CATEGORY, "savePath": root})
+        return root
+
+    def _add(self, h, magnet, root):
         """Metadata only, in magnet-check, in a folder of its own (magnet-check/<hash>) that no real
         download shares: automatic management off, so the category never moves it. Forced, so it takes none of
         the owner's download slots; in the add itself, since a force start sent after its metadata had come and
         stopped it would start it again."""
-        root = self._check_root()
-        if CHECK_CATEGORY not in (self.qbit.get_json("/api/v2/torrents/categories") or {}):
-            self.qbit.post("/api/v2/torrents/createCategory", {"category": CHECK_CATEGORY, "savePath": root})
         self.qbit.post("/api/v2/torrents/add", {"urls": magnet, "category": CHECK_CATEGORY, "savepath": f"{root}/{h}",
                                                  "autoTMM": "false", "stopCondition": "MetadataReceived", "forced": "true"})
 
@@ -427,15 +431,19 @@ class MetadataChecker:
             else:
                 st["queue"].insert(0, item)
             del st["adding"][h]
-        busy = None                      # asked once a tick, only if something is added
-        for item in list(st["queue"]) if new else ():
-            if len(st["active"]) >= AT_ONCE:
-                return
-            if item.get("probe") and any(j.get("probe") for j in st["active"].values()):
+        picked, probing = [], any(j.get("probe") for j in st["active"].values())
+        for item in st["queue"] if new else ():
+            if len(st["active"]) + len(picked) >= AT_ONCE:
+                break
+            if item.get("probe") and probing:
                 continue                 # one probe at a time: it downloads, where the others only ask
+            probing = probing or bool(item.get("probe"))
+            picked.append(item)
+        there = self._rows([item["infohash"] for item in picked])
+        busy = root = None               # asked once, only if something is added
+        for item in picked:
             h = item["infohash"]
-            row = self._row(h)
-            if row is not None:
+            if h in there:
                 # Already in qB, in whatever category (magnet-check too): read where it is. It was not
                 # added here, so it is never removed.
                 st["queue"].remove(item)
@@ -445,10 +453,11 @@ class MetadataChecker:
                     busy = self._owner_busy()
                 if busy:
                     return               # a turn missed
+                root = root or self._category()
                 st["queue"].remove(item)
                 st["adding"][h] = item
                 self.store.put(METACHECK_KEY, st)    # the add is on record before it is made
-                self._add(h, item["magnet"])
+                self._add(h, item["magnet"], root)
                 del st["adding"][h]
                 st["active"][h] = dict(item, started=now, added=True)
 
