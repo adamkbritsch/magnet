@@ -199,6 +199,11 @@ def _all_entries(doc):
     return [e for s in doc.seasons for e in s.episodes] + list(doc.extras)
 
 
+def _release_kept(old, entry):
+    """The release a file came from, which only its arrival tells: the same file described again keeps it."""
+    return old.release if (old.file, old.size) == (entry.file, entry.size) else ""
+
+
 def _used_streams(d):
     """Whether describe applied Plex's streams: not to a stack part, an extra, or a file Plex
     has not matched (no year), whose fields stay what the name says."""
@@ -967,6 +972,7 @@ class NfoWriter:
             old = next((v for v in doc.versions if v.file == rel), None)
             if old is not None:
                 entry.search, entry.chosen = old.search, old.chosen
+                entry.release = entry.release or _release_kept(old, entry)
                 doc.versions[doc.versions.index(old)] = entry
             else:
                 doc.versions.append(entry)
@@ -1023,6 +1029,7 @@ class NfoWriter:
         old = next((e for e in season.episodes if e.key == entry.key), None)
         if old is not None:
             entry.search = entry.search or old.search
+            entry.release = entry.release or _release_kept(old, entry)
             season.episodes[season.episodes.index(old)] = entry
         else:
             season.episodes.append(entry)

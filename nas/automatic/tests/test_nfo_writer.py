@@ -401,6 +401,30 @@ class Writer(WriterFixture):
         self.qb.torrents[H1] = {"hash": H1, "name": "Example.Show.S01E01.1080p.WEB-DL.x264.AAC2.0-GRP",
                                 "magnet_uri": f"magnet:?xt=urn:btih:{H1}", "size": 1000}
 
+    def test_a_file_described_again_keeps_the_release_it_came_from(self):
+        folder, name = f"{MOVIES}/Quiet Bay (2015)", "Quiet.Bay.2015.1080p.BluRay.x264.DTS-GRP"
+        scene = name + ".mkv"
+        self.lib.answers[scene] = streams()
+        self.arrive(f"{folder}/{scene}", release=name)
+        self.w.tick()
+        self.store.nfo_enqueue(*queue.again(folder, f"{folder}/{scene}", 10, 1))
+        self.w.tick()
+        self.assertEqual(read_doc(self.nfo(folder)).versions[0].release, name)
+        self.put(f"{folder}/{scene}", b"another copy")
+        self.store.nfo_enqueue(*queue.again(folder, f"{folder}/{scene}", 12, 2))
+        self.w.tick()
+        self.assertEqual(read_doc(self.nfo(folder)).versions[0].release, "", "another file came from elsewhere")
+
+    def test_an_episode_described_again_keeps_its_release_too(self):
+        show, f = f"{TV}/Third Show (2010)", "Season 1/Third.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv"
+        self.lib.answers[_base_name(f)] = streams(plex_title="One")
+        self.arrive(f"{show}/{f}", release="Third.Show.S01.1080p.WEB-DL.x264-GRP")
+        self.w.tick()
+        self.store.nfo_enqueue(*queue.again(show, f"{show}/{f}", 10, 1))
+        self.w.tick()
+        doc = read_doc(self.nfo(show, "tvshow.nfo"))
+        self.assertEqual(doc.seasons[0].episodes[0].release, "Third.Show.S01.1080p.WEB-DL.x264-GRP")
+
     def test_episode_moved_into_a_season_folder_keeps_its_links(self):
         self.tv_torrent()
         show = f"{TV}/Example Show"
