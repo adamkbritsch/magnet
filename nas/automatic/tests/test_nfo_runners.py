@@ -135,6 +135,7 @@ class FakeChecker:
     def __init__(self, done=()):
         self.queued, self.done, self.firsts, self.texts, self.wait = [], list(done), [], [], False
         self.probes, self.probe_modes = [], {}
+        self.run, self.new = False, []
 
     def queue(self, infohash, magnet, covers, nas_size, first=False, text=False, probe=False):
         self.queued.append((infohash, magnet, covers, nas_size))
@@ -149,10 +150,14 @@ class FakeChecker:
     def waiting(self):
         return self.wait
 
+    def running(self):
+        return self.run
+
     def probing(self):
         return False
 
-    def tick(self):
+    def tick(self, new=True):
+        self.new.append(new)
         out, self.done = self.done, []
         return out
 
@@ -427,6 +432,89 @@ class CheckRunnerTest(unittest.TestCase):
         checker.wait = False
         self.ctx.now = NOW + datetime.timedelta(hours=1)
         self.assertEqual(check.tick(self.ctx, checker=checker), check.TICK_S)
+
+    def running(self):
+        checker = FakeChecker()
+        checker.run = checker.wait = True
+        return checker
+
+    def test_running_checks_are_looked_at_every_fifteen_seconds(self):
+        self.assertEqual(check.tick(self.ctx, checker=self.running()), check.CHECK_POLL_S)
+        self.assertEqual(check.CHECK_POLL_S, 15)
+
+    def test_a_look_at_running_checks_does_nothing_else_until_five_minutes_have_passed(self):
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 5, status="unchecked")])
+        self.ctx.store.links = [row(MOVIE, "L1", 1, status="unchecked")]
+        checker = self.running()
+        check.tick(self.ctx, checker=checker)
+        self.pending("chk-1", [[MOVIE, "L1", hx(1), []]])
+        self.ctx.relay.calls.clear()
+        looks = len(checker.new)
+        self.ctx.now = NOW + datetime.timedelta(seconds=check.CHECK_FAST_S - 1)
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.CHECK_POLL_S)
+        asked = [c for c in self.ctx.relay.calls if "/results/" in str(c[1])]
+        self.assertEqual((asked, len(checker.new)), ([], looks + 1))
+        self.ctx.now = NOW + datetime.timedelta(seconds=check.CHECK_FAST_S)
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.CHECK_POLL_S)
+        self.assertIn(("fetch", f"{WORKER_ROOT}/results/chk-1.json"), self.ctx.relay.calls)
+
+    def test_what_running_checks_find_is_used_at_the_next_look(self):
+        self.ctx.docs[MOVIE] = movie_doc([link_obj("L1", 1, "GRP", 5, status="unchecked")])
+        self.ctx.store.links = [row(MOVIE, "L1", 1, status="unchecked")]
+        checker = self.running()
+        check.tick(self.ctx, checker=checker)
+        checker.done = [{"infohash": hx(1), "verdict": "ok", "files": [["Example.Film.2017.mkv", 2000]]}]
+        self.ctx.now = NOW + datetime.timedelta(seconds=15)
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(check.link_files(self.ctx.store, hx(1))["verdict"], "ok")
+
+    def test_running_checks_wait_while_someone_watches(self):
+        self.ctx.watching = True
+        checker = self.running()
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.STREAM_WAIT_S)
+        self.assertEqual(checker.new, [])
+
+    def box(self, tasks, minutes=4):
+        """The worker's log, its last run so many minutes ago."""
+        self.ctx.relay.files[WORKER_ROOT + "/worker.log"] = (
+            f"{ago(minutes=30)} jobs done 1, left 0, tasks 140\n"
+            f"{ago(minutes=minutes)} jobs done 0, left 3, tasks {tasks}, waited at {tasks} tasks\n").encode()
+
+    def test_no_new_check_while_the_seedbox_is_near_its_cap(self):
+        for tasks, minutes, new in ((126, 4, False), (125, 4, True), ("None", 4, True), (140, 25, True)):
+            with self.subTest(tasks=tasks, minutes=minutes):
+                self.setUp()
+                self.box(tasks, minutes)
+                checker = self.running()
+                check.tick(self.ctx, checker=checker)
+                self.assertEqual(checker.new, [new])
+
+    def test_a_seedbox_count_that_cant_be_read_stops_nothing(self):
+        checker = self.running()
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.new, [True])
+
+    def test_the_seedbox_count_is_read_every_five_minutes_and_a_change_is_logged_once(self):
+        self.box(130)
+        checker = self.running()
+        for s in (0, 15, 30):
+            self.ctx.now = NOW + datetime.timedelta(seconds=s)
+            check.tick(self.ctx, checker=checker)
+        log = ("fetch", WORKER_ROOT + "/worker.log")
+        self.assertEqual((checker.new, self.ctx.relay.calls.count(log)), ([False] * 3, 1))
+        self.assertEqual(len([m for m in self.ctx.logs if "130 tasks" in m]), 1)
+        self.ctx.now = NOW + datetime.timedelta(minutes=5)
+        self.box(90, minutes=-4)
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.new[-1], True)
+
+    def test_a_qb_error_costs_five_minutes_and_not_an_hour(self):
+        checker = self.running()
+        checker.tick = mock.Mock(side_effect=RuntimeError("qB went away"))
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.CHECK_FAST_S)       # the whole tick
+        self.ctx.now = NOW + datetime.timedelta(seconds=15)
+        self.assertEqual(check.tick(self.ctx, checker=checker), check.CHECK_FAST_S)       # a look
+        self.assertEqual(len([m for m in self.ctx.logs if "qB went away" in m]), 2)
 
     def test_targets_that_gate_an_action_are_checked_first(self):
         other = "/queue/Vol/Movies/Other Film (2019)"
@@ -919,6 +1007,51 @@ class SearchRunnerTest(SearchFixture):
         [nxt] = self.ctx.relay.job_files().values()                   # saved, and the next went up this tick ...
         self.assertEqual([i["query"] for i in nxt["items"]], ["Other Film 2019 1080p"])   # ... without the one just searched
         self.assertNotIn(job["id"], self.ctx.store.get(search.SEARCH_JOBS_KEY))
+
+    def films(self, n):
+        for i in range(n):
+            t = f"/queue/Vol/Movies/Film {i:03d} (2017)"
+            f = f"Film {i:03d} (2017) [1080p WEB-DL x264 DDP 5.1]-GRP.mkv"
+            self.ctx.docs[t] = MovieDoc(title=f"Film {i:03d}", year=2017, versions=[Version(file=f, size=2000, release=f)])
+            self.ctx.store.items.append({"path": t + "/movie.nfo", "kind": "movie", "redownload": None})
+
+    def asked(self):
+        return [[it["query"] for it in j["items"]] for j in self.ctx.relay.job_files().values()]
+
+    def test_enough_search_jobs_wait_to_fill_a_worker_run_and_none_asks_twice(self):
+        # a run has 240 s and one job of 25 takes about 100 (the hub, 2026-12-23: hours, not days)
+        self.films(100)
+        search.tick(self.ctx)
+        self.assertEqual(search.SEARCH_JOBS_OUT, 3)
+        self.assertEqual([len(q) for q in self.asked()], [25, 25, 25])
+        self.assertEqual(len(set(sum(self.asked(), []))), 75)
+        search.tick(self.ctx)
+        self.assertEqual(len(self.asked()), 3, "none is back: none more goes up")
+        jobs = self.ctx.store.get(search.SEARCH_JOBS_KEY)
+        first = next(iter(jobs))
+        del self.ctx.relay.files[f"{WORKER_ROOT}/jobs/{first}.json"]
+        self.put_result(first, sum((self.site_rows([], query=q) for q in jobs[first]["queries"]), []))
+        search.tick(self.ctx)
+        self.assertEqual((len(self.asked()), len(set(sum(self.asked(), [])) | set(jobs[first]["queries"]))), (3, 100))
+
+    def test_a_full_scan_isnt_repeated_while_the_last_jobs_are_out(self):
+        self.films(3)
+        search.tick(self.ctx)
+        self.assertEqual([len(q) for q in self.asked()], [3])
+        with mock.patch.object(self.ctx, "read", side_effect=AssertionError("read the library again")):
+            search.tick(self.ctx)
+        self.assertIsNone(self.ctx.store.get(search.SCAN_IDLE_KEY))       # their misses may ask shorter titles
+
+    def test_films_never_searched_go_before_shows(self):
+        # a film's .nfo is whole after its first pass; a show's ids come with the second (the hub, 2026-12-23)
+        show = "/queue/A Vol/TV/Example Show"
+        self.ctx.docs[show] = ShowDoc(title="Example Show", ids=[UniqueId("tvdb", "1")], seasons=[Season(number=1, episodes=[
+            Episode(key="S01E01", file="Season 1/Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP.mkv", size=2000)])])
+        self.ctx.store.items.append({"path": show + "/tvshow.nfo", "kind": "show", "redownload": None})
+        self.films(25)
+        search.tick(self.ctx)
+        self.assertEqual([len(q) for q in self.asked()], [25, 2])
+        self.assertEqual({q[:4] for q in self.asked()[0]}, {"Film"})
 
     def test_a_target_just_searched_waits_for_the_writer(self):
         self.ctx.store.items = [{"path": MOVIE, "kind": "movie", "redownload": None, "reason": ""}]

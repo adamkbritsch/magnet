@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import urllib.parse
 
 import fakes
@@ -117,6 +118,28 @@ class ProbeCheckTest(unittest.TestCase):
         self.assertLess(paths.index("/api/v2/torrents/filePrio"), paths.index("/api/v2/torrents/start"))
         self.assertEqual((self.head.submits, self.forms("/api/v2/torrents/delete")), ([], []))
         self.assertTrue(self.checker.probing())
+
+    def test_one_probe_at_a_time_while_other_checks_go_on(self):
+        # a probe downloads, so it stays alone; a check that only asks for a file list doesn't
+        self.checker.queue(h(61), magnet(61), ["S01"], None, probe=True)
+        self.checker.queue(h(62), magnet(62), ["S01"], None, probe=True)
+        self.checker.queue(h(63), magnet(63), ["S01"], None)
+        self.checker.tick()
+        self.assertEqual([a["urls"] for a in self.forms("/api/v2/torrents/add")], [magnet(61), magnet(63)])
+
+    def test_a_running_check_asked_for_a_probe_waits_for_the_one_under_way(self):
+        self.checker.queue(h(64), magnet(64), ["S01"], None)
+        self.checker.tick()
+        self.assertEqual(self.probing(65), [])
+        self.checker.queue(h(64), magnet(64), ["S01"], None, probe=True)
+        self.qb.torrents[h(64)]["downloaded"] = 0
+        self.qb.finish_metadata(h(64), FILES, name=NAME)
+        self.assertEqual(self.checker.tick(), [])
+        self.assertEqual([s["hashes"] for s in self.forms("/api/v2/torrents/start")], [h(65)])
+        self.qb.torrents[h(65)]["category"] = "TV"          # the one under way is over
+        self.checker.tick()
+        self.checker.tick()
+        self.assertEqual([s["hashes"] for s in self.forms("/api/v2/torrents/start")], [h(65), h(64)])
 
     def test_sequential_download_already_on_is_left_on(self):
         self.checker.queue(h(31), magnet(31), ["S01"], None, probe=True)
@@ -309,12 +332,6 @@ class ProbeCheckTest(unittest.TestCase):
         self.pieces_in(42)
         self.checker.tick()
         self.assertEqual(self.head.submits, [(h(42), E02)])
-
-    def test_a_probe_holds_the_one_check_slot(self):
-        self.probing(43)
-        self.checker.queue(h(44), magnet(44), [], 1000)
-        self.checker.tick()
-        self.assertNotIn(h(44), self.qb.torrents)
 
     def test_without_a_head_reader_a_probe_check_is_a_plain_one(self):
         self.checker = self.make(head=False)
@@ -621,6 +638,22 @@ class ProbeRunnerTest(unittest.TestCase):
         self.assertEqual(check.tick(self.ctx, checker=checker), PROBE_POLL_S)
         checker.probing = lambda: False
         self.assertEqual(check.tick(self.ctx, checker=checker), check.STREAM_WAIT_S)
+
+    def test_a_qb_error_while_a_probe_downloads_is_retried_in_seconds(self):
+        # left for the hour a failed tick waits, its torrent would fetch the whole file
+        checker = FakeChecker()
+        checker.probing = lambda: True
+        checker.tick = mock.Mock(side_effect=RuntimeError("qB went away"))
+        self.assertEqual(check.tick(self.ctx, checker=checker), PROBE_POLL_S)
+
+    def test_a_probe_starts_no_new_checks_while_someone_watches(self):
+        self.ctx.watching = True
+        checker = FakeChecker()
+        checker.probing = lambda: True
+        check.tick(self.ctx, checker=checker)
+        self.ctx.watching = False
+        check.tick(self.ctx, checker=checker)
+        self.assertEqual(checker.new, [False, True])
 
     def test_the_runner_polls_fast_while_a_probe_downloads(self):
         checker = FakeChecker()

@@ -25,12 +25,22 @@ from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .probe import HEAD_BYTES
 from .types import Check
 
+WORKER_LOG = f"{WORKER_ROOT}/worker.log"
+WORKER_LOG_LIMIT = 1 << 20          # the worker keeps its last 256 KiB
+_BOX_LINE = re.compile(r"^(\S+) jobs done \d+, left \d+, tasks (\w+)", re.M)
 RECHECK_EVERY_DAYS = 30     # an abandoned "dead-a-month" link is looked at once a month ...
 SCRAPE_JOB_MAX = 2000       # infohashes per I4 scrape job
 SIZE_TOLERANCE = 0.15       # a movie's largest video file vs the NAS copy
-AT_ONCE = 1                 # metadata checks running at once (the hub, 2026-12-22: one at a time)
-CHECK_FAST_S = 300          # while checks wait, the check tick comes every 5 minutes (the hub, 2026-12-22)
-QB_BUSY = 10                # no new metadata check while qB has this many torrents downloading (its limit is 12)
+# Metadata checks running at once (the hub, 2026-12-23: the first 1,700 in hours, not days). A dead one holds its
+# place for METADATA_TIMEOUT_S, so 16 make about 500 an hour. They are forced: none takes a slot of qB's queue.
+AT_ONCE = 16
+CHECK_POLL_S = 15           # while checks run, the runner looks at them this often
+CHECK_FAST_S = 300          # while checks wait or run, the whole check tick comes every 5 minutes
+QB_BUSY = 10                # no new metadata check while the owner has this many torrents downloading
+BOX_TASKS_MAX = 125         # nor while the seedbox account runs more tasks (its cap is 150), by the worker's last
+BOX_FRESH_S = 1200          # count, unless that is older than this: it logs one every 5 to 9 minutes
+BOX_KEY = "nfo.check.box"   # {"at": read at, "tasks": n while over BOX_TASKS_MAX, else 0}
+FULL_KEY = "nfo.check.full_at"      # when the last whole tick began; between two, only running checks are looked at
 METACHECK_KEY = "nfo.check.metacheck"
 TEXT_TIMEOUT_S = 900        # a text read (one .nfo or mediainfo .txt, a few KB) not downloaded by then is given up
 # A probe (W4 Task 21 step 4, the hub's A39): the start of one Matroska file of a gating link's torrent.
@@ -52,6 +62,7 @@ def _episode_file(name) -> bool:
 def _more_probe(a, b):
     """Two probe requests as one: "all" (every episode file) over one file over none."""
     return "all" if "all" in (a, b) else bool(a or b)
+_NO_METADATA = {"metaDL", "forcedMetaDL"}       # still asking the swarm: no file list to read
 _LOADING = {"downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "queuedDL", "checkingDL",
             "allocating"}      # qB states that hold a download slot or wait for one; stopped ones don't
 
@@ -364,6 +375,11 @@ class MetadataChecker:
         st = self._load()
         return bool(st["queue"] or st["active"] or st["adding"])
 
+    def running(self) -> bool:
+        """Checks in qB now: the runner looks at them every CHECK_POLL_S."""
+        st = self._load()
+        return bool(st["active"] or st["adding"])
+
     def probing(self) -> bool:
         """A probe's pieces on their way: the runner looks every PROBE_POLL_S, so little more than the
         first 4 MiB come down before its torrent is stopped."""
@@ -373,12 +389,19 @@ class MetadataChecker:
         rows = self.qbit.get_json("/api/v2/torrents/info", {"hashes": h}) or []
         return rows[0] if rows else None
 
-    def _load_of_qb(self):
-        """(torrents loading qB, whether one of the owner's own downloads waits for a slot)."""
-        rows = self.qbit.get_json("/api/v2/torrents/info", {"filter": "downloading"}) or []
-        busy = sum(1 for r in rows if r.get("state") in _LOADING)
-        waits = any(r.get("state") == "queuedDL" and r.get("category") != CHECK_CATEGORY for r in rows)
-        return busy, waits
+    def _rows(self, hashes):
+        """{infohash: qB's row} of these torrents, asked in one call."""
+        if not hashes:
+            return {}
+        rows = self.qbit.get_json("/api/v2/torrents/info", {"hashes": "|".join(hashes)}) or []
+        return {str(r.get("hash") or "").lower(): r for r in rows}
+
+    def _owner_busy(self) -> bool:
+        """Do the owner's own downloads fill qB, or does one of them wait for a slot? Checks don't count."""
+        rows = [r for r in self.qbit.get_json("/api/v2/torrents/info", {"filter": "downloading"}) or []
+                if r.get("category") != CHECK_CATEGORY]
+        return sum(1 for r in rows if r.get("state") in _LOADING) >= QB_BUSY \
+            or any(r.get("state") == "queuedDL" for r in rows)
 
     def _check_root(self):
         """qB's own path for magnet-check's folder: its default save path, then magnet-check."""
@@ -386,14 +409,16 @@ class MetadataChecker:
 
     def _add(self, h, magnet):
         """Metadata only, in magnet-check, in a folder of its own (magnet-check/<hash>) that no real
-        download shares: automatic management off, so the category never moves it."""
+        download shares: automatic management off, so the category never moves it. Forced, so it takes none of
+        the owner's download slots; in the add itself, since a force start sent after its metadata had come and
+        stopped it would start it again."""
         root = self._check_root()
         if CHECK_CATEGORY not in (self.qbit.get_json("/api/v2/torrents/categories") or {}):
             self.qbit.post("/api/v2/torrents/createCategory", {"category": CHECK_CATEGORY, "savePath": root})
         self.qbit.post("/api/v2/torrents/add", {"urls": magnet, "category": CHECK_CATEGORY, "savepath": f"{root}/{h}",
-                                                 "autoTMM": "false", "stopCondition": "MetadataReceived"})
+                                                 "autoTMM": "false", "stopCondition": "MetadataReceived", "forced": "true"})
 
-    def _start(self, st, now):
+    def _start(self, st, now, new=True):
         # An add recorded before a restart: in qB, it is this checker's own and running; not in qB, it
         # never got there and goes back to the head of the queue.
         for h, item in list(st["adding"].items()):
@@ -402,30 +427,30 @@ class MetadataChecker:
             else:
                 st["queue"].insert(0, item)
             del st["adding"][h]
-        room = AT_ONCE - len(st["active"])
-        load = None                      # counted once a tick, only if something is added
-        while room > 0 and st["queue"]:
-            item = st["queue"][0]
+        busy = None                      # asked once a tick, only if something is added
+        for item in list(st["queue"]) if new else ():
+            if len(st["active"]) >= AT_ONCE:
+                return
+            if item.get("probe") and any(j.get("probe") for j in st["active"].values()):
+                continue                 # one probe at a time: it downloads, where the others only ask
             h = item["infohash"]
             row = self._row(h)
             if row is not None:
                 # Already in qB, in whatever category (magnet-check too): read where it is. It was not
                 # added here, so it is never removed.
-                st["queue"].pop(0)
+                st["queue"].remove(item)
                 st["active"][h] = dict(item, started=now, added=False)
             else:
-                if load is None:
-                    load = list(self._load_of_qb())
-                if load[1] or load[0] >= QB_BUSY:
-                    return               # qB is full, or one of the owner's downloads waits: a turn missed
-                st["queue"].pop(0)
+                if busy is None:
+                    busy = self._owner_busy()
+                if busy:
+                    return               # a turn missed
+                st["queue"].remove(item)
                 st["adding"][h] = item
                 self.store.put(METACHECK_KEY, st)    # the add is on record before it is made
                 self._add(h, item["magnet"])
                 del st["adding"][h]
                 st["active"][h] = dict(item, started=now, added=True)
-                load[0] += 1
-            room -= 1
 
     def _finish(self, h, job, row, verdict, files=None, text=None, probe=None):
         out = {"infohash": h, "verdict": verdict}
@@ -441,6 +466,9 @@ class MetadataChecker:
         fetched = "text_at" in job or "probe_at" in job
         if not job.get("added") or row is None:
             return out                   # not ours, or already gone from qB: nothing to remove
+        row = self._row(h)               # as it is now, not as it was when this look at them all began
+        if row is None:
+            return out
         if row.get("category") != CHECK_CATEGORY:
             out["left"] = True           # someone moved it out of magnet-check: theirs now, left alone
             return out
@@ -614,17 +642,19 @@ class MetadataChecker:
         first, last = start // piece, (start + need - 1) // piece
         return isinstance(states, list) and last < len(states) and all(x == 2 for x in states[first:last + 1])
 
-    def tick(self) -> list[dict]:
-        """Starts queued checks and collects finished ones: [{"infohash", "verdict"[, "name"][, "files"]
-        [, "left": True]}], "files" being [[name, size], ...] and "name" the torrent's own name whenever
-        metadata came back."""
+    def tick(self, new=True) -> list[dict]:
+        """Starts queued checks (new False: none) and collects finished ones: [{"infohash", "verdict"[, "name"]
+        [, "files"][, "left": True]}], "files" being [[name, size], ...] and "name" the torrent's own name
+        whenever metadata came back."""
         st = self._load()
         now = self.clock()
-        self._start(st, now)
+        self._start(st, now, new)
         self.store.put(METACHECK_KEY, st)     # saved before anything else can fail, so no add is forgotten
+        rows = self._rows(list(st["active"]))
         for h, job in list(st["active"].items()):
-            row = self._row(h)
-            files = self.qbit.get_json("/api/v2/torrents/files", {"hash": h}) if row is not None else None
+            row = rows.get(h)
+            files = self.qbit.get_json("/api/v2/torrents/files", {"hash": h}) \
+                if row is not None and row.get("state") not in _NO_METADATA else None
             text = probe = None
             if "probe_at" in job:
                 done, probe = self._probe_wait(h, job, row, files, now)
@@ -653,6 +683,8 @@ class MetadataChecker:
                         self.store.put(METACHECK_KEY, st)
                         continue
                 elif job.get("probe"):
+                    if any("probe_at" in j for j in st["active"].values()):
+                        continue             # asked for while it ran: it waits for the probe under way
                     done, probe = self._probe_step(h, job, row, files, verdict, now)
                     if not done:
                         self.store.put(METACHECK_KEY, st)
@@ -665,7 +697,7 @@ class MetadataChecker:
             st["finished"].append(self._finish(h, job, row, verdict, files, text, probe))
             del st["active"][h]
             self.store.put(METACHECK_KEY, st)    # each finish kept at once: a later qB error loses none
-        self._start(st, now)                  # the next check starts in the tick that finished one
+        self._start(st, now, new)             # the next check starts in the tick that finished one
         done, st["finished"] = st["finished"], []
         self.store.put(METACHECK_KEY, st)
         return done
@@ -965,10 +997,44 @@ def _held_episodes(name):
     return {(r.season, e) for e in range(r.episodes[0], r.episodes[-1] + 1)} if r.season is not None and r.episodes else set()
 
 
-def _metadata(ctx, checker, now):
+def _box_full(ctx, now) -> bool:
+    """Is the seedbox account near its cap of tasks? By the last count in the worker's log, read at most every
+    CHECK_FAST_S. One that is old or can't be read stops nothing: the worker's silence has its own attention."""
+    last = ctx.store.get(BOX_KEY) or {}
+    at = _when(last.get("at") or "")
+    if at is not None and now - at < datetime.timedelta(seconds=CHECK_FAST_S):
+        return bool(last.get("tasks"))
+    tasks = 0
+    try:
+        lines = _BOX_LINE.findall(ctx.relay.fetch(WORKER_LOG, limit=WORKER_LOG_LIMIT).decode("utf-8", "replace"))
+        when = _when(lines[-1][0]) if lines else None
+        if when is not None and now - when < datetime.timedelta(seconds=BOX_FRESH_S) and lines[-1][1].isdigit():
+            tasks = int(lines[-1][1])
+    except Exception:
+        pass
+    tasks = tasks if tasks > BOX_TASKS_MAX else 0
+    if bool(tasks) != bool(last.get("tasks")):
+        ctx.log(f"nfo: no new link checks for now: the seedbox runs {tasks} tasks" if tasks
+                else "nfo: the seedbox has room again: link checks go on")
+    ctx.store.put(BOX_KEY, {"at": _iso(now), "tasks": tasks})
+    return bool(tasks)
+
+
+def _look(ctx, checker, now, new=True) -> bool:
+    """_metadata, with an error logged and not raised: a qB that is away for a moment costs CHECK_FAST_S, not the
+    hour a failed tick waits, and never the rest of the tick."""
+    try:
+        _metadata(ctx, checker, now, new)
+        return True
+    except Exception as e:
+        ctx.log(f"nfo: the running link checks were not looked at: {type(e).__name__}: {e}")
+        return False
+
+
+def _metadata(ctx, checker, now, new=True):
     if checker is None:
         return
-    for done in checker.tick() or []:
+    for done in checker.tick(new=new and not (checker.waiting() and _box_full(ctx, now))) or []:
         h = str(done.get("infohash") or "").lower()
         name = str(done.get("name") or "")
         before = (link_files(ctx.store, h) or {}).get("files")
@@ -1289,12 +1355,20 @@ def tick(ctx, checker=None) -> float:
     if checker is not None and checker.probing():
         # A probe's pieces are coming: only the check is looked at, every PROBE_POLL_S, so its torrent stops
         # soon after the first 4 MiB are in. While someone watches too: it asks only qB on the seedbox (and
-        # sends one small job), and left alone the torrent would fetch the whole file.
-        _metadata(ctx, checker, now)
+        # sends one small job), and left alone the torrent would fetch the whole file. No other check starts then.
+        _look(ctx, checker, now, new=not ctx.streaming())
         if checker.probing():
             return PROBE_POLL_S
     if ctx.streaming():
         return STREAM_WAIT_S
+    last = _when(ctx.store.get(FULL_KEY, "") or "")
+    if checker is not None and checker.running() and last is not None \
+            and now - last < datetime.timedelta(seconds=CHECK_FAST_S):
+        if not _look(ctx, checker, now):
+            return CHECK_FAST_S
+        if checker.running():
+            return CHECK_POLL_S
+    ctx.store.put(FULL_KEY, _iso(now))
     jobs = ctx.store.get(JOBS_KEY, {}) or {}
     for jid, job in list(jobs.items()):
         if job.get("saved"):
@@ -1313,10 +1387,12 @@ def tick(ctx, checker=None) -> float:
         checker.head.tidy(now)
     _first_record(ctx, checker)
     detail.submit(ctx, now)
-    _metadata(ctx, checker, now)
-    # Checks or detail pages waiting: back in 5 minutes. Scrape jobs keep their own hour (LAST_SUBMIT_KEY),
-    # whatever the pace.
+    looked = _look(ctx, checker, now)
+    # Checks running: back in 15 seconds, for them alone. Checks or detail pages waiting: in 5 minutes. Scrape
+    # jobs keep their own hour (LAST_SUBMIT_KEY), whatever the pace.
     pace = CHECK_FAST_S if (checker is not None and checker.waiting()) or detail.waiting(ctx) else TICK_S
+    if checker is not None and looked and checker.running():
+        pace = CHECK_POLL_S
     if any(not job.get("saved") for job in jobs.values()):
         return pace                 # one scrape job in flight: a worker that is away never piles them up
     last = _when(ctx.store.get(LAST_SUBMIT_KEY, "") or "")

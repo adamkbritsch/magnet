@@ -178,7 +178,8 @@ class MetadataCheckTest(unittest.TestCase):
             self.checker.queue(h(n), magnet(n), [], None)
         self.checker.tick()
         for n in (5, 6):
-            self.qb.torrents[h(n)].update(downloaded=0, files=[{"name": "Example.Film.2017.mkv", "size": 1000}])
+            self.qb.torrents[h(n)]["downloaded"] = 0
+            self.qb.finish_metadata(h(n), [("Example.Film.2017.mkv", 1000)])
         real, seen = self.checker._row, []
         def flaky(x):
             seen.append(x)
@@ -226,6 +227,7 @@ class MetadataCheckTest(unittest.TestCase):
         [fields] = self.adds()
         self.assertEqual((fields["savepath"], fields["autoTMM"]), ("/downloads/magnet-check/" + h(2), "false"))
 
+    @mock.patch("automatic.nfo.check.AT_ONCE", 1)
     def test_gating_links_are_checked_first(self):
         for n in (10, 11):
             self.checker.queue(h(n), magnet(n), [], 1000)
@@ -254,8 +256,64 @@ class MetadataCheckTest(unittest.TestCase):
         self.checker.tick()
         self.assertEqual([a["urls"] for a in self.adds()], [magnet(6)])
 
-    def test_one_at_a_time_and_queue_survives_restart(self):
-        self.assertEqual(AT_ONCE, 1)                                 # the hub, 2026-12-22: one at a time
+    def test_a_check_is_forced_so_it_takes_none_of_the_owners_download_slots(self):
+        # in the add itself: forced by a second call, one whose metadata came first would start again
+        self.checker.queue(h(2), magnet(2), [], None)
+        self.checker.tick()
+        self.assertEqual([(a["forced"], a["stopCondition"]) for a in self.adds()], [("true", "MetadataReceived")])
+        self.assertEqual(self.qb.actions("/api/v2/torrents/setForceStart"), [])
+
+    def test_sixteen_run_at_once_and_a_finished_one_makes_room(self):
+        self.assertEqual(AT_ONCE, 16)                                # the hub, 2026-12-23: in hours, not days
+        self.assertGreater(AT_ONCE, QB_BUSY)                         # its own checks are not the owner's load
+        for n in range(AT_ONCE + 2):
+            self.checker.queue(h(n), magnet(n), [], 1000)
+        self.checker.tick()
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(n) for n in range(AT_ONCE)])
+        self.assertEqual((self.checker.tick(), len(self.adds())), ([], AT_ONCE))
+        self.qb.finish_metadata(h(3), [("Example.Film.2017.mkv", 1000)])
+        self.assertEqual([r["infohash"] for r in self.checker.tick()], [h(3)])
+        self.assertEqual([a["urls"] for a in self.adds()][AT_ONCE:], [magnet(AT_ONCE)])
+
+    def test_a_look_at_many_checks_asks_qb_once(self):
+        for n in range(AT_ONCE):
+            self.checker.queue(h(n), magnet(n), [], 1000)
+        self.checker.tick()
+        self.qb.calls.clear()
+        self.checker.tick()
+        self.assertEqual([c[1] for c in self.qb.calls], ["/api/v2/torrents/info"])     # none has its metadata yet
+
+    def test_a_check_moved_since_the_look_began_is_left_alone(self):
+        self.checker.queue(h(4), magnet(4), [], 1000)
+        self.checker.tick()
+        self.qb.torrents[h(4)]["downloaded"] = 0
+        self.qb.finish_metadata(h(4), [("Example.Film.2017.mkv", 1000)])
+        real = self.qbit.get_json
+
+        def moving(path, params=None):
+            got = real(path, params)
+            if path == "/api/v2/torrents/files":
+                self.qb.torrents[h(4)]["category"] = "Movies"        # moved by hand after the look at them all
+            return got
+        self.qbit.get_json = moving
+        [done] = self.checker.tick()
+        self.assertTrue(done["left"])
+        self.assertEqual(self.deletes(), [])
+
+    def test_no_new_checks_on_request_but_running_ones_are_collected(self):
+        for n in (1, 2):
+            self.checker.queue(h(n), magnet(n), [], 1000)
+        with mock.patch("automatic.nfo.check.AT_ONCE", 1):
+            self.checker.tick()
+        self.assertTrue(self.checker.running())
+        self.qb.torrents[h(1)]["downloaded"] = 0
+        self.qb.finish_metadata(h(1), [("Example.Film.2017.mkv", 1000)])
+        self.assertEqual([r["infohash"] for r in self.checker.tick(new=False)], [h(1)])
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(1)])
+        self.assertEqual((self.checker.running(), self.checker.waiting()), (False, True))
+
+    @mock.patch("automatic.nfo.check.AT_ONCE", 1)
+    def test_the_queue_goes_in_order_and_survives_a_restart(self):
         for n in range(10, 13):
             self.checker.queue(h(n), magnet(n), [], 1000)
         self.checker.queue(h(10), magnet(10), [], 1000)               # queued twice: still one check
@@ -346,13 +404,11 @@ class TextCheckTest(unittest.TestCase):
         self.assertEqual(done["text"]["file"], SHOW_NFO)
         self.assertEqual(len(self.adds()), 1)
 
-    def test_a_text_fetch_holds_the_one_check_slot(self):
-        self.assertEqual(AT_ONCE, 1)
+    def test_other_checks_go_on_while_a_text_is_fetched(self):
         self.fetching(20)
         self.checker.queue(h(27), magnet(27), [], None)
         self.checker.tick()
-        self.assertEqual([a["urls"] for a in self.adds()], [magnet(20)])
-        self.assertTrue(self.checker.waiting())
+        self.assertEqual([a["urls"] for a in self.adds()], [magnet(20), magnet(27)])
 
     def test_a_text_check_reads_a_torrent_already_in_qb_in_place(self):
         self.qb.torrents[h(21)] = {"hash": h(21), "name": "Example.Film.2017", "category": "Movies", "state": "uploading",

@@ -519,6 +519,8 @@ def take_live_results(store) -> list[dict]:
 # The search runner (Task 16). One search job in flight: the next goes up as soon as the last is saved.
 # Search jobs reach only the search sites (through the seedbox worker), never trackers.
 SEARCH_TICK_S = 300
+SEARCH_JOBS_OUT = 3         # jobs waiting at the worker: enough to fill the 240 s of a run (a job takes about 100 s, at
+                            # one query a site every 3 s); what a run leaves unasked is due again
 SEARCH_JOBS_KEY = "nfo.search.jobs"
 SCAN_IDLE_KEY = "nfo.search.idle_until"
 SHOWS_WAIT_KEY = "nfo.search.shows_waiting"      # the shows that have no ids yet: they aren't searched
@@ -918,11 +920,14 @@ def _ask_shorter(ctx, query, doc, row, now, errored) -> bool:
     return True
 
 
-def _short_targets(ctx, now) -> list:
-    """The targets waiting for a search by their shorter titles, each once per title; one no longer due is dropped."""
+def _short_targets(ctx, now, flying=frozenset()) -> list:
+    """The targets waiting for a search by their shorter titles, each once per title; one no longer due is dropped.
+    One whose job is still out (flying: its rows, as tuples) isn't asked again."""
     waiting = ctx.store.get(SHORT_KEY, {}) or {}
     out = []
     for key, held in list(waiting.items()):
+        if tuple(held["row"]) in flying:
+            continue
         target = held["row"][0]
         try:
             doc = ctx.read(target)
@@ -1164,11 +1169,13 @@ def _log_waiting(ctx, waits, waiting, now):
         ctx.store.put(SHOWS_WAIT_KEY, new)
 
 
-def _targets(ctx, now):
-    """Up to SEARCH_JOB_MAX backfill targets, reading docs lowest redownload first; each target carries
+def _targets(ctx, now, flying=frozenset()):
+    """Up to SEARCH_JOB_MAX backfill targets, reading docs never searched first (films, then shows: a show is whole
+    only after its second pass; the hub, 12-23), then lowest redownload first; each target carries
     "where" = [target, unit, kind, file]. Each doc's items are judged once (linear in the library), and a
-    unit searched in the last day whose result the .nfo doesn't show yet is left out. A show waits until its
-    .nfo has ids (the hub, 12-22): its year, title and special version come with them."""
+    unit searched in the last day whose result the .nfo doesn't show yet is left out, as is one whose job is
+    still out (flying: their "where", as tuples). A show waits until its .nfo has ids (the hub, 12-22): its
+    year, title and special version come with them."""
     from . import check
     idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
     if idle is not None and now < idle:
@@ -1176,7 +1183,8 @@ def _targets(ctx, now):
     recent = {k: v for k, v in (ctx.store.get(RECENT_KEY, {}) or {}).items()
               if _when(v) is not None and now - _when(v) <= datetime.timedelta(days=RECENT_HOLD_DAYS)}
     rows = sorted(ctx.store.nfo_items() or [],
-                  key=lambda r: (r.get("redownload") is not None, r.get("redownload") or 0, r.get("path") or ""))
+                  key=lambda r: (r.get("redownload") is not None, r.get("redownload") or 0, r.get("kind") != "movie",
+                                 r.get("path") or ""))
     waits = ctx.store.get(SHOWS_WAIT_KEY, {}) or {}
     waiting = set(waits.get("shows") or ()) & {_target_of(r.get("path") or "") for r in rows}
     items, chosen = {}, []
@@ -1199,7 +1207,7 @@ def _targets(ctx, now):
                 del recent[key]                          # the writer has it
         own = []
         for it in _items(target, doc):
-            if any(f"{target}|{u}" in recent for u in _record_units(it, doc)):
+            if tuple(it["_where"]) in flying or any(f"{target}|{u}" in recent for u in _record_units(it, doc)):
                 continue
             items[it["id"]] = it
             own.append(it)
@@ -1209,7 +1217,7 @@ def _targets(ctx, now):
     ctx.store.put(RECENT_KEY, recent)
     _log_waiting(ctx, waits, waiting, now)
     found = backfill_targets(chosen, now, SEARCH_JOB_MAX)
-    if not found:
+    if not found and not flying:                         # what is out may still ask for more: a film's shorter titles
         ctx.store.put(SCAN_IDLE_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))
     for t in found:
         t["where"] = items[t["id"]]["_where"]
@@ -1254,13 +1262,40 @@ def _live(ctx, now, acc):
             ctx.store.put(LIVE_RESULTS_KEY, (ctx.store.get(LIVE_RESULTS_KEY, []) or []) + failed)
 
 
+def _send_next(ctx, jobs, now) -> bool:
+    """One more search job to the worker, of targets no job still out asks for. False when there is nothing to ask."""
+    from . import check
+    flying = {tuple(w) for j in jobs.values() if not j.get("saved") for ws in (j.get("queries") or {}).values() for w in ws}
+    targets = _short_targets(ctx, now, flying)
+    targets = by_name(targets + _targets(ctx, now, flying))
+    built = search_jobs(targets, lambda: check.new_job_id("srch"))
+    if not built:
+        return False
+    job = built[0]
+    asked = {it["query"] for it in job["items"]}
+    queries = {}
+    for t in targets:
+        q = query_for(t)
+        if q in asked and t["where"] not in queries.setdefault(q, []):
+            queries[q].append(t["where"])
+    check.put_job(ctx, job)
+    jobs[job["id"]] = {"at": check._iso(now), "queries": queries}
+    ctx.store.put(SEARCH_JOBS_KEY, jobs)
+    waiting = ctx.store.get(SHORT_KEY, {}) or {}
+    for t in targets:
+        if t.get("short") in waiting and query_for(t) in asked:
+            waiting[t["short"]]["asked"].append(query_for(t))
+    ctx.store.put(SHORT_KEY, waiting)
+    return True
+
+
 def tick(ctx) -> float:
     from . import check
     if ctx.streaming():
         return check.STREAM_WAIT_S
     now = check.now_of(ctx)
     jobs = ctx.store.get(SEARCH_JOBS_KEY, {}) or {}
-    acc = {}
+    acc, back = {}, False
     for jid, job in list(jobs.items()):
         if job.get("saved"):
             continue
@@ -1269,32 +1304,17 @@ def tick(ctx) -> float:
             continue
         if check.save_tried(ctx, jid, job, lambda: _save_search(ctx, job, result, now, acc)):
             check.result_saved(ctx, now)
+            back = True
         ctx.store.put(SEARCH_JOBS_KEY, jobs)
     check.finish_saved(ctx, SEARCH_JOBS_KEY, jobs)
     _live(ctx, now, acc)
     _flush(ctx, acc, now)
     if check.drop_stale_and_watch(ctx, SEARCH_JOBS_KEY, jobs, now):
         ctx.store.put(SEARCH_JOBS_KEY, jobs)
-    if not any(not j.get("saved") for j in jobs.values()):
-        targets = _short_targets(ctx, now)
-        targets = by_name(targets + _targets(ctx, now))
-        built = search_jobs(targets, lambda: check.new_job_id("srch"))
-        if built:
-            job = built[0]
-            asked = {it["query"] for it in job["items"]}
-            queries = {}
-            for t in targets:
-                q = query_for(t)
-                if q in asked and t["where"] not in queries.setdefault(q, []):
-                    queries[q].append(t["where"])
-            check.put_job(ctx, job)
-            jobs[job["id"]] = {"at": check._iso(now), "queries": queries}
-            ctx.store.put(SEARCH_JOBS_KEY, jobs)
-            waiting = ctx.store.get(SHORT_KEY, {}) or {}
-            for t in targets:
-                if t.get("short") in waiting and query_for(t) in asked:
-                    waiting[t["short"]]["asked"].append(query_for(t))
-            ctx.store.put(SHORT_KEY, waiting)
+    # Filled up when a job is back, or none is out: with jobs out and none back, the library was just read for them.
+    if back or all(j.get("saved") for j in jobs.values()):
+        while sum(1 for j in jobs.values() if not j.get("saved")) < SEARCH_JOBS_OUT and _send_next(ctx, jobs, now):
+            pass
     return SEARCH_TICK_S
 
 
