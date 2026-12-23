@@ -135,10 +135,14 @@ The same `<links>` and `<history>`, plus seasons. The unit is the video **file**
 - A missing episode has `on_nas="false"` and empty `file`, `size` and `mtime`. One the episode list is
   unsure of is `missing="unconfirmed"` and is kept out of the counts until confirmed; fix it by hand
   if it is wrong, and Magnet keeps what you set. `missing="offloaded"` is off the NAS on purpose: never
-  counted as missing, its links kept. Only an empty `missing` counts. An offloaded film's `<version>` says
+  counted as missing, its links kept. Only an empty `missing` counts. One of a file that was here keeps that
+  file's quality and release name; one that never was here has its season's most common quality. An offloaded film's `<version>` says
   `on_nas="false"`, which is written only then.
 - A missing episode's `<quality>` is what it should come as: the most common in its season on the NAS, else in
   the show. An upscale counts as its source.
+- What puts missing episodes in doubt (`unconfirmed`): a file the list doesn't have, or one whose name and Plex
+  don't say which episode it is (the whole show; among the specials, only those), a merged cut (its season), a
+  special version of a show with no `wanted`, and an episode Sonarr has a file for that isn't in the .nfo yet.
 - `<magnet cuts="kept">` marks a show kept as merged cuts: none of its episodes is looked for. `<magnet
   wanted="S01">` (the `covers` grammar) says which episodes are meant to be here; others are not missing. Both
   are written only when set.

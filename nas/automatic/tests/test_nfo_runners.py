@@ -1282,6 +1282,34 @@ class SearchRunnerTest(SearchFixture):
         self.assertEqual([t["where"][:2] for t in search._targets(self.ctx, NOW)],
                          [[SHOW, "S01"], [first, "S01E01"], [first, "S01E02"]])
 
+    def test_while_only_missing_episodes_are_due_only_their_shows_are_read(self):
+        self.season_of_two()
+        for e in self.eps:
+            e.covered_by, e.search = "L1", Search(last=ago(days=1), result="none", next=NOW.replace(year=NOW.year + 1).isoformat(), rules=RULES)
+        gaps = f"{SHOW} With Gaps"
+        missing = [Episode(key=f"S01E0{n}", on_nas=False, quality=Quality(resolution="1080p")) for n in (1, 2, 3)]
+        self.ctx.docs[gaps] = ShowDoc(title="With Gaps", ids=[UniqueId("tvdb", "2")], seasons=[Season(number=1, episodes=missing)])
+        self.ctx.store.items.append({"path": gaps + "/tvshow.nfo", "kind": "show", "redownload": 0,
+                                     "missing": json.dumps({"n": 3, "linked": 0})})
+        read, real = [], self.ctx.read
+        self.ctx.read = lambda t: read.append(t) or real(t)
+
+        def look(minutes):
+            read.clear()
+            got = search._targets(self.ctx, NOW + datetime.timedelta(minutes=minutes))
+            return [t["where"][1] for t in got], sorted(set(read))
+        with mock.patch.object(search, "SEARCH_JOB_MAX", 1):
+            self.assertEqual(look(0), (["S01E01"], [SHOW, gaps]))
+            self.assertEqual(look(5), (["S01E01"], [gaps]), "nothing else was due a moment ago")
+            self.eps[0].search = None
+            self.assertEqual(look(61), (["S01"], [SHOW]), "what is on the NAS still comes first, within the hour")
+            self.eps[0].search = self.eps[1].search
+            self.assertEqual(look(62)[1], [SHOW, gaps])
+            for e in missing:
+                e.covered_by = "L2"
+            self.assertEqual(look(63), ([], [gaps]))
+            self.assertEqual(look(64), ([], [SHOW, gaps]), "none left: the whole library is looked at again")
+
     def test_backfill_idles_for_an_hour_when_nothing_is_due(self):
         self.ctx.docs[MOVIE] = movie_doc(search_state=Search(last=ago(days=1), result="matched", rules=RULES), redownload=90)
         self.ctx.store.items = [{"path": MOVIE + "/movie.nfo", "kind": "movie", "redownload": 90, "reason": ""}]

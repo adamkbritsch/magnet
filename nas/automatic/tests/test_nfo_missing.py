@@ -64,6 +64,14 @@ class Missing(unittest.TestCase):
         self.index(f"{AUTO}/Example Show", 0)                # the lists count a show's missing in one of its folders
         self.assertEqual([m["show"] for m in self.missing()], ["Example Show"])
 
+    def test_a_show_whose_two_folders_each_miss_something_is_one_row(self):
+        for path, n, linked, size in ((f"{TV}/Example Show", 3, 0, 0), (f"{AUTO}/Example Show (2009)", 1, 1, 700), (f"{TV}/B Show", 2, 0, 0)):
+            self.index(path, n, linked, size)
+        for path in (f"{TV}/Example Show", f"{AUTO}/Example Show (2009)"):
+            self.store.nfo_ids_set(path, ["tvdb://100001"])
+        self.assertEqual([(m["show"], m["missing_real"], m["with_links"], m["est_bytes"]) for m in self.missing()],
+                         [("Example Show", 4, 1, 700), ("B Show", 2, 0, 0)])
+
 
 if __name__ == "__main__":
     unittest.main()

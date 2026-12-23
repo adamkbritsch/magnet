@@ -12,13 +12,15 @@ from ..sonarr import SonarrError
 from ..sorter import _is_automated_folder
 from . import queue
 from .doc import NfoUnreadable, render
-from .episodes import EpisodeList, Held, Listed, ListUnavailable, _numbers, align, apply_list, from_sonarr, from_tvmaze
+from .episodes import (EpisodeList, Held, Listed, ListUnavailable, _numbers, align, apply_list, from_sonarr,
+                       from_tvmaze, unnumbered)
 from .units import key_parts
 
 CHECK_EVERY_DAYS = 7
 PER_TICK = 20                   # shows refreshed in one tick
 RETRY_S = 3600                  # after a source that could not answer
 DAY_S = 86400
+AIRED_S = 2 * DAY_S             # an air date this far back is over everywhere; the clock here is UTC
 OFFLOADED = "-offloaded"        # a TV root of shows that are off the NAS on purpose
 LOGGED_KEY = "nfo.lists.logged"     # {source: when its last failure was logged}
 
@@ -89,21 +91,22 @@ class Lists:
         """Bring the show's entries off the NAS in line with its list, what was set by hand first."""
         target = target.rstrip("/")
         row = self.store.nfo_list(target)
+        pins = self._pin(target, doc, row)      # before anything can go wrong: saved() takes this doc as Magnet's own
         away = self._away(target)
         others = {} if away or doc.cuts else self._others(target, doc)
         if others is None:
             return                              # what another folder of the show holds is unknown
-        pins = self._pin(target, doc, row, others.values())
+        pins = self._unpin(target, pins, others.values())
         fetched = bool(row and row["fetched"])
         if not (fetched or away or doc.cuts):
             return                              # not asked for yet
         was = doc.episode_list
-        apply_list(doc, self._list(row) if fetched else None, time.strftime("%Y-%m-%d", time.gmtime(self.ctx.clock())),
+        apply_list(doc, self._list(row) if fetched else None, time.strftime("%Y-%m-%d", time.gmtime(self.ctx.clock() - AIRED_S)),
                    pins, tuple(others.values()), self._carries(target, others), away)
         if not fetched:
             doc.episode_list = was
 
-    def _pin(self, target, doc, row, others):
+    def _pin(self, target, doc, row):
         """An entry off the NAS that says other than what Magnet wrote last was set by hand: that stays until its
         episode lands. ("offloaded" is a state of its own, which apply_list keeps.)"""
         if row is None:
@@ -113,8 +116,14 @@ class Lists:
         for key, missing in _off(doc).items():
             if missing != "offloaded" and key in derived and missing != derived[key]:
                 now[key] = missing
-        present = {n for d in (doc, *others) for e in _here(d) for n in _numbers(e.key)}
-        now = {k: v for k, v in now.items() if not _numbers(k) or not _numbers(k) <= present}
+        if now != pins:
+            self.store.nfo_list_set(target, pins=json.dumps(now))
+        return self._unpin(target, now, (doc,))
+
+    def _unpin(self, target, pins, docs):
+        """What stays set by hand: not what has landed in one of these folders."""
+        present = {n for d in docs for e in _here(d) for n in _numbers(e.key)}
+        now = {k: v for k, v in pins.items() if not _numbers(k) or not _numbers(k) <= present}
         if now != pins:
             self.store.nfo_list_set(target, pins=json.dumps(now))
         return now
@@ -135,8 +144,9 @@ class Lists:
         if row and row["body"]:
             body = json.loads(row["body"])
             known = {n for k in [e["key"] for e in body["episodes"]] + body["held"] for n in _numbers(k)}
-            if row["due"] == row["fetched"] + self.every_s and any(
-                    n not in known for e in _here(doc) for n in _numbers(e.key)):
+            if row["due"] == row["fetched"] + self.every_s and (
+                    any(n not in known for e in _here(doc) for n in _numbers(e.key))
+                    or any(e.file not in body["unnumbered"] for e in unnumbered(doc))):
                 self.store.nfo_list_set(target, due=row["fetched"] + DAY_S)
         if wrote:
             for t in self.siblings(target, doc):
@@ -147,15 +157,13 @@ class Lists:
         return next((r for r in self.ctx.roots().tv if target.startswith(r + "/")), "")
 
     def siblings(self, target, doc):
-        """The folders of the same show under the other TV roots, by its TVDB id (its IMDb id when it has none)."""
-        tvdb, imdb = _id(doc, "tvdb"), _id(doc, "imdb")
-        ids = [f"tvdb://{tvdb}"] if tvdb else [f"imdb://{imdb}"] if imdb else []
-        root = self._root(target)
-        return tuple(t for t in self.store.nfo_ids_elsewhere(ids, target)
-                     if self._root(t) not in ("", root) and self.store.nfo_item(t))
+        """The show's other folders under the TV roots, by its TVDB and IMDb ids; its special versions' too."""
+        ids = [f"{kind}://{_id(doc, kind)}" for kind in ("tvdb", "imdb") if _id(doc, kind)]
+        return tuple(t for t in self.store.nfo_ids_elsewhere(ids, target) if self._root(t) and self.store.nfo_item(t))
 
     def _others(self, target, doc):
-        """{folder: its document} of the siblings; None when one can't be read."""
+        """{folder: its document} of the show's other folders that hold the same version of it; None when one can't
+        be read."""
         out = {}
         for t in self.siblings(target, doc):
             try:
@@ -164,7 +172,7 @@ class Lists:
                 return None
             if out[t] is None:
                 return None
-        return out
+        return {t: d for t, d in out.items() if d.edition == doc.edition}
 
     def _away(self, target):
         """Off the NAS on purpose, or on its way back: nothing of it is missing."""
@@ -250,14 +258,17 @@ class Lists:
                 self._later(target)             # Sonarr has only just added it
                 return False
             lst = None
-        held = [h for t, d in {target: doc, **others}.items() for h in self._held(t, d)]
+        docs = {target: doc, **others}
+        held = [h for t, d in docs.items() for h in self._held(t, d)]
+        loose = {f"{t}/{e.file}": e.file for t, d in docs.items() for e in unnumbered(d)}
+        at = {h.key: loose[h.file] for h in held if h.file in loose}
         body = ""
         if lst is not None:
-            rows = [replace(r, file=self.ctx.paths.from_sonarr(r.file) or "" if r.file else "") for r in lst.episodes]
+            rows = [replace(r, file=r.file and (self.ctx.paths.from_sonarr(r.file) or r.file)) for r in lst.episodes]
             lst = align(replace(lst, episodes=tuple(rows)), held)
             body = json.dumps({"fetched": lst.fetched, "usual_runtime": lst.usual_runtime,
-                               "episodes": [{**asdict(r), "file": ""} for r in lst.episodes],
-                               "held": sorted({h.key for h in held})})
+                               "episodes": [{**asdict(r), "file": at.get(r.key, "")} for r in lst.episodes],
+                               "held": sorted({h.key for h in held}), "unnumbered": sorted(loose.values())})
         self.store.nfo_list_set(target, source=lst.source if lst else "none", fetched=now, due=now + self.every_s, body=body)
         self.store.nfo_enqueue(*queue.episodes(target, f"list@{now}"))
         return True
@@ -281,4 +292,7 @@ class Lists:
                 p = next((p for p in said if n is not None and p[:2] == (season, n)),
                          said[0] if len(said) == 1 and len(numbers or (1,)) == 1 else (None, None, "", ""))
                 out.append(Held(None if day else season, n, day or "", p[2], p[3], file))
+        for e in unnumbered(doc):               # its name doesn't say which it is; Plex may
+            file = f"{target}/{e.file}"
+            out += [Held(p[0], p[1], "", p[2], p[3], file) for p in plex.get(file) or () if None not in p[:2]]
         return out

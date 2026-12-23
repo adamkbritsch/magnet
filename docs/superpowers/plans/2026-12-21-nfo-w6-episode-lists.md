@@ -63,6 +63,14 @@ These come from the design and master plan as they stand now. Where an older lin
 7. A show's ids are already indexed (`nfo_ids`), so `siblings` uses that table and no column is added for them.
 8. Refreshing waits altogether while someone streams: Sonarr is frozen then, and the rows it makes wait too.
 
+## Changes after the review (2026-12-22)
+
+- A file the list doesn't have puts the whole show in doubt, not only its season: the two may split the seasons in
+  different places. Only a special keeps the doubt to the specials.
+- Most files have no release name, so an entry this work made is told by having no trace of a file at all (release,
+  source release, or anything Plex measured); every other entry keeps its quality.
+- Files whose names number no episode count as what Plex says they are; when Plex doesn't, the show is in doubt.
+
 ## Review Focus
 
 1. A numbering-order mismatch (aired vs DVD vs absolute) faking missing episodes. In a season where any NAS file's key is not on the list, that season's missing entries are `unconfirmed`. Test: Task 3 `test_a_season_with_an_unlisted_nas_key_marks_its_missing_unconfirmed`.

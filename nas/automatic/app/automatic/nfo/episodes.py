@@ -10,9 +10,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import date, datetime, timezone
 
+from .constants import is_extra_video, is_extras_dir
 from .doc import Episode, Quality, Season
 from .match import match
 from .release import parse_release
@@ -24,9 +25,11 @@ TVMAZE_KINDS = {"regular": "regular", "significant_special": "special", "insigni
 # What a release can match of a season's files; the rest is each file's own.
 TARGET_ATTRS = ("resolution", "source", "source_from", "hdr", "dv", "codec", "bitdepth", "fps", "scan", "audio",
                 "channels", "atmos", "language")
+MEASURED_ATTRS = tuple(f.name for f in fields(Quality) if f.name not in TARGET_ATTRS)   # only a file here had these
 CUT_NAMED, CUT_UNNAMED = 1.5, 1.25      # longer than its listed episodes by this: a file holds others too
 # A title that says only which number it is, or that there is none yet.
 NO_TITLE = re.compile(r"(?:episode|ep|part|chapter)?\d*|tba|tbd")
+SPECIALS_DIR = re.compile(r"(?i)specials?|season[\s._-]*0+")
 
 
 class ListUnavailable(Exception):
@@ -46,7 +49,7 @@ class Listed:
     kind: str                       # regular | special | extra (a short one: never counted)
     confirmed: bool
     listed: str = ""                # the source's own number, when key is another
-    file: str = ""                  # the path Sonarr has for it
+    file: str = ""                  # the path Sonarr has for it; once kept, the file here whose name doesn't number it
 
 
 @dataclass(frozen=True)
@@ -196,43 +199,61 @@ def _same_episode(h, row):
 def align(lst, held):
     """The list with each row's key in Plex's order, which the .nfo's keys follow. A row is a file's episode when
     Sonarr's own record says so, else when title and air date do, else by its number while nothing speaks against
-    it. A row no file holds keeps its number, unless a file has that number: then only its air date names it, and
-    it is unsure."""
+    it, else when the two are alone on their air date. A row no file holds keeps its number, unless a file has that
+    number: then only its air date names it, and it is unsure, as it is when Sonarr has a file for it."""
     rows, held = lst.episodes, tuple(held)
     if not held:
         return lst
+    titles = [_plain(r.title) for r in rows]
     by_number = {(r.season, r.number): i for i, r in enumerate(rows) if r.number is not None}
-    by_date = {r.aired: i for i, r in enumerate(rows) if r.aired}
+    by_date, by_title = {}, {}
+    for i, r in enumerate(rows):
+        if r.aired:
+            by_date.setdefault(r.aired, []).append(i)
+        if titles[i]:
+            by_title.setdefault(titles[i], []).append(i)
     at = {}                                             # row -> the key it sits at
 
     def own(h):
-        return by_date.get(h.date) if h.date else by_number.get((h.season, h.number))
+        return by_date.get(h.date, [None])[-1] if h.date else by_number.get((h.season, h.number))
 
     def free(i, h):
         return at.get(i, h.key) == h.key                # two copies of one episode are both it
     files = {}
     for h in held:
         files.setdefault(h.file, []).append(h)
-    left = [h for h in held if not any(r.file == h.file for r in rows)]
+    placed = set()                                      # (file, key) of what Sonarr's own record places
     for i, r in enumerate(rows):
         if r.file in files:
-            at[i] = next((h for h in files[r.file] if own(h) == i), files[r.file][0]).key
+            h = next((h for h in files[r.file] if own(h) == i), files[r.file][0])
+            at[i] = h.key
+            placed.add((h.file, h.key))
     unsure = []
-    for h in left:                                      # what a title settles comes before a bare number
+    for h in held:                                      # what a title settles comes before a bare number
+        if (h.file, h.key) in placed:
+            continue
         i, title = own(h), _plain(h.title)
-        if i is not None and title and _plain(rows[i].title) == title and free(i, h):
+        if i is not None and title and titles[i] == title and free(i, h):
             at[i] = h.key
             continue
-        named = [j for j, r in enumerate(rows) if title and j != i and _plain(r.title) == title
-                 and _close(h.aired, r.aired) and free(j, h)]
+        same_day = i is not None and _close(h.aired, rows[i].aired)
+        named = [j for j in by_title.get(title, ()) if j != i and _close(h.aired, rows[j].aired) and free(j, h)
+                 and not (rows[j].kind == "extra" and same_day)]
         if len(named) == 1:
             at[named[0]] = h.key
         else:
             unsure.append(h)
+    lost = {}                                           # air date -> the files still without an episode
     for h in unsure:
         i = own(h)
         if i is not None and free(i, h) and _same_episode(h, rows[i]) is not False:
             at[i] = h.key
+        elif h.aired:
+            lost.setdefault(h.aired, []).append(h)
+    for day, alone in lost.items():                     # another language's titles, another split into seasons
+        left = [i for i in by_date.get(day, ()) if i not in at and rows[i].kind != "extra"]
+        if len(alone) == len(left) == 1:
+            at[left[0]] = alone[0].key
     numbers = {(h.season, h.number) for h in held}
     daily = all(h.date for h in held)
     out = []
@@ -240,7 +261,8 @@ def align(lst, held):
         key, sure = at.get(i), r.confirmed
         if key is None:
             taken = r.number is not None and (r.season, r.number) in numbers
-            key, sure = (r.aired, sure and not taken) if daily or taken else (r.key, sure)
+            sure = sure and not taken and not r.file    # with a file, it is here: the .nfo just doesn't have it yet
+            key = r.aired if daily or taken else r.key
         if key:
             out.append(replace(r, key=key, confirmed=sure, listed=r.key if r.number is not None and key != r.key else ""))
     return replace(lst, episodes=tuple(out))
@@ -267,8 +289,20 @@ def _entries(doc):
 
 
 def _made_here(e):
-    """An entry this module made: a file that was on the NAS keeps its release's name."""
-    return not e.on_nas and not e.release
+    """An entry this module made. One of a file that was on the NAS has its release's name, what it was made from, or
+    something Plex measured, and stays as that file left it."""
+    return not (e.on_nas or e.release or e.made_from or any(getattr(e.quality, a) for a in MEASURED_ATTRS))
+
+
+def unnumbered(doc):
+    """The files here whose name numbers no episode, though neither it nor its folder says it's an extra: each may
+    be any episode."""
+    return [e for e in doc.extras if e.on_nas and not e.key and not is_extra_video(e.file)
+            and not any(is_extras_dir(d) for d in e.file.split("/")[:-1])]
+
+
+def _among_specials(e):
+    return any(SPECIALS_DIR.fullmatch(d) for d in e.file.split("/")[:-1])
 
 
 def _holds_more(e, rows):
@@ -316,15 +350,16 @@ def _describe(e, rows, target=None):
 def apply_list(doc, lst, today, pins=None, others=(), carries=True, away=False):
     """Bring a show's entries off the NAS in line with its episode list; the files' own entries keep all they
     have. `others` are the same show's documents in the other TV roots; only the one that `carries` them has the
-    missing entries. away: the show is offloaded, or on its way back, so nothing of it is missing."""
+    missing entries, beside what each still says of its own files that are gone. away: the show is offloaded, or
+    on its way back, so nothing of it is missing."""
     doc.episode_list = lst.source if lst else "none"
-    if doc.cuts:
-        for s in doc.seasons:
-            s.episodes = [e for e in s.episodes if not _made_here(e)]
-    elif away:
+    if away:
         for e in _entries(doc):
             if not e.on_nas:
                 e.missing = "offloaded"
+    elif doc.cuts:
+        for s in doc.seasons:
+            s.episodes = [e for e in s.episodes if not _made_here(e)]
     elif lst is None:
         return
     else:
@@ -351,10 +386,26 @@ def _apply(doc, lst, today, pins, others, carries):
     for e in _entries(doc) + doc.extras:
         if e.on_nas and listed(e.key):
             _describe(e, listed(e.key))
+    at = {}                                         # a file whose name numbers nothing -> its rows, by Plex's numbers
+    for r in lst.episodes:
+        if r.file:
+            at.setdefault(r.file, []).append(r)
+    loose = [e for d in (doc, *others) for e in unnumbered(d)]
     present = {n for d in (doc, *others) for e in _entries(d) + d.extras
-               if e.on_nas or e.missing == "offloaded" and d is not doc for n in _numbers(e.key)}
-    doubt = {_order_of(n) for e in held for n in _numbers(e.key) if n not in rows}
+               if e.on_nas or e.missing == "offloaded" and d is not doc and not _made_here(e) for n in _numbers(e.key)}
+    present |= {n for e in loose for r in at.get(e.file, ()) for n in _numbers(r.key)}
+    # What a file of the other folders was, stays there: one entry is enough.
+    elsewhere = {n for d in others for e in _entries(d) if not (e.on_nas or _made_here(e)) for n in _numbers(e.key)}
+
+    # A file the list doesn't have may be any of its episodes, split into seasons another way; among the specials,
+    # one of those. A merged cut holds some more of its own season.
+    off_list = {_order_of(n) if isinstance(n, tuple) else None for e in held for n in _numbers(e.key) if n not in rows}
+    off_list |= {0 if _among_specials(e) else None for e in loose if e.file not in at}
+    doubt = off_list & {0}
     doubt |= {n[0] if isinstance(n, tuple) else 0 for e in held if _holds_more(e, listed(e.key)) for n in _numbers(e.key)}
+    doubt |= {r.season if _order_of(n) else 0 for e in loose if _holds_more(e, at.get(e.file, ())) for r in at.get(e.file, ())
+              for n in _numbers(r.key)}
+    unsure = bool(off_list - {0}) or bool(doc.edition and not doc.wanted)
 
     # What should be here and isn't, by episode.
     def wanted(r):
@@ -366,7 +417,7 @@ def _apply(doc, lst, today, pins, others, carries):
         if key in pins:
             return pins[key]
         ns = _numbers(key)
-        sure = ns and all(n in gone and gone[n].kind != "extra" and gone[n].confirmed and _order_of(n) not in doubt
+        sure = ns and not unsure and all(n in gone and gone[n].kind != "extra" and gone[n].confirmed and _order_of(n) not in doubt
                           for n in ns)
         return "" if sure else "unconfirmed"
 
@@ -375,11 +426,11 @@ def _apply(doc, lst, today, pins, others, carries):
         if e.on_nas:
             return True
         if ns and ns <= present:
-            return False                            # it landed, here or in the other root
-        if e.missing == "offloaded":
+            return False                            # it landed, here or in another folder
+        if not _made_here(e):
             return True
-        return carries and not (_made_here(e) and ns and all(n in rows and (n not in gone or gone[n].kind == "extra")
-                                                             for n in ns))
+        return carries and not (ns and ns <= elsewhere) and not (
+            ns and all(n in rows and (n not in gone or gone[n].kind == "extra") for n in ns))
     for s in doc.seasons:
         s.episodes = [e for e in s.episodes if stays(e)]
     off = [e for e in _entries(doc) if not e.on_nas]
@@ -397,13 +448,13 @@ def _apply(doc, lst, today, pins, others, carries):
     for e in off:
         if listed(e.key):
             _describe(e, listed(e.key), target(season_of(e.key)) if _made_here(e) else None)
-        if e.missing != "offloaded":
+        if e.missing != "offloaded" or _made_here(e):       # what never was here wasn't offloaded either
             e.missing = value(e.key)
     have = {n for e in off for n in _numbers(e.key)}
     old = {e.key: e for e in doc.extras if not e.on_nas}
     doc.extras = [e for e in doc.extras if e.on_nas]
     for n, r in gone.items():
-        if n in have or not carries:
+        if n in have or n in elsewhere or not carries:
             continue
         e = old.get(r.key) or Episode(key=r.key, on_nas=False)
         _describe(e, rows[n], target(season_of(r.key)))

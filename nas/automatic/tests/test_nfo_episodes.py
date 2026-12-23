@@ -1,8 +1,10 @@
 """A show's real episodes: from Sonarr or TVmaze, in Plex's order, and applied to its tvshow.nfo
 (made-up titles only)."""
+import datetime
 import json
 import os
 import unittest
+from dataclasses import replace
 
 from automatic.nfo.doc import Episode, MadeFrom, Quality, Season, ShowDoc, derive
 from automatic.nfo.episodes import (EpisodeList, Held, Listed, ListUnavailable, TVMaze, align, apply_list, from_sonarr,
@@ -190,7 +192,8 @@ class Align(unittest.TestCase):
         got = align(listing(row("S01E01", "Alpha", "2010-01-04", file=f), row("S01E02", "Bravo", "2010-01-04", file=f),
                             row("S01E03", "Charlie", "2010-01-11", file="gone.mkv")),
                     [on_nas("S01E01", "Alpha and Bravo", "2010-01-04", file=f)])
-        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E01", "S01E02", True), ("S01E03", "", True)])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E01", "S01E02", True), ("S01E03", "", False)],
+                         "Sonarr has a file for the last one that isn't in the .nfo")
 
     def test_without_plexs_titles_the_number_decides(self):
         got = align(listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Episode 2", "")),
@@ -223,12 +226,64 @@ HD = Quality.from_release(parse_release("Example.Show.S01E01.1080p.BluRay.x264.D
 WEB = Quality.from_release(parse_release("Example.Show.S01E01.720p.WEB-DL.H.264.AAC2.0-GRP"))
 
 
+class AlignSplits(unittest.TestCase):
+    """The same episodes, split into seasons another way than the source has them (the review of 12-22)."""
+    def keys(self, lst):
+        return [(e.key, e.listed, e.confirmed) for e in lst.episodes]
+
+    def week(self, n):
+        return (datetime.date(2010, 1, 4) + datetime.timedelta(weeks=n)).isoformat()
+
+    def test_one_long_season_on_the_nas_is_the_lists_two_by_their_dates(self):
+        listed = [row(f"S0{1 + n // 3}E0{n % 3 + 1}", f"Listed {n}", self.week(n)) for n in range(6)]
+        files = [on_nas(f"S01E0{n + 1}", f"Translated {n}", self.week(n)) for n in range(6)]
+        self.assertEqual(self.keys(align(listing(*listed), files)),
+                         [("S01E01", "", True), ("S01E02", "", True), ("S01E03", "", True),
+                          ("S01E04", "S02E01", True), ("S01E05", "S02E02", True), ("S01E06", "S02E03", True)])
+
+    def test_two_seasons_on_the_nas_are_the_lists_one_by_their_dates(self):
+        listed = [row(f"S01E0{n + 1}", f"Listed {n}", self.week(n)) for n in range(4)]
+        files = [on_nas(f"S0{1 + n // 2}E0{n % 2 + 1}", f"Translated {n}", self.week(n)) for n in range(4)]
+        self.assertEqual([k for k, _, _ in self.keys(align(listing(*listed), files))], ["S01E01", "S01E02", "S02E01", "S02E02"])
+
+    def test_a_date_two_episodes_share_places_neither(self):
+        got = align(listing(row("S01E01", "A", self.week(0)), row("S02E01", "B", self.week(1)), row("S02E02", "C", self.week(1))),
+                    [on_nas("S01E01", "A", self.week(0)), on_nas("S01E02", "Translated", self.week(1))])
+        self.assertEqual([k for k, _, _ in self.keys(got)], ["S01E01", "S02E01", "S02E02"])
+
+    def test_a_date_never_places_a_file_at_a_short_extra(self):
+        got = align(listing(row("S01E01", "A", self.week(0)), row("S00E01", "Recap", self.week(1), kind="extra")),
+                    [on_nas("S01E01", "A", self.week(0)), on_nas("S01E02", "Another", self.week(1))])
+        self.assertEqual([k for k, _, _ in self.keys(got)], ["S01E01", "S00E01"])
+
+    def test_a_short_extra_of_the_same_name_and_day_takes_no_files_own_episode(self):
+        got = align(listing(row("S01E01", "Part One of the Pilot", self.week(0)), row("S00E01", "Pilot", self.week(0), kind="extra")),
+                    [on_nas("S01E01", "Pilot", self.week(0))])
+        self.assertEqual([k for k, _, _ in self.keys(got)], ["S01E01", "S00E01"])
+
+    def test_the_second_episode_of_a_file_sonarr_ties_to_its_first_is_placed_too(self):
+        two = [on_nas("S01E02", file="two.mkv"), on_nas("S01E03", file="two.mkv")]
+        got = align(listing(row("S01E01", "A", self.week(0)), row("S01E02", "B", self.week(1), file="two.mkv"),
+                            row("S01E03", "C", self.week(2))), [on_nas("S01E01"), *two])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", True), ("S01E03", "", True)])
+
+    def test_an_episode_sonarr_has_a_file_for_is_never_surely_missing(self):
+        got = align(listing(row("S01E01"), row("S01E02", file="waits for Plex.mkv"), row("S01E03")), [on_nas("S01E01")])
+        self.assertEqual(self.keys(got), [("S01E01", "", True), ("S01E02", "", False), ("S01E03", "", True)])
+
+
 def ep(key, quality=HD, on_nas=True, file=None, **kw):
     if on_nas and file is None:
         file = f"Season {key[1:3]}/Example Show - {key} [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+    if not on_nas and not kw.get("release") and not kw.get("made_from"):
+        quality = replace(quality, group="")            # an entry made from a list has no file's release group
     base = dict(key=key, on_nas=on_nas, file=file or "", size=500 if on_nas else None, quality=quality,
                 release="Example.Show.1080p.BluRay.x264.DTS.5.1-GRP" if on_nas else "")
     return Episode(**{**base, **kw})
+
+
+# What Plex measured of a file: no entry made from a list has a width or a length.
+MEASURED = Quality(resolution="480p", width="720", source="DVDRip", source_from="name", audio_languages="en", runtime="2640")
 
 
 def show(*episodes, extras=(), **kw):
@@ -292,7 +347,13 @@ class Apply(unittest.TestCase):
     def test_a_season_with_an_unlisted_nas_key_marks_its_missing_unconfirmed(self):
         doc = show(ep("S01E01"), ep("S01E09"), ep("S02E01"))
         apply_list(doc, aired("S01E01", "S01E02", "S02E01", "S02E02"), TODAY)
-        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed", "S02E02": ""}, "only that season's order is in doubt")
+        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed", "S02E02": "unconfirmed"},
+                         "it may be any season's episode: the list may split the seasons another way")
+
+    def test_an_unlisted_air_date_puts_the_whole_show_in_doubt(self):
+        doc = show(ep("S01E01"), ep("2011-01-09", file="Example Show - 2011-01-09.mkv"))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed"})
 
     def test_an_unlisted_special_in_a_season_puts_the_specials_in_doubt(self):
         doc = show(ep("S02E00"), ep("S02E01"))
@@ -322,7 +383,7 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.off(doc), {"S01E02-E03": "", "S01E04": ""})
 
     def test_an_episode_offloaded_from_the_other_root_is_not_missing_here(self):
-        manual, auto = show(ep("S01E01")), show(ep("S01E02", on_nas=False, missing="offloaded"))
+        manual, auto = show(ep("S01E01")), show(ep("S01E02", MEASURED, on_nas=False, missing="offloaded"))
         lst = aired("S01E01", "S01E02")
         apply_list(manual, lst, TODAY, others=(auto,))
         apply_list(auto, lst, TODAY, others=(manual,), carries=False)
@@ -425,16 +486,96 @@ class Apply(unittest.TestCase):
         self.assertEqual(self.off(doc), {"S01E03": ""}, "only a file that was here")
 
     def test_a_show_that_is_away_has_nothing_missing(self):
-        doc = show(ep("S01E01", on_nas=False), ep("S01E02", on_nas=False, missing="unconfirmed"), ep("S01E03"))
+        doc = show(ep("S01E01", on_nas=False, release="Example.Show.S01E01-GRP"),
+                   ep("S01E02", on_nas=False, missing="unconfirmed"), ep("S01E03"))
         for lst in (aired("S01E01", "S01E02", "S01E03", "S01E04"), None):
             apply_list(doc, lst, TODAY, away=True)
             self.assertEqual(self.off(doc), {"S01E01": "offloaded", "S01E02": "offloaded"})
 
     def test_an_offloaded_entry_stays_so_until_it_lands(self):
-        doc = show(ep("S01E01"), ep("S01E02", on_nas=False, missing="offloaded"),
-                   ep("S01E09", on_nas=False, missing="offloaded"))
+        doc = show(ep("S01E01"), ep("S01E02", MEASURED, on_nas=False, missing="offloaded"),
+                   ep("S01E09", on_nas=False, missing="offloaded", release="Example.Show.S01E09-GRP"))
         apply_list(doc, aired("S01E01", "S01E02"), TODAY)
         self.assertEqual(self.off(doc), {"S01E02": "offloaded", "S01E09": "offloaded"})
+
+    def test_an_episode_that_was_never_here_is_missing_again_once_its_show_is_back(self):
+        doc = show(ep("S01E01", MEASURED), ep("S01E02", on_nas=False))
+        lst = aired("S01E01", "S01E02")
+        apply_list(doc, lst, TODAY, away=True)
+        self.assertEqual(self.off(doc), {"S01E02": "offloaded"})
+        apply_list(doc, lst, TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": ""})
+
+    # ---- files that were here (the review of 12-22): most have no release name -------------------
+    def test_a_removed_file_with_no_release_name_keeps_its_own_quality(self):
+        doc = show(ep("S01E01"), ep("S01E02", replace(MEASURED), on_nas=False))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual((self.off(doc), self.entry(doc, "S01E02").quality), ({"S01E02": ""}, MEASURED))
+
+    def test_a_whole_show_that_was_removed_keeps_every_quality(self):
+        doc = show(ep("S01E01", replace(MEASURED), on_nas=False), ep("S01E02", replace(MEASURED), on_nas=False))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual([e.quality for e in doc.seasons[0].episodes], [MEASURED, MEASURED])
+
+    def test_a_master_that_was_removed_keeps_what_it_was_made_from(self):
+        made = MadeFrom(release="Example.Show.S01E02.1080p.WEB-DL-GRP", by="Visionary")
+        doc = show(ep("S01E01"), ep("S01E02", WEB, on_nas=False, made_from=made))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual(self.entry(doc, "S01E02").quality, WEB)
+
+    def test_a_merged_cut_show_under_an_offloaded_root_keeps_its_entries(self):
+        doc = show(ep("S01E01", MEASURED, on_nas=False), ep("S01E02", on_nas=False), cuts="kept")
+        apply_list(doc, None, TODAY, away=True)
+        self.assertEqual(self.off(doc), {"S01E01": "offloaded", "S01E02": "offloaded"})
+
+    def test_the_other_folder_keeps_what_was_here_and_the_report_has_it_once(self):
+        was = [ep("S01E02", on_nas=False, release="Example.Show.S01E02-GRP"), ep("S01E08", MEASURED, on_nas=False)]
+        manual, auto = show(ep("S01E01"), ep("S01E02", on_nas=False)), show(*was, ep("S01E03", on_nas=False))
+        lst = aired("S01E01", "S01E02", "S01E03")
+        apply_list(manual, lst, TODAY, others=(auto,))
+        apply_list(auto, lst, TODAY, others=(manual,), carries=False)
+        self.assertEqual((self.off(manual), self.off(auto)), ({"S01E03": ""}, {"S01E02": "", "S01E08": "unconfirmed"}))
+
+    # ---- files whose name numbers no episode -----------------------------------------------------
+    def test_a_file_with_no_number_puts_the_show_in_doubt(self):
+        loose = ep("", file="Season 01/[Group] Example Show - 05 [1080p].mkv")
+        doc = show(ep("S01E01"), extras=[loose])
+        apply_list(doc, aired("S01E01", "S01E02", "S02E01"), TODAY)
+        self.assertEqual((self.off(doc), doc.extras), ({"S01E02": "unconfirmed", "S02E01": "unconfirmed"}, [loose]))
+        other = show(ep("S01E01"))
+        apply_list(other, aired("S01E01", "S01E02"), TODAY, others=(doc,))
+        self.assertEqual(self.off(other), {"S01E02": "unconfirmed"}, "in the show's other folder too")
+
+    def test_an_extra_by_its_folder_or_name_puts_nothing_in_doubt(self):
+        for file in ("Season 01/Featurettes/Making of.mkv", "Season 01/Example Show-trailer.mkv"):
+            doc = show(ep("S01E01"), extras=[ep("", file=file)])
+            apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+            self.assertEqual(self.off(doc), {"S01E02": ""}, file)
+
+    def test_a_file_with_no_number_among_the_specials_puts_only_those_in_doubt(self):
+        for folder in ("Specials", "Season 00"):
+            doc = show(ep("S01E01"), extras=[ep("", file=f"{folder}/Reunion.mkv")])
+            apply_list(doc, aired("S00E01", "S01E01", "S01E02"), TODAY)
+            self.assertEqual(self.off(doc), {"S00E01": "unconfirmed", "S01E02": ""}, folder)
+
+    def test_a_file_with_no_number_is_the_episode_plex_says(self):
+        file = "Season 01/[Group] Example Show - 02 [1080p].mkv"
+        loose = ep("", Quality(resolution="1080p", runtime=str(44 * 60)), file=file)
+        lst = listing(row("S01E01", "A", "2011-01-03"), row("S01E02", "B", "2011-01-10", file=file), row("S01E03", "C", "2011-01-17"))
+        doc = show(ep("S01E01"), extras=[loose])
+        apply_list(doc, lst, TODAY)
+        self.assertEqual(self.off(doc), {"S01E03": ""})
+        loose.quality.runtime = str(130 * 60)
+        apply_list(doc, lst, TODAY)
+        self.assertEqual(self.off(doc), {"S01E03": "unconfirmed"}, "long enough to hold others: a merged cut")
+
+    def test_a_special_version_of_a_show_is_unsure_until_it_says_what_is_wanted(self):
+        doc = show(ep("S01E01"), edition="Extended Episodes")
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed"})
+        doc.wanted = "S01"
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": ""})
 
     def test_only_the_wanted_seasons_can_be_missing(self):
         doc = show(ep("S01E01"), ep("S02E01", on_nas=False), wanted="S01")
@@ -463,7 +604,7 @@ class Apply(unittest.TestCase):
                          [("Alpha", "2011-01-03", "101"), ("Its Own", "2011-01-10", "102")])
 
     def test_derive_lists_the_confirmed_missing_keys(self):
-        doc = show(ep("S01E01"), ep("S02E01"), ep("S02E09"))
+        doc = show(ep("S01E01"), ep("S02E01", file="Season 02/Example Show S02 Film Cut.mkv"))
         apply_list(doc, aired("S01E01", "S01E02", "S01E03", "S02E01", "S02E02"), TODAY)
         derive(doc)
         self.assertEqual((doc.summary.missing, doc.summary.missing_keys), (2, "S01E02, S01E03"))

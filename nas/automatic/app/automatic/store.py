@@ -379,6 +379,9 @@ class Store:
                 self._db.executemany("INSERT OR IGNORE INTO nfo_ids (id, target) VALUES (?,?)",
                                      [(i, target) for i in ids])
 
+    def nfo_ids(self, target):
+        return [r["id"] for r in self._rows("SELECT id FROM nfo_ids WHERE target=? ORDER BY id", (target,))]
+
     def nfo_ids_elsewhere(self, ids, target):
         """The other targets whose .nfo carries any of these ids."""
         if not ids:

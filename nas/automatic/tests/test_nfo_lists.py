@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from dataclasses import replace
 
 from automatic.nfo import queue, search
 from automatic.nfo.doc import Episode, Link, Quality, Season, ShowDoc, UniqueId, read_doc, render
@@ -31,6 +32,7 @@ class FakeSonarr:
 
     def __init__(self):
         self.series, self.episodes, self.calls, self.down = [], {}, [], set()
+        self.files, self.aired = {}, {}         # {(season, number): its file's path}, {(season, number): its air date}
 
     def add(self, id, tvdb, path, *episodes):
         self.series.append({"id": id, "tvdbId": tvdb, "title": "Example Show", "path": path, "runtime": 44})
@@ -43,8 +45,9 @@ class FakeSonarr:
         if path == "series":
             return self.series
         if path == "episodefile":
-            return []
-        return [{"seasonNumber": s, "episodeNumber": n, "title": f"T {s}x{n}", "airDate": "2011-01-03", "runtime": 44}
+            return [{"id": 100 * s + n, "path": f} for (s, n), f in self.files.items()]
+        return [{"seasonNumber": s, "episodeNumber": n, "title": f"T {s}x{n}", "airDate": self.aired.get((s, n), "2011-01-03"),
+                 "runtime": 44, "episodeFileId": 100 * s + n if (s, n) in self.files else 0}
                 for s, n in self.episodes[params["seriesId"]]]
 
 
@@ -76,7 +79,7 @@ class FakePlex:
 
 
 def ep(key, on_nas=True, **kw):
-    return Episode(**{**dict(key=key, on_nas=on_nas, quality=HD, size=500 if on_nas else None,
+    return Episode(**{**dict(key=key, on_nas=on_nas, quality=HD if on_nas else replace(HD, group=""), size=500 if on_nas else None,
                              file=f"Season {key[1:3]}/Example Show - {key} [1080p BluRay x264 DTS 5.1]-GRP.mkv" if on_nas else "",
                              release=f"Example.Show.{key}.1080p.BluRay.x264.DTS.5.1-GRP" if on_nas else ""), **kw})
 
@@ -303,6 +306,40 @@ class Written(Base):
         self.writer.tick()
         self.assertEqual((self.off(), self.counts()["n"]), ({}, 0))
 
+    def test_a_hand_confirmed_entry_survives_while_another_folder_cannot_be_read(self):
+        self.put(SHOW, ep("S01E01"), ep("S01E09"))
+        auto = self.put(f"{AUTO}/Example Show", ep("S01E08"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3)]
+        self.refresh()
+        good = self.doc(auto)
+        with open(self.nfo(auto), "w") as f:
+            f.write("<tvshow><broken")
+        self.edit(SHOW, "S01E02", "")
+        self.store.nfo_enqueue(*queue.mark(SHOW, self.now))
+        self.writer.tick()
+        self.save(auto, good)
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": "", "S01E03": "unconfirmed"})
+
+    def test_a_mark_waits_for_its_shows_first_file(self):
+        new = f"{TV}/New Show"
+        self.store.nfo_enqueue(*queue.mark(new, self.now, wanted="S01"))
+        for days in range(4):                       # its folder isn't there yet
+            self.now += DAY
+            self.writer.tick()
+        os.makedirs(os.path.dirname(self.nfo(new)))
+        self.now += DAY
+        self.writer.tick()                          # there, and empty
+        file = f"{new}/Season 01/Example Show - S01E01 [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+        os.makedirs(os.path.dirname(self.paths.to_host(file)))
+        with open(self.paths.to_host(file), "wb") as f:
+            f.write(b"x")
+        self.now += DAY
+        self.store.nfo_enqueue(*queue.process(new, file, "arrived"))
+        self.writer.tick()
+        self.assertEqual((self.doc(new).wanted, [e.key for e in self.doc(new).seasons[0].episodes]), ("S01", ["S01E01"]))
+
     def test_a_mark_row_sets_wanted_and_cuts(self):
         self.put(SHOW, ep("S01E01"))
         self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (2, 1)]
@@ -321,7 +358,7 @@ class Written(Base):
         def link(i, covers, size, kind):
             return Link(id=f"L{i}", kind=kind, covers=covers, infohash=str(i) * 40, name=name % covers, size=size,
                         status="alive", match="exact", quality=Quality.from_release(parse_release(name % covers)))
-        self.put(SHOW, ep("S01E01"), ep("S02E01"), ep("S02E09"),
+        self.put(SHOW, ep("S01E01"), ep("S02E01", file="Season 02/Example Show S02 Film Cut.mkv"),
                  links=[link(1, "S01", 4000, "season-pack"), link(2, "S01E02", 900, "episode")])
         self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (2, 2), (3, 1)]
         self.refresh()
@@ -363,6 +400,83 @@ class Written(Base):
             self.now += 1
             self.writer.tick()
         self.assertEqual((self.off(), self.pending()), ({}, []), "and the two do not wake each other for ever")
+
+    def test_a_removed_file_with_no_release_name_keeps_its_quality(self):
+        old = Quality(resolution="480p", source="DVDRip", source_from="name")       # Plex never listed it
+        self.put(SHOW, ep("S01E01"), ep("S01E02", quality=old, release=""))
+        file = self.doc().seasons[0].episodes[1].file
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2)]
+        self.refresh()
+        self.store.nfo_enqueue(*queue.removed(SHOW, f"{SHOW}/{file}"))
+        self.refresh()
+        e = self.doc().seasons[0].episodes[1]
+        self.assertEqual((e.on_nas, e.missing, e.quality, e.release),
+                         (False, "", old, "Example Show - S01E02 [1080p BluRay x264 DTS 5.1]-GRP"))
+
+    def test_two_folders_under_one_root_are_one_show(self):
+        self.put(SHOW, ep("S01E01"))
+        second = self.put(f"{TV}/Example Show Season 2", ep("S02E01"))
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (2, 1)]
+        self.refresh()
+        self.assertEqual((self.off(), self.off(second)), ({"S01E02": ""}, {}))
+
+    def test_a_special_version_of_a_show_is_a_show_of_its_own(self):
+        self.put(SHOW, ep("S01E01"))
+        longer = self.put(f"{AUTO}/Example Show Extended", ep("S01E01"), ep("S01E02"), edition="Extended Episodes")
+        self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (1, 3)]
+        self.refresh()
+        self.assertEqual((self.off(), self.off(longer)), ({"S01E02": "", "S01E03": ""}, {"S01E03": "unconfirmed"}))
+
+    def test_a_folder_that_only_knows_the_shows_imdb_id_is_the_same_show(self):
+        self.put(SHOW, ep("S01E01"))
+        auto = self.put(f"{AUTO}/Example Show", ep("S01E02"), tvdb="")
+        for target, ids in ((SHOW, [UniqueId("tvdb", "100001"), UniqueId("imdb", "tt9900001")]), (auto, [UniqueId("imdb", "tt9900001")])):
+            doc = self.doc(target)
+            doc.ids = ids
+            self.save(target, doc)
+            self.store.nfo_ids_set(target, [f"{i.type}://{i.value}" for i in ids])
+        self.assertEqual((self.lists.siblings(SHOW, self.doc()), self.lists.siblings(auto, self.doc(auto))), ((auto,), (SHOW,)))
+
+    def test_files_whose_names_number_nothing_are_what_plex_says(self):
+        loose = [ep("", file=f"Season 01/[Group] Example Show - 0{n} [1080p].mkv", quality=replace(HD, runtime="2640")) for n in (2, 3)]
+        self.put(SHOW, ep("S01E01"), extras=loose)
+        self.tvmaze.shows["100001"] = [(1, n) for n in (1, 2, 3, 4)]
+        self.refresh()
+        self.assertEqual(self.off(), dict.fromkeys(("S01E02", "S01E03", "S01E04"), "unconfirmed"), "Plex says nothing")
+        self.plex.titles = {f"{SHOW}/{e.file}": ((1, n, f"T 1x{n}", "2011-01-03"),) for n, e in zip((2, 3), loose)}
+        self.now += 8 * DAY
+        self.refresh()
+        self.assertEqual((self.off(), [e.file for e in self.doc().extras]), ({"S01E04": ""}, [e.file for e in loose]))
+
+    def test_a_new_file_with_no_number_makes_its_show_due_once(self):
+        self.put(SHOW, ep("S01E01"))
+        self.tvmaze.shows["100001"] = [(1, 1)]
+        self.refresh()
+        doc = self.doc()
+        doc.extras.append(ep("", file="Season 01/[Group] Example Show - 02 [1080p].mkv"))
+        self.save(SHOW, doc)
+        self.now += DAY + 1
+        self.store.nfo_enqueue(*queue.mark(SHOW, self.now))
+        self.writer.tick()
+        self.assertEqual(self.lists.tick(), 1)
+        self.now += DAY + 1
+        self.writer.tick()
+        self.assertEqual(self.lists.tick(), 0, "asked about it already")
+
+    def test_an_episode_sonarr_has_a_file_for_is_not_missing_before_the_nfo_has_it(self):
+        self.put(SHOW, ep("S01E01"))
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1), (1, 2), (1, 3))
+        self.sonarr.files[1, 2] = "/data/tv/Example Show/Season 01/just arrived.mkv"
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": "unconfirmed", "S01E03": ""})
+
+    def test_an_episode_is_missing_only_once_its_air_date_is_over_everywhere(self):
+        self.put(SHOW, ep("S01E01"))
+        self.sonarr.add(7, 100001, "/tv/Example Show", (1, 1), (1, 2), (1, 3), (1, 4))
+        day = lambda ago: datetime.datetime.fromtimestamp(self.now - ago * DAY, datetime.timezone.utc).strftime("%Y-%m-%d")
+        self.sonarr.aired.update({(1, 2): day(2), (1, 3): day(1), (1, 4): day(0)})      # the NAS's day starts hours before
+        self.refresh()
+        self.assertEqual(self.off(), {"S01E02": ""})
 
     def test_two_manual_roots_hold_the_missing_entries_once(self):
         self.put(SHOW, ep("S01E01"))

@@ -35,6 +35,7 @@ READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)
 EXPECT_DAYS = 7
 LOOSE_WAIT_S = 86400
 WRITE_RETRY_S = 60
+MARK_WAIT_S = 600            # what the owner decided about a show that has no file yet
 UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
 SPLIT_WAIT_S = 3600          # a split item (two folders, or ids another .nfo has): its rows look again hourly
 SPLIT_OK_KEY = "nfo.split_ok"   # targets or ids the hub cleared: a legitimate split gets its .nfo
@@ -426,7 +427,9 @@ class NfoWriter:
             return 0
         except _Missing:
             for r in rest:                      # a move may still say where it went
-                if r["tries"] < len(READY_WAITS_MIN):
+                if r["kind"] == "mark":
+                    self.store.nfo_mark([r["id"]], "waiting", due=now + MARK_WAIT_S, bump=False)
+                elif r["tries"] < len(READY_WAITS_MIN):
                     self.store.nfo_mark([r["id"]], "waiting", due=now + READY_WAITS_MIN[r["tries"]] * 60)
                 else:
                     self.store.nfo_mark([r["id"]], "failed")
@@ -436,7 +439,7 @@ class NfoWriter:
             return 0
         done, later, failed = [], [], []
         blocked = False
-        for r in rest:
+        for r in sorted(rest, key=lambda r: r["kind"] == "mark"):       # a mark waits for the show's first file
             if blocked:
                 break
             try:
@@ -830,6 +833,8 @@ class NfoWriter:
         elif kind == "episodes":
             return                              # _save applies the show's list to every write
         elif kind == "mark":
+            if o.on_disk is None and not _all_entries(o.doc):
+                raise _Defer("waiting", now + MARK_WAIT_S, bump=False)
             for a in ("cuts", "wanted"):
                 if a in b and o.kind == "show":
                     setattr(o.doc, a, b[a])
@@ -1168,6 +1173,7 @@ class NfoWriter:
             doc.extras = [e for e in doc.extras if not gone(e.file)]
             for e in _all_entries(doc):
                 if e.file and gone(e.file):
+                    e.release = e.release or _base(e.file).rsplit(".", 1)[0]        # what was here, for a search
                     e.on_nas, e.file, e.size, e.mtime = False, "", None, ""
         o.touched = True
 

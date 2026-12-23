@@ -6,6 +6,7 @@ A candidate is only ever as good as the NAS file or better (W1's match), and nev
 import base64
 import binascii
 import datetime
+import json
 import re
 import threading
 import unicodedata
@@ -526,6 +527,7 @@ SEARCH_JOBS_OUT = 3         # jobs waiting at the worker: enough to fill the 240
 SEARCH_JOBS_KEY = "nfo.search.jobs"
 SCAN_IDLE_KEY = "nfo.search.idle_until"
 SHOWS_WAIT_KEY = "nfo.search.shows_waiting"      # the shows that have no ids yet: they aren't searched
+MISSING_ONLY_KEY = "nfo.search.missing_only_until"      # the last whole scan found only missing episodes due
 SCAN_IDLE_S = 3600          # a full scan that found nothing due: the next scan waits an hour
 _KIND_LINK = {"movie": "movie", "season": "season-pack", "episode": "episode"}
 _EP_KEY = re.compile(r"S(\d+)E(\d+)((?:-?E\d+)*)", re.I)
@@ -1226,13 +1228,20 @@ def _log_waiting(ctx, waits, waiting, now):
         ctx.store.put(SHOWS_WAIT_KEY, new)
 
 
+def _lacks(row) -> bool:
+    """Whether the index says a show has missing episodes that no link covers."""
+    m = json.loads(row.get("missing") or "{}")
+    return m.get("n", 0) > m.get("linked", 0)
+
+
 def _targets(ctx, now, flying=frozenset()):
     """Up to SEARCH_JOB_MAX backfill targets, reading docs never searched first (films, then shows: a show is whole
     only after its second pass; the hub, 12-23), then lowest redownload first; each target carries
     "where" = [target, unit, kind, file]. Each doc's items are judged once (linear in the library), and a
     unit searched in the last day whose result the .nfo doesn't show yet is left out, as is one whose job is
     still out (flying: their "where", as tuples). A show waits until its .nfo has ids (the hub, 12-22): its
-    year, title and special version come with them."""
+    year, title and special version come with them. When only missing episodes are due, only their shows are read
+    for an hour: there can be thousands, and each job would read the whole library."""
     from . import check
     idle = _when(ctx.store.get(SCAN_IDLE_KEY, "") or "")
     if idle is not None and now < idle:
@@ -1244,6 +1253,9 @@ def _targets(ctx, now, flying=frozenset()):
                                  r.get("path") or ""))
     waits = ctx.store.get(SHOWS_WAIT_KEY, {}) or {}
     waiting = set(waits.get("shows") or ()) & {_target_of(r.get("path") or "") for r in rows}
+    until = _when(ctx.store.get(MISSING_ONLY_KEY, "") or "")
+    only = until is not None and now < until
+    rows = [r for r in rows if not only or _lacks(r)]
     items, chosen = {}, []
     for r in rows:
         target = _target_of(r.get("path") or "")
@@ -1272,14 +1284,19 @@ def _targets(ctx, now, flying=frozenset()):
             items[it["id"]] = it
             own.append(it)
         chosen += [items[t["id"]] for t in backfill_targets(own, now, SEARCH_JOB_MAX)]
-        if sum(not it.get("missing") for it in chosen) >= SEARCH_JOB_MAX:
+        if sum(only or not it.get("missing") for it in chosen) >= SEARCH_JOB_MAX:
             break                                   # what is missing on the NAS never comes before what is there
+    else:
+        if only and not chosen:
+            ctx.store.put(MISSING_ONLY_KEY, "")     # the next scan looks at everything
+        elif not only and any(it.get("missing") for it in chosen):
+            ctx.store.put(MISSING_ONLY_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))
     ctx.store.put(RECENT_KEY, recent)
     _log_waiting(ctx, waits, waiting, now)
     found = backfill_targets(chosen, now, SEARCH_JOB_MAX)
     # What is out, or not yet written, may ask for more: a film's shorter titles, the episodes no pack covered.
     fresh = any(now - _when(v) < datetime.timedelta(seconds=SCAN_IDLE_S) for v in recent.values())
-    if not found and not flying and not fresh:
+    if not found and not only and not flying and not fresh:
         ctx.store.put(SCAN_IDLE_KEY, check._iso(now + datetime.timedelta(seconds=SCAN_IDLE_S)))
     for t in found:
         t["where"] = items[t["id"]]["_where"]
