@@ -340,6 +340,21 @@ class Written(Base):
         self.writer.tick()
         self.assertEqual((self.doc(new).wanted, [e.key for e in self.doc(new).seasons[0].episodes]), ("S01", ["S01E01"]))
 
+    def test_a_mark_for_a_show_that_never_comes_fails_after_a_month_and_says_so(self):
+        for name, folder in (("No Folder", False), ("Empty Folder", True)):
+            with self.subTest(name):
+                new = f"{TV}/{name}"
+                if folder:
+                    os.makedirs(os.path.dirname(self.nfo(new)))
+                self.store.nfo_enqueue(*queue.mark(new, self.now, wanted="S01"))
+                states = []
+                for days in (0, 29, 2):
+                    self.now += days * DAY
+                    self.writer.tick()
+                    states.append(self.store._rows("SELECT state FROM nfo_queue WHERE target=?", (new,))[0]["state"])
+                self.assertEqual(states, ["waiting", "waiting", "failed"])
+                self.assertEqual(len([line for line in self.log if new in line and "30 days" in line]), 1, self.log)
+
     def test_a_mark_row_sets_wanted_and_cuts(self):
         self.put(SHOW, ep("S01E01"))
         self.tvmaze.shows["100001"] = [(1, 1), (1, 2), (2, 1)]

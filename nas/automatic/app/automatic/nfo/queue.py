@@ -90,7 +90,7 @@ def mark(target, at, cuts=None, wanted=None):
     """What the owner decided about a show: cuts "kept" (merged cuts: no episode is looked for) or "", wanted a
     covers list ("" = every episode). None leaves it as it is."""
     body = {k: v for k, v in (("cuts", cuts), ("wanted", wanted)) if v is not None}
-    return target, "mark", f"{at}:{cuts}:{wanted}", body
+    return target, "mark", f"{at}:{cuts}:{wanted}", {**body, "at": at}
 
 
 # ---- W4 kinds ----------------------------------------------------------------------------

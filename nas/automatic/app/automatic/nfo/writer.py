@@ -35,7 +35,8 @@ READY_WAITS_MIN = (2, 5, 15, 30, 60, 120, 240, 480, 1440)
 EXPECT_DAYS = 7
 LOOSE_WAIT_S = 86400
 WRITE_RETRY_S = 60
-MARK_WAIT_S = 600            # what the owner decided about a show that has no file yet
+MARK_WAIT_S = 600            # what the owner decided about a show that has no file yet: looked at this often,
+MARK_DAYS = 30               # and given up after this long
 UNREADABLE_WAIT_S = 3600     # an unreadable .nfo, or an unmounted volume: its rows look again hourly
 SPLIT_WAIT_S = 3600          # a split item (two folders, or ids another .nfo has): its rows look again hourly
 SPLIT_OK_KEY = "nfo.split_ok"   # targets or ids the hub cleared: a legitimate split gets its .nfo
@@ -428,7 +429,8 @@ class NfoWriter:
         except _Missing:
             for r in rest:                      # a move may still say where it went
                 if r["kind"] == "mark":
-                    self.store.nfo_mark([r["id"]], "waiting", due=now + MARK_WAIT_S, bump=False)
+                    d = self._mark_early(r, now)
+                    self.store.nfo_mark([r["id"]], d.state, due=d.due, bump=d.bump)
                 elif r["tries"] < len(READY_WAITS_MIN):
                     self.store.nfo_mark([r["id"]], "waiting", due=now + READY_WAITS_MIN[r["tries"]] * 60)
                 else:
@@ -475,6 +477,13 @@ class NfoWriter:
             if d.state != "queued" and r["id"] not in self._absorbed:
                 self.store.nfo_mark([r["id"]], d.state, due=d.due, bump=d.bump)
         return written
+
+    def _mark_early(self, r, now):
+        """What to do with a mark whose show has no file yet: it waits, and is given up after MARK_DAYS."""
+        if now - r["body"].get("at", now) <= MARK_DAYS * 86400:
+            return _Defer("waiting", now + MARK_WAIT_S, bump=False)
+        self.log(f"nfo: what was marked for {r['target']} is dropped: it had no file in {MARK_DAYS} days")
+        return _Defer("failed", 0)
 
     def _disk(self, relay):
         return self.paths.to_disk(relay) if self.paths else relay
@@ -834,7 +843,7 @@ class NfoWriter:
             return                              # _save applies the show's list to every write
         elif kind == "mark":
             if o.on_disk is None and not _all_entries(o.doc):
-                raise _Defer("waiting", now + MARK_WAIT_S, bump=False)
+                raise self._mark_early(row, now)
             for a in ("cuts", "wanted"):
                 if a in b and o.kind == "show":
                     setattr(o.doc, a, b[a])

@@ -70,6 +70,7 @@ These come from the design and master plan as they stand now. Where an older lin
 - Most files have no release name, so an entry this work made is told by having no trace of a file at all (release,
   source release, or anything Plex measured); every other entry keeps its quality.
 - Files whose names number no episode count as what Plex says they are; when Plex doesn't, the show is in doubt.
+- A `mark` row for a show with no file waits 30 days, then fails with a line in the log.
 
 ## Review Focus
 
