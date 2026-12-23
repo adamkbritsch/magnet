@@ -32,6 +32,8 @@ from .writer import SKIP_KEY, attention_clear, attention_post
 
 HOLDER = "automatic-organizer"
 HOLD_MIN, RENEW_S = 30, 600             # the NAS lock ends by itself unless it is renewed
+QUEUED_S = 600                          # how long the pipeline's lock is left free for a run that queued behind it
+QUEUED = "organize-pipeline-pending"
 SCAN_SHOWS_S = 5                        # a scan can take a moment to show up
 DECLINED_KEY = "organize.declined"      # {video: [size, time]}: not offered again until it changes
 # {run after which Plex did not have everything: "open", or "answered" until Plex empties its trash again}
@@ -109,6 +111,7 @@ class Runner:
         self.pictures = Pictures(self.items, sleep)
         self.hold = AutoEmptyHold(plex, holds_dir, HOLDER, clock)
         self._lock, self._runs, self._renewed = threading.RLock(), {}, 0
+        self._left_free = None                  # since when the pipeline's lock has been left free for a queued run
         os.makedirs(data_dir, exist_ok=True)
         # Between the service and an Undo by hand. Both end with their process.
         self.serving = PipelineLock(self.path("serving.lock"))      # the service is there
@@ -283,12 +286,38 @@ class Runner:
         self._renewed = self.clock()
         try:
             if self.pipeline_lock.try_take():
-                return ""
-            why = "Waiting for the library's maintenance to finish"
+                why = self._queued() if run.batch is None else ""
+                if not why:
+                    return ""
+            else:
+                self._left_free = None
+                why = "Waiting for the library's maintenance to finish"
         except OSError as e:
             why = f"Waiting for the library's maintenance lock, which can't be used: {e}"
+        self.pipeline_lock.release()
         self.nas_lock.release()
         return why
+
+    def _queued(self):
+        """What to wait for when a run of the pipeline queued behind its lock, or "". The pipeline looks once a minute
+        whether the lock is free, and batches follow each other at once, so the lock is left alone for a while. When
+        nobody took it, the organizer goes on, and a notice says so."""
+        waiting = self.pipeline_lock.pending()
+        if not waiting:
+            self._left_free = None
+            self.queued_over()
+            return ""
+        self._left_free = self._left_free or self.clock()
+        if self.clock() - self._left_free < QUEUED_S:
+            return "Waiting for library maintenance that queued up to have its turn"
+        attention_post(self.store, QUEUED, "Library maintenance is still waiting",
+                       f"The lock was free for it, but it did not start: {', '.join(waiting)}", self.clock)
+        return ""
+
+    def queued_over(self):
+        """The notice goes once nothing waits any more."""
+        if QUEUED in (self.store.get("attention.posted") or {}) and not self.pipeline_lock.pending():
+            attention_clear(self.store, QUEUED)
 
     def _on_its_way(self, run, ids):
         """What to wait for when a copy, or a move of Magnet's own, has a hand in one of these films, or ""."""
@@ -1005,12 +1034,6 @@ class Runner:
             self._let_trash_go()
         self._unlock()
         run.batch = run.plex_away = None
-        waiting = self.pipeline_lock.pending()
-        if waiting:
-            attention_post(self.store, "organize-pipeline-pending", "Library maintenance waited for the organizer",
-                           f"It can run now: {', '.join(waiting)}", self.clock)
-        else:
-            attention_clear(self.store, "organize-pipeline-pending")
 
     def _let_write(self, run):
         """The .nfo writer may have the batch's folders again."""

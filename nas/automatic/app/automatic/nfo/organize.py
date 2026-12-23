@@ -76,6 +76,7 @@ class Organizer:
             self.runner.step(run.id)
             self.active()
             return 0 if (run.batches_done, run.slices) != before else TICK_S
+        self.runner.queued_over()
         if not self.runner.streaming() and self.clock() >= self._retry_at:
             try:
                 self.runner.settle()

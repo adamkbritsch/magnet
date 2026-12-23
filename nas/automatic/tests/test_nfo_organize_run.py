@@ -1,9 +1,11 @@
 """The organizer's run: batches, gates, the rollback file, the Plex check and Undo, on a made-up library with a Plex
 that scans it."""
 import errno
+import fcntl
 import json
 import os
 import unittest
+from unittest import mock
 
 from automatic.nfo import constants
 from automatic.nfo.organize_locks import NasLock, PipelineLock
@@ -411,16 +413,60 @@ class Gates(RunBase):
         self.page = free(movies={"selected": {"items": [{"name": f"{BAY}.mkv"}]}})
         self.assertEqual([h["reason"] for h in self.go().held], ["visionary-busy"])
 
-    def test_pending_pipeline_runs_are_reported_after_the_lock_is_released(self):
-        open(self.pipeline + ".rename", "w").close()
+    def queue(self):
+        """What the pipeline's watcher leaves when it finds its lock taken."""
+        open(self.pipeline + ".pending.Movies", "w").close()
+
+    def free(self):
+        """Whether the pipeline and the other chats could take their locks now."""
+        with open(self.pipeline, "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+        return not NasLock(self.nas, clock=lambda: self.now).holder()
+
+    def test_maintenance_that_queued_goes_before_the_next_batch(self):
+        self.queue()
         self.start()
-        self.go()
+        self.go(steps=5)
+        self.assertEqual((self.renamed, self.run.state, self.free()), ([], "waiting", True))
+        self.assertIn("maintenance", self.run.note)
+        os.remove(self.pipeline + ".pending.Movies")            # its run has the lock now, and gives it back
+        self.assertEqual((self.go().state, len(self.renamed)), ("done", 1))
+        self.assertNotIn("organize-pipeline-pending", self.attention())
+
+    def test_after_ten_minutes_that_nobody_used_it_goes_on_and_says_so(self):
+        self.queue()
+        self.start()
+        at = self.now
+        self.assertEqual(self.go().state, "done")
+        self.assertGreaterEqual(self.now - at, 600)
         self.assertIn("organize-pipeline-pending", self.attention())
-        os.remove(self.pipeline + ".rename")
-        self.loose(8, HOOK)
+        self.runner.queued_over()
+        self.assertIn("organize-pipeline-pending", self.attention(), "it still waits")
+        os.remove(self.pipeline + ".pending.Movies")
+        self.runner.queued_over()
+        self.assertNotIn("organize-pipeline-pending", self.attention())
+
+    def test_a_folder_that_cannot_be_listed_leaves_no_lock_held(self):
         self.start()
-        self.go()
-        self.assertEqual(self.attention(), {})
+        with mock.patch.object(PipelineLock, "pending", side_effect=PermissionError("not yours")):
+            self.go(steps=1)
+        self.assertEqual((self.run.state, self.free(), "not yours" in self.run.note), ("waiting", True, True))
+
+    def test_only_minutes_with_the_lock_free_count(self):
+        self.queue()
+        self.start()
+        self.go(steps=5)
+        other = PipelineLock(self.pipeline)
+        self.assertTrue(other.try_take())
+        self.now += 3 * 3600                                    # another long run came first; the queued one still waits
+        self.go(steps=2)
+        other.release()
+        self.go(steps=5)
+        self.assertEqual((self.renamed, self.run.state), ([], "waiting"))
+        self.assertNotIn("organize-pipeline-pending", self.attention())
 
 
 class Check(RunBase):
