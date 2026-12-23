@@ -207,8 +207,9 @@ def test_a_link_the_owner_chose_never_clears_a_hold(self): ...     # the number 
 
 **Interfaces:**
 - Consumes: Plex's list of a library (`/library/sections/<n>/all?includeGuids=1`), the .nfo index, `store.plays`, `store.tags`, `goal.Goals`.
-- Produces: `Facts(at, titles: dict[str, Title], own: Own)`, `gather(...) -> Facts`, or `NotKnown(why)` raised.
-- `Title`: guid, kind, title, year, genres, minutes, folder, volume, pool (bool), bytes, seasons, added, by ("viewer" or "magnet"), plays (the owner's, as `taste.mine` gives them), last, finished, reached, episodes (seen, all), others (people in the last year), rating, collections, tags, units (`{unit: Unit(number, bar, hold, unchecked, bytes, links)}`), arrived (Task 14's mark).
+- Produces: `Facts(at, titles: dict[str, Title], own: Own)`, `Gatherer(store, get, libraries, paths, roots, read, tags, owner, clock, wait).gather(at=None) -> Facts`, or `NotKnown(why)` raised; `Tags.then(at) -> {guid: [(reason, until)]}`.
+- `Title`: guid, kind, title, year, genres, minutes, folder, volume, pool (bool), bytes, seasons, added, stars, collections, tags `(reason, until)`, units (`{unit: Unit(number, bytes, links, made, covered)}`), finished (when anybody finished it, newest first), times (the owner's), episodes (seen, all), again, last (anybody's), own_last, reached, partway, others (people in the last year). Task 3 adds bar and hold to `Unit`, Task 14 adds who put a title here.
+- A title is in the pool only when all of it lies in one automated folder, by Plex's own word. One in several folders, or loose in a library's root, is in neither the pool nor `Own`.
 - `Own`: number of films and shows, counts by genre and by decade, at most 40 titles (name, year, genres, plays), most played and most recent first. No folder, no id.
 
 - [ ] **Step 1: Read the live answer first**, once and read-only: which of `Genre`, `Collection`, `userRating`, `viewCount`, `lastViewedAt`, `addedAt` and `Guid` the library list carries, and how long it takes. Write the field names into the fixture with made-up titles. What isn't in the list is asked per title, for the pool only.

@@ -55,6 +55,13 @@ class Libraries:
         return any(self._known.get(name) == section for name in self.names)
 
 
+def as_of(play, at):
+    """How far a play that went on after that moment had got isn't known."""
+    if (play["last"] or play["at"]) <= at:
+        return play
+    return {**play, "reached_s": None, "watched_s": min(play["watched_s"], at - play["at"])}
+
+
 class PlayLog:
     """A play is (sessionKey, ratingKey). It is new when the previous poll did not list it; the
     plays under way are kept in kv plays.open, so a restart mid-stream goes on with the same rows.

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from ..nfo import queue
 from ..nfo.constants import NFO_SHOW
 from ..nfo.doc import Keep, NfoUnreadable
+from ..plays import as_of
 
 TAG_DAYS, LONG_ENOUGH_S = 122, 600
 WATCHING = "watching"
@@ -136,6 +137,20 @@ class Tags:
         return [{"guid": t["guid"], "title": titles.get(t["guid"], {}).get("title", ""),
                  **{k: t[k] for k in ("reason", "start", "until", "by", "state", "folders")}}
                 for t in self.store.tags() if not t["ended"] and t["until"] >= today and t["state"] != OUTSIDE]
+
+    def then(self, at):
+        """{guid: [(reason, last day or "")]} of what held at that moment. What the owner watches is counted again from the plays until
+        then: a later episode has moved the dates that are kept."""
+        day, tags, out = datetime.fromtimestamp(at, self.clock.zone).date().isoformat(), self.store.tags(), {}
+        over = {(t["guid"], t["reason"]): t["ended"] for t in tags if t["ended"] and t["ended"] <= at}
+        for t in tags:
+            if t["reason"] != WATCHING and (t["guid"], t["reason"]) not in over and t["start"] <= day and (not t["until"] or t["until"] >= day):
+                out.setdefault(t["guid"], []).append((t["reason"], t["until"]))
+        plays = [as_of(p, at) for p in self.store.episode_plays(self.owner, at - (TAG_DAYS + 2) * 86400) if p["at"] <= at]
+        for guid, (_, until, _, _) in self._watched(plays, {g: ended for (g, reason), ended in over.items() if reason == WATCHING}).items():
+            if until >= day:
+                out.setdefault(guid, []).append((WATCHING, until))
+        return out
 
     def end(self, guid, reason):
         """Over until an episode that starts after this one counts. False when there is none to end."""

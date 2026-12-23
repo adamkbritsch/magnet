@@ -4,6 +4,7 @@ mine() is the gate: a play of somebody else, or from a library the owner didn't 
 from collections import Counter
 from statistics import median
 
+from ..plays import as_of
 from .page import genres, one_line
 
 WEEK = 7 * 86400
@@ -16,19 +17,16 @@ EPISODES = 3                # more of them than this is more than a try
 
 def mine(store, owner, sections, since, at):
     """The owner's plays in these libraries, as the log had them at that moment."""
-    plays = [_then(p, at) for p in store.plays(since) if p["at"] <= at]
-    return [p for p in plays if p["account_id"] == owner and p["section"] in sections and p["kind"] in ("movie", "episode") and p["guid"]
-            and (_finished(p) or p["watched_s"] >= STARTED_S)]
+    return [p for p in counts(store.plays(since), sections, at) if p["account_id"] == owner]
 
 
-def _then(play, at):
-    """How far a play that went on after that moment had got isn't known."""
-    if (play["last"] or play["at"]) <= at:
-        return play
-    return {**play, "reached_s": None, "watched_s": min(play["watched_s"], at - play["at"])}
+def counts(plays, sections, at):
+    """Everybody's that were more than a look."""
+    return [p for p in (as_of(p, at) for p in plays if p["at"] <= at)
+            if p["section"] in sections and p["kind"] in ("movie", "episode") and p["guid"] and (was_finished(p) or p["watched_s"] >= STARTED_S)]
 
 
-def _finished(play):
+def was_finished(play):
     return bool(play["duration_s"] and play["reached_s"] and play["reached_s"] / play["duration_s"] >= FINISHED)
 
 
@@ -54,7 +52,7 @@ def _recent(plays, titles, now):
     for kind in ("movie", "episode"):
         for guid, those in _by_title([p for p in plays if p["at"] > now - 2 * WEEK], kind, titles).items():
             last = max(those, key=lambda p: p["at"])
-            out.append((last["at"], titles[guid], last["season"], kind == "movie" and any(map(_finished, those))))
+            out.append((last["at"], titles[guid], last["season"], kind == "movie" and any(map(was_finished, those))))
     return [row[1:] for row in sorted(out, key=lambda row: -row[0])[:RECENT_NAMED]]
 
 
@@ -76,7 +74,7 @@ def _week_line(films, shows, now):
     done = {}
     for p in [p for those in (*films.values(), *shows.values()) for p in those]:
         seen = done.setdefault(int((now - p["at"]) // WEEK), {"movie": set(), "episode": set()})
-        if _finished(p):
+        if was_finished(p):
             seen[p["kind"]].add(p["episode_guid"] or p["guid"])
     counts = lambda kind, weeks: [len(done[w][kind]) for w in weeks]
     recent, normal = [w for w in done if w < 2], [w for w in done if w >= 2]
@@ -122,7 +120,7 @@ def _pace_line(shows, now):
 def _again_line(finished, titles):
     again = []
     for guid, those in finished.items():
-        ends = sorted(p["at"] for p in those if _finished(p))
+        ends = sorted(p["at"] for p in those if was_finished(p))
         if any(b - a > AGAIN_S for a, b in zip(ends, ends[1:])):
             again.append(guid)
     if len(finished) < LEAST_TITLES or not again:
@@ -136,7 +134,7 @@ def counted(plays, titles, now):
     films, shows = _by_title(plays, "movie", titles), _by_title(plays, "episode", titles)
     if len(films) + len(shows) < LEAST_TITLES:
         return []
-    finished = {g: those for g, those in films.items() if any(map(_finished, those))}
+    finished = {g: those for g, those in films.items() if any(map(was_finished, those))}
     followed = [g for g, those in shows.items() if len(_episodes(those)) > EPISODES]
     recent = [f"season {season} of {one_line(t['title'])}" if season is not None else
               f"{one_line(t['title'])} ({', '.join([*genres(t['genres'])[:1], str(t['year'] or '?')])})" for t, season, _ in _recent(plays, titles, now)]
