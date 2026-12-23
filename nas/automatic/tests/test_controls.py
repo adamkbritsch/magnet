@@ -249,6 +249,17 @@ class Library(Controls):
         added = self.api.follow(77)
         self.assertEqual(added["path"], "/tv/Other (2019)")
 
+    def test_a_new_show_never_starts_in_an_automated_folder(self):
+        self.sn.roots = [{"path": "/tv-automated", "freeSpace": 9, "unmappedFolders": []},
+                         {"path": "/tv", "freeSpace": 5, "unmappedFolders": []}]
+        self.assertEqual(self.api.follow(77)["path"], "/tv/Other")
+
+    def test_one_that_is_in_an_automated_folder_already_is_followed_there(self):
+        self.sn.roots.append({"path": "/tv-automated", "freeSpace": 9, "unmappedFolders": [
+            {"name": "Third Show (2020)", "path": "/tv-automated/Third Show (2020)"}]})
+        self.sn.lookups["tvdb:78"] = [{"title": "Third Show", "year": 2020, "tvdbId": 78, "images": []}]
+        self.assertEqual(self.api.follow(78)["path"], "/tv-automated/Third Show (2020)")
+
     def test_a_folder_outside_the_tv_library_is_refused(self):
         with self.assertRaises(ValueError):
             self.api.follow(77, "/queue/Disk2/Movies/Other")

@@ -32,6 +32,7 @@ from .nfo.levers import Doubts, Refused
 from .nfo.service import WEAK_BELOW, NotBuilt
 from .nfo.writer import attention_clear, attention_post
 from .sonarr import SonarrError
+from .sorter import _is_automated_folder
 
 VERSION = "1.3.0"
 PROFILE_NAME = "Magnet"
@@ -453,7 +454,9 @@ class API:
         if path:
             body["path"] = path
         else:
-            body["rootFolderPath"] = max(roots, key=lambda r: r.get("freeSpace", 0))["path"]
+            # What is in an automated folder may leave by itself: a show starts there only when he puts it there.
+            mine = [r for r in roots if not _is_automated_folder(r["path"])] or roots
+            body["rootFolderPath"] = max(mine, key=lambda r: r.get("freeSpace", 0))["path"]
         added = self.sonarr.call("POST", "series", body=body)
         self.store.event("follow", "", f"following {added['title']} (new episodes only) in {added['path']}")
         return self._show(added)
