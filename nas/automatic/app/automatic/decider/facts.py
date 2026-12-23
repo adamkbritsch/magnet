@@ -64,6 +64,21 @@ class Title:
     def volume(self):
         return "/".join(self.folder.split("/")[:3])
 
+    @property
+    def runs(self):
+        """How often the owner saw all of it."""
+        if self.kind == "movie":
+            return self.times
+        seen, episodes = self.episodes or (0, 0)
+        return self.times // episodes if seen >= episodes > 0 else 0
+
+    @property
+    def played(self):
+        """The page's words for it: "2x", "0", "34 of 62" or "62 of 62, 3x"."""
+        if self.kind == "movie":
+            return f"{self.times}x" if self.times else "0"
+        return "{} of {}".format(*self.episodes or (0, "?")) + (f", {self.runs}x" if self.runs > 1 else "")
+
 
 @dataclass(frozen=True)
 class Own:
@@ -72,7 +87,7 @@ class Own:
     shows: int
     genres: dict
     decades: dict
-    played: tuple               # (title, year, genres, times), half of them the most played, half the last ones
+    played: tuple               # (title, year, kind, genres, Title.played), half of them the most played, half the last ones
 
 
 @dataclass(frozen=True)
@@ -249,4 +264,4 @@ class Gatherer:
         return Own(sum(t.kind == "movie" for t in titles), sum(t.kind == "show" for t in titles),
                    dict(Counter(w for some in words.values() for w in some).most_common()),
                    dict(sorted(Counter(t.year // 10 * 10 for t in titles if t.year).items())),
-                   tuple((t.title, t.year, words[t.guid], t.times) for t in most + rest))
+                   tuple((t.title, t.year, t.kind, words[t.guid], t.played) for t in most + rest))

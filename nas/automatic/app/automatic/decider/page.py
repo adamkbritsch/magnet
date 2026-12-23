@@ -112,10 +112,11 @@ def age(at, now):
     if at is None:
         return "never"
     days = max(0, int((now - at) // 86400))
-    for most, length, word in ((1, 0, ""), (14, 1, "day"), (91, 7, "week"), (3 * 365, 365 / 12, "month"), (1e9, 365, "year")):
-        if days < most:
-            n = int(days // length) if length else 0
-            return f"{n} {word}{'' if n == 1 else 's'}" if n else "today"
+    if not days:
+        return "today"
+    length, word = (1, "day") if days < 14 else (7, "week") if days < 91 else (365 / 12, "month") if days < 3 * 365 else (365, "year")
+    n = int(days // length)
+    return f"{n} {word}{'' if n == 1 else 's'}"
 
 
 def columns(head):

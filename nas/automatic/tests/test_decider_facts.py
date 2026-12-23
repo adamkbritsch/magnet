@@ -290,7 +290,7 @@ class HisOwn(Base):
         self.play(11, 50), self.play(11, 90), self.play(12, 3)
         own = self.gather().own
         self.assertEqual((own.films, own.shows, own.genres, own.decades), (2, 1, {"drama": 2, "crime": 1, "comedy": 1}, {1980: 1, 2000: 1, 2010: 1}))
-        self.assertEqual(own.played, (("Example Film", 1987, ("drama", "crime"), 2), ("Quiet Orbit", 2003, ("drama",), 1)))
+        self.assertEqual(own.played, (("Example Film", 1987, "movie", ("drama", "crime"), "2x"), ("Quiet Orbit", 2003, "movie", ("drama",), "1x")))
 
     def test_forty_of_them_half_by_plays_half_by_date(self):
         for n in range(50):

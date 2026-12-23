@@ -1,0 +1,101 @@
+"""Sunday's page: what may go, the room, and what the owner keeps for good; and how much of the picks really leaves.
+
+Which title may stand on a list is stays.py's to say. Paths, files and people are in a row for the service, and have no column."""
+from dataclasses import replace
+
+from .keep import score
+from .page import TITLE, WAITS, age, genres, one_line
+from .stays import holiday_of, why
+
+GB = 10 ** 9
+MOST, WEEK, PLACES = 40, 500 * GB, (3, 1)           # titles on a list; what may leave in a week; films and shows that may come
+GENRES_NAMED, DECADES_NAMED = 8, 6
+KINDS = {"movie": "film", "show": "show"}
+
+
+def after(volumes, titles):
+    """The volumes once these titles have left."""
+    gone = {}
+    for t in titles:
+        gone[t.volume] = gone.get(t.volume, 0) + (t.bytes or 0)
+    return [replace(v, free=v.free + gone.get(v.path, 0)) for v in volumes]
+
+
+def _note(t, around, held):
+    parts = []
+    share = t.reached if t.kind == "movie" else t.episodes[0] / t.episodes[1] if t.episodes and 0 < t.episodes[0] < t.episodes[1] else None
+    if share is not None:
+        parts.append(f"stopped at {100 * share:.0f}%, {age(t.own_last, around.at)} ago".replace("today ago", "today"))
+    if (name := holiday_of(t, around)) and "season_of_year" not in held:
+        parts.append(f"holiday title: {name}")
+    return "; ".join(parts)
+
+
+def _row(t, around, shelf, reasons):
+    note, points = _note(t, around, [r.code for r in reasons]), score(t, around.at, around.roles, around.back).points
+    return {"title": one_line(t.title, TITLE), "year": t.year, "kind": KINDS[t.kind], "genres": ", ".join(genres(t.genres)) or None,
+            "size": t.bytes and max(1, round(t.bytes / GB)), "shelf": shelf, "here": age(t.added, around.at),
+            "put here by": "you" if t.guid in around.arrivals and t.guid not in around.back else "viewer", "played": t.played,
+            "last played": age(t.own_last, around.at), "keep": points, "way back": min(u.number for u in t.units.values()), "note": note,
+            "rule": "; ".join([r.text for r in reasons] + [note] * bool(note)),
+            "guid": t.guid, "folder": t.folder, "bytes": t.bytes, "codes": [r.code for r in reasons], "last": t.last or 0}
+
+
+def lists(facts, volumes, around, waits="", taken=()):
+    """{the form's name of a list: its rows, those that would be missed least first}. Only what lies on a volume that needs room.
+    waits: "" for the first question, else what the room is for (A to D). taken: what was picked already, by guid."""
+    shelves, found = {v.path: v.shelf for v in volumes if v.must_leave}, {}
+    for t in facts.titles.values():
+        if not t.pool or t.volume not in shelves or t.guid in taken:
+            continue
+        reasons = why(t, around)
+        name = "may_go" if not reasons else "protected" if waits and not why(t, around, waits) else ""
+        if name:
+            found.setdefault(name, []).append(_row(t, around, shelves[t.volume], reasons))
+    return {name: sorted(rows, key=lambda r: (r["keep"], -(r["bytes"] or 0), r["last"]))[:MOST] for name, rows in found.items()}
+
+
+def _some(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def room(volumes, waits="", places=PLACES, week=WEEK):
+    """(the rows of "Room", the line under them). week: what may still leave this week, in bytes."""
+    if waits:
+        volumes, week = [v for v in volumes if v.must_leave], max((v.must_leave for v in volumes), default=0)
+    rows = [{"shelf": v.shelf, "full": f"{v.full:.0f}%", "goal": f"{v.goal}%", "free for arrivals": v.room // GB,
+             "must leave": round(min(v.must_leave, week) / GB)} for v in volumes]
+    if waits:
+        return rows, WAITS[waits]
+    leaving, free = min(week, sum(v.must_leave for v in volumes)), sum(v.room for v in volumes)
+    line = [f"Places this week: {_some(places[0], 'film')} and {_some(places[1], 'show')}."]
+    if leaving:
+        line.append(f"Up to {round(leaving / GB)} GB may leave this week.")
+    if not free:
+        line.append("Nothing can come in until enough has left.")
+    elif not leaving:
+        line.append(f"There is room for {free // GB} GB of arrivals.")
+    return rows, " ".join(line)
+
+
+def kept(own):
+    """(the counts, the titles) of "Kept for good", from facts.Own."""
+    if not own.films and not own.shows:
+        return "", []
+    most = lambda counts, n, word: ", ".join(f"{word(k)} {c}" for k, c in sorted(counts.items(), key=lambda one: -one[1])[:n])
+    count = [f"{_some(own.films, 'film')} and {_some(own.shows, 'show')}.", *(f"{head}: {some}." for head, some in (
+        ("Genres", most(own.genres, GENRES_NAMED, str)), ("Decades", most(own.decades, DECADES_NAMED, lambda d: f"{d}s"))) if some)]
+    return " ".join(count), [{"title": one_line(title, TITLE), "year": year, "kind": KINDS[kind], "genres": ", ".join(words) or None, "played": played}
+                             for title, year, kind, words, played in own.played]
+
+
+def leaves(picks, volumes, week=WEEK, spent=0):
+    """Those of the picks that really leave: from the top, as long as their volume lacks room. week: what may leave in one, spent: what
+    did already; a title bigger than a week may leave alone. week None: it isn't counted, for what waits matters more."""
+    need, out, used = {v.path: v.must_leave for v in volumes}, [], spent
+    for p in picks:
+        path, size = "/".join(p["folder"].split("/")[:3]), p["bytes"]
+        if size and need.get(path, 0) > 0 and (week is None or used + size <= week or not used):
+            out.append(p)
+            used, need[path] = used + size, need[path] - size
+    return out

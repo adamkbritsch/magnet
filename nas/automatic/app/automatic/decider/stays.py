@@ -172,9 +172,8 @@ def others_90(t, around):
 
 
 def comfort(t, around):
-    times = t.times if t.kind == "movie" else t.times // t.episodes[1] if t.episodes and t.episodes[0] >= t.episodes[1] > 0 else 0
-    if times >= COMFORT and _within(t.own_last, YEAR, around):
-        return Reason("comfort", f"a comfort title: {times} times")
+    if t.runs >= COMFORT and _within(t.own_last, YEAR, around):
+        return Reason("comfort", f"a comfort title: {t.runs} times")
 
 
 def new_season(t, around):
@@ -184,12 +183,17 @@ def new_season(t, around):
         return Reason("new_season", f"season {number} " + (f"starts {when(ahead)}" if ahead >= 0 else "is still coming out"))
 
 
-def season_of_year(t, around):
+def holiday_of(t, around):
+    """The name of the holiday it is for, or ""."""
     names = [n.casefold() for n in (*t.collections, *t.genres)]
+    return next((name for name in around.holidays if any(name.casefold() in n for n in names)), "")
+
+
+def season_of_year(t, around):
+    kind, some = holiday_of(t, around), any(g.casefold() == "holiday" for g in t.genres)
     for name, on in around.holidays.items():
-        kind = name if any(name.casefold() in n for n in names) else "holiday" if "holiday" in names else ""
-        if kind and (left := (on - around.today).days) <= HOLIDAY:
-            return Reason("season_of_year", f"a {kind} title, and {name} is {when(left)}")
+        if (kind == name or some and not kind) and (left := (on - around.today).days) <= HOLIDAY:
+            return Reason("season_of_year", f"a{'n' if kind[:1] in tuple('AEIOU') else ''} {kind or 'holiday'} title, and {name} is {when(left)}")
     years = {}
     for at in t.finished:
         then = datetime.fromtimestamp(at, around.zone)
