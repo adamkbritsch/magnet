@@ -5,6 +5,7 @@ import http.server
 import io
 import json
 import os
+import shutil
 import threading
 import types
 import urllib.error
@@ -456,6 +457,25 @@ class Routes(Base):
         self.assertNotIn("organize-halted", self.attention())
         self.assertIn(f"{BAY}/{BAY}.mkv", self.tree())
         self.assertEqual(self.approve(root=AUTO)[0], 200)
+
+    def test_a_loss_with_nothing_left_to_undo_still_waits_for_its_answer(self):
+        run = self.lose()
+        shutil.rmtree(os.path.join(self.disk, "Movies", BAY))
+        self.assertEqual([(r["id"], r["can_undo"], r["unsettled"]) for r in self.get("/v1/organize")["runs"]],
+                         [(run, False, True)])
+
+    def test_the_next_run_clears_what_an_undo_before_it_left(self):
+        self.loose(7, BAY)
+        self.put(f"movies-automated/{HOOK}.mkv")
+        self.ticks()
+        run = self.approve()[1]["run"]
+        self.ticks(3)
+        self.put(f"Movies/{BAY}.mkv")
+        self.call("POST", "/v1/organize/undo", {"run": run})
+        self.ticks(3)
+        self.assertIn("organize-undo-left", self.attention())
+        self.approve(root=AUTO)
+        self.assertNotIn("organize-undo-left", self.attention())
 
     def test_an_earlier_run_can_still_be_undone(self):
         self.loose(7, BAY)

@@ -163,7 +163,7 @@ class Runner:
             self.write(f"{rid}.plan.json", chosen.to_json())
             self._runs[rid] = run
             self._save(run)
-        for key in ("organize-halted", "organize-plex"):        # about a run before this one
+        for key in ("organize-halted", "organize-plex", "organize-undo-left"):      # about a run before this one
             attention_clear(self.store, key)
         return run
 

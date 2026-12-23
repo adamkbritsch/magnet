@@ -236,7 +236,7 @@ class Organizer:
         last = self.runner.load(last) if last else None
         ended = [r for r in map(self.runner.load, self.store.get(RUNS_KEY) or []) if r and r is not run]
         return {"auto": self.auto(), "run": self._seen(run) if run else None, "last": self._seen(last) if last else None,
-                "runs": [r for r in map(self._seen, ended) if r["can_undo"]],
+                "runs": [r for r in map(self._seen, ended) if r["can_undo"] or r["unsettled"]],
                 "libraries": [{"root": root, **{k: lib[k] for k in ("state", "plan", "moves", "held")}}
                               for root, lib in sorted((self.store.get(LIBRARIES_KEY) or {}).items())]}
 
