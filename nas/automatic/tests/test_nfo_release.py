@@ -42,6 +42,22 @@ class Release(unittest.TestCase):
         self.assertEqual((r.title, r.season, r.resolution, r.source, r.audio, r.channels, r.group, r.pack),
                          ("Example Show", 1, "1080p", "WEB-DL", "DDP", "5.1", "GRP", None))
 
+    def test_a_key_may_have_a_gap_in_it(self):
+        for name, episodes in (("Example Show - S01 E01 - The Title (1080p - AMZN Web-DL).mp4", (1,)),
+                               ("Example Show - S01.E01 - The Title 2160p UHD BDRip x265.mkv", (1,)),
+                               ("Example Show S01_E01.mkv", (1,)),
+                               ("Example Show S01 E19-E20 720p WEB.mkv", (19, 20))):
+            with self.subTest(name):
+                r = P(name)
+                self.assertEqual((r.title, r.season, r.episodes, r.pack), ("Example Show", 1, episodes, P(name.replace("S01 E", "S01E")).pack))
+
+    def test_a_season_with_a_word_behind_it_is_no_episode(self):
+        for name in ("Example.Show.S01.Extras.1080p.WEB-DL-GRP", "Example Show S01 1080p WEB-DL-GRP", "Example.Show.S01.E-AC-3.1080p.WEB-GRP",
+                     "Example Show S01  E01 1080p-GRP"):
+            with self.subTest(name):
+                r = P(name)
+                self.assertEqual((r.season, r.episodes, r.pack), (1, P("Example.Show.S01.1080p.WEB-DL-GRP").episodes, "season-pack"))
+
     def test_an_nxnn_key_is_a_season_and_episode(self):
         # Torrents (12-22): a gate season named "1x03" parsed as title text, so no link could match it.
         r = P("Example.Show.1x03.The.Title.ITA.ENG.1080p.AMZN.WEB-DLMux.H.264-GRP.mkv")

@@ -364,7 +364,7 @@ def _scene_group(tail, f, leading_group):
     return None
 
 
-EP_KEY = re.compile(r'(?<![A-Za-z0-9])S(\d{1,2})E(\d{2,3})((?:-?E\d{2,3})*)(?![0-9])', re.I)
+EP_KEY = re.compile(r'(?<![A-Za-z0-9])S(\d{1,2})[ ._]?E(\d{2,3})((?:-?E\d{2,3})*)(?![0-9])', re.I)
 # "1x03", "1x03x04", "1x03-04" (Torrents, 12-22): only when no SxxEyy key is there; never "5.1x264" or "1920x1080".
 XEP_KEY = re.compile(r'(?<![A-Za-z0-9])(?<!\d\.)(\d{1,2})x(\d{2,3})((?:[x-]\d{2,3})*)(?![0-9A-Za-z])', re.I)
 SEASONS = re.compile(r'(?<![A-Za-z0-9])S(\d{1,2})(?:-S?(\d{1,2}))?(?![A-Za-z0-9])', re.I)
