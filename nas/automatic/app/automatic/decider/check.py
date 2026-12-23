@@ -3,6 +3,8 @@ import json
 
 from .page import cut, form_for, one_line, plain
 
+LEAST, AGREE = 5, 2             # good lines a row needs; answers that must have the same pick
+OWN_WORDS = "their own words"
 KINDS = {"string": str, "array": list, "boolean": bool, "integer": int, "object": dict}
 
 
@@ -21,40 +23,54 @@ def fits(text, form):
     return None, "wrong shape"
 
 
+def _pick(p, titles, form, reason=True):
+    """(a pick as it counts, "") or (None, why it doesn't). titles: {id: title} of the lists it may be from. reason: it needs a line
+    of why."""
+    if not isinstance(p, dict):
+        return None, "not a pick"
+    i, why, codes, more = p.get("id"), p.get("why"), p.get("codes"), {}
+    if type(i) is not int or i not in titles:
+        return None, "an id that isn't on its list"
+    if plain(p.get("title")) != plain(titles[i]):
+        return None, "a title that isn't that line's"
+    if "weeks" in form:
+        if type(p.get("weeks")) is not int or p["weeks"] not in form["weeks"]["enum"]:
+            return None, "weeks the form doesn't have"
+        more["weeks"] = p["weeks"]
+    if type(codes) is not list:
+        return None, "no codes"
+    if type(why) is not str or reason and not one_line(why):
+        return None, "no line of why"
+    known = [c for c in codes if c in form["codes"]["items"]["enum"]]
+    return {"title": titles[i], "id": i, **more, "why": cut(one_line(why, len(why) + 3), form["why"]["maxLength"]),
+            "codes": known[:form["codes"]["maxItems"]]}, "" if len(known) == len(codes) else "a code the form doesn't have"
+
+
 def check_rows(answer, tonight):
     """(what counts of an answer that fits, [what was left out]) or (None, [why]). tonight: the page's rows."""
     form = form_for("rows", {"tonight": tonight})["properties"]
-    pick, names, used = form["first"]["items"], {row["id"]: row["title"] for row in tonight}, set()
-
-    def bad_id(i):
-        if type(i) is not int or i not in names:
-            return "an id that isn't on the list"
-        if i in used:
-            return "an id twice"
-        used.add(i)
-        return ""
-    first, left_out = [], []
+    titles, most, first, after, out = {row["id"]: row["title"] for row in tonight}, form["first"]["maxItems"], [], [], []
+    used = set()
     for p in answer["first"]:
-        if not isinstance(p, dict) or set(pick["required"]) - set(p) or type(p["codes"]) is not list or type(p["why"]) is not str:
-            return None, ["a field is missing"]
-        if why := bad_id(p["id"]):
-            return None, [why]
-        if plain(p["title"]) != plain(names[p["id"]]):
-            return None, ["a title that isn't that line's"]
-        fields = pick["properties"]
-        codes = [c for c in p["codes"] if c in fields["codes"]["items"]["enum"]]
-        if len(codes) < len(p["codes"]):
-            left_out.append("left out: a code the form doesn't have")
-        first.append({"title": names[p["id"]], "id": p["id"], "why": cut(one_line(p["why"], len(p["why"]) + 3), fields["why"]["maxLength"]),
-                      "codes": codes[:fields["codes"]["maxItems"]]})
+        pick, why = _pick(p, titles, form["first"]["items"]["properties"], reason=False)
+        if pick and pick["id"] in used:
+            pick, why = None, "there twice"
+        if why:
+            out.append(f"left out: first: {why}")
+        if pick:
+            used.add(pick["id"])
+            first.append(pick) if len(first) < most else after.append(pick["id"])
+    if len(first) < min(LEAST, len(titles)):
+        return None, ["too few good lines"]
     for i in answer["next"]:
-        if why := bad_id(i):
-            return None, [why]
-    if not used:
-        return None, ["no title at all"]
-    most = form["first"]["maxItems"]
-    after = [p["id"] for p in first[most:]] + answer["next"]
-    return {**{k: answer[k] for k in form}, "first": first[:most], "next": after[:form["next"]["maxItems"]]}, left_out
+        if type(i) is int and i in titles and i not in used:
+            used.add(i)
+            after.append(i)
+        else:
+            out.append("left out: next: there twice, or not on the list")
+    up = most - len(first)
+    first += [{"title": titles[i], "id": i, "why": "", "codes": []} for i in after[:up]]
+    return {**{k: answer[k] for k in form}, "first": first, "next": after[up:][:form["next"]["maxItems"]]}, out
 
 
 def rows_check(tonight):
@@ -65,3 +81,61 @@ def rows_check(tonight):
         answer, why = fits(text, form)
         return check_rows(answer, tonight) if answer is not None else (None, [why])
     return check
+
+
+def picks_check(job, lists, only=None):
+    """The check an Asker takes, for a page with these lists. A bad pick costs only itself. Each that counts has its title's guid."""
+    form, rows = form_for(job, lists, only), {row["id"]: row for some in lists.values() for row in some}
+    against = {row["id"] for row in lists.get("against", ())}
+
+    def refused(lever, i, got, kept):
+        if i in got:
+            return "there twice"
+        if lever == "let_go" and any(p["id"] == i for p in kept.get("keep_longer", ())):
+            return "it is in keep_longer, so it stays"
+        if i in against and against & set(got):
+            return "a second one against a rule"
+        return "over the limit" if len(got) == form["properties"][lever]["maxItems"] else ""
+
+    def check(text):
+        answer, why = fits(text, form)
+        if answer is None:
+            return None, [why]
+        kept, out = {k: answer[k] for k in form["properties"]}, []
+        for lever, part in form["properties"].items():
+            if part["type"] != "array":
+                continue
+            fields, got = part["items"]["properties"], {}
+            titles = {i: rows[i]["title"] for i in fields["id"]["enum"]}
+            for p in answer[lever]:
+                pick, why = _pick(p, titles, fields)
+                if pick and (no := refused(lever, pick["id"], got, kept)):
+                    pick, why = None, no
+                if why:
+                    out.append(f"left out: {lever}: {why}")
+                if pick:
+                    got[pick["id"]] = {**pick, "guid": rows[pick["id"]].get("guid")}
+            kept[lever] = sorted(got.values(), key=lambda p: not str(rows[p["id"]].get("found by")).startswith(OWN_WORDS))
+        return kept, out
+    return check
+
+
+def vote(answers):
+    """{lever: the picks that at least two of the answers have}: by the number of answers, then by the average place. The ids are other
+    ones in each answer, so a title is known by its guid."""
+    levers, out = dict.fromkeys(k for a in answers for k, v in a.items() if isinstance(v, list)), {}
+    for lever in levers:
+        seen = {}
+        for a in answers:
+            for place, pick in enumerate(a.get(lever) or ()):
+                seen.setdefault(pick["guid"], []).append((place, pick))
+        chosen = []
+        for those in seen.values():
+            if len(those) >= AGREE:
+                best = dict(min(those, key=lambda one: one[0])[1])
+                if "weeks" in best:
+                    weeks = sorted(pick["weeks"] for _, pick in those)
+                    best["weeks"] = weeks[(len(weeks) - 1) // 2]
+                chosen.append((-len(those), sum(place for place, _ in those) / len(those), best["title"], best))
+        out[lever] = [best for *_, best in sorted(chosen, key=lambda one: one[:3])]
+    return out

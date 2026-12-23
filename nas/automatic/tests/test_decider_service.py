@@ -29,7 +29,7 @@ from fake_ai import FakeAI
 ROWS = service.trial()[0]
 
 
-def answer(ids=(3, 1, 2), **kw):
+def answer(ids=(3, 1, 2, 6, 7), **kw):
     return json.dumps({"what_matters": "Ships.", "first": [{"title": ROWS[(i - 1) % 40]["title"], "id": i, "why": "It fits.", "codes": ["like_lately"]}
                                                            for i in ids], "next": [4, 5], "note": "", **kw})
 
@@ -238,7 +238,7 @@ class Testing(Service):
 
     def test_an_answer_that_is_not_the_form_fails(self):
         for bad, why in (("Here you go: " + GOOD, "not JSON"), ("[1]", "wrong shape"), (answer(note=5), "wrong shape"),
-                         (answer((41,)), "an id that isn't on the list"), (answer((1, 1)), "an id twice"), ("blank", "blank")):
+                         (answer((3, 1, 2, 41, 99)), "too few good lines"), (answer((3, 1, 2, 2, 1)), "too few good lines"), ("blank", "blank")):
             self.ai.answers = ["good", bad]
             self.connect()
             self.assertEqual(self.run_test()["steps"]["form"]["why"], why, bad)
@@ -350,8 +350,8 @@ class TheViewer(Service):
             self.store.play_add(self.now - 86400, kind="movie", guid=guid, section=section, account_id=account, duration_s=6000, reached_s=6000, watched_s=6000)
         with open(os.path.join(self.tmp, "words.md"), "w") as f:
             f.write("- more ships\n")
-        words, counted, lately = self.decider.viewer()
-        self.assertEqual((words, counted, [t["title"] for t in lately]), (["more ships"], [], ["Quiet Orbit"]))
+        words, counted, lately, tried = self.decider.viewer()
+        self.assertEqual((words, counted, [t["title"] for t in lately], tried["films"]), (["more ships"], [], ["Quiet Orbit"], {"drama": (1, 1)}))
 
     def test_the_viewer_of_a_past_day(self):
         self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, ["Drama"], 100)
@@ -362,7 +362,7 @@ class TheViewer(Service):
         with open(os.path.join(self.tmp, "words.md"), "w") as f:
             f.write("- 2027-04-19: more ships\n- 2027-04-14: no westerns\n")
         berlin = datetime(2027, 4, 13, 22, 30, tzinfo=timezone.utc).timestamp()         # the 14th there
-        words, _, lately = self.decider.viewer(berlin)
+        words, _, lately, _ = self.decider.viewer(berlin)
         self.assertEqual((words, [t["title"] for t in lately]), (["2027-04-14: no westerns"], ["Quiet Orbit"]))
 
 

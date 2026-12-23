@@ -15,7 +15,7 @@ from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
 from .page import columns, form_for, own_words, rows_page, system_text
 from .styles import Fault
-from .taste import counted, lately, mine
+from .taste import by_genre, counted, lately, mine
 
 COMPANY = ("This AI belongs to a company. Every page goes to it: what you watched, the titles on the lists, and your own lines about your "
            "taste. A free service may keep them or train on them. Unless it is free, every run costs you money. The monthly limit stops it.")
@@ -118,11 +118,11 @@ class Decider:
         return kept, session.why
 
     def viewer(self, at=None):
-        """(the owner's own lines, what the play log says, the last two weeks) for a page. at: a past moment, for a page as it would
-        have been then: nothing newer is on it. It raises when Plex doesn't answer."""
+        """(the owner's own lines, what the play log says, the last two weeks, by_genre()) for a page. at: a past moment, for a page as
+        it would have been then: nothing newer is on it. It raises when Plex doesn't answer."""
         now, day = (self.clock.clock(), None) if at is None else (at, datetime.fromtimestamp(at, self.clock.zone).date())
         plays, titles = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S, now), self.store.titles()
-        return own_words(self.private, day), counted(plays, titles, now), lately(plays, titles, now)
+        return own_words(self.private, day), counted(plays, titles, now), lately(plays, titles, now), by_genre(plays, titles)
 
     def order_now(self):
         """The two rows by the owner's hand. The night's own run comes all the same."""

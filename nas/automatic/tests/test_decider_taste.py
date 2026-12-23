@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 
-from automatic.decider.taste import counted, lately, mine
+from automatic.decider.taste import by_genre, counted, lately, mine, never
 from automatic.store import Store
 
 NOW = 1_800_000_000
@@ -115,6 +115,17 @@ class Taste(unittest.TestCase):
             "Pace with a show: usually 5 episodes a week, and 6 of 7 shows reach a second season.",
             "Plays again: 1 film in 7, mostly adventure.",
             "Two weeks ago to now: Quiet Orbit (science fiction, 2019), season 3 of Kestrel Nine."])
+
+    def test_a_genre_they_never_finish(self):
+        for n in range(3):
+            self.play(f"Dark {n}", reached=0.3, genres=("Horror", "Thriller"))
+            self.play(f"Show {n}", season=1, episode=1, genres=("Crime",))
+        self.play("Quiet Orbit", genres=("Thriller",))
+        tried = by_genre(self.rows(), self.store.titles())
+        self.assertEqual(tried, {"films": {"horror": (0, 3), "thriller": (1, 4)}, "shows": {"crime": (0, 3)}})
+        for words, given_up in ((["horror"], True), (["horror", "thriller"], False), (["horror", "drama"], True), (["drama"], False), ([], False)):
+            self.assertEqual(never(words, tried["films"]), given_up, words)
+        self.assertFalse(never(["horror"], {"horror": (0, 2)}), "two are too few to say")
 
     def test_none_from_four_titles(self):
         for n in range(4):

@@ -62,12 +62,35 @@ def lately(plays, titles, now):
              "what they did": "finished" if finished else "watching"} for t, _, finished in _recent(plays, titles, now)]
 
 
-def _genre_line(start, all_titles, good, titles):
-    """good: those of all_titles that went well."""
+def _tried(all_titles, good, titles):
+    """{genre: (how many went well, how many were started)}, the most started first. good: those of all_titles that went well."""
     started, went_well = (Counter(g for guid in some for g in genres(titles[guid]["genres"])) for some in (all_titles, good))
-    named = [g for g, n in started.most_common(GENRES_NAMED) if n >= LEAST_IN_GENRE]
-    named.sort(key=lambda g: (-went_well[g], started[g]))
-    return f"{start}: {', '.join(f'{g} {went_well[g]} of {started[g]}' for g in named)}." if named else ""
+    return {g: (went_well[g], n) for g, n in started.most_common()}
+
+
+def _went_well(films, shows):
+    """(the films they finished, the shows they saw more of than a try)."""
+    return ({g: those for g, those in films.items() if any(map(was_finished, those))},
+            [g for g, those in shows.items() if len(_episodes(those)) > EPISODES])
+
+
+def by_genre(plays, titles):
+    """{"films": {genre: (finished, started)}, "shows": {genre: (followed, started)}} of a year of mine()."""
+    films, shows = _by_title(plays, "movie", titles), _by_title(plays, "episode", titles)
+    finished, followed = _went_well(films, shows)
+    return {"films": _tried(films, finished, titles), "shows": _tried(shows, followed, titles)}
+
+
+def never(words, tried):
+    """Nothing in any of these genres ever went well, as far as they were tried at all. tried: one of by_genre()."""
+    known = [tried[w] for w in words if w in tried]
+    return bool(known) and all(started >= LEAST_IN_GENRE and not good for good, started in known)
+
+
+def _genre_line(start, all_titles, good, titles):
+    named = [(g, *n) for g, n in list(_tried(all_titles, good, titles).items())[:GENRES_NAMED] if n[1] >= LEAST_IN_GENRE]
+    named.sort(key=lambda one: (-one[1], one[2]))
+    return f"{start}: {', '.join(f'{g} {good} of {started}' for g, good, started in named)}." if named else ""
 
 
 def _week_line(films, shows, now):
@@ -134,8 +157,7 @@ def counted(plays, titles, now):
     films, shows = _by_title(plays, "movie", titles), _by_title(plays, "episode", titles)
     if len(films) + len(shows) < LEAST_TITLES:
         return []
-    finished = {g: those for g, those in films.items() if any(map(was_finished, those))}
-    followed = [g for g, those in shows.items() if len(_episodes(those)) > EPISODES]
+    finished, followed = _went_well(films, shows)
     recent = [f"season {season} of {one_line(t['title'])}" if season is not None else
               f"{one_line(t['title'])} ({', '.join([*genres(t['genres'])[:1], str(t['year'] or '?')])})" for t, season, _ in _recent(plays, titles, now)]
     lines = [_week_line(films, shows, now),
