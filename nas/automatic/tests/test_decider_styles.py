@@ -169,6 +169,21 @@ class Sending(unittest.TestCase):
             got = self.fault()
             self.assertEqual((got.kind, got.why, got.status), ("later", "it can't be reached", None), how)
 
+    def test_the_line_may_be_closed_with_the_last_byte(self):
+        """A newer Python (3.12.16, in the container) closes it itself as soon as the body is whole; here every one does."""
+        read1 = http.client.HTTPResponse.read1
+
+        def newer(response, n=-1):
+            got = read1(response, n)
+            if response.length == 0 and not response.isclosed():
+                response._close_conn()
+            return got
+        with mock.patch.object(http.client.HTTPResponse, "read1", newer):
+            for style in ("openai", "claude"):
+                self.assertEqual(self.asked(style, "good"), Reply('{"first": [1]}', "", 120, 30))
+            self.ai.answers = ["half"]
+            self.assertEqual(self.fault().why, "it can't be reached", "a body that isn't whole is still none")
+
     def test_nobody_there(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))

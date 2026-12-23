@@ -111,7 +111,8 @@ def reply(style, body):
 def _read(sock, response, end):
     """The whole body, in pieces against one time limit: some providers send blanks to keep the line open."""
     pieces, size = [], 0
-    while piece := _until(sock, end, lambda: response.read1(65536)):
+    # With its last byte the answer may let go of the line, and a line that is gone takes no time limit.
+    while not response.isclosed() and (piece := _until(sock, end, lambda: response.read1(65536))):
         pieces.append(piece)
         size += len(piece)
         if size > MAX_ANSWER:
