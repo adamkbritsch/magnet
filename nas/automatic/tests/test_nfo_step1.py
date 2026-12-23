@@ -179,6 +179,17 @@ class Step1(unittest.TestCase):
         self.assertEqual((tv.keep_name, tv.planned_name, tv.release.episodes), ("tv", None, (1,)))
         self.assertEqual(describe("Quiet Bay (2015).mkv", "Quiet Bay (2015)", None, "movie").keep_name, "no-plex")
 
+    def test_a_cinema_recording_keeps_its_name(self):
+        """The library's names have no word for one, and a guess from its bitrate would call it a WEBRip."""
+        for name in ("Quiet.Bay.2015.V2.1080p.NEW.SOURCE.HDTS.English.Mic.Audio.x264-GRP.mkv", "Quiet.Bay.2015.1080p.TELESYNC.x264-GRP.mkv",
+                     "Quiet.Bay.2015.1080p.CAM.x264-GRP.mkv", "Quiet.Bay.2015.720p.TS.x264-GRP.mkv"):
+            d = describe(name, "Quiet Bay (2015)", streams(bitrate=4000), "movie")
+            self.assertEqual((d.keep_name, d.planned_name), ("cinema-copy", None), name)
+        d = describe("Quiet Bay (2015).mkv", "Quiet Bay (2015)", streams(bitrate=4000), "movie", release_name="Quiet.Bay.2015.1080p.HDTS.x264-GRP")
+        self.assertEqual((d.keep_name, d.planned_name), ("cinema-copy", None), "only its release says so")
+        self.assertIsNone(describe("Cam.2018.1080p.WEB-DL.x264-GRP.mkv", "Cam (2018)", streams(plex_title="Cam", year=2018), "movie").keep_name,
+                          "a title is no word of its source")
+
     def test_an_episode_master_is_a_master_and_reads_its_source_from_the_bracket(self):
         name = "Example Show - S01E01 [1080p WEB-DL x264 DDP 5.1]-GRP HDR10 DV upscaled.mkv"
         bare = describe(name, "Season 01", None, "show")

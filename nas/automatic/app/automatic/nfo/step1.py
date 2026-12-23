@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, replace
 
 from ..sorter import film_folder
+from .names import cinema_copy
 from .release import (BAD_GROUPS, HDRS, QUALITY_RE, Release, _scene, _strip_ext, format_movie_name, is_visionary_master,
                       leave_alone, parse_release, year_end, CANONICAL, STACK_RE)
 
@@ -93,7 +94,7 @@ class Described:
     source_from: str               # name | plex | sonarr | unknown
     release_name: str              # the original release name, "" when unknown
     made_from: tuple | None        # (source release, "visionary" | "ai"); the release is filled in later
-    keep_name: str | None          # why the name must stay: visionary-master | stack | extra | year-mismatch | tv | no-plex
+    keep_name: str | None          # why the name must stay: visionary-master | stack | extra | cinema-copy | year-mismatch | tv | no-plex
     planned_name: str | None       # None when keep_name is set
 
 
@@ -362,11 +363,14 @@ def describe(file_name, folder_name, plex, kind, sonarr_quality=None, release_na
         r = parse_release(file_name)
         return Described(r, width, "name" if r.source else "unknown", rel_name, _made_from(r), "no-plex", None)
 
+    # A cinema recording: no name here has a word for one, and the new name would hide what it is.
+    cinema = "cinema-copy" if any(cinema_copy(parse_release(n)) for n in (file_name, rel_name)) else None
     # source_from is the first pass's: a later pass reads back a source the first one wrote.
     name, first_from = file_name, None
     for _ in range(MAX_PASSES):
         r, ext, source_from, keep = _plan_movie(name, folder_name, plex)
         first_from = first_from or source_from
+        keep = keep or cinema
         if keep:
             return Described(r, width, first_from, rel_name, _made_from(r), keep, None)
         planned = format_movie_name(r, ext)
