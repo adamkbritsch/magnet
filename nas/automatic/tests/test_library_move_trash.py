@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+import urllib.error
 import urllib.parse
 
 from automatic.library_move import HOLDER, TRIES, Wait, exact_files
@@ -20,13 +21,22 @@ BIN = f"{Q}/magnet-trash"
 
 
 class ForgetfulPlex(FakePlex):
-    """An item whose last file is gone goes, and so do its season and show. A file it doesn't list becomes a new item, with
-    the plays of its guid and nothing else of the old one."""
+    """An item whose last file is gone goes, with its season, its show and its places in playlists. A file it doesn't list
+    becomes a new item, with the plays of its guid and nothing else of the old one."""
 
     def __init__(self, paths):
         super().__init__(paths)
         self.known, self.plays, self.takes_for = {}, True, {}       # takes_for: {title: the guid it gives it by itself}
         self.late = False                                           # True: it doesn't take another added date
+        self.playlists, self.next_entry = {}, 500                   # {its key: {"title", "smart", "items": [[entry, item]]}}
+        self.refuses = ()                                           # what a path has in it that it answers with a 400
+
+    def playlist(self, rk, title, *rks, smart=False):
+        self.playlists[rk] = {"title": title, "smart": smart, "items": [[100 + n, r] for n, r in enumerate(rks)]}
+
+    def listed(self, rk="70"):
+        """The titles in a playlist, in order."""
+        return [self.items[r]["title"] for _, r in self.playlists[rk]["items"]]
 
     def empty(self):
         old = {rk: json.loads(json.dumps(i)) for rk, i in self.items.items()}
@@ -45,6 +55,8 @@ class ForgetfulPlex(FakePlex):
                 if i["type"] == "season" and (i["show"], i["index"]) not in left or (
                         i["type"] == "show" and rk not in {s for s, _ in left}):
                     del self.items[rk]
+        for p in self.playlists.values():
+            p["items"] = [e for e in p["items"] if e[1] in self.items]
 
     def refresh(self, section, path):
         super().refresh(section, path)
@@ -78,9 +90,36 @@ class ForgetfulPlex(FakePlex):
     def _meta(self, it, extras=False):
         return {**super()._meta(it, extras), "titleSort": it.get("sort", ""), "addedAt": it.get("added", 1000)}
 
+    def get(self, path):
+        bits = urllib.parse.urlsplit(path).path.strip("/").split("/")
+        if bits == ["identity"]:
+            return {"machineIdentifier": "f00d"}
+        if bits == ["playlists"]:
+            return {"Metadata": [{"ratingKey": rk, "title": p["title"], "smart": p["smart"], "playlistType": "video"}
+                                 for rk, p in self.playlists.items()]}
+        if bits[0] == "playlists":
+            return {"Metadata": [{"playlistItemID": e, "ratingKey": rk} for e, rk in self.playlists[bits[1]]["items"]]}
+        return super().get(path)
+
     def put(self, path):
         p = urllib.parse.urlsplit(path)
         q, bits = dict(urllib.parse.parse_qsl(p.query)), p.path.strip("/").split("/")
+        if any(r in path for r in self.refuses) or bits[-1] == "match" and q["guid"].startswith("local://"):
+            self.calls.append(("put", path))
+            raise urllib.error.HTTPError(path, 400, "Bad Request", None, None)
+        if bits[0] == "playlists":
+            self.calls.append(("put", path))
+            entries = self.playlists[bits[1]]["items"]
+            if bits[-1] == "move":
+                one = next(e for e in entries if e[0] == int(bits[3]))
+                entries.remove(one)
+                entries.insert([e for e, _ in entries].index(int(q["after"])) + 1 if "after" in q else 0, one)
+            else:
+                root, _, rk = q["uri"].rpartition("/")
+                assert root == "server://f00d/com.plexapp.plugins.library/library/metadata", root
+                self.next_entry += 1
+                entries.append([self.next_entry, self.items[rk]["rk"]])
+            return
         if bits[-1] == "match":
             self.calls.append(("put", path))
             self.items[bits[2]]["guid"] = q["guid"]
@@ -251,7 +290,7 @@ class IntoTheTrash(TrashBase):
         jid = self.away(end="running")["id"]
         got = self.go_on(jid, 3 * TRIES)
         self.assertEqual((got["state"], self.there(self.bin)), ("moved", True))
-        self.assertIn("no route", got["note"])
+        self.assertIn("Plex may still show it (not answering: no route)", got["note"])
 
     def test_a_hold_somebody_left_is_not_let_go(self):
         os.makedirs(self.holds)
@@ -265,9 +304,10 @@ class IntoTheTrash(TrashBase):
         self.plex.add(19, "episode", "Nine", [f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E09.mkv"], show="10", index=9, parent=1)
         got = self.away()
         self.assertEqual(sorted(i["title"] for i in self.plex.items.values() if i["show"] == "10"), ["Nine", "Season 1"])
-        self.plex.items["10"]["labels"] = ["Later"]
+        self.plex.items["10"].update(labels=["Later"], images={"posters": "upload://posters/later", "arts": ""})
         self.assertIsNone(self.back(got)["note"])
-        self.assertEqual(self.plex.items["10"]["labels"], ["Keep", "Later"])
+        self.assertEqual((self.plex.items["10"]["labels"], self.plex.items["10"]["images"]["posters"]),
+                         (["Later"], "upload://posters/later"), "Plex never forgot it: what it has now is his")
         self.assertEqual({i["title"] for i in self.plex.items.values() if i["show"] == "10"}, {"Nine", "Season 1", "One", "Two"})
 
 
@@ -365,8 +405,77 @@ class BackHome(TrashBase):
 
     def test_one_plex_takes_for_something_else_is_matched_as_before(self):
         self.plex.takes_for = {"Example Film": "plex://movie/other"}
-        self.back(self.away(self.film))
+        self.assertIsNone(self.back(self.away(self.film))["note"])
         self.assertEqual((self.item("Example Film")["guid"], self.item("Example Film")["labels"]), ("plex://movie/20", ["Kept"]))
+
+    def test_one_plex_will_not_match_gets_the_rest_back_all_the_same(self):
+        self.plex.takes_for, self.plex.refuses = {"Example Film": "plex://movie/other"}, ("/match?",)
+        note = self.back(self.away(self.film))["note"]
+        self.assertEqual(self.item("Example Film")["labels"], ["Kept"])
+        self.assertIn("Plex takes Example Film for something else", note)
+        self.assertEqual(len([c for c in self.plex.calls if "/match?" in c[1]]), 1)
+
+    def test_an_episode_is_never_matched_by_itself(self):
+        self.plex.takes_for = {"One": "plex://episode/other"}
+        self.assertIn("Plex takes One for something else", self.back(self.away())["note"])
+        self.assertFalse([c for c in self.plex.calls if "/match?" in c[1]])
+
+    def test_a_film_plex_does_not_know(self):
+        self.plex.items["20"]["guid"], self.plex.takes_for = "local://20", {"Example Film": "local://77"}
+        got = self.away(self.film)
+        self.assertIsNone(self.back(got)["note"])
+        self.assertEqual(self.item("Example Film")["labels"], ["Kept"])
+        self.mover.forget(got["id"])
+        self.assertEqual(self.kept(), [])
+
+    def test_a_film_plex_knows_by_now_is_told_and_not_matched_away(self):
+        self.plex.items["20"]["guid"], self.plex.takes_for = "local://20", {"Example Film": "plex://movie/5"}
+        self.assertIn("Plex takes Example Film for something else", self.back(self.away(self.film))["note"])
+        self.assertEqual((self.item("Example Film")["labels"], self.item("Example Film")["guid"]), (["Kept"], "plex://movie/5"))
+        self.assertFalse([c for c in self.plex.calls if "/match?" in c[1]])
+
+    def test_an_episode_and_a_season_plex_does_not_know(self):
+        self.plex.items["12"]["guid"], self.plex.items["11"]["guid"] = "local://12", "local://11"
+        self.plex.takes_for = {"One": "local://88", "Season 1": "local://89"}
+        got, at = self.away(), self.now
+        self.assertIsNone(self.back(got)["note"])
+        self.assertLess(self.now - at - 5 * DAY, 300, "nothing to wait for")
+        self.mover.forget(got["id"])
+        self.assertEqual(self.kept(), [])
+
+    def test_a_show_that_comes_back_as_two_is_told(self):
+        got = self.away()
+        for f, known in self.plex.known.items():
+            if f.endswith("E02.mkv"):
+                known[:] = [(e, season, {**show, "guid": "plex://show/b", "title": "Example Show B"}) for e, season, show in known]
+        note = self.back(got)["note"]
+        self.assertIn("Example Show: Plex lists it another way now, so what was yours in it was not put back (and 1 more)", note)
+
+    def test_an_episode_that_comes_back_with_another_number_is_told(self):
+        self.plex.add(14, "episode", "Three", [f"/media/tv-automated/{SHOW}/Season 1/{SHOW} - S01E02.mkv"], show="10", index=3,
+                      parent=1, labels=["Third"])
+        got = self.away()
+        for known in self.plex.known.values():
+            for e, _, _ in known:
+                e["index"] = 4 if e["title"] == "Three" else e["index"]
+        self.assertIn("Three: Plex lists it another way now", self.back(got)["note"])
+
+    def test_a_season_that_is_only_in_its_other_folder_is_not_missed(self):
+        self.put(f"TV-Shows/{SHOW}/Season 2/{SHOW} - S02E01.mkv")
+        self.plex.add(15, "season", "Season 2", show="10", index=2)
+        self.plex.add(16, "episode", "Later", [f"/media/tv/{SHOW}/Season 2/{SHOW} - S02E01.mkv"], show="10", index=1, parent=2)
+        got = self.away()
+        del self.plex.items["15"], self.plex.items["16"]
+        self.assertIsNone(self.back(got)["note"])
+
+    def test_labels_he_locked_stay_locked(self):
+        self.plex.items["20"].update(labels=[], locks=["label"])
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        self.assertEqual((self.item("Example Film")["labels"], self.item("Example Film")["locks"]), ([], ["addedAt", "label"]))
+
+    def test_a_lock_that_is_lost_is_told(self):
+        self.plex.items["20"]["locks"] = ["genre", "title", "label", "thumb"]
+        self.assertIn("Example Film: a locked field came unlocked", self.back(self.away(self.film))["note"])
 
     def test_an_extra_keeps_its_mark(self):
         self.put(f"tv-automated/{SHOW}/Season 1/Featurettes/Making It.mkv")
@@ -455,9 +564,135 @@ class BackHome(TrashBase):
         back = self.back(got, end="running")
         back = self.go_on(back["id"], 5 * TRIES)
         self.assertEqual((back["state"], self.there(self.home)), ("moved", True))
-        self.assertIn("no route", back["note"])
+        self.assertIn("what was yours in it was not put back in Plex (not answering: no route)", back["note"])
         self.mover.forget(got["id"])
         self.assertEqual(len(self.kept()), 2, "Plex has not got anything back yet")
+
+
+class HisPlaylists(TrashBase):
+    def setUp(self):
+        super().setUp()
+        for rk, title in ((30, "Before"), (31, "After")):
+            self.put(f"Movies/{title}/{title}.mkv")
+            self.plex.add(rk, "movie", title, [f"/media/movies/{title}/{title}.mkv"])
+
+    def moves(self):
+        return [c for c in self.plex.calls if c[0] == "put" and "/playlists/" in c[1]]
+
+    def test_it_is_back_where_it_was(self):
+        self.plex.playlist("70", "Evening", "30", "20", "31")
+        got = self.away(self.film)
+        self.assertEqual(self.plex.listed(), ["Before", "After"])
+        self.assertIsNone(self.back(got)["note"])
+        self.assertEqual(self.plex.listed(), ["Before", "Example Film", "After"])
+
+    def test_the_first_one_is_first_again(self):
+        self.plex.playlist("70", "Evening", "20", "30")
+        self.back(self.away(self.film))
+        self.assertEqual(self.plex.listed(), ["Example Film", "Before"])
+
+    def test_a_show_and_one_that_is_in_it_twice(self):
+        self.plex.playlist("70", "Evening", "13", "30", "12", "13", "31", "12")
+        self.plex.playlist("71", "Late", "30", "13")
+        self.assertIsNone(self.back(self.away())["note"])
+        self.assertEqual(self.plex.listed(), ["Two", "Before", "One", "Two", "After", "One"])
+        self.assertEqual(self.plex.listed("71"), ["Before", "Two"])
+
+    def test_what_he_changed_meanwhile_stays(self):
+        self.plex.playlist("70", "Evening", "30", "31", "20")
+        self.plex.playlist("71", "Late", "20", "30")
+        got = self.away(self.film)
+        self.plex.playlists["70"]["items"] = [[300, "13"], [100, "30"], [301, "12"]]    # he took After out
+        del self.plex.playlists["71"]
+        self.assertIsNone(self.back(got)["note"])
+        self.assertEqual(self.plex.listed(), ["Two", "Before", "Example Film", "One"])
+        self.assertEqual(sorted(self.plex.playlists), ["70"], "one he deleted stays deleted")
+
+    def test_one_he_took_out_that_never_left_plex_stays_out(self):
+        self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E01.720p.mkv")
+        self.plex.items["12"]["files"].append(f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E01.720p.mkv")
+        self.plex.playlist("70", "Evening", "12", "30", "13")
+        got = self.away()
+        self.assertEqual(self.plex.listed(), ["One", "Before"])
+        self.plex.playlists["70"]["items"].pop(0)
+        self.back(got)
+        self.assertEqual(self.plex.listed(), ["Before", "Two"])
+
+    def test_one_he_took_out_that_is_in_the_other_folder_stays_out(self):
+        self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E09.mkv")
+        self.plex.add(19, "episode", "Nine", [f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E09.mkv"], show="10", index=9, parent=1)
+        self.plex.playlist("70", "Evening", "19", "30", "13")
+        got = self.away()
+        self.plex.playlists["70"]["items"].pop(0)
+        self.assertIsNone(self.back(got)["note"])
+        self.assertEqual(self.plex.listed(), ["Before", "Two"])
+
+    def test_the_others_are_not_touched(self):
+        self.plex.playlist("70", "Smart", "30", "20", smart=True)
+        self.plex.playlist("71", "Without it", "30", "31")
+        got = self.away(self.film)
+        with open(os.path.join(self.journal, f"library-move-{got['id']}.json")) as f:
+            self.assertEqual(json.load(f)["plex"]["playlists"], [])
+        self.assertIsNone(self.back(got)["note"])
+        self.assertEqual(self.moves(), [])
+
+    def test_one_that_is_not_as_it_was_is_named(self):
+        for refused in ("/items?uri=", "/move"):
+            with self.subTest(refused):
+                self.setUp()
+                self.plex.playlist("70", "Evening", "30", "20", "31")
+                self.plex.refuses = (refused,)
+                got = self.away(self.film)
+                self.assertEqual(self.back(got)["note"], "the playlist Evening is not as it was")
+                self.mover.forget(got["id"])
+                self.assertEqual(len(self.kept()), 2, "its order is still in the journal")
+
+    def test_one_plex_does_not_list_is_named(self):
+        self.plex.playlist("70", "Evening", "30", "20")
+        got = self.away(self.film)
+        self.plex.scans = False
+        self.assertIn("the playlist Evening is not as it was", self.back(got)["note"])
+
+    def test_done_again_nothing_is_in_it_twice(self):
+        self.plex.playlist("70", "Evening", "30", "20", "31")
+        got, real, broke = self.away(self.film), self.plex.put, []
+
+        def put(path):
+            if path.startswith("/playlists/70/items/") and not broke:
+                broke.append(path)
+                raise OSError("no route")
+            real(path)
+        self.plex.put = put
+        back = self.go_on(self.back(got, end="running")["id"])
+        self.assertEqual((back["state"], back["note"], len(broke)), ("moved", None, 1))
+        self.assertEqual(self.plex.listed(), ["Before", "Example Film", "After"])
+
+    def test_playlists_that_cannot_be_read_keep_it_from_going(self):
+        self.plex.playlist("70", "Evening", "20")
+        real = self.plex.get
+
+        def get(path):
+            if path.startswith("/playlists"):
+                raise OSError("no route")
+            return real(path)
+        self.plex.get = get
+        self.assertIn("no route", self.away(self.film, end="queued")["note"])
+        self.assertTrue(self.there(self.film))
+
+
+class GivenUp(TrashBase):
+    def test_every_step_that_is_given_up_says_what_is_missing(self):
+        for step, words in (("_playlists", "playlists"), ("_extras", "extras"), ("_pictures", "pictures"), ("_sonarr", "Sonarr")):
+            with self.subTest(step):
+                self.setUp()
+                got = self.away()
+
+                def broken(job):
+                    raise OSError("no route")
+                setattr(self.mover, step, broken)
+                back = self.go_on(self.back(got, end="running")["id"], 2 * TRIES)
+                self.assertEqual(back["state"], "moved")
+                self.assertRegex(back["note"], rf"{words}.* \(not answering: no route\)")
 
 
 class CutShort(TrashBase):
@@ -483,7 +718,7 @@ class CutShort(TrashBase):
                 got = self.cut(step, self.home, to="trash", name=f"{SHOW} #1", files=exact_files(self.paths.to_disk(self.home)))
                 self.assertTrue(self.there(self.bin))
                 self.back(got)
-        for step in ("_quiet", "_snapshot", "_rename", "_listed", "_extras", "_pictures", "_sonarr", "_finish"):
+        for step in ("_quiet", "_snapshot", "_rename", "_listed", "_playlists", "_extras", "_pictures", "_sonarr", "_finish"):
             with self.subTest(f"back: {step}"):
                 self.setUp()
                 self.cut(step, self.bin, to="back", journal=self.away()["id"])

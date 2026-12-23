@@ -1,8 +1,11 @@
 """A title Plex had forgotten is back in its folder. Plex lists it as something new, and gives it only the plays, which it
 keeps by what a title is. The rest comes from the journal: `before`, PlexItems' records from when it left."""
-from .plex_items import _parts, differences, lost_subtitles
+import urllib.error
+
+from .plex_items import FIELDS, UNKNOWN, _parts, differences, lost_subtitles, same_guid
 
 TAGS = {"labels": "label", "collections": "collection"}
+LOCKED = {*FIELDS.values(), "addedAt"}                      # locked again with what is put back
 PLAYED = ("movie", "episode")       # a show's or a season's plays are the sum of these
 
 
@@ -35,19 +38,49 @@ def found_again(items, section, kind, before, folder):
         seasons = {m.get("index"): str(m["ratingKey"]) for m in items.seasons(show)}
         now.update({b["rk"]: seasons[b["index"]] for b in before if b["type"] == "season" and b["index"] in seasons})
     other = [b for b in before if b["rk"] in now and b["guid"] and now[b["rk"]] in details
-             and details[now[b["rk"]]].get("guid") != b["guid"]]
+             and not same_guid(b["guid"], details[now[b["rk"]]].get("guid") or "")]
     return now, missing, other
+
+
+def match_again(items, other, now):
+    """Tells Plex what these films and shows are. Returns whether it took one of them. To one it never knew nothing can be
+    matched, and a no from it must not cost a title the rest."""
+    took = False
+    for b in other:
+        if b["type"] in ("show", "movie") and not b["guid"].startswith(UNKNOWN):
+            try:
+                items.match(now[b["rk"]], b["guid"], b["title"])
+                took = True
+            except urllib.error.HTTPError:
+                pass                                    # it is still in `other`, and so told
+    return took
+
+
+def forgotten(before, now):
+    """The records of what is a new item now. What stayed in Plex, for its files in another folder, lost nothing: what is
+    different about it now is his."""
+    return [b for b in before if now.get(b["rk"], b["rk"]) != b["rk"]]
+
+
+def no_place(before, now, folder):
+    """The records with files here that have no item now: a show that is two now, an episode with another number."""
+    here = [b for b in before if _here(b, folder)]
+    seasons = {b["parent"] for b in here}
+    return [b for b in before if b["rk"] not in now and (
+        b in here or b["type"] == "show" and here or b["type"] == "season" and b["index"] in seasons)]
 
 
 def put_back(items, section, before, now):
     """Labels, collections, the date it was added and what somebody had written over, and a play or a resume point that did
     not come by itself."""
-    after = {i["rk"]: i for i in items.items(sorted(set(now.values())))}
+    before = forgotten(before, now)
+    after = {i["rk"]: i for i in items.items(sorted({now[b["rk"]] for b in before}))}
     for b in before:
         a = after.get(now[b["rk"]])
         if a is None:
             continue
-        tags = {field: sorted({*b[t], *a[t]}) for t, field in TAGS.items() if not set(b[t]) <= set(a[t])}
+        tags = {field: sorted({*b[t], *a[t]}) for t, field in TAGS.items()
+                if not set(b[t]) <= set(a[t]) or field in b["locks"] and field not in a["locks"]}
         edits = {f: v for f, v in b.get("edits", {}).items() if a["edits"].get(f) != v}
         if b["added"] and a["added"] != b["added"]:     # else it comes up as a new arrival
             edits["addedAt"] = b["added"]
@@ -62,17 +95,19 @@ def put_back(items, section, before, now):
 def not_as_before(items, before, now, folder):
     """What is still not as it was, in sentences. Pictures puts the pictures back, and locks them."""
     after, out = {i["rk"]: i for i in items.items(sorted(set(now.values())))}, []
+    new = {b["rk"] for b in forgotten(before, now)}
     for b in before:
         a = after.get(now[b["rk"]])
         if a is None:
             out.append(f"{b['title']} is gone")
             continue
-        was = {**b, "views": b["views"] and 1 if b["type"] in PLAYED else 0,
-               "locks": [x for x in b["locks"] if x in b.get("edits", {})],
-               **{t: a[t] for t in TAGS if set(b[t]) <= set(a[t])}}         # more of them is no loss
-        out += [f"{b['title']}: {d}" for d in differences(was, a)]
-        if b["added"] and a["added"] != b["added"]:
-            out.append(f"{b['title']}: the date it was added changed")
+        if b["rk"] in new:
+            was = {**b, "views": b["views"] and 1 if b["type"] in PLAYED else 0,
+                   "locks": [x for x in b["locks"] if x not in LOCKED],
+                   **{t: a[t] for t in TAGS if set(b[t]) <= set(a[t])}}     # more of them is no loss
+            out += [f"{b['title']}: {d}" for d in differences(was, a)]
+            if b["added"] and a["added"] != b["added"]:
+                out.append(f"{b['title']}: the date it was added changed")
         parts = {p["file"]: p for p in a["parts"]}
         for p in _here(b, folder):
             q = parts.get(p["file"])
@@ -81,3 +116,42 @@ def not_as_before(items, before, now, folder):
             elif lost_subtitles(p["subs"], q["subs"]):
                 out.append(f"{b['title']}: a subtitle was lost")
     return out
+
+
+def into_playlists(items, playlists, before, now, folder):
+    """Each entry that left a playlist with the title is in it again, right after the nearest one before it that is still
+    there. The rest of it stays as it is, and one that he deleted stays deleted. playlists: [{"id", "title", "items"}] from
+    when the title left. Returns what is not as it was, in sentences. Done again, it finds what it had put in."""
+    gone = {b["rk"] for b in before if _here(b, folder) and now.get(b["rk"]) != b["rk"]}
+    there = {key for key, _ in items.playlists()} if playlists else ()
+    return [f"the playlist {p['title']} is not as it was" for p in playlists
+            if p["id"] in there and not _filled(items, p, gone, now)]
+
+
+def _filled(items, playlist, gone, now):
+    """Whether everything of the title is in this playlist again, in its place."""
+    key, known, after, put = playlist["id"], {entry for entry, _ in playlist["items"]}, None, []
+    have = items.entries(key)
+
+    def added(rk):
+        return next((e for e, item in have if item == rk and e not in known), None)
+    for entry, was in playlist["items"]:
+        if any(e == entry for e, _ in have):
+            after = entry
+        elif was in gone:
+            rk, new = now.get(was), None
+            try:
+                if rk and not added(rk):
+                    items.add_entry(key, rk)
+                    have = items.entries(key)
+                new = rk and added(rk)
+                if new:
+                    items.move_entry(key, new, after)
+            except urllib.error.HTTPError:
+                pass                                    # where it is in the end says it
+            put.append((new, after))
+            if new:
+                known.add(new)
+                after = new
+    order = [None, *(e for e, _ in items.entries(key))]
+    return all(new in order and order.index(new) == order.index(after) + 1 for new, after in put)

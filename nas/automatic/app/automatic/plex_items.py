@@ -16,6 +16,7 @@ LOCKS = {"posters": "thumb", "arts": "art"}                 # what a season and 
 FIELDS = {**IMAGES, "posters": "thumb"}                     # list -> the item's field: what it shows, what is locked
 EDITS = ("title", "titleSort", "originalTitle", "summary", "tagline", "studio", "contentRating",
          "originallyAvailableAt")                           # what somebody can write over, which then locks it
+UNKNOWN = "local://"        # then its own key: the guid of what Plex does not know
 SCANNING = ("library.update.section", "library.update.item.metadata")
 SUBTITLES = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".smi")
 
@@ -180,6 +181,25 @@ class PlexItems:
         self.plex.put(f"/library/metadata/{rk}/match?" + urllib.parse.urlencode({"guid": guid, "name": title},
                                                                                 quote_via=urllib.parse.quote))
 
+    def playlists(self):
+        """His ordinary video playlists: [(key, title)]. A smart one fills itself."""
+        return [(str(m["ratingKey"]), m.get("title") or "") for m in self._list("/playlists?playlistType=video")
+                if not m.get("smart")]
+
+    def entries(self, playlist):
+        """[[an entry's own number, its item]], in order."""
+        return [[m["playlistItemID"], str(m.get("ratingKey"))] for m in self._list(f"/playlists/{playlist}/items")]
+
+    def add_entry(self, playlist, rk):
+        """At the end of the playlist."""
+        server = self.plex.get("/identity")["machineIdentifier"]
+        uri = f"server://{server}/com.plexapp.plugins.library/library/metadata/{rk}"
+        self.plex.put(f"/playlists/{playlist}/items?uri={urllib.parse.quote(uri, safe='')}")
+
+    def move_entry(self, playlist, entry, after):
+        """Right after another entry; None for the top."""
+        self.plex.put(f"/playlists/{playlist}/items/{entry}/move" + (f"?after={after}" if after else ""))
+
     def refresh_item(self, rk):
         self.plex.put(f"/library/metadata/{rk}/refresh")
 
@@ -201,9 +221,15 @@ def _tags(meta, name):
     return sorted(t.get("tag") or "" for t in meta.get(name) or [])
 
 
+def same_guid(a, b):
+    """Two that Plex does not know differ in their guids only by their keys."""
+    return a == b or a.startswith(UNKNOWN) and b.startswith(UNKNOWN)
+
+
 def differences(before, after):
     """What an item lost or changed, in words. More of something (a lock, a subtitle, a play) is no loss."""
-    out = [f"its {f} changed" for f in ("guid", "title", "index", "parent", "edition") if before[f] != after[f]]
+    out = [] if same_guid(before["guid"], after["guid"]) else ["its guid changed"]
+    out += [f"its {f} changed" for f in ("title", "index", "parent", "edition") if before[f] != after[f]]
     out += [f"its {f} changed" for f in ("labels", "collections") if before[f] != after[f]]
     if not set(before["locks"]) <= set(after["locks"]):
         out.append("a locked field came unlocked")

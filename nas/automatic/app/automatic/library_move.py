@@ -36,7 +36,7 @@ from .nfo.rename import HALTED_KEY, STOPPED_KEY, off
 from .nfo.subtitles import UNREAD, idx_tracks, renamed, sidecars
 from .nfo.writer import SKIP_KEY, attention_clear, attention_post
 from .pictures import Pictures
-from .plex_back import found_again, not_as_before, put_back
+from .plex_back import forgotten, found_again, into_playlists, match_again, no_place, not_as_before, put_back
 from .plex_items import SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
 from .sonarr import SonarrError
 from .sorter import RelayError, _is_automated_folder
@@ -48,10 +48,13 @@ STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan"
          "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
 TRASH = "magnet-trash"          # each volume's folder for what its owner threw away
-WAYS = {"trash": (*BEFORE, "left", "finish"), "back": (*BEFORE, "listed", "extras", "pictures", "sonarr", "finish")}
+WAYS = {"trash": (*BEFORE, "left", "finish"), "back": (*BEFORE, "listed", "playlists", "extras", "pictures", "sonarr", "finish")}
 WORDS = {"files": ("new names for its files", "{}: its files have new names", "{}: a rename stopped"),
          "trash": ("move to the Trash", "{} is in the Trash", "{}: its move to the Trash stopped"),
          "back": ("way back from the Trash", "{} is back from the Trash", "{}: its way back from the Trash stopped")}
+GIVEN_UP = {"left": "Plex may still show it", "listed": "what was yours in it was not put back in Plex",
+            "playlists": "your playlists may miss it", "extras": "its extras may have lost their marks",
+            "pictures": "its pictures may not be yours", "sonarr": "Sonarr may not follow it"}
 VERIFY_S = 1800                 # Plex lists the new folder by then, or the move is undone
 MATCH_S = 300                   # Plex finds out by itself by then what a title is that is back
 EXTRAS_S = SCAN_S = SONARR_S = 900
@@ -277,7 +280,7 @@ class LibraryMove:
                         job["tries"] += 1
                     job["note"] = f"trying again: {_said(e)}"
                     if job["tries"] >= TRIES and job["to"] in WAYS and step != steps[-1]:
-                        self._warn(job, [_said(e)])
+                        self._warn(job, [f"{GIVEN_UP[step]} ({_said(e)})"])
                         job.update(step=steps[steps.index(step) + 1], tries=0, keep_copies=True)
                     elif job["tries"] >= TRIES:
                         self._end(job, "failed", f"stopped at {step}: {_said(e)}; what was put on hold for it is left so")
@@ -566,16 +569,18 @@ class LibraryMove:
         asked = self.visionary.status() if self.visionary else None
         silent = asked and asked["on"] and not asked["saved_at"] and not _by_visionary(job)
         job["warnings"] = ["Visionary has never answered, so what it has in work was not known"] if silent else []
-        undo = "rename dest back to src, then scan both folders in Plex"
+        undo, lists = "rename dest back to src, then scan both folders in Plex", []
         if job["to"] == "files":
             job["pairs"] = self._pairs(job)
             undo = "give each file in names its old name back, then scan the folder in Plex"
         if job["to"] == "trash":
             undo = "Put Back in the Trash; by hand, rename dest back to src, then scan src in Plex"
+            lists = [{"id": key, "title": title, "items": self.items.entries(key)} for key, title in self.items.playlists()]
+            lists = [p for p in lists if any(rk in rks for _, rk in p["items"])]
         journal = {"id": job["id"], "at": self.clock(), "by": job["by"], "src": job["src"], "dest": job["dest"],
                    "names": job.get("pairs"), "visionary": asked, "undo": undo,
                    "files": _listing(self._disk(job["src"])), "series": job["series"],
-                   "plex": {"section": job["section"], "items": items, "extras": extras,
+                   "plex": {"section": job["section"], "items": items, "extras": extras, "playlists": lists,
                             "trashed": sorted(self.items.trashed(job["section"], self._leaf(job)))}}
         os.makedirs(self.journal_dir, exist_ok=True)
         self.pictures.save(items, self._copies(job))
@@ -725,19 +730,26 @@ class LibraryMove:
             return [f"{missing} of its files are not listed in Plex"] if missing else \
                 [f"Plex takes {b['title']} for something else" for b in other] if guids else []
         left = self._until(VERIFY_S, lambda: look(False)) or self._until(MATCH_S, look)
-        wrong = [b for b in other if b["type"] in ("show", "movie")]
-        for b in wrong:
-            self.items.match(job["now"][b["rk"]], b["guid"], b["title"])
-        if wrong:
+        if match_again(self.items, other, job["now"]):
             left = self._until(MATCH_S, look)
         now = job["now"]
         job["top"] = [now[b["rk"]] for b in before if b["type"] in ("show", "movie") and b["rk"] in now]
         here = [b for b in before if b["rk"] in now]
         put_back(self.items, job["section"], here, now)
+        left += [f"{b['title']}: Plex lists it another way now, so what was yours in it was not put back"
+                 for b in no_place(before, now, folder)]
         left += self._until(MATCH_S, lambda: not_as_before(self.items, here, now, folder))
         if left:
             job["keep_copies"] = True
             self._warn(job, [left[0] + (f" (and {len(left) - 1} more)" if left[1:] else "")])
+
+    def _playlists(self, job):
+        """What left his playlists with it is in them again."""
+        plex = self._journal(job)["plex"]
+        left = into_playlists(self.items, plex["playlists"], plex["items"], job.get("now") or {}, self.paths.to_plex(job["dest"]))
+        if left:
+            job["keep_copies"] = True
+            self._warn(job, left)
 
     # -- after -----------------------------------------------------------------------------
     def _record(self, job):
@@ -807,6 +819,8 @@ class LibraryMove:
         """Returns the pictures that could not be put back, in words; their copies then stay."""
         now = job.get("now") or {}
         items = [b for b in self._journal(job)["plex"]["items"] if b["rk"] in now]
+        if job["to"] == "back":
+            items = forgotten(items, now)
         put, left = self.pictures.put_back(job["section"], items, now, self._copies(job))
         if put:
             self.log(f"library move {job['id']}: {put} pictures Plex had changed were put back and locked")
