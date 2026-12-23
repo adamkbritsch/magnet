@@ -268,7 +268,7 @@ class Owner(Base):
         self.assertFalse(self.tags.end(SHOW, "watching"))
 
     def test_the_list(self):
-        self.store.title_put(SHOW, "show", "Example Show", 2016, [], 45)
+        self.store.title_put(SHOW, "show", "Example Show", 2016, "", 45)
         self.watch("2027-04-20")
         self.now += 3600
         self.tags.tick(quiet=True)

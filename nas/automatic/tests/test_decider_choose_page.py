@@ -234,7 +234,7 @@ class TheCells(unittest.TestCase):
         return row
 
     def test_every_column_has_its_cell(self):
-        row = self.cells(film(genres=("Sci-Fi & Fantasy", "Drama", "Crime"), added=ago(500)))
+        row = self.cells(film(genres=("science fiction", "fantasy", "drama", "crime"), added=ago(500)))
         self.assertEqual([row[c] for c in columns("May go") if c != "id"],
                          ["Example Film", 2019, "film", "science fiction, fantasy, drama", 30, "A", "16 months", "viewer", "1x", "8 months",
                           row["keep"], 95, ""])

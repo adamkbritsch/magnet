@@ -358,7 +358,7 @@ def main():
     if px:
         api.tags = make_tags(store, nfo, item)
         plays = PlayLog(store, plex_sessions(*px), log=log, after=api.tags.tick, libraries=api.decider.libraries,
-                        details=lambda key: item.get(f"/library/metadata/{key}")["Metadata"][0])
+                        details=lambda key: item.get(f"/library/metadata/{key}?includeGuids=1")["Metadata"][0])
         threading.Thread(target=plays.run, name="plays", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
     api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))

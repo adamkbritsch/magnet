@@ -33,6 +33,12 @@ def _play(meta):
             "duration_s": _seconds(meta.get("duration")), "reached_s": _seconds(meta.get("viewOffset"))}
 
 
+def imdb_of(item):
+    """The IMDb id of one of Plex's items, or ""."""
+    ids = [str(g.get("id")) for g in item.get("Guid") or []]
+    return next((i.removeprefix("imdb://") for i in ids if i.startswith("imdb://tt")), "")
+
+
 class Libraries:
     """The libraries the owner named. A title is read and kept only when it is in one of them."""
 
@@ -69,7 +75,7 @@ class PlayLog:
     watched_s counts the time between two looks that both say "playing", so a paused play counts nothing."""
 
     def __init__(self, store, fetch, clock=time.time, log=print, details=None, after=None, libraries=None):
-        """details(rating key) -> one item of Plex: a played title's year, genres and length, read once and only
+        """details(rating key) -> one item of Plex: a played title's year, IMDb id and length, read once and only
         while nobody watches, and only in libraries (Libraries; None: none). after(quiet): called after every look; quiet: no film or episode is open."""
         self.after, self.libraries = after, libraries or Libraries((), dict)
         self.store, self.fetch, self.clock, self.log, self.details = store, fetch, clock, log, details
@@ -132,8 +138,7 @@ class PlayLog:
             try:
                 m = self.details(key)
                 self.store.title_put(guid, "show" if m.get("type") == "show" else "movie", m.get("title") or "", m.get("year"),
-                                     [g["tag"] for g in m.get("Genre") or [] if g.get("tag")],
-                                     round(m["duration"] / 60_000) if m.get("duration") else None)
+                                     imdb_of(m), round(m["duration"] / 60_000) if m.get("duration") else None)
                 del due[guid]
             except Exception as e:
                 due[guid] = [key, tries + 1, section]

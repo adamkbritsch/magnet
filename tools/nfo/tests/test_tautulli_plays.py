@@ -55,7 +55,7 @@ class Reading(unittest.TestCase):
         show, film = self.lines()
         self.assertEqual(show, {"ref": 7, "at": 1000, "last": 1600, "watched_s": 600, "reached_s": 500, "duration_s": 1440, "section": "4",
                                 "rating_key": "501", "kind": "episode", "guid": "", "episode_guid": "plex://episode/e1", "season": 1, "episode": 4,
-                                "title": "Example Show", "year": 2019, "genres": ["Drama", "Science Fiction"], "show_key": "500", "owner": True, "user": 5})
+                                "title": "Example Show", "year": 2019, "show_key": "500", "owner": True, "user": 5})
         self.assertEqual({k: film[k] for k in ("kind", "guid", "episode_guid", "season", "episode", "title", "show_key", "owner", "user")},
                          {"kind": "movie", "guid": "plex://movie/m1", "episode_guid": "", "season": None, "episode": None, "title": "Quiet Orbit",
                           "show_key": "", "owner": False, "user": 9})

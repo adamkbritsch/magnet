@@ -16,31 +16,34 @@ class Taste(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
-        self.known = set()
+        self.genres = {}
 
     def play(self, title, days=3, reached=1.0, section="2", account="1", season=None, episode=None, year=2019, genres=("Science Fiction",),
              minutes=100, kind=None):
         guid = "plex://" + title
-        if guid not in self.known:
-            self.known.add(guid)
-            self.store.title_put(guid, "show" if season else "movie", title, year, genres, minutes)
+        if guid not in self.genres:
+            self.genres[guid] = genres
+            self.store.title_put(guid, "show" if season else "movie", title, year, "", minutes)
         length = minutes * 60
         self.store.play_add(NOW - days * DAY, kind=kind or ("episode" if season else "movie"), guid=guid, section=section, account_id=account,
                             account="viewer-one", file="/data/disk2/Movies/secret-name.mkv", episode_guid=f"{guid}/{season}/{episode}" if season else "",
                             season=season, episode=episode, duration_s=length, reached_s=length * reached, watched_s=length * reached,
                             last=NOW - days * DAY)
 
+    def titles(self):
+        return {guid: {**row, "genres": self.genres[guid]} for guid, row in self.store.titles().items()}
+
     def rows(self, sections=("2", "4")):
         return mine(self.store, "1", sections, NOW - 365 * DAY, NOW)
 
     def lines(self):
-        return counted(self.rows(), self.store.titles(), NOW)
+        return counted(self.rows(), self.titles(), NOW)
 
     def line(self, start):
         return next((x for x in self.lines() if x.startswith(start)), None)
 
     def recent(self):
-        return lately(self.rows(), self.store.titles(), NOW)
+        return lately(self.rows(), self.titles(), NOW)
 
     def test_a_play_from_another_library_never_counts(self):
         self.play("Holiday 2019 at the lake", section="15")
@@ -52,7 +55,7 @@ class Taste(unittest.TestCase):
         self.play("Old Film", days=9)
         then = NOW - 10 * DAY
         rows = mine(self.store, "1", ("2",), then - 365 * DAY, then)
-        self.assertEqual([t["title"] for t in lately(rows, self.store.titles(), then)], ["Quiet Orbit"])
+        self.assertEqual([t["title"] for t in lately(rows, self.titles(), then)], ["Quiet Orbit"])
 
     def test_a_film_that_was_running_then_was_not_finished_yet(self):
         self.play("Quiet Orbit", days=10)
@@ -61,7 +64,7 @@ class Taste(unittest.TestCase):
         for minutes in (3, 50, 100):
             then = NOW - 10 * DAY + minutes * 60
             rows = mine(self.store, "1", ("2",), then - 365 * DAY, then)
-            seen[minutes] = [t["what they did"] for t in lately(rows, self.store.titles(), then)]
+            seen[minutes] = [t["what they did"] for t in lately(rows, self.titles(), then)]
         self.assertEqual(seen, {3: [], 50: ["watching"], 100: ["finished"]})
 
     def test_somebody_elses_play_is_not_the_viewers_taste(self):
@@ -72,7 +75,7 @@ class Taste(unittest.TestCase):
 
     def test_the_last_two_weeks(self):
         self.play("Quiet Orbit", days=2)
-        self.play("Signal from Ostra", days=1, reached=0.4, genres=("Sci-Fi & Fantasy", "Drama"), year=None)
+        self.play("Signal from Ostra", days=1, reached=0.4, genres=("science fiction", "fantasy", "drama"), year=None)
         self.play("Old Film", days=15)
         self.play("Kestrel Nine", days=5, season=3, episode=1, year=2014, genres=("Crime",), section="4")
         self.play("Kestrel Nine", days=4, season=3, episode=2, section="4")
@@ -121,7 +124,7 @@ class Taste(unittest.TestCase):
             self.play(f"Dark {n}", reached=0.3, genres=("Horror", "Thriller"))
             self.play(f"Show {n}", season=1, episode=1, genres=("Crime",))
         self.play("Quiet Orbit", genres=("Thriller",))
-        tried = by_genre(self.rows(), self.store.titles())
+        tried = by_genre(self.rows(), self.titles())
         self.assertEqual(tried, {"films": {"horror": (0, 3), "thriller": (1, 4)}, "shows": {"crime": (0, 3)}})
         for words, given_up in ((["horror"], True), (["horror", "thriller"], False), (["horror", "drama"], True), (["drama"], False), ([], False)):
             self.assertEqual(never(words, tried["films"]), given_up, words)

@@ -12,10 +12,6 @@ CELL, OWN_LINE = 120, 500
 OLD_DAYS = 60
 APOSTROPHES = dict.fromkeys(map(ord, "’‘ʼʻ´`′"))         # None: left out
 GENRES = 3
-# Plex's genre names that aren't the form's own words. A name that is in neither is left out.
-OTHER_WORDS = {"sci-fi & fantasy": ("science fiction", "fantasy"), "sci-fi": ("science fiction",), "action & adventure": ("action", "adventure"),
-               "war & politics": ("war",), "musical": ("music",), "children": ("family",), "kids": ("family",), "anime": ("animation",),
-               "suspense": ("thriller",)}
 
 
 def _read(name, folder=HERE):
@@ -125,12 +121,9 @@ def columns(head):
 
 
 def genres(names):
-    """At most three, in the form's words."""
-    out = []
-    for name in names if isinstance(names, (list, tuple)) else ():
-        name = str(name).casefold()
-        out += [w for w in OTHER_WORDS.get(name, (name,)) if w in WORDS and w != "none" and w not in out]
-    return out[:GENRES]
+    """At most three, and only the form's words."""
+    names = [str(name).casefold() for name in names] if isinstance(names, (list, tuple)) else []
+    return [name for name in dict.fromkeys(names) if name in WORDS and name != "none"][:GENRES]
 
 
 # ---- the request ----

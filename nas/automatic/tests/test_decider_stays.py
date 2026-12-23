@@ -108,7 +108,6 @@ class Why(unittest.TestCase):
         t, on = title(collections=("Christmas Classics",)), lambda *day: {"holidays": {"Easter": date(2028, 4, 16), "Christmas": date(*day)}}
         self.assertEqual([self.codes(t, **on(*day)) for day in ((2027, 6, 1), (2027, 6, 2))], [["season_of_year"], []])
         self.assertEqual(self.text(t, **on(2027, 5, 28)), "a Christmas title, and Christmas is in 5 weeks")
-        self.assertEqual(self.text(title(genres=("Holiday",)), **on(2027, 4, 21)), "a holiday title, and Christmas is tomorrow")
 
     def test_played_at_this_time_in_two_years(self):
         may = lambda year: datetime(year, 5, 9, tzinfo=timezone.utc).timestamp()

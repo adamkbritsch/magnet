@@ -200,15 +200,14 @@ def new_season(t, around):
 
 def holiday_of(t, around):
     """The name of the holiday it is for, or ""."""
-    names = [n.casefold() for n in (*t.collections, *t.genres)]
+    names = [n.casefold() for n in t.collections]
     return next((name for name in around.holidays if any(name.casefold() in n for n in names)), "")
 
 
 def season_of_year(t, around):
-    kind, some = holiday_of(t, around), any(g.casefold() == "holiday" for g in t.genres)
-    for name, on in around.holidays.items():
-        if (kind == name or some and not kind) and (left := (on - around.today).days) <= HOLIDAY:
-            return Reason("season_of_year", f"a{'n' if kind[:1] in tuple('AEIOU') else ''} {kind or 'holiday'} title, and {name} is {when(left)}")
+    kind = holiday_of(t, around)
+    if kind and (left := (around.holidays[kind] - around.today).days) <= HOLIDAY:
+        return Reason("season_of_year", f"a{'n' if kind[0] in 'AEIOU' else ''} {kind} title, and {kind} is {when(left)}")
     years = {}
     for at in t.finished:
         then = datetime.fromtimestamp(at, around.zone)

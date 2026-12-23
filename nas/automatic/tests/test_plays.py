@@ -106,7 +106,7 @@ EPISODE = {"type": "episode", "ratingKey": "501", "guid": "plex://episode/e1", "
            "grandparentRatingKey": "500", "grandparentTitle": "Example Show", "title": "Four", "parentIndex": 1, "index": 4,
            "duration": 1_440_000, "librarySectionID": 4, "Media": [{"Part": [{"file": "/data/disk2/TV-Shows/Example Show/e04.mkv"}]}]}
 FILM = {"type": "movie", "ratingKey": "77", "guid": "plex://movie/m1", "title": "Quiet Orbit", "year": 2019,
-        "duration": 6_240_000, "librarySectionID": "2", "Genre": [{"tag": "Science Fiction"}, {"tag": "Drama"}]}
+        "duration": 6_240_000, "librarySectionID": "2", "Genre": [{"tag": "Science Fiction"}], "Guid": [{"id": "tmdb://603"}, {"id": "imdb://tt77"}]}
 
 
 ALL = Libraries(["Films", "Shows"], lambda: {"Films": "2", "Shows": "4"})
@@ -213,6 +213,17 @@ class Progress(Log):
             self.assertEqual([(r["at"], r["session"], r["source"], r["guid"], r["watched_s"], r["last"]) for r in rows],
                              [(1, "1", "log", "", 0, None), (2, "3", "log", "", 0, None)])
 
+    def test_the_titles_of_the_first_days_get_their_id(self):
+        path = os.path.join(self.tmp, "old.db")
+        db = sqlite3.connect(path)
+        db.executescript("""CREATE TABLE titles (guid TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', year INTEGER,
+            genres TEXT NOT NULL DEFAULT '[]', minutes INTEGER, seen REAL NOT NULL DEFAULT 0);
+            INSERT INTO titles (guid, kind, title) VALUES ('plex://a', 'movie', 'Quiet Orbit');""")
+        db.close()
+        store = Store(path)
+        store.title_put("plex://b", "movie", "Quiet Bay", 2019, "tt77", 100)
+        self.assertEqual({guid: t["imdb"] for guid, t in store.titles().items()}, {"plex://a": "", "plex://b": "tt77"})
+
     def test_titles_are_read_when_nobody_is_watching(self):
         asked = []
         items = {"500": {"guid": "plex://show/s1", "type": "show", "title": "Example Show", "year": 2016, "duration": 2_700_000,
@@ -229,9 +240,10 @@ class Progress(Log):
         log.tick(), log.tick()
         self.assertEqual(sorted(asked), ["500", "77"], "each once")
         got = self.store.titles()
-        self.assertEqual({k: (v["kind"], v["title"], v["year"], v["genres"], v["minutes"]) for k, v in got.items()},
-                         {"plex://show/s1": ("show", "Example Show", 2016, ["Comedy", "Crime"], 45),
-                          "plex://movie/m1": ("movie", "Quiet Orbit", 2019, ["Science Fiction", "Drama"], 104)})
+        self.assertEqual({k: (v["kind"], v["title"], v["year"], v["imdb"], v["minutes"]) for k, v in got.items()},
+                         {"plex://show/s1": ("show", "Example Show", 2016, "", 45),
+                          "plex://movie/m1": ("movie", "Quiet Orbit", 2019, "tt77", 104)})
+        self.assertNotIn("Comedy", repr(got), "Plex's genres are kept nowhere")
         self.look("playing", 0, log=log, session="14")
         self.playing()
         log.tick()

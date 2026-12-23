@@ -18,17 +18,19 @@ from zoneinfo import ZoneInfo
 
 from automatic import __main__ as service
 from automatic.api import API, make_handler
+from automatic.decider.known import Known
 from automatic.decider.rows import read_order
 from automatic.plays import PlayLog
 from automatic.store import Store
 from fake_ai import FakeAI
+from test_decider_known import Catalogue
 
 ZONE = ZoneInfo("Europe/Berlin")
 KEY = "made-up-key-0123456789"
 EPISODE = {"type": "episode", "ratingKey": "501", "guid": "plex://episode/e1", "grandparentGuid": "plex://show/s1", "grandparentRatingKey": "500",
            "librarySectionID": "4", "parentIndex": 1, "index": 1, "duration": 3_000_000, "sessionKey": "12", "User": {"id": "1", "title": "viewer-one"},
            "Media": [{"Part": [{"file": "/data/disk2/TV-Shows/Example Show/secret-name.mkv"}]}]}
-SHOW = {"type": "show", "title": "Example Show", "year": 2016, "Genre": [{"tag": "Drama"}], "duration": 3_000_000}
+SHOW = {"type": "show", "title": "Example Show", "year": 2016, "Genre": [{"tag": "Western"}], "Guid": [{"id": "imdb://tt500"}], "duration": 3_000_000}
 
 
 def last_first(body):
@@ -59,6 +61,7 @@ class WholeNight(unittest.TestCase):
         plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}, {"title": "Shows", "key": "4"}]}
                                      if path == "/library/sections" else {"Metadata": [SHOW]})
         self.decider = service.make_decider(self.store, self.tmp, plex)
+        self.decider.known = Known(Catalogue(tt500=(("drama",), 7.0, 10)))
         self.tags = service.make_tags(self.store, None, plex)
         self.decider.clock.clock = self.tags.clock.clock = lambda: self.now
         self.rows = service.make_rows(self.decider)

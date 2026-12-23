@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS plays (       -- every play Plex reported; never prun
 );
 CREATE TABLE IF NOT EXISTS titles (      -- the films and shows that were played, by Plex's guid: they outlive the files
     guid TEXT PRIMARY KEY, kind TEXT NOT NULL,       -- movie | show
-    title TEXT NOT NULL DEFAULT '', year INTEGER, genres TEXT NOT NULL DEFAULT '[]', minutes INTEGER,
+    title TEXT NOT NULL DEFAULT '', year INTEGER, imdb TEXT NOT NULL DEFAULT '', minutes INTEGER,
     seen REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS tags (        -- titles that must stay on the NAS, by Plex's guid; their .nfo files say the same
@@ -173,6 +173,7 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._columns("nfo_items", NFO_ITEM_COLUMNS)
             self._columns("plays", PLAY_COLUMNS)
+            self._columns("titles", {"imdb": "TEXT NOT NULL DEFAULT ''"})
 
     def _columns(self, table, columns):
         """Adds the columns an older database lacks. An older service still works on it: its INSERTs name theirs."""
@@ -622,13 +623,13 @@ class Store:
                 return self._db.execute("UPDATE tags SET ended=? WHERE guid=? AND reason=? AND ended IS NULL",
                                         (at, guid, reason)).rowcount == 1
 
-    def title_put(self, guid, kind, title, year, genres, minutes):
-        self._exec("INSERT OR REPLACE INTO titles (guid, kind, title, year, genres, minutes, seen) VALUES (?,?,?,?,?,?,?)",
-                   (guid, kind, title, year, json.dumps(list(genres)), minutes, time.time()))
+    def title_put(self, guid, kind, title, year, imdb, minutes):
+        self._exec("INSERT OR REPLACE INTO titles (guid, kind, title, year, imdb, minutes, seen) VALUES (?,?,?,?,?,?,?)",
+                   (guid, kind, title, year, imdb, minutes, time.time()))
 
     def titles(self):
-        """{guid: row}, genres as a list."""
-        return {r["guid"]: {**r, "genres": json.loads(r["genres"])} for r in self._rows("SELECT * FROM titles")}
+        """{guid: row}."""
+        return {r["guid"]: r for r in self._rows("SELECT * FROM titles")}
 
     def nfo_check_log(self, target, link_id, infohash, units, check):
         self._exec("INSERT INTO nfo_checks (recorded, target, link_id, infohash, units, at, seeders, leechers, "

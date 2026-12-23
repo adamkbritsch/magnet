@@ -12,7 +12,7 @@ import sqlite3
 
 ROWS = """SELECT h.reference_id ref, h.started, h.stopped, h.paused_counter paused, h.view_offset, h.user_id, h.section_id,
     h.rating_key, h.grandparent_rating_key show_key, h.media_type kind, m.title, m.grandparent_title show, m.media_index episode,
-    m.parent_media_index season, m.year, m.duration, m.guid, m.genres
+    m.parent_media_index season, m.year, m.duration, m.guid
     FROM session_history h JOIN session_history_metadata m ON m.id = h.id
     WHERE h.media_type IN ('movie', 'episode') AND h.section_id IN ({marks}) AND h.started IS NOT NULL AND COALESCE(h.live, 0) = 0
     ORDER BY h.reference_id, h.started"""
@@ -36,7 +36,7 @@ def play(ref, rows, owner):
             "guid": "" if episode else r["guid"], "episode_guid": r["guid"] if episode else "",
             "season": _int(r["season"]) if episode else None, "episode": _int(r["episode"]) if episode else None,
             "title": r["show"] if episode else r["title"], "year": _int(r["year"]),
-            "genres": [g for g in (r["genres"] or "").split(";") if g], "show_key": str(r["show_key"]) if episode else "",
+            "show_key": str(r["show_key"]) if episode else "",
             "owner": r["user_id"] == owner, "user": r["user_id"]}
 
 

@@ -8,11 +8,13 @@ from datetime import datetime, timezone
 
 from automatic.decider.clock import OwnerClock
 from automatic.decider.facts import Gatherer, NotKnown
+from automatic.decider.known import Known
 from automatic.decider.tag import Tags
 from automatic.nfo.doc import Episode, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Season, ShowDoc, Version
 from automatic.nfo.paths import Paths, Roots
 from automatic.plays import Libraries
 from automatic.store import Store
+from test_decider_known import Catalogue
 
 NOW, DAY, GB = datetime(2027, 4, 20, 12, tzinfo=timezone.utc).timestamp(), 86400, 10 ** 9
 FILMS, SHOWS = "/queue/Disk1/movies-automated", "/queue/Disk1/tv-automated"
@@ -24,7 +26,7 @@ def film_doc(*versions, links=()):
 
 
 class Plex:
-    """Its answers, cut as Plex cuts them: a list names two genres and two collections of a title, and no folder of a show."""
+    """Its answers, cut as Plex cuts them: a list names two collections of a title, and no folder of a show."""
 
     def __init__(self):
         self.items, self.asked, self.sections = {}, [], {"Movies": "2", "TV Shows": "4", "Home Videos": "15"}
@@ -36,7 +38,7 @@ class Plex:
         self.asked.append(path)
         if path.startswith("/library/sections/"):
             section = path.split("/")[3]
-            return {"Metadata": [{k: v[:2] if k in ("Genre", "Collection") else v for k, v in item.items() if k not in ("section", "Location", "userRating")}
+            return {"Metadata": [{k: v[:2] if k == "Collection" else v for k, v in item.items() if k not in ("section", "Location", "userRating")}
                                  for item in self.items.values() if item["section"] == section]}
         return {"Metadata": [self.items[path.split("/")[3].split("?")[0]]]}
 
@@ -45,7 +47,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
-        self.store, self.plex, self.docs = Store(os.path.join(tmp, "s.db")), Plex(), {}
+        self.store, self.plex, self.docs, self.genres = Store(os.path.join(tmp, "s.db")), Plex(), {}, {}
         self.at, self.waited = NOW, []
         self.clock = OwnerClock("", lambda: self.at)
         self.libraries = Libraries(("Movies", "TV Shows"), lambda: self.plex.sections)
@@ -59,29 +61,32 @@ class Base(unittest.TestCase):
     def gather(self, at=None):
         paths = Paths({"/queue/Disk1": "/host1", "/queue/Disk2": "/host2"}, {"/host1": "/data/disk1", "/host2": "/data/disk2"})
         return Gatherer(self.store, self.plex.get, self.libraries, paths, lambda: Roots([FILMS, OWN_FILMS], [SHOWS, OWN_SHOWS]), self.read,
-                        Tags(self.store, "1", clock=self.clock), "1", self.clock, wait=lambda: self.waited.append(1)).gather(at)
+                        Tags(self.store, "1", clock=self.clock), "1", self.clock, Known(Catalogue(**{i: (g, 7.0, 10) for i, g in self.genres.items()})),
+                        wait=lambda: self.waited.append(1)).gather(at)
 
     def tags(self, names):
         return [{"tag": name} for name in names]
 
-    def film(self, key, title, root=FILMS, year=2019, genres=("Drama",), doc=True, size=20, folder=None, **item):
+    def film(self, key, title, root=FILMS, year=2019, genres=("drama",), doc=True, size=20, folder=None, **item):
         folder = folder or f"{root}/{title} ({year})"
         data = folder.replace("/queue/Disk", "/data/disk")
-        self.plex.add("2", key, type="movie", guid=f"plex://movie/{key}", title=title, year=year, duration=6_000_000, Genre=self.tags(genres),
+        self.plex.add("2", key, type="movie", guid=f"plex://movie/{key}", title=title, year=year, duration=6_000_000, Genre=self.tags(["Western"]),
                       Collection=self.tags(item.pop("collections", ())), Guid=[{"id": f"imdb://tt{key}"}],
                       Media=[{"Part": [{"file": f"{data}/{title}.mkv", "size": size * GB}]}], **item)
+        self.genres[f"tt{key}"] = genres
         self.index(folder, "movie", f"tt{key}")
         if doc is True:
             doc = film_doc(Version(file=f"{title}.mkv", size=size * GB, redownload=97, covered_by="L1"), links=[Link(id="L1")])
         self.docs[folder] = doc
         return folder
 
-    def show(self, key, title, root=SHOWS, doc=None, places=None, year=2016, genres=("Comedy",), seen=0, **item):
+    def show(self, key, title, root=SHOWS, doc=None, places=None, year=2016, genres=("comedy",), seen=0, **item):
         folder = f"{root}/{title} ({year})"
         places = places or [folder]
-        self.plex.add("4", key, type="show", guid=f"plex://show/{key}", title=title, year=year, duration=1_800_000, Genre=self.tags(genres),
-                      Guid=[{"id": f"tvdb://{key}"}], leafCount=4, viewedLeafCount=seen, childCount=2,
+        self.plex.add("4", key, type="show", guid=f"plex://show/{key}", title=title, year=year, duration=1_800_000, Genre=self.tags(["Western"]),
+                      Guid=[{"id": f"tvdb://{key}"}, {"id": f"imdb://tt{key}"}], leafCount=4, viewedLeafCount=seen, childCount=2,
                       Location=[{"path": p.replace("/queue/Disk", "/data/disk")} for p in places], **item)
+        self.genres[f"tt{key}"] = genres
         for place in places:
             self.index(place, "show", str(key), "tvdb")
         self.docs[folder] = doc or ShowDoc(seasons=[
@@ -115,11 +120,18 @@ class WhatIsRead(Base):
         self.assertEqual({p.split("/")[3] for p in self.plex.asked if p.startswith("/library/sections/")}, {"2", "4"})
 
     def test_a_title_of_the_pool(self):
-        folder = self.film(11, "Example Film", genres=("Drama", "Crime", "Thriller"), collections=("One", "Two", "Three"), userRating=8.0)
+        folder = self.film(11, "Example Film", genres=("crime", "drama", "thriller"), collections=("One", "Two", "Three"), userRating=8.0)
         t = self.one(11)
         self.assertEqual((t.kind, t.title, t.year, t.minutes, t.folder, t.volume, t.pool, t.bytes, t.added),
                          ("movie", "Example Film", 2019, 100, folder, "/queue/Disk1", True, 20 * GB, NOW - 400 * DAY))
-        self.assertEqual((t.genres, t.collections, t.stars), (("Drama", "Crime", "Thriller"), ("One", "Two", "Three"), 4.0))
+        self.assertEqual((t.genres, t.collections, t.stars), (("crime", "thriller", "drama"), ("One", "Two", "Three"), 4.0))
+
+    def test_a_title_the_catalogue_does_not_know_has_no_genres(self):
+        self.film(11, "Example Film")
+        self.show(21, "Example Show")
+        self.genres.clear()
+        self.plex.items["21"]["Guid"] = [{"id": "tvdb://21"}]
+        self.assertEqual([self.one(key).genres for key in (11, 21)], [(), ()], "Plex's own are never taken")
 
     def test_a_title_in_a_manual_folder_is_not_in_the_pool(self):
         self.film(11, "Example Film", OWN_FILMS)
@@ -283,14 +295,14 @@ class Plays(Base):
 
 class HisOwn(Base):
     def test_what_he_has_in_his_own_folders(self):
-        self.film(11, "Example Film", OWN_FILMS, year=1987, genres=("Drama", "Crime"))
-        self.film(12, "Quiet Orbit", OWN_FILMS, year=2003, genres=("Drama",))
+        self.film(11, "Example Film", OWN_FILMS, year=1987, genres=("crime", "drama"))
+        self.film(12, "Quiet Orbit", OWN_FILMS, year=2003, genres=("drama",))
         self.show(21, "Example Show", OWN_SHOWS)
         self.film(13, "Third Film", FILMS)
         self.play(11, 50), self.play(11, 90), self.play(12, 3)
         own = self.gather().own
         self.assertEqual((own.films, own.shows, own.genres, own.decades), (2, 1, {"drama": 2, "crime": 1, "comedy": 1}, {1980: 1, 2000: 1, 2010: 1}))
-        self.assertEqual(own.played, (("Example Film", 1987, "movie", ("drama", "crime"), "2x"), ("Quiet Orbit", 2003, "movie", ("drama",), "1x")))
+        self.assertEqual(own.played, (("Example Film", 1987, "movie", ("crime", "drama"), "2x"), ("Quiet Orbit", 2003, "movie", ("drama",), "1x")))
 
     def test_forty_of_them_half_by_plays_half_by_date(self):
         for n in range(50):

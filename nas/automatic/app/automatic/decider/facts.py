@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 
 from ..nfo.doc import MovieDoc, NfoUnreadable
 from ..nfo.plexinfo import _parts
+from ..plays import imdb_of
 from ..sorter import _is_automated_folder
 from .page import genres
 from .taste import counts, was_finished
@@ -39,7 +40,7 @@ class Title:
     kind: str                   # movie | show
     title: str
     year: int | None
-    genres: tuple               # in Plex's words; at most two for a title that isn't in the pool
+    genres: tuple               # the main one first; empty: the catalogue doesn't know it
     minutes: int | None
     folder: str                 # "" when it lies in several, or in none that is known
     pool: bool
@@ -121,11 +122,11 @@ def _units(doc):
 
 
 class Gatherer:
-    def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, wait=lambda: None):
+    def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, known, wait=lambda: None):
         """get(path): Plex's answer. libraries: plays.Libraries. paths, roots() and read(folder) -> doc: the .nfo files'. tags: tag.Tags.
-        owner: Plex's account number. wait(): called before each title that is asked for; it returns when nobody watches."""
+        owner: Plex's account number. known: known.Known. wait(): called before each title that is asked for; it returns when nobody watches."""
         self.store, self.get, self.libraries, self.paths, self.roots, self.read = store, get, libraries, paths, roots, read
-        self.tags, self.owner, self.clock, self.wait = tags, owner, clock, wait
+        self.tags, self.owner, self.clock, self.known, self.wait = tags, owner, clock, known, wait
 
     def gather(self, at=None):
         """The Facts now, or as they were at that moment."""
@@ -138,6 +139,7 @@ class Gatherer:
                      for item in self.get(f"/library/sections/{section}/all?includeGuids=1&excludeFields=summary,tagline").get("Metadata") or []
                      if item.get("type") in ("movie", "show") and item.get("guid") and item.get("title")]
             self._whole(items)
+            told = self.known.many(map(imdb_of, items))
             everybodys = counts(self.store.plays(), sections, at)
             later = [p for p in self.store.plays(at) if p["at"] > at and p["account_id"] == self.owner and was_finished(p)]
             log_began, tags, titles = min((p["at"] for p in everybodys), default=at), self.tags.then(at), {}
@@ -150,11 +152,12 @@ class Gatherer:
                 guid = item["guid"]
                 if (item.get("addedAt") or 0) > at or guid in titles:
                     continue
+                one = told.get(imdb_of(item))
                 item, folders = self._where(item)
                 automated = [self._automated(f) for f in folders]
                 if any(f and not auto for f, auto in zip(folders, automated)):
                     manual.add(guid)
-                titles[guid] = self._title(item, folders, automated == [True], tuple(tags.get(guid, ())),
+                titles[guid] = self._title(item, one.genres if one else (), folders, automated == [True], tuple(tags.get(guid, ())),
                                            self._played(item, plays.get(guid, []), after.get(guid, []), log_began, at))
         except ASKED as e:
             raise NotKnown(f"Plex gave no answer that can be used ({type(e).__name__})") from e
@@ -179,7 +182,7 @@ class Gatherer:
         return any(_is_automated_folder(root) for root in (*roots.movies, *roots.tv) if folder.startswith(root + "/"))
 
     def _where(self, item):
-        """(the item, its folders). One that may be in the pool is asked for itself: a list cuts its genres and collections short, and
+        """(the item, its folders). One that may be in the pool is asked for itself: a list cuts its collections short, and
         doesn't say where a show is."""
         kind = item["type"]
         if kind == "movie":
@@ -195,7 +198,7 @@ class Gatherer:
         return {**item, **whole}, folders
 
     # -- what it is ------------------------------------------------------------------------
-    def _title(self, item, folders, pool, tags, played):
+    def _title(self, item, words, folders, pool, tags, played):
         doc, minutes = None, item.get("duration")
         if pool:
             try:
@@ -208,7 +211,7 @@ class Gatherer:
         seasons = None
         if item["type"] == "show":
             seasons = sum(name != "S00" for name in units) if units else item.get("childCount")
-        return Title(item["guid"], item["type"], item["title"], item.get("year"), names("Genre"), round(minutes / 60000) if minutes else None,
+        return Title(item["guid"], item["type"], item["title"], item.get("year"), words, round(minutes / 60000) if minutes else None,
                      folders[0] if len(folders) == 1 else "", pool, size, seasons, item.get("addedAt") or 0,
                      item["userRating"] / 2 if item.get("userRating") else None, names("Collection"), tags, units, **played)
 

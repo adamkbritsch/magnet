@@ -8,12 +8,14 @@ import os
 import sys
 import urllib.error
 
+from .plays import imdb_of
+
 
 class Shows:
     """A show as Plex has it now. Tautulli knows only its item number and its title."""
 
     def __init__(self, get):
-        self.get, self.sections, self._known, self._titles = get, set(), {}, None       # sections: where a title is looked for
+        self.get, self.sections, self._known, self._titles, self._films = get, set(), {}, None, None        # sections: where a title is looked for
 
     def find(self, key, title, year):
         """The show's metadata, or None. year is an episode's: a show with this title that is younger is another one."""
@@ -38,6 +40,14 @@ class Shows:
                 raise
             return None
         return found[0] if found and found[0].get("type") == "show" and found[0].get("guid") else None
+
+    def imdb(self, guid):
+        """A film's IMDb id, or "" when Plex no longer has it."""
+        if self._films is None:
+            lists = [self.get(f"/library/sections/{d['key']}/all?includeGuids=1") for d in self.get("/library/sections").get("Directory") or []
+                     if d.get("type") == "movie" and d["key"] in self.sections]
+            self._films = {m.get("guid"): imdb_of(m) for one in lists for m in one.get("Metadata") or []}
+        return self._films.get(guid, "")
 
     def _by_title(self):
         if self._titles is None:
@@ -85,10 +95,10 @@ def copy(store, lines, shows, libraries, owner, preview, dry, out):
                     continue
                 plays.append(_row(line, guid, owner))
                 if show:
-                    titles[guid] = ("show", show.get("title") or "", show.get("year"), [g["tag"] for g in show.get("Genre") or [] if g.get("tag")],
+                    titles[guid] = ("show", show.get("title") or "", show.get("year"), imdb_of(show),
                                     round(show["duration"] / 60_000) if show.get("duration") else None)
                 else:
-                    titles[guid] = ("movie", line["title"], line["year"], line["genres"], round(line["duration_s"] / 60) if line["duration_s"] else None)
+                    titles[guid] = ("movie", line["title"], line["year"], shows.imdb(guid), round(line["duration_s"] / 60) if line["duration_s"] else None)
     except OSError as e:
         print(f"Plex does not answer ({type(e).__name__}): nothing copied", file=out)
         return 1

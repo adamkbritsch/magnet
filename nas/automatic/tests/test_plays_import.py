@@ -15,7 +15,7 @@ from automatic.plays_import import Shows, copy, main
 from automatic.store import Store
 
 SHOW = {"ratingKey": "500", "type": "show", "guid": "plex://show/s1", "title": "Example Show", "year": 2015, "duration": 1_440_000,
-        "Genre": [{"tag": "Drama"}]}
+        "Genre": [{"tag": "Drama"}], "Guid": [{"id": "imdb://tt500"}]}
 
 
 class FakePlex:
@@ -29,6 +29,8 @@ class FakePlex:
         if path == "/library/sections":
             return {"Directory": [{"key": "2", "type": "movie", "title": "Films"}, {"key": "4", "type": "show", "title": "Shows"},
                                   {"key": "9", "type": "show", "title": "Home Videos"}]}
+        if path == "/library/sections/2/all?includeGuids=1":
+            return {"Metadata": [{"type": "movie", "guid": "plex://movie/m1", "Guid": [{"id": "imdb://tt77"}]}, {"type": "movie", "guid": "plex://movie/m9"}]}
         if path == "/library/sections/4/all?type=2":
             return {"Metadata": [{k: s[k] for k in ("ratingKey", "title", "year", "guid") if k in s} for s in self.shows.values()]}
         key = path.rsplit("/", 1)[1]
@@ -48,11 +50,11 @@ class Copy(unittest.TestCase):
     def line(self, ref=7, **kw):
         return {"ref": ref, "at": 1000, "last": 1600, "watched_s": 600, "reached_s": 500, "duration_s": 1440, "section": "4", "rating_key": "501",
                 "kind": "episode", "guid": "", "episode_guid": "plex://episode/e1", "season": 1, "episode": 4, "title": "Example Show", "year": 2019,
-                "genres": ["Drama"], "show_key": "500", "owner": True, "user": 5, **kw}
+                "show_key": "500", "owner": True, "user": 5, **kw}
 
     def film(self, ref=8, **kw):
-        return self.line(ref, kind="movie", guid="plex://movie/m1", episode_guid="", season=None, episode=None, title="Quiet Orbit", show_key="",
-                         section="2", rating_key="77", **kw)
+        return self.line(ref, **{"kind": "movie", "guid": "plex://movie/m1", "episode_guid": "", "season": None, "episode": None, "title": "Quiet Orbit",
+                                 "show_key": "", "section": "2", "rating_key": "77", **kw})
 
     def preview(self, plays):
         self.previewed = plays
@@ -75,9 +77,14 @@ class Copy(unittest.TestCase):
                           "account_id": "1", "rating_key": "501", "file": "", "account": ""})
         self.assertEqual((b["guid"], b["kind"]), ("plex://movie/m1", "movie"))
         got = self.store.titles()
-        self.assertEqual((got["plex://show/s1"]["title"], got["plex://show/s1"]["year"], got["plex://show/s1"]["genres"], got["plex://show/s1"]["minutes"]),
-                         ("Example Show", 2015, ["Drama"], 24), "the show's own year, from Plex")
-        self.assertEqual((got["plex://movie/m1"]["kind"], got["plex://movie/m1"]["year"]), ("movie", 2019))
+        self.assertEqual((got["plex://show/s1"]["title"], got["plex://show/s1"]["year"], got["plex://show/s1"]["imdb"], got["plex://show/s1"]["minutes"]),
+                         ("Example Show", 2015, "tt500", 24), "the show's own year, from Plex")
+        self.assertEqual((got["plex://movie/m1"]["kind"], got["plex://movie/m1"]["year"], got["plex://movie/m1"]["imdb"]), ("movie", 2019, "tt77"))
+
+    def test_a_film_plex_no_longer_has_is_copied_without_its_id(self):
+        self.run_it(self.film(8), self.film(9, guid="plex://movie/m9"), self.film(10, guid="plex://movie/gone"))
+        self.assertEqual({guid: t["imdb"] for guid, t in self.store.titles().items()}, {"plex://movie/m1": "tt77", "plex://movie/m9": "", "plex://movie/gone": ""})
+        self.assertEqual(sum("sections/2/all" in path for path in self.plex.asked), 1, "one list for all of them")
 
     def test_a_second_run_adds_nothing(self):
         self.run_it(self.line(), self.film())
@@ -109,7 +116,7 @@ class Copy(unittest.TestCase):
     def test_a_play_from_another_library_is_not_copied(self):
         self.run_it(self.line(section="9"), {**self.film(), "section": "9"}, self.film(10))
         self.assertEqual(([p["session"] for p in self.store.plays()], list(self.store.titles()), self.plex.asked),
-                         (["tautulli:10"], ["plex://movie/m1"], []))
+                         (["tautulli:10"], ["plex://movie/m1"], ["/library/sections", "/library/sections/2/all?includeGuids=1"]))
         self.assertIn("read 3, added 1, already there 0, too new 0, without a show 0, from other libraries 2", self.said)
 
     def test_a_show_is_looked_for_in_the_named_libraries_only(self):
@@ -154,7 +161,7 @@ class Copy(unittest.TestCase):
         self.assertEqual([p["account_id"] for p in self.store.plays()], ["t:1", "7"])
 
     def test_a_title_the_log_knows_stays_as_it_is(self):
-        self.store.title_put("plex://movie/m1", "movie", "Quiet Orbit", 2020, ["Science Fiction"], 104)
+        self.store.title_put("plex://movie/m1", "movie", "Quiet Orbit", 2020, "tt77", 104)
         self.run_it(self.film())
         self.assertEqual(self.store.titles()["plex://movie/m1"]["year"], 2020)
 

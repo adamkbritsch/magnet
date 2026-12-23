@@ -20,11 +20,13 @@ from automatic.decider.ask import NOTICE, Asker
 from automatic.decider.clock import OwnerClock
 from automatic.decider.connect import KeyFile, load
 from automatic.decider.goal import Goals
+from automatic.decider.known import Known
 from automatic.decider.service import COMPANY, Conflict, Decider
 from automatic.nfo.writer import attention_post
 from automatic.plays import Libraries
 from automatic.store import Store
 from fake_ai import FakeAI
+from test_decider_known import Catalogue
 
 ROWS = service.trial()[0]
 
@@ -344,18 +346,19 @@ class Ready(Service):
 
 class TheViewer(Service):
     def test_the_viewer_is_the_owner_in_the_named_libraries(self):
-        self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, ["Drama"], 100)
-        self.store.title_put("plex://b", "movie", "Holiday at the lake", 2019, [], 10)
+        self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, "tt1", 100)
+        self.store.title_put("plex://b", "movie", "Holiday at the lake", 2019, "", 10)
         for guid, section, account in (("plex://a", "2", "1"), ("plex://b", "15", "1"), ("plex://b", "2", "7")):
             self.store.play_add(self.now - 86400, kind="movie", guid=guid, section=section, account_id=account, duration_s=6000, reached_s=6000, watched_s=6000)
         with open(os.path.join(self.tmp, "words.md"), "w") as f:
             f.write("- more ships\n")
+        self.decider.known = Known(Catalogue(tt1=(("drama",), 7.0, 10)))
         words, counted, lately, tried = self.decider.viewer()
         self.assertEqual((words, counted, [t["title"] for t in lately], tried["films"]), (["more ships"], [], ["Quiet Orbit"], {"drama": (1, 1)}))
 
     def test_the_viewer_of_a_past_day(self):
-        self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, ["Drama"], 100)
-        self.store.title_put("plex://b", "movie", "Quiet Bay", 2019, ["Drama"], 100)
+        self.store.title_put("plex://a", "movie", "Quiet Orbit", 2019, "tt1", 100)
+        self.store.title_put("plex://b", "movie", "Quiet Bay", 2019, "tt1", 100)
         for guid, days in (("plex://a", 9), ("plex://b", 2)):
             at = self.now - days * 86400
             self.store.play_add(at, last=at + 6000, kind="movie", guid=guid, section="2", account_id="1", duration_s=6000, reached_s=6000, watched_s=6000)

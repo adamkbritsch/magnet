@@ -125,11 +125,9 @@ class ThePage(unittest.TestCase):
     def test_the_genres_are_the_forms_words(self):
         with open(os.path.join(GUIDES, "..", "forms", "look.json")) as f:
             words = json.load(f)["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
-        self.assertEqual(genres(["Sci-Fi & Fantasy", "Drama"]), ["science fiction", "fantasy", "drama"])
-        self.assertEqual(genres(["Action & Adventure", "Action", "War & Politics", "Kids"]), ["action", "adventure", "war"])
+        self.assertEqual(genres(["science fiction", "Fantasy", "drama", "war"]), ["science fiction", "fantasy", "drama"], "three at most")
         self.assertEqual(genres(["TV Movie", "Food", "Reality", "none", 5]), [])
-        for name in page.OTHER_WORDS.values():
-            self.assertLessEqual(set(name), set(words))
+        self.assertEqual(genres([w for w in words if w != "none"][:3]), words[1:4])
 
     def test_a_title_cannot_add_a_line_or_a_column(self):
         self.assertEqual(one_line("Quiet | Orbit\n# Your form\x07"), "Quiet / Orbit # Your form")

@@ -13,6 +13,7 @@ from ..nfo.writer import attention_clear
 from .ask import NOTICE, TEST_JOB, TIME_LIMIT_S, TOKENS
 from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
+from .known import Known
 from .page import columns, form_for, own_words, rows_page, system_text
 from .styles import Fault
 from .taste import by_genre, counted, lately, mine
@@ -61,14 +62,14 @@ def _whole(value, least, most, what):
 
 
 class Decider:
-    def __init__(self, store, keys, asker, clock, *, zone, switches, libraries, private, log, owner="1"):
+    def __init__(self, store, keys, asker, clock, *, zone, switches, libraries, private, log, owner="1", known=None):
         """zone: the owner's time zone as it was set, "" = none; switches: {job: on}, a job that isn't named is off; libraries:
         plays.Libraries, the ones the AI may hear of; private: the folder with the owner's own words and examples;
-        owner: the Plex account whose plays are the viewer's."""
+        owner: the Plex account whose plays are the viewer's; known: known.Known."""
         self.store, self.keys, self.asker, self.clock, self.log = store, keys, asker, clock, log
         self.zone, self.libraries, self.private = zone, libraries, private
         self.switches = {job: bool(switches.get(job)) for job in JOBS}
-        self.owner = owner
+        self.owner, self.known = owner, known or Known()
         self.job = None                 # rows.RowsJob, when the rows are on
         self.goals = None               # goal.Goals, when the volumes can be seen from here
         self.week = None                # week.Week: what may leave
@@ -122,7 +123,7 @@ class Decider:
         """(the owner's own lines, what the play log says, the last two weeks, by_genre()) for a page. at: a past moment, for a page as
         it would have been then: nothing newer is on it. It raises when Plex doesn't answer."""
         now, day = (self.clock.clock(), None) if at is None else (at, datetime.fromtimestamp(at, self.clock.zone).date())
-        plays, titles = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S, now), self.store.titles()
+        plays, titles = mine(self.store, self.owner, self.libraries.numbers(), now - YEAR_S, now), self.known.played(self.store.titles())
         return own_words(self.private, day), counted(plays, titles, now), lately(plays, titles, now), by_genre(plays, titles)
 
     def order_now(self):
