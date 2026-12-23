@@ -30,19 +30,19 @@ Up to 500 GB may leave this week.
 # May go
 
 id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-3 | Three Mules to Carrizo | 1956 | film | western | 22 GB | A | 2 years | viewer | 2x | 14 months | 17 | 82 |
-7 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
-14 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-2 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
-15 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-13 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-5 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
+1 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
+5 | Long Shadow at Pell | 1962 | film | western | 31 GB | A | 11 months | viewer | 0 | never | 11 | 90 |
+11 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
+6 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
+10 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
 8 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-19 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
-11 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-9 | Long Shadow at Pell | 1962 | film | western | 31 GB | A | 11 months | viewer | 0 | never | 11 | 90 |
-16 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
-4 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
+2 | Three Mules to Carrizo | 1956 | film | western | 22 GB | A | 2 years | viewer | 2x | 14 months | 17 | 82 |
+4 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
+9 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
+12 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
+13 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
+7 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
+3 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
 
 # Your form
 

@@ -39,15 +39,15 @@ Up to 500 GB may leave this week.
 # May go
 
 id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-10 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
-3 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
+2 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
+1 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
 
 # Staying
 
 id | title | year | kind | genres | size | shelf | here | stays because | played | last played | keep | note
-1 | Low Tide Detectives | 2014 | show | crime, comedy | 88 GB | A | 9 months | watching it | 22 of 40 | 3 weeks | 28 |
-2 | Tall Grass County | 1988 | show | drama | 240 GB | A | 5 years | kept | 31 of 154 | 3 years | 34 |
-5 | Parsons & Vale | 1991 | show | comedy | 75 GB | A | 4 years | kept | 60 of 60, 5x | 13 months | 84 |
+5 | Tall Grass County | 1988 | show | drama | 240 GB | A | 5 years | kept | 31 of 154 | 3 years | 34 |
+3 | Low Tide Detectives | 2014 | show | crime, comedy | 88 GB | A | 9 months | watching it | 22 of 40 | 3 weeks | 28 |
+4 | Parsons & Vale | 1991 | show | comedy | 75 GB | A | 4 years | kept | 60 of 60, 5x | 13 months | 84 |
 
 # Your form
 

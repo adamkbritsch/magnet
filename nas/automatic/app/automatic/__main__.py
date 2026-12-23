@@ -227,8 +227,7 @@ def make_decider(store, data, plex, catalogue):
     keys, limit = KeyFile(data), choose_limit()
     return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log,
                    private=os.path.join(data, "decider"), owner=owner_account(), known=Known(catalogue), limit=limit,
-                   switches={**{job: os.environ.get(f"DECIDER_{job.upper()}", "").strip().lower() == "on" for job in ("rows", "links")},
-                             "choose": limit != "off"})
+                   switches={"rows": os.environ.get("DECIDER_ROWS", "").strip().lower() == "on", "choose": limit != "off"})
 
 
 def coming_days():

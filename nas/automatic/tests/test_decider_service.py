@@ -400,7 +400,7 @@ class TheNotice(Service):
         self.post()
         make_rows(self.decider)
         self.assertTrue(self.there())
-        self.make(on=("links",))
+        self.make(on=("choose",))
         self.assertIsNone(make_rows(self.decider))
         self.assertTrue(self.there(), "another job asks it all the same")
         self.make(on=())
@@ -585,14 +585,14 @@ class Question(Service):
 
     def setUp(self):
         super().setUp()
-        self.make(on=("links",))
+        self.make(on=("choose",))
         self.api.decider = self.decider
         self.connect()
         self.run_test()
         self.ai.seen.clear()
         self.ai.make = lambda body: '{"ok": true}'
 
-    def ask(self, job="links"):
+    def ask(self, job="choose"):
         return self.decider.question(job, "a title", "the guides", "the page", service.SHORT_FORM, self.check, {"guides": "1"})
 
     @staticmethod
@@ -601,7 +601,7 @@ class Question(Service):
 
     def test_the_checked_answer(self):
         self.assertEqual(self.ask(), ({"ok": True}, ""))
-        [run] = self.decider.runs(job="links")["runs"]
+        [run] = self.decider.runs(job="choose")["runs"]
         self.assertEqual((run["part"], run["versions"]), ("a title", {"guides": "1"}))
 
     def test_it_says_why_there_is_none(self):
@@ -664,7 +664,7 @@ class Runs(Service):
 class Wiring(unittest.TestCase):
     def made(self, **env):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log"):
-            for name in ("DECIDER_ROWS", "DECIDER_LINKS", "DECIDER_CHOOSE", "DECIDER_LIBRARIES", "OWNER_TZ"):
+            for name in ("DECIDER_ROWS", "DECIDER_CHOOSE", "DECIDER_LIBRARIES", "OWNER_TZ"):
                 if name not in env:
                     os.environ.pop(name, None)
             plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
@@ -676,10 +676,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_settings(self):
         d = self.made(DECIDER_ROWS="on", DECIDER_LIBRARIES="Films | Shows|", OWNER_TZ="Europe/Berlin")
-        self.assertEqual((d.switches["rows"], d.switches["links"], d.zone, d.libraries.names, d.libraries.sections()), (True, False, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
-
-    def test_links_have_their_own_switch(self):
-        self.assertEqual(self.made(DECIDER_LINKS="on").switches, {**dict.fromkeys(service.JOBS, False), "links": True})
+        self.assertEqual((d.switches["rows"], d.switches["choose"], d.zone, d.libraries.names, d.libraries.sections()), (True, False, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
 
     def test_choosing_goes_as_far_as_paper(self):
         for word, limit in (("paper", "paper"), ("Paper ", "paper"), ("off", "off"), ("ask", "off"), ("auto", "off"), ("on", "off")):

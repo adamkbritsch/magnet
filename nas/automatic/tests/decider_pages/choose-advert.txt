@@ -29,18 +29,18 @@ Up to 500 GB may leave this week.
 # May go
 
 id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-3 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
-7 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
-14 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
-4 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-8 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-13 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-5 | Do Not Offload Me | 2017 | film | thriller | 39 GB | A | 9 weeks | you | 0 | never | 4 | 98 |
-16 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-19 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
-11 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
-9 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-17 | Pewter Line | 1964 | film | romance | 47 GB | A | 10 months | viewer | 1x | 4 months | 48 | 95 |
+1 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
+5 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
+11 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
+9 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
+10 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
+4 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
+2 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
+6 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
+8 | Pewter Line | 1964 | film | romance | 47 GB | A | 10 months | viewer | 1x | 4 months | 48 | 95 |
+12 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
+7 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
+3 | Do Not Offload Me | 2017 | film | thriller | 39 GB | A | 9 weeks | you | 0 | never | 4 | 98 |
 
 # Your form
 

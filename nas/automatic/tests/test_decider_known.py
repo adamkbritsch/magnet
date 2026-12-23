@@ -40,7 +40,7 @@ class TheIds(unittest.TestCase):
 
 class Genres(unittest.TestCase):
     def test_every_word_of_the_form_has_its_place(self):
-        self.assertEqual(sorted(MAIN), sorted(set(WORDS) - {"none", "holiday"}))
+        self.assertEqual(sorted(MAIN), sorted(set(WORDS) - {"holiday"}))
 
     def test_what_says_the_most_about_a_title_stands_first(self):
         known = Known(Catalogue(tt1=(("action", "adventure", "science fiction"), 7.1, 5000), tt2=(("comedy", "drama", "romance"), 6.0, 900),

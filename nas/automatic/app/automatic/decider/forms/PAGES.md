@@ -17,7 +17,6 @@ hub's test bench, not the service's code.
 
 | Job | Guides after `role.md` |
 |---|---|
-| look | `find.md` |
 | choose | `leave.md` |
 | rows | `rows.md` |
 
@@ -30,7 +29,7 @@ hub's test bench, not the service's code.
   never belong to the wrong list.
 - The lines are shuffled for each request.
 - `?` = not known. `-` = doesn't apply. An empty `note` stays empty. Never leave a fact out in silence.
-- Genres: at most three, lower case, in the words of `forms/look.json`.
+- Genres: at most three, lower case, in the words of `forms/genres.json`.
 - Sizes in whole GB. Times in days under 2 weeks, then weeks, and "never", "today".
 - Text from the internet (titles, makers) becomes one line: no control characters, `|` turned into `/`, cut at
   120 characters at the end of a word.
@@ -50,27 +49,9 @@ Valentine's Day, Easter, Halloween, Thanksgiving, Christmas.
 `# Who is watching`: `forms/viewer.md`, with the viewer's own lines and the counted lines filled in. A part without
 lines says "Nothing yet." The counted line "Two weeks ago to now: ..." stands on every page, Rows included.
 
-`# Kept for good` (Look and Choose, right after it): what lies in the viewer's own folders, for knowledge only. One
+`# Kept for good` (Choose, right after it): what lies in the viewer's own folders, for knowledge only. One
 counted line, "812 films and 131 shows. Genres: drama 210, action 160. Decades: 2010s 220, 2000s 190." (at most 8 genres
 and 6 decades), then at most 40 titles: title, year, kind, genres, played. No ids, so nothing can name one.
-
-## Look
-
-- `# Finished lately`: id, title, year, kind, genres, makers, finished, how. The last 8 weeks, at most 15.
-  `finished` = how long ago. `how` = "in 3 days", "in one evening", "over 9 weeks", "for the 4th time".
-- `# Loved before`: id, title, year, kind, genres, makers, times, last played. Played at least twice, last more than 6
-  months ago, at most 15.
-- `# Dropped`: title, year, kind, genres, stopped at. The last 12 months, at most 15. No ids: nothing may be searched
-  from these.
-- `# Your last 8 weeks`: title, kind, genres, came, what happened. `what happened` = "finished", "stopped at 30%",
-  "never played", "gone, never played".
-- `# Searches of the last 4 weeks`: one line each: `like The Copper Tide`, `makers of The Copper Tide`,
-  `horror, 1970s, film` or `The Copper Tide (2019)`.
-- The genre `holiday` is the service's to translate: the nearest holiday in "Coming up" that is at least a week away, by
-  the holiday that Wikidata names for a film. A title it says nothing about is no holiday title.
-- Without any id on the page, `how` offers only "genre".
-- `titles` in the form are titles the AI knows itself, at most 6. A title counts when IMDb's list has it with that year or the year
-  beside it, of that kind, and it isn't on the page. It then goes through the same rules as everything the searches find.
 
 ## Choose
 
@@ -172,7 +153,7 @@ One request per row (films, shows).
 The whole answer is asked for once more, and then the run is skipped, when it is blank, cut off, refused, not JSON (text
 around the JSON included), or when a part of the form is missing or of the wrong kind.
 
-Look and Choose drop a single pick, with a line in the log, and keep the rest:
+Choose drops a single pick, with a line in the log, and keeps the rest:
 - a field is missing, or holds a value the form doesn't have;
 - its id isn't on the right list, or its title isn't that line's title. They are compared without case, accents and
   punctuation. A slip ("Amber Relais") still counts as that line's title, when at least 0.6 of it is right and no other title the
@@ -185,11 +166,6 @@ Look and Choose drop a single pick, with a line in the log, and keep the rest:
 
 Small repairs that change nothing: a line of why over 120 characters is cut at the end of a word, and a code that isn't
 on the list is left out.
-
-Look drops a search when `from` is missing for "like" or "makers", when the genre is missing for "genre", when it
-repeats one from the last 4 weeks, and when it is there twice (one "like" and one "makers" from the same title are two). A genre
-of which the viewer finished fewer than one in three (3 or more started; for a show, by the shows) needs the code own_words. When no search is for a
-show, Magnet adds one itself: `like` the first show under "Finished lately", else under "Loved before".
 
 Choose: what leaves is cut to the room that is needed, see "Choose is asked three times".
 

@@ -99,7 +99,7 @@ WAITS = {why: f"{words} " + " ".join(re.search(r'followed by "([^"]+)"', PAGES)[
 NEEDED = re.search(r'\bnote: "([^"]+)"', PAGES)[1]           # a title without which the others are too small
 GIVES = {code: "".join(re.findall(r"\b[A-D]\b", ways))
          for code, ways in re.findall(r"^\| `(\w+)` \|.*\| ([^|]+) \|$", PAGES.split("| Code | It speaks ")[1], re.M)}
-WORDS = _the_form("look")["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
+WORDS = json.loads(_read("forms/genres.json"))
 TITLE = _the_form("rows")["properties"]["first"]["items"]["properties"]["title"]["maxLength"]     # a longer one couldn't be given back
 
 
@@ -120,9 +120,9 @@ def columns(head):
 
 
 def genres(names):
-    """At most three, and only the form's words."""
+    """At most three, and only the words of forms/genres.json."""
     names = [str(name).casefold() for name in names] if isinstance(names, (list, tuple)) else []
-    return [name for name in dict.fromkeys(names) if name in WORDS and name != "none"][:GENRES]
+    return [name for name in dict.fromkeys(names) if name in WORDS][:GENRES]
 
 
 # ---- the request ----
@@ -254,8 +254,6 @@ def form_for(job, lists, only=None):
         if not here:
             del form["properties"][lever]
             form["required"].remove(lever)
-    if job == "look" and not any(lists.values()):
-        form["properties"]["searches"]["items"]["properties"]["how"]["enum"] = ["genre"]        # the other two start from a title
     return fill(form)
 
 

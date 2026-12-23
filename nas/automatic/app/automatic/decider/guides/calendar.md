@@ -16,8 +16,8 @@
 
 ## How to use it
 
-- A title for a holiday comes in three to four weeks before the day. In the last week before it, a new one is too late.
-- From a week after the day it may go, and it doesn't come in again until next year.
+- A title for a holiday fits from about four weeks before the day until the day itself.
+- From a week after the day it may go, and in a row it belongs at the back until next year.
 - The season is a nudge, never a reason by itself. The title still has to fit this viewer. If they drop horror, October changes nothing.
 - One title for the time of year is enough in a normal week. In the four weeks before Christmas, two.
 - Only titles about the holiday itself are tied to its date. A film with snow in it is fine all winter.

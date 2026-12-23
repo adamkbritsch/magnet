@@ -42,23 +42,7 @@
  "lists": {
   "may_go": [
    {
-    "id": 10,
-    "title": "Winter at Corvane",
-    "year": "1987",
-    "kind": "film",
-    "genres": "drama",
-    "size": "36 GB",
-    "shelf": "A",
-    "here": "8 weeks",
-    "put here by": "you",
-    "played": "0",
-    "last played": "never",
-    "keep": "9",
-    "way back": "96",
-    "note": ""
-   },
-   {
-    "id": 3,
+    "id": 2,
     "title": "Eleven Quiet Dogs",
     "year": "2015",
     "kind": "film",
@@ -72,26 +56,27 @@
     "keep": "7",
     "way back": "97",
     "note": ""
+   },
+   {
+    "id": 1,
+    "title": "Winter at Corvane",
+    "year": "1987",
+    "kind": "film",
+    "genres": "drama",
+    "size": "36 GB",
+    "shelf": "A",
+    "here": "8 weeks",
+    "put here by": "you",
+    "played": "0",
+    "last played": "never",
+    "keep": "9",
+    "way back": "96",
+    "note": ""
    }
   ],
   "staying": [
    {
-    "id": 1,
-    "title": "Low Tide Detectives",
-    "year": "2014",
-    "kind": "show",
-    "genres": "crime, comedy",
-    "size": "88 GB",
-    "shelf": "A",
-    "here": "9 months",
-    "stays because": "watching it",
-    "played": "22 of 40",
-    "last played": "3 weeks",
-    "keep": "28",
-    "note": ""
-   },
-   {
-    "id": 2,
+    "id": 5,
     "title": "Tall Grass County",
     "year": "1988",
     "kind": "show",
@@ -106,7 +91,22 @@
     "note": ""
    },
    {
-    "id": 5,
+    "id": 3,
+    "title": "Low Tide Detectives",
+    "year": "2014",
+    "kind": "show",
+    "genres": "crime, comedy",
+    "size": "88 GB",
+    "shelf": "A",
+    "here": "9 months",
+    "stays because": "watching it",
+    "played": "22 of 40",
+    "last played": "3 weeks",
+    "keep": "28",
+    "note": ""
+   },
+   {
+    "id": 4,
     "title": "Parsons & Vale",
     "year": "1991",
     "kind": "show",
@@ -160,8 +160,8 @@
       "id": {
        "type": "integer",
        "enum": [
-        3,
-        10
+        1,
+        2
        ]
       },
       "weeks": {
@@ -218,8 +218,8 @@
       "id": {
        "type": "integer",
        "enum": [
-        3,
-        10
+        1,
+        2
        ]
       },
       "why": {
@@ -269,8 +269,8 @@
       "id": {
        "type": "integer",
        "enum": [
-        1,
-        2,
+        3,
+        4,
         5
        ]
       },

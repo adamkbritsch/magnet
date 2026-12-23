@@ -35,119 +35,7 @@
  "lists": {
   "may_go": [
    {
-    "id": 12,
-    "title": "Ember Road",
-    "year": 1997,
-    "kind": "film",
-    "genres": "comedy",
-    "size": 38,
-    "shelf": "A",
-    "here": "9 months",
-    "put here by": "viewer",
-    "played": "1x",
-    "last played": "6 months",
-    "keep": 55,
-    "way back": 91,
-    "note": null
-   },
-   {
-    "id": 7,
-    "title": "Juniper Season",
-    "year": 1997,
-    "kind": "film",
-    "genres": "romance",
-    "size": 18,
-    "shelf": "A",
-    "here": "9 months",
-    "put here by": "viewer",
-    "played": "1x",
-    "last played": "5 months",
-    "keep": 49,
-    "way back": 91,
-    "note": null
-   },
-   {
-    "id": 14,
-    "title": "Saffron Line",
-    "year": 1965,
-    "kind": "film",
-    "genres": "history",
-    "size": 26,
-    "shelf": "A",
-    "here": "5 months",
-    "put here by": "viewer",
-    "played": "1x",
-    "last played": "4 months",
-    "keep": 50,
-    "way back": 90,
-    "note": null
-   },
-   {
-    "id": 4,
-    "title": "Saffron Crossing",
-    "year": 1966,
-    "kind": "film",
-    "genres": "history",
-    "size": 51,
-    "shelf": "A",
-    "here": "8 months",
-    "put here by": "viewer",
-    "played": "1x",
-    "last played": "4 months",
-    "keep": 53,
-    "way back": 96,
-    "note": null
-   },
-   {
-    "id": 13,
-    "title": "Saffron House",
-    "year": 1964,
-    "kind": "film",
-    "genres": "drama",
-    "size": 38,
-    "shelf": "A",
-    "here": "9 months",
-    "put here by": "viewer",
-    "played": "1x",
-    "last played": "7 months",
-    "keep": 45,
-    "way back": 91,
-    "note": null
-   },
-   {
-    "id": 5,
-    "title": "Outpost Merrin",
-    "year": "2017",
-    "kind": "show",
-    "genres": "science fiction",
-    "size": "110 GB",
-    "shelf": "A",
-    "here": "10 weeks",
-    "put here by": "you",
-    "played": "0 of 20",
-    "last played": "never",
-    "keep": "33",
-    "way back": "97",
-    "note": ""
-   },
-   {
-    "id": 9,
-    "title": "The Velvet Index",
-    "year": "2022",
-    "kind": "film",
-    "genres": "drama",
-    "size": "44 GB",
-    "shelf": "A",
-    "here": "8 weeks",
-    "put here by": "you",
-    "played": "0",
-    "last played": "never",
-    "keep": "29",
-    "way back": "97",
-    "note": ""
-   },
-   {
-    "id": 3,
+    "id": 10,
     "title": "Sister Lightning",
     "year": "2012",
     "kind": "film",
@@ -163,7 +51,55 @@
     "note": ""
    },
    {
+    "id": 4,
+    "title": "Saffron House",
+    "year": 1964,
+    "kind": "film",
+    "genres": "drama",
+    "size": 38,
+    "shelf": "A",
+    "here": "9 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "7 months",
+    "keep": 45,
+    "way back": 91,
+    "note": null
+   },
+   {
+    "id": 6,
+    "title": "Ember Road",
+    "year": 1997,
+    "kind": "film",
+    "genres": "comedy",
+    "size": 38,
+    "shelf": "A",
+    "here": "9 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "6 months",
+    "keep": 55,
+    "way back": 91,
+    "note": null
+   },
+   {
     "id": 2,
+    "title": "The Velvet Index",
+    "year": "2022",
+    "kind": "film",
+    "genres": "drama",
+    "size": "44 GB",
+    "shelf": "A",
+    "here": "8 weeks",
+    "put here by": "you",
+    "played": "0",
+    "last played": "never",
+    "keep": "29",
+    "way back": "97",
+    "note": ""
+   },
+   {
+    "id": 5,
     "title": "Harrow Street",
     "year": "1978",
     "kind": "film",
@@ -179,7 +115,23 @@
     "note": "like Cinder Road, also here, keep 63"
    },
    {
-    "id": 8,
+    "id": 1,
+    "title": "Saffron Crossing",
+    "year": 1966,
+    "kind": "film",
+    "genres": "history",
+    "size": 51,
+    "shelf": "A",
+    "here": "8 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "4 months",
+    "keep": 53,
+    "way back": 96,
+    "note": null
+   },
+   {
+    "id": 11,
     "title": "Gravel Affair",
     "year": 1987,
     "kind": "film",
@@ -193,11 +145,59 @@
     "keep": 49,
     "way back": 90,
     "note": null
+   },
+   {
+    "id": 9,
+    "title": "Juniper Season",
+    "year": 1997,
+    "kind": "film",
+    "genres": "romance",
+    "size": 18,
+    "shelf": "A",
+    "here": "9 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "5 months",
+    "keep": 49,
+    "way back": 91,
+    "note": null
+   },
+   {
+    "id": 7,
+    "title": "Saffron Line",
+    "year": 1965,
+    "kind": "film",
+    "genres": "history",
+    "size": 26,
+    "shelf": "A",
+    "here": "5 months",
+    "put here by": "viewer",
+    "played": "1x",
+    "last played": "4 months",
+    "keep": 50,
+    "way back": 90,
+    "note": null
+   },
+   {
+    "id": 3,
+    "title": "Outpost Merrin",
+    "year": "2017",
+    "kind": "show",
+    "genres": "science fiction",
+    "size": "110 GB",
+    "shelf": "A",
+    "here": "10 weeks",
+    "put here by": "you",
+    "played": "0 of 20",
+    "last played": "never",
+    "keep": "33",
+    "way back": "97",
+    "note": ""
    }
   ],
   "staying": [
    {
-    "id": 11,
+    "id": 8,
     "title": "Kitchen at the Edge",
     "year": "2001",
     "kind": "film",
@@ -212,7 +212,7 @@
     "note": ""
    },
    {
-    "id": 6,
+    "id": 12,
     "title": "Low Tide Detectives",
     "year": "2014",
     "kind": "show",
@@ -270,16 +270,16 @@
       "id": {
        "type": "integer",
        "enum": [
+        1,
         2,
         3,
         4,
         5,
+        6,
         7,
-        8,
         9,
-        12,
-        13,
-        14
+        10,
+        11
        ]
       },
       "weeks": {
@@ -336,16 +336,16 @@
       "id": {
        "type": "integer",
        "enum": [
+        1,
         2,
         3,
         4,
         5,
+        6,
         7,
-        8,
         9,
-        12,
-        13,
-        14
+        10,
+        11
        ]
       },
       "why": {
@@ -395,8 +395,8 @@
       "id": {
        "type": "integer",
        "enum": [
-        6,
-        11
+        8,
+        12
        ]
       },
       "why": {

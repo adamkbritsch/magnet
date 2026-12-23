@@ -22,7 +22,7 @@ COMPANY = ("This AI belongs to a company. Every page goes to it: what you watche
            "taste. A free service may keep them or train on them. Unless it is free, every run costs you money. The monthly limit stops it.")
 TEST, BEFORE = "decider.test", "decider.before"         # the second: what was connected until the owner took it away
 ON_SCREEN = "in Plex within about 5 minutes after it is ordered, or after the stream ends"      # the script's own pace
-JOBS = ("rows", "links", "choose", "look")      # each has its own switch
+JOBS = ("rows", "choose")       # each has its own switch
 STAGE, STAGES = "decider.stage", ("off", "paper", "ask", "auto")        # how far the week's list may go; on paper no title leaves
 REST_S = {"later": 30 * 60, "stop": 86400}      # after a fault of that kind a job asks nothing for so long
 STEPS = ("key", "form", "long")

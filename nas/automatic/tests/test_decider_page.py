@@ -46,7 +46,7 @@ def bench(spec):
 
 class ThePage(unittest.TestCase):
     def test_every_page_is_the_benchs_page(self):
-        self.assertEqual(len(PAGES), 30)
+        self.assertEqual(len(PAGES), 23)
         for path in PAGES:
             with open(path, encoding="utf-8") as f, open(path[:-5] + ".txt", encoding="utf-8") as g:
                 spec, text = json.load(f), g.read()
@@ -127,12 +127,10 @@ class ThePage(unittest.TestCase):
             self.assertEqual([odd[c] for c in ("year", "length", "came", "score", "played", "series")], ["?"] * 5 + ["-"])
             self.assertEqual(rows_cells(show(episodes=[n, 62], seasons=n), NOW, 0)["played"], "?")
 
-    def test_the_genres_are_the_forms_words(self):
-        with open(os.path.join(GUIDES, "..", "forms", "look.json")) as f:
-            words = json.load(f)["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
+    def test_the_genres_are_the_pages_words(self):
         self.assertEqual(genres(["science fiction", "Fantasy", "drama", "war"]), ["science fiction", "fantasy", "drama"], "three at most")
         self.assertEqual(genres(["TV Movie", "Food", "Reality", "none", 5]), [])
-        self.assertEqual(genres([w for w in words if w != "none"][:3]), words[1:4])
+        self.assertEqual(genres(page.WORDS[:3]), page.WORDS[:3])
 
     def test_a_title_cannot_add_a_line_or_a_column(self):
         self.assertEqual(one_line("Quiet | Orbit\n# Your form\x07"), "Quiet / Orbit # Your form")
@@ -199,11 +197,11 @@ class TheGuides(unittest.TestCase):
         self.assertTrue(all(re.fullmatch("[0-9a-f]{12}", v) for v in versions.values()))
 
     def test_the_examples_are_the_jobs_part(self):
-        self.write("examples.md", "<!-- 2027-01 -->\n\n## look\n\nA search.\n\n## rows\n\nTonight:\n1 | Quiet Orbit\n")
+        self.write("examples.md", "<!-- 2027-01 -->\n\n## choose\n\nA pick.\n\n## rows\n\nTonight:\n1 | Quiet Orbit\n")
         text, versions = system_text("rows", self.private)
         self.assertTrue(text.endswith("\n\n# Examples\n\nTonight:\n1 | Quiet Orbit\n"))
         self.assertIn("examples.md", versions)
-        self.write("examples.md", "## look\n\nA search.\n")
+        self.write("examples.md", "## choose\n\nA pick.\n")
         self.assertNotIn("# Examples", system_text("rows", self.private)[0])
 
     def test_the_owners_own_lines(self):
@@ -219,7 +217,7 @@ class TheGuides(unittest.TestCase):
 
     def test_each_guide_is_one_page(self):
         names = sorted(os.listdir(GUIDES))
-        self.assertGreaterEqual(len(names), 6)
+        self.assertGreaterEqual(len(names), 5)
         for name in names:
             with open(os.path.join(GUIDES, name)) as f:
                 self.assertLessEqual(len(f.read().split()), 600, name)
