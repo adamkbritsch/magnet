@@ -88,7 +88,7 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
     px = plex_access()
     plex = PlexLibrary(Plex(*px, timeout=10), paths) if px else None
     ctx = NfoContext(store=store, relay=sorter.relay, qbit=qbit, paths=paths, roots=roots, plex=plex, log=log,
-                     streaming=api.streaming, clock=time.time, torrents=api.torrents, sonarr=sonarr)
+                     streaming=api.streaming, clock=time.time, torrents=api.torrents, sonarr=sonarr, sorter=sorter)
     hooks = NfoHooks(store, roots, paths, log)
     sorter.nfo = api.nfo = api.mover.nfo = hooks
     if seasons:

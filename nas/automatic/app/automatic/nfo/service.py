@@ -47,6 +47,7 @@ class NfoContext:
     sonarr: Any = None               # automatic.sonarr.Sonarr: a show title's TVDB lookup (A35), or None
     lists: Any = None                # nfo.lists.Lists: every show's episode list, or None
     bringing: Callable[[], set] | None = None    # the show folders on their way back to the NAS, or None
+    sorter: Any = None               # sorter.Sorter: puts a finished torrent in a NAS file's place (nfo.redo), or None
 
     def read(self, target):
         """The target folder's MovieDoc or ShowDoc, or None when it has no .nfo yet.
@@ -283,10 +284,13 @@ class Nfo:
         """find, check, look, remove, put-back or choice; None for anything else."""
         target, infohash, unit = body.get("target"), body.get("infohash"), str(body.get("unit") or "")
         file, ctx = str(body.get("file") or ""), self.ctx
-        if what in ("find", "check", "look"):
+        again = what == "remove" and body.get("again") is True
+        if what in ("find", "check", "look") or again:
             if not self.checks:
                 raise levers.Refused("link checks are switched off")
             target = self._folder(target)
+            if again:
+                return dict(levers.remove(ctx, target, infohash, again=True), ok=True)
             return levers.look(ctx, target, unit, body.get("uri"), file=file) if what == "look" else levers.ask(ctx, what, target, unit)
         if what not in ("remove", "put-back", "choice"):
             return None

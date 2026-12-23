@@ -75,6 +75,17 @@ class Removed(Marks):
         self.assertEqual(states(29), [(t, "waiting") for t in (gone, empty) for _ in range(3)])
         self.assertEqual(states(31), [(t, "failed") for t in (gone, empty) for _ in range(3)])
 
+    def test_what_he_decides_about_a_title_left_alone_waits_and_is_done_later(self):
+        t = self.film(H2, H3)
+        before = self.bytes_of(t)
+        self.store.put("nfo.skip", [t])
+        self.send(queue.choose(t, "", H2, AT), queue.remove_link(t, H3, AT))
+        self.assertEqual(self.bytes_of(t), before)
+        self.store.put("nfo.skip", [])
+        self.now += 7200
+        self.w.tick()
+        self.assertEqual(([ln.infohash for ln in self.doc().links if ln.chosen], self.gone()), ([H2], {H3: AT}))
+
     def test_only_his_put_back_takes_the_mark_off(self):
         t = self.film(H2)
         self.send(queue.remove_link(t, H2, AT))

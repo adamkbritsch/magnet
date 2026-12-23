@@ -52,6 +52,7 @@ def _whole(doc, live):
 def links(ctx, target) -> dict:
     """Every link the .nfo has for a title, the removed ones too, and for each copy of a film, or the whole show, each
     season and each episode with a link of its own, the ids in the order they'd be used."""
+    from . import redo
     doc = _doc(ctx, target)
     live, listed = [ln for ln in doc.links if usable(ln)], _listed(ctx, target)
     units = [{"unit": unit, "file": file or "", "order": [ln.id for ln in check.in_order(doc, unit, kind, file, live, listed)[0]]}
@@ -59,7 +60,7 @@ def links(ctx, target) -> dict:
     whole = [] if isinstance(doc, MovieDoc) else [ln.id for ln in _whole(doc, live)]
     return {"target": target, "kind": "movie" if isinstance(doc, MovieDoc) else "show", "title": doc.title, "year": doc.year,
             "links": [_row(doc, ln) for ln in [*doc.links, *(h for h in doc.history if h.removed)]],
-            "units": ([{"unit": "all", "file": "", "order": whole}] if whole else []) + units}
+            "units": ([{"unit": "all", "file": "", "order": whole}] if whole else []) + units, "again": redo.of(ctx, target)}
 
 
 # ---- his marks ---------------------------------------------------------------------------
@@ -79,17 +80,32 @@ def _send(ctx, row):
             return
 
 
-def remove(ctx, target, infohash) -> None:
-    ln = _find(_doc(ctx, target), infohash)
+def remove(ctx, target, infohash, again=False) -> dict:
+    """again: the file that came from it is downloaded again from the next best link, which takes its place:
+    {"again": [file], "stays": why the files stay}."""
+    from . import redo
+    doc = _doc(ctx, target)
+    ln = _find(doc, infohash)
     if ln.removed:
         raise ValueError("that link is removed already")
-    _send(ctx, lambda at: queue.remove_link(target, ln.infohash, at))
+    got = redo.begin(ctx, target, doc, ln) if again else {"again": [], "stays": ""}
+    try:
+        _send(ctx, lambda at: queue.remove_link(target, ln.infohash, at))
+    except Exception:
+        if got["again"]:
+            redo.call_off(ctx, target, ln.infohash)     # the link is still on: its file isn't fetched again
+        raise
+    if got["again"]:
+        _WAKE["check"].set()
+    return got
 
 
 def put_back(ctx, target, infohash) -> None:
+    from . import redo
     ln = _find(_doc(ctx, target), infohash)
-    if not ln.removed:
+    if not ln.removed and not redo.waits_for(ctx.store, target, ln.infohash):
         raise ValueError("that link is not removed")
+    redo.call_off(ctx, target, ln.infohash)
     _send(ctx, lambda at: queue.put_back(target, ln.infohash, at))
 
 

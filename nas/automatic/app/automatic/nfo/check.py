@@ -1311,7 +1311,8 @@ def _first_record(ctx, checker) -> None:
     for r in ctx.store.nfo_links():
         by.setdefault(r["target"], []).append(r)
     seen = {t: sig for t, sig in (ctx.store.get(META_SEEN_KEY, {}) or {}).items() if t in by}
-    firsts = set(ctx.store.get(META_FIRST_KEY, []) or [])
+    from .redo import targets as waiting
+    firsts = set(ctx.store.get(META_FIRST_KEY, []) or []) | waiting(ctx.store)
     from .evidence import learned_rules
     learned = learned_rules(ctx.store)
     looked, asked = 0, dict(ctx.store.get(META_ASKED_KEY, {}) or {})
@@ -1532,6 +1533,9 @@ def tick(ctx, checker=None) -> float:
     pace = CHECK_FAST_S if (checker is not None and checker.waiting()) or detail.waiting(ctx) else TICK_S
     if checker is not None and looked and checker.running():
         pace = CHECK_POLL_S
+    if getattr(ctx, "sorter", None) is not None and checker is not None:
+        from . import redo
+        pace = min(pace, redo.tick(ctx, checker) or pace)
     if any(not job.get("saved") for job in jobs.values()):
         return pace                 # one scrape job in flight: a worker that is away never piles them up
     last = _when(ctx.store.get(LAST_SUBMIT_KEY, "") or "")

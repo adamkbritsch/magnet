@@ -622,6 +622,7 @@ class Startup(unittest.TestCase):
             ctx = main.start_nfo(Store(os.path.join(tmp, "s.db")), None, sorter, api, seasons, LibraryMap(""), sonarr)
         self.assertIs(sorter.nfo, api.nfo)
         self.assertIs(api.mover.nfo, api.nfo)
+        self.assertIs(ctx.sorter, sorter, "a file is replaced through its step")
         self.assertIs(seasons.nfo, api.nfo)
         self.assertEqual(api.nfo_api.settings(), {"rename": True})
         self.assertEqual(ctx.roots().movies, [MOVIES, "/queue/Disk2/movies-automated"],

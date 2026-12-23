@@ -538,6 +538,16 @@ class Routes(unittest.TestCase):
             self.assertEqual((code, got), (200, {"ok": True}), path)
         self.assertEqual([k for k, _ in self.queued()], ["remove_link", "put_back", "choose", "choose"])
 
+    def test_taking_off_the_link_a_file_came_from_can_ask_for_it_again(self):
+        body = {"target": self.target, "infohash": hx(1), "again": True}
+        self.nfo.checks = False
+        self.assertEqual(self.call("POST", "/v1/nfo/links/remove", body)[0], 409, "nothing would fetch it: the link stays too")
+        self.assertEqual(self.queued(), [])
+        self.nfo.checks = True
+        code, got = self.call("POST", "/v1/nfo/links/remove", body)
+        self.assertEqual((code, got), (200, {"ok": True, "again": [], "stays": "nothing on the NAS came from it"}))
+        self.assertEqual(self.call("GET", f"/v1/nfo/links?target={quote(self.target)}")[1]["again"], [])
+
     def test_what_is_wrong_is_said_with_a_400(self):
         for path, body in (("remove", {"infohash": hx(9)}), ("put-back", {"infohash": hx(1)}), ("find", {"unit": "S01"}), ("look", {"uri": "x"})):
             code, got = self.call("POST", f"/v1/nfo/links/{path}", dict(body, target=self.target))
