@@ -4,8 +4,10 @@ import json
 import os
 import unittest
 
-from automatic.nfo.episodes import (EpisodeList, Held, Listed, ListUnavailable, TVMaze, align, from_sonarr,
+from automatic.nfo.doc import Episode, MadeFrom, Quality, Season, ShowDoc, derive
+from automatic.nfo.episodes import (EpisodeList, Held, Listed, ListUnavailable, TVMaze, align, apply_list, from_sonarr,
                                     from_tvmaze)
+from automatic.nfo.release import parse_release
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "tvmaze")
 NOW = 1_800_000_000.0
@@ -214,6 +216,257 @@ class Align(unittest.TestCase):
     def test_with_nothing_on_the_nas_the_list_stays_as_it_is(self):
         lst = listing(row("S01E01", "Alpha", "2010-01-04"), row("S01E02", "Bravo"))
         self.assertEqual(align(lst, []), lst)
+
+
+TODAY = "2012-06-01"
+HD = Quality.from_release(parse_release("Example.Show.S01E01.1080p.BluRay.x264.DTS.5.1-GRP"))
+WEB = Quality.from_release(parse_release("Example.Show.S01E01.720p.WEB-DL.H.264.AAC2.0-GRP"))
+
+
+def ep(key, quality=HD, on_nas=True, file=None, **kw):
+    if on_nas and file is None:
+        file = f"Season {key[1:3]}/Example Show - {key} [1080p BluRay x264 DTS 5.1]-GRP.mkv"
+    base = dict(key=key, on_nas=on_nas, file=file or "", size=500 if on_nas else None, quality=quality,
+                release="Example.Show.1080p.BluRay.x264.DTS.5.1-GRP" if on_nas else "")
+    return Episode(**{**base, **kw})
+
+
+def show(*episodes, extras=(), **kw):
+    """A show's doc; each episode sits in its key's season (a date in season 0, as the writer seats it)."""
+    doc = ShowDoc(title="Example Show", year=2009, extras=list(extras), **kw)
+    for e in episodes:
+        n = int(e.key[1:3]) if e.key[0] == "S" else 0
+        s = next((s for s in doc.seasons if s.number == n), None)
+        if s is None:
+            s = Season(number=n, folder=f"Season {n:02d}")
+            doc.seasons.append(s)
+        s.episodes.append(e)
+    return doc
+
+
+def aired(*keys, **kw):
+    """Listed episodes that aired before TODAY."""
+    return listing(*[row(k, f"T {k}", "2011-01-03", **kw) for k in keys])
+
+
+class Apply(unittest.TestCase):
+    def off(self, doc):
+        """Every entry off the NAS: {key: missing}."""
+        return {e.key: e.missing for s in doc.seasons for e in s.episodes if not e.on_nas}
+
+    def entry(self, doc, key):
+        return next(e for s in doc.seasons for e in s.episodes if e.key == key)
+
+    def test_missing_regulars_get_entries_with_the_seasons_quality(self):
+        doc = show(ep("S01E01"), ep("S01E03"), ep("S02E01", WEB), ep("S02E02", WEB), ep("S02E03", HD))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03", "S02E01", "S02E02", "S02E03", "S02E04", "S03E01"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": "", "S02E04": "", "S03E01": ""})
+        e = self.entry(doc, "S01E02")
+        self.assertEqual((e.file, e.size, e.mtime, e.title, e.aired, e.release), ("", None, "", "T S01E02", "2011-01-03", ""))
+        self.assertEqual((e.quality.resolution, e.quality.source, e.quality.group), ("1080p", "BluRay", ""),
+                         "what a release can match; any group will do")
+        self.assertEqual(self.entry(doc, "S02E04").quality.resolution, "720p", "the most common in its season")
+        self.assertEqual(self.entry(doc, "S03E01").quality.resolution, "1080p", "the show's, for a season with none")
+        self.assertEqual([e.key for e in doc.seasons[0].episodes], ["S01E01", "S01E02", "S01E03"], "in order")
+        self.assertEqual([(s.number, s.folder) for s in doc.seasons],
+                         [(1, "Season 01"), (2, "Season 02"), (3, "Season 03")])
+
+    def test_a_tie_wants_the_better_quality(self):
+        for pair in ((HD, WEB), (WEB, HD)):
+            doc = show(ep("S01E01", pair[0]), ep("S01E02", pair[1]))
+            apply_list(doc, aired("S01E01", "S01E02", "S01E03"), TODAY)
+            self.assertEqual(self.entry(doc, "S01E03").quality.resolution, "1080p")
+
+    def test_an_upscaled_season_wants_its_source_quality(self):
+        up = Quality(resolution="2160p", source="BluRay", hdr="HDR10", dv="true", codec="HEVC")
+        name = "Season 01/Example Show - S01E0%d - [2160p HDR10 DV upscaled].mkv"
+        known = ep("S01E01", up, file=name % 1,
+                   made_from=MadeFrom("Example.Show.S01E01.1080p.BluRay.x264.DTS.5.1-GRP", "visionary"))
+        doc = show(known, ep("S01E02", up, file=name % 2))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03"), TODAY)
+        self.assertEqual(self.entry(doc, "S01E03").quality.resolution, "1080p", "no release is the upscale")
+        doc = show(ep("S01E02", up, file=name % 2))
+        apply_list(doc, aired("S01E02", "S01E03"), TODAY)
+        self.assertEqual(self.entry(doc, "S01E03").quality, Quality(), "its source is unknown: no target")
+
+    def test_a_season_with_an_unlisted_nas_key_marks_its_missing_unconfirmed(self):
+        doc = show(ep("S01E01"), ep("S01E09"), ep("S02E01"))
+        apply_list(doc, aired("S01E01", "S01E02", "S02E01", "S02E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed", "S02E02": ""}, "only that season's order is in doubt")
+
+    def test_an_unlisted_special_in_a_season_puts_the_specials_in_doubt(self):
+        doc = show(ep("S02E00"), ep("S02E01"))
+        apply_list(doc, aired("S00E01", "S02E01", "S02E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S00E01": "unconfirmed", "S02E02": ""})
+
+    def test_a_season_with_a_merged_cut_marks_its_missing_unconfirmed(self):
+        doc = show(ep("S01E01", file="Season 01/Example Show S01 Film Cut 1080p.mkv"), ep("S02E01"))
+        apply_list(doc, aired("S01E01", "S01E02", "S02E01", "S02E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed", "S02E02": ""}, "the cut may hold it")
+
+    def test_a_files_length_tells_a_cut_from_a_plainly_numbered_episode(self):
+        def off(name, seconds):
+            q = Quality(resolution="1080p", runtime=str(seconds) if seconds else "")
+            doc = show(ep("S01E01", q, file=f"Season 01/{name}.mkv"))
+            apply_list(doc, aired("S01E01", "S01E02"), TODAY)               # listed at 44 minutes
+            return self.off(doc)["S01E02"]
+        self.assertEqual(off("01 - Alpha", 43 * 60), "", "its Season folder numbers it")
+        self.assertEqual(off("01 - Alpha", 0), "unconfirmed", "no length: it may be a cut")
+        self.assertEqual(off("E01 - Example Show Film Cut", 60 * 60), "unconfirmed")
+        self.assertEqual(off("Example Show - S01E01", 50 * 60), "")
+        self.assertEqual(off("Example Show - S01E01", 88 * 60), "unconfirmed", "two episodes in one, named as the first")
+
+    def test_a_removed_two_episode_file_is_missing_once(self):
+        doc = show(ep("S01E01"), ep("S01E02-E03", on_nas=False, release="Example.Show.S01E02E03-GRP"))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03", "S01E04"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02-E03": "", "S01E04": ""})
+
+    def test_an_episode_offloaded_from_the_other_root_is_not_missing_here(self):
+        manual, auto = show(ep("S01E01")), show(ep("S01E02", on_nas=False, missing="offloaded"))
+        lst = aired("S01E01", "S01E02")
+        apply_list(manual, lst, TODAY, others=(auto,))
+        apply_list(auto, lst, TODAY, others=(manual,), carries=False)
+        self.assertEqual((self.off(manual), self.off(auto)), ({}, {"S01E02": "offloaded"}))
+
+    def test_unaired_episodes_are_not_missing(self):
+        doc = show(ep("S01E01"), ep("S01E04", on_nas=False))        # E04 was listed with an earlier date once
+        apply_list(doc, listing(row("S01E01", "A", "2011-01-03"), row("S01E02", "B", TODAY),
+                                row("S01E03", "C", ""), row("S01E04", "D", "2012-06-02")), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": ""})
+
+    def test_a_multi_episode_file_covers_both_listed_episodes(self):
+        doc = show(ep("S01E01"), ep("S01E02-E03"))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03"), TODAY)
+        self.assertEqual(self.off(doc), {})
+
+    def test_short_extras_go_to_extras_and_never_count(self):
+        doc = show(ep("S01E01"), ep("S00E01", file="Season 00/Example Show - S00E01.mkv"))
+        lst = listing(row("S01E01", "A", "2011-01-03"), row("S00E01", "Making Of", "2011-01-03", "extra"),
+                      row("S00E02", "Bloopers", "2011-01-03", "extra"))
+        for _ in range(2):                                          # the second pass changes nothing
+            apply_list(doc, lst, TODAY)
+            self.assertEqual([(e.key, e.on_nas) for e in doc.extras], [("S00E01", True), ("S00E02", False)])
+            self.assertEqual([s.number for s in doc.seasons], [1])
+        derive(doc)
+        self.assertEqual((doc.summary.files, doc.summary.missing), (1, 0))
+
+    def test_a_special_found_to_be_short_stops_counting(self):
+        lst = listing(row("S01E01", "A", "2011-01-03"), row("S00E01", "Bloopers", "2011-01-03", "extra"),
+                      row("S00E02", "Making Of", "2011-01-03", "extra"))
+        doc = show(ep("S01E01"), ep("S00E01", on_nas=False), ep("S00E02", on_nas=False, release="Example.Show.S00E02-GRP"))
+        apply_list(doc, lst, TODAY)
+        self.assertEqual((self.off(doc), [e.key for e in doc.extras]), ({"S00E02": "unconfirmed"}, ["S00E01"]))
+
+    def test_an_unlabelled_extra_is_left_alone(self):
+        doc = show(ep("S01E01"), extras=[ep("", file="Extras/Blooper reel.mkv")])
+        apply_list(doc, aired("S01E01"), TODAY)
+        self.assertEqual([e.file for e in doc.extras], ["Extras/Blooper reel.mkv"])
+
+    def test_tvmaze_specials_are_unconfirmed(self):
+        doc = show(ep("S01E01"))
+        apply_list(doc, listing(row("S01E01", "A", "2011-01-03"),
+                                row("2011-12-24", "The Winter Special", "2011-12-24", "special", confirmed=False),
+                                source="tvmaze"), TODAY)
+        self.assertEqual(self.off(doc), {"2011-12-24": "unconfirmed"})
+        self.assertEqual((doc.seasons[0].number, doc.episode_list), (0, "tvmaze"))
+
+    def test_a_landed_episode_drops_its_missing_entry(self):
+        doc = show(ep("S01E01-E02"), ep("S01E02", on_nas=False), ep("S01E03", on_nas=False, missing="offloaded"), ep("S01E03"))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03"), TODAY)
+        self.assertEqual(self.off(doc), {})
+
+    def test_an_entry_the_list_dropped_is_kept_unconfirmed(self):
+        doc = show(ep("S01E01"), ep("S01E07", on_nas=False), ep("S01E08", on_nas=False, release="Example.Show.S01E08-GRP"))
+        apply_list(doc, aired("S01E01"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E07": "unconfirmed", "S01E08": "unconfirmed"})
+
+    def test_a_removed_file_keeps_its_own_quality(self):
+        doc = show(ep("S01E01"), ep("S01E02", WEB, on_nas=False, release="Example.Show.S01E02-GRP"))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual((self.off(doc), self.entry(doc, "S01E02").quality.resolution), ({"S01E02": ""}, "720p"))
+
+    def test_a_missing_entry_follows_its_seasons_quality(self):
+        doc = show(ep("S01E01", WEB), ep("S01E02", HD, on_nas=False))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual(self.entry(doc, "S01E02").quality.resolution, "720p")
+
+    def test_pins_win(self):
+        doc = show(ep("S01E01"), ep("S01E09"))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03"), TODAY, {"S01E02": "", "S01E03": "never"})
+        self.assertEqual(self.off(doc), {"S01E02": "", "S01E03": "never"})
+
+    def test_no_list_changes_nothing_but_episode_list(self):
+        doc = show(ep("S01E01"), ep("S01E07", on_nas=False), episode_list="tvmaze")
+        apply_list(doc, None, TODAY)
+        self.assertEqual((self.off(doc), doc.episode_list), ({"S01E07": ""}, "none"))
+
+    def test_daily_show_keys_by_air_date(self):
+        doc = show(ep("2011-01-03", file="Example Show - 2011-01-03.mkv"))
+        apply_list(doc, listing(row("2011-01-03", "Mon", "2011-01-03"), row("2011-01-04", "Tue", "2011-01-04")), TODAY)
+        self.assertEqual(self.off(doc), {"2011-01-04": ""})
+        self.assertEqual(len(doc.seasons), 1, "beside the others, where the writer seats a date")
+
+    def test_an_episode_in_the_other_root_is_never_missing(self):
+        manual, auto = show(ep("S01E01"), ep("S01E02")), show(ep("S01E03"), ep("S01E04", on_nas=False))
+        lst = aired("S01E01", "S01E02", "S01E03", "S01E04")
+        apply_list(manual, lst, TODAY, others=(auto,))
+        apply_list(auto, lst, TODAY, others=(manual,), carries=False)
+        self.assertEqual((self.off(manual), self.off(auto)), ({"S01E04": ""}, {}))
+
+    def test_an_unlisted_key_in_the_other_root_is_a_doubt_too(self):
+        doc = show(ep("S01E01"))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY, others=(show(ep("S01E09")),))
+        self.assertEqual(self.off(doc), {"S01E02": "unconfirmed"})
+
+    def test_a_show_kept_as_merged_cuts_gets_no_check(self):
+        doc = show(ep("S01E01"), ep("S01E02", on_nas=False), ep("S01E03", on_nas=False, release="Example.Show.S01.Arc.Cut-GRP"),
+                   cuts="kept")
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03", "S01E04"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E03": ""}, "only a file that was here")
+
+    def test_a_show_that_is_away_has_nothing_missing(self):
+        doc = show(ep("S01E01", on_nas=False), ep("S01E02", on_nas=False, missing="unconfirmed"), ep("S01E03"))
+        for lst in (aired("S01E01", "S01E02", "S01E03", "S01E04"), None):
+            apply_list(doc, lst, TODAY, away=True)
+            self.assertEqual(self.off(doc), {"S01E01": "offloaded", "S01E02": "offloaded"})
+
+    def test_an_offloaded_entry_stays_so_until_it_lands(self):
+        doc = show(ep("S01E01"), ep("S01E02", on_nas=False, missing="offloaded"),
+                   ep("S01E09", on_nas=False, missing="offloaded"))
+        apply_list(doc, aired("S01E01", "S01E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": "offloaded", "S01E09": "offloaded"})
+
+    def test_only_the_wanted_seasons_can_be_missing(self):
+        doc = show(ep("S01E01"), ep("S02E01", on_nas=False), wanted="S01")
+        apply_list(doc, aired("S01E01", "S01E02", "S02E01", "S02E02"), TODAY)
+        self.assertEqual(self.off(doc), {"S01E02": ""})
+        self.assertEqual([s.number for s in doc.seasons], [1], "a season with no entry left goes")
+
+    def test_sonarrs_number_is_kept_where_it_differs(self):
+        doc = show(ep("S01E01"), ep("S02E00"))
+        lst = align(listing(row("S01E01", "Alpha", "2011-01-03", file="a.mkv"), row("S01E02", "Bravo", "2011-01-03", file="a.mkv"),
+                            row("S00E03", "The Winter Special", "2011-12-24", "special")),
+                    [on_nas("S01E01", "Alpha", "2011-01-03", "a.mkv"), on_nas("S02E00", "The Winter Special", "2011-12-24")])
+        apply_list(doc, lst, TODAY)
+        self.assertEqual({e.key: e.listed for s in doc.seasons for e in s.episodes},
+                         {"S01E01": "S01E01, S01E02", "S02E00": "S00E03"})
+        self.assertEqual(self.off(doc), {})
+        apply_list(doc, aired("S01E01", "S02E00"), TODAY)
+        self.assertEqual([e.listed for s in doc.seasons for e in s.episodes], ["", ""], "and dropped when it no longer does")
+
+    def test_a_file_gets_its_title_date_and_absolute_number_where_it_has_none(self):
+        doc = show(ep("S01E01"), ep("S01E02", title="Its Own", aired="2011-01-10"))
+        lst = listing(Listed("S01E01", 1, 1, 101, "Alpha", "2011-01-03", 44, "regular", True),
+                      Listed("S01E02", 1, 2, 102, "Bravo", "2011-01-11", 44, "regular", True))
+        apply_list(doc, lst, TODAY)
+        self.assertEqual([(e.title, e.aired, e.abs) for e in doc.seasons[0].episodes],
+                         [("Alpha", "2011-01-03", "101"), ("Its Own", "2011-01-10", "102")])
+
+    def test_derive_lists_the_confirmed_missing_keys(self):
+        doc = show(ep("S01E01"), ep("S02E01"), ep("S02E09"))
+        apply_list(doc, aired("S01E01", "S01E02", "S01E03", "S02E01", "S02E02"), TODAY)
+        derive(doc)
+        self.assertEqual((doc.summary.missing, doc.summary.missing_keys), (2, "S01E02, S01E03"))
 
 
 if __name__ == "__main__":

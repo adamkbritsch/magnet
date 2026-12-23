@@ -122,6 +122,7 @@ class Version:
     covered_by: str = ""            # derived
     redownload: int | None = None   # derived (score hook)
     edition: str = ""               # same text as {edition-X}; "" when none
+    on_nas: bool = True             # false: offloaded, its links kept; written only then
 
 
 @dataclass
@@ -129,7 +130,7 @@ class Episode:
     key: str = ""
     abs: str = ""
     on_nas: bool = True
-    missing: str = ""               # "" | unconfirmed (only when on_nas is false)
+    missing: str = ""               # with on_nas false: "" (missing) | unconfirmed | offloaded (off the NAS on purpose)
     file: str = ""
     title: str = ""
     aired: str = ""
@@ -140,6 +141,7 @@ class Episode:
     made_from: MadeFrom | None = None
     search: Search | None = None
     covered_by: str = ""            # derived
+    listed: str = ""                # the number Sonarr (or TVmaze) has for it, where that isn't the key; written only when set
 
 
 @dataclass
@@ -219,6 +221,8 @@ class ShowDoc:
     written: str = ""
     episode_list: str = ""          # sonarr | tvmaze | none
     edition: str = ""               # a special version of the whole show ("Superfan Episodes"); written only when set
+    cuts: str = ""                  # "kept": the owner keeps it as merged cuts, so nothing in it is missing; only when set
+    wanted: str = ""                # which episodes are meant to be here (covers grammar), "" = all; only when set
     seasons: list = field(default_factory=list)
     extras: list = field(default_factory=list)
     links: list = field(default_factory=list)
@@ -289,7 +293,8 @@ def _link(parent, ln, in_history):
 def _episode(parent, ep):
     e = _el(parent, "episode", [("key", ep.key), ("abs", ep.abs), ("on_nas", ep.on_nas), ("missing", ep.missing),
                                 ("file", ep.file), ("title", ep.title), ("aired", ep.aired), ("size", ep.size),
-                                ("mtime", ep.mtime), ("covered_by", ep.covered_by)])
+                                ("mtime", ep.mtime), ("covered_by", ep.covered_by)]
+            + ([("listed", ep.listed)] if ep.listed else []))
     _quality(e, ep.quality)
     _el(e, "release", text=ep.release)
     _optional(e, ep.made_from, ep.search)
@@ -327,8 +332,7 @@ def render(doc):
     mattrs = [("version", SCHEMA_VERSION), ("written", doc.written)]
     if is_show:
         mattrs.append(("episode_list", doc.episode_list))
-        if doc.edition:
-            mattrs.append(("edition", doc.edition))
+        mattrs += [(a, getattr(doc, a)) for a in ("edition", "cuts", "wanted") if getattr(doc, a)]
     mag = _el(root, "magnet", mattrs)
     s = doc.summary
     if is_show:
@@ -352,7 +356,8 @@ def render(doc):
                              ("links", s.links), ("checked", s.checked)])
         for v in doc.versions:
             ve = _el(mag, "version", [("file", v.file), ("size", v.size), ("mtime", v.mtime),
-                                      ("covered_by", v.covered_by), ("redownload", v.redownload)])
+                                      ("covered_by", v.covered_by), ("redownload", v.redownload)]
+                     + ([] if v.on_nas else [("on_nas", False)]))
             _el(ve, "edition", text=v.edition)
             _quality(ve, v.quality)
             _el(ve, "release", text=v.release)
@@ -432,7 +437,7 @@ def _read_episode(e):
                    missing=e.get("missing", ""), file=e.get("file", ""), title=e.get("title", ""),
                    aired=e.get("aired", ""), size=_int(e.get("size")), mtime=e.get("mtime", ""),
                    quality=_read_quality(e), release=_text(e, "release"), made_from=made_from, search=search,
-                   covered_by=e.get("covered_by", ""))
+                   covered_by=e.get("covered_by", ""), listed=e.get("listed", ""))
 
 
 def _keep(e):
@@ -474,6 +479,7 @@ def _read_magnet(doc, mag, is_show):
     doc.written = mag.get("written", "")
     if is_show:
         doc.episode_list, doc.edition = mag.get("episode_list", ""), mag.get("edition", "")
+        doc.cuts, doc.wanted = mag.get("cuts", ""), mag.get("wanted", "")
     for e in mag:
         if e.tag == "summary":
             doc.summary = Summary(redownload=_int(e.get("redownload")), versions=_int(e.get("versions")),
@@ -487,7 +493,8 @@ def _read_magnet(doc, mag, is_show):
             doc.versions.append(Version(file=e.get("file", ""), size=_int(e.get("size")), mtime=e.get("mtime", ""),
                                         quality=_read_quality(e), release=_text(e, "release"),
                                         made_from=made_from, search=search, covered_by=e.get("covered_by", ""),
-                                        redownload=_int(e.get("redownload")), edition=_text(e, "edition")))
+                                        redownload=_int(e.get("redownload")), edition=_text(e, "edition"),
+                                        on_nas=e.get("on_nas") != "false"))
         elif e.tag == "season" and is_show:
             doc.seasons.append(Season(number=_int(e.get("number")) or 0, folder=e.get("folder", ""),
                                       episodes=[_read_episode(x) for x in e.iterfind("episode")],
@@ -568,7 +575,7 @@ def derive(doc, match_fn=match, files_of=None):
                 held_files += bool(ep.covered_by)
                 if not ep.covered_by:
                     uncovered.append(ep.key)
-            elif ep.missing != "unconfirmed":
+            elif not ep.missing:
                 missing += 1
                 missing_keys.append(ep.key)
                 held += bool(ep.covered_by)

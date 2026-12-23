@@ -177,6 +177,23 @@ class Document(unittest.TestCase):
         derive(d)
         self.assertEqual(read_doc(write(d)), d)
 
+    def test_the_new_show_attributes_are_written_only_when_set(self):
+        plain = show_doc([Season(1, "Season 01", [ep("S01E01")])], [])
+        for word in (b"cuts=", b"wanted=", b"listed="):
+            self.assertNotIn(word, render(plain))
+        doc = show_doc([Season(1, "Season 01", [ep("S01E00", listed="S00E03"),
+                                                ep("S01E02", on_nas=False, missing="offloaded")])], [])
+        doc.cuts, doc.wanted = "kept", "S01"
+        back = read_doc(write(doc))
+        self.assertEqual((back.cuts, back.wanted), ("kept", "S01"))
+        self.assertEqual([(e.listed, e.missing) for e in back.seasons[0].episodes], [("S00E03", ""), ("", "offloaded")])
+        self.assertEqual(render(back), render(doc))
+
+    def test_a_film_version_says_when_it_is_off_the_nas(self):
+        self.assertNotIn(b"on_nas=", render(movie_doc()))
+        back = read_doc(write(movie_doc(versions=[version(), version(file="b.mkv", on_nas=False)])))
+        self.assertEqual([v.on_nas for v in back.versions], [True, False])
+
     def test_writer_escapes_file_attr(self):
         d = movie_doc(versions=[version(file='A & B <x> "q" (2001) [1080p BluRay x264].mkv')])
         self.assertEqual(read_doc(write(d)).versions[0].file, 'A & B <x> "q" (2001) [1080p BluRay x264].mkv')
@@ -269,6 +286,13 @@ class Derive(unittest.TestCase):
         self.assertEqual((s.files, s.covered, s.missing, s.seasons, s.links), (3, 2, 2, 3, 2))
         self.assertEqual((s.uncovered, s.missing_keys, s.weakest), ("S00E02", "S02E05, S03E01", "Specials"))
         self.assertEqual([(x.files, x.covered, x.missing) for x in d.seasons], [(2, 1, 0), (1, 1, 1), (0, 0, 1)])
+
+    def test_only_an_empty_missing_counts(self):
+        doc = show_doc([Season(1, "Season 01", [ep("S01E01"), ep("S01E02", on_nas=False),
+                                                ep("S01E03", on_nas=False, missing="unconfirmed"),
+                                                ep("S01E04", on_nas=False, missing="offloaded")])], [])
+        derive(doc)
+        self.assertEqual((doc.summary.missing, doc.summary.missing_keys, doc.seasons[0].missing), (1, "S01E02", 1))
 
     def test_nothing_weak_when_everything_is_covered(self):
         d = show_doc([Season(1, "Season 01", [ep("S01E01")])], [link(kind="season-pack", covers="S01")])

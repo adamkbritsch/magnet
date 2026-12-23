@@ -125,13 +125,23 @@ The same `<links>` and `<history>`, plus seasons. The unit is the video **file**
 - Episode `key`: `S01E01`; three digits past 99 (`S01E100`); `S01E02-E03` for a multi-episode file;
   `YYYY-MM-DD` for a daily show. `abs` holds the absolute number when it is known (anime).
 - Link `kind`: `complete-series`, `multi-season`, `season-pack` or `episode` (`movie` in a movie.nfo).
+- Keys follow Plex's order for the show. `listed` (only when set) is the number Sonarr or TVmaze has for the
+  episode where that differs: `key="S02E00" listed="S00E03"`; a file whose one key holds two of their episodes
+  has both, `listed="S01E01, S01E02"`.
 - `covers`: comma-separated `S01`, `S01-S05`, `S02E03`, `S02E03-E05`, `S00E01`, `YYYY-MM-DD`. A file is
   covered when the parts together hold every episode of its key. An empty `covers` is a movie version.
 - `covered_by` lists the links that both hold the file's episodes and match its quality, equal or
   better (`app/automatic/nfo/match.py`). A better pack covers lower-quality files too.
 - A missing episode has `on_nas="false"` and empty `file`, `size` and `mtime`. One the episode list is
   unsure of is `missing="unconfirmed"` and is kept out of the counts until confirmed; fix it by hand
-  if it is wrong.
+  if it is wrong, and Magnet keeps what you set. `missing="offloaded"` is off the NAS on purpose: never
+  counted as missing, its links kept. Only an empty `missing` counts. An offloaded film's `<version>` says
+  `on_nas="false"`, which is written only then.
+- A missing episode's `<quality>` is what it should come as: the most common in its season on the NAS, else in
+  the show. An upscale counts as its source.
+- `<magnet cuts="kept">` marks a show kept as merged cuts: none of its episodes is looked for. `<magnet
+  wanted="S01">` (the `covers` grammar) says which episodes are meant to be here; others are not missing. Both
+  are written only when set.
 - `uncovered` lists the files on the NAS that no link covers. `missing` lists the confirmed missing
   episodes. `weakest` names the season with the smallest covered share (`Specials` for season 0), or is
   empty when nothing is uncovered.
