@@ -25,6 +25,7 @@ Order: 1 and 2 first. 3 after 2, 4 after 3, then 5-9 in any order but 7 after 5.
 - **Not in the app at all**, not even greyed out or as "not available": a title's links, how sure a comeback is, a look for titles with bad links, Get a Movie, Get a Show, Incoming, new arrivals, returning titles, Bring Back, choosing seasons to bring back, "every show is followed", judging links. When in doubt whether a part serves only finding or fetching titles, the hub is asked.
 - A title that leaves goes to the Trash, which deletes it after 30 days. **Nothing on screen says or hints that a title can come back.** Put Back exists only for what is still in the Trash.
 - Nothing that stays leaves without the owner's yes to that exact title. Nothing automatic is started by the app.
+- Without a working Trash nothing can leave (`NasModel.canLeave`): Move to Trash…, Let It Leave, the solid button and Make Room… aren't shown, and the lists only say what would leave.
 - Words: a title on the NAS is Staying or Visiting; what left is Offloaded; the verb is Offload. Sentence texts say what really happens: "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good."
 - Look: posters with sharp corners, ruled rows, plain blue text for small actions (orange under the pointer), at most one solid button on a page. No pills, cards or tinted boxes in these pages. No stripe down the side of a row. Orange means it needs the owner.
 - Every dialog has an X at the top right, and Escape does the same.
@@ -43,25 +44,28 @@ Order: 1 and 2 first. 3 after 2, 4 after 3, then 5-9 in any order but 7 after 5.
 - **R4. "Too much is staying" never opens by itself.** It was to open when an arrival got stuck. It opens from Make Room….
 - **R5. Follow stays in Files' menus**, for the reason in R1. The new page is Show Movie Page or Show Page; the page of a followed show's episodes opens from there as Episodes….
 - **R6. Next lists what the AI does and what the Trash deletes next.** The mockup's other jobs find or fetch titles.
+- **R7. `TRASH=true` for good.** After Files' trial it goes back to false, and then nothing on these pages can leave. Task 11 has a step for it; the hub says when.
+- **R8. The key through the app (S7).** Until now it was typed on the NAS and never went over the network. If the answer is no, the command stays and the key field isn't built.
+- **R9. The taste lines through the app (S8).** The hub had put them off. If the answer is no, that part of Settings isn't built.
 
 ## What the service adds (Magnet: Automatic)
 
-Asked on 2026-12-23; Automatic's answer goes into this table before Task 5 starts. The Mac hides what isn't there.
+Agreed with Automatic on 2026-12-23. It builds them once the hub has read this plan; S7 and S8 also need the hub's yes (R8, R9). The Mac hides what isn't there.
 
 | | What | Used by |
 |---|---|---|
-| S1 | The week's yes puts the title into the Trash: something in `OnlyPlans`' place with the same `rows()` and `ask(body)`. It carries the line's exact files, refuses a title in the owner's own folder unless the yes names it, and never lets a title in two folders go by itself. A line the owner added himself can be agreed to at every stage, also off. | 6 |
+| S1 | The week's yes puts the title into the Trash: something in `OnlyPlans`' place with the same `rows()` and `ask(body)`. It needs `TRASH=true` (R7). It carries the line's exact files and refuses a title in the owner's own folder unless the yes names it. The Trash takes every copy of a title, so the line of one in two folders has the files of both and never leaves without his yes to that line. A line the owner added himself can be agreed to at every stage, also off: `/v1/decider/week` then answers while choosing is off, so whether it is on is read from `choose.stage` and `choose.limit`. | 6 |
 | S2 | `DECIDER_CHOOSE` takes off, paper, ask and auto. The deployed limit stays paper until the hub says otherwise. | 6, 9 |
 | S3 | `GET /v1/departed` → `{"titles":[{"title","year","kind","at","by":"you"\|"week","why"}]}`, newest first; gone from it after Put Back, still in it after the Trash has deleted it. `at`: seconds since 1970. | 4 |
-| S4 | `POST /v1/decider/keep` with `keep: false` from the owner holds the title for 30 days: a tag `moved` with its last day, which `/v1/titles` shows as `keep`. Only his own yes, or Keep, ends it sooner. | 4, 6 |
+| S4 | `POST /v1/decider/keep` with `keep: false` from the owner holds the title for 30 days: a tag `moved` with its last day, which `/v1/titles` shows as `keep`. Only his own yes, or Keep, ends it sooner. For a title in his own folder the move is only queued when the answer comes: the tag is there at once and goes again if the move fails. **Asked again, open:** `keep: true` while that move is still queued has to take the move back; on 65d7ba2 `_keep` answers "" for a title in his own folder and the queued move goes on. | 2, 4, 6 |
 | S5 | `next` (ISO time or null) for the rows and the message, as `choose.next` is now a day. | 8 |
 | S6 | The Trash's events in words, a title first and no paths: `<title>: in the Trash until <date>`, `put back`, `deleted for good`. | 8 |
-| S7 | `PUT /v1/decider/key` `{"address","key"}` → the status. The key is never answered or logged. | 9 |
-| S8 | `GET` and `PUT /v1/decider/words` `{"text"}`: the owner's own lines about their taste. | 9 |
-| S9 | A show in the Trash gets no new episodes, and gets them again after Put Back. | 5 |
+| S7 | `PUT /v1/decider/key` `{"address","key"}` → the status. Only for the address it is sent with; never answered, never logged, the file stays 0600. Needs R8. | 9 |
+| S8 | `GET` and `PUT /v1/decider/words` `{"text"}`: the owner's own lines about their taste. Each line that isn't empty becomes one dated line for the AI; GET gives them without the dates. Needs R9. | 9 |
+| S9 | Is there already. A show is unmonitored in Sonarr before anything moves and gets its old setting again after Put Back. If Sonarr then counts another number of episodes, it stays unmonitored and the job's warning says so. | 5 |
 | S10 | `POST /v1/nfo/process` with reason `manual` does a title over each time it is asked. Today a file whose size and time haven't changed is taken once and then ignored (`nfo_enqueue` keeps the first row), so it would answer `{"queued": 0}`. | 5 |
 
-`TITLES=true` is set by Automatic when Task 11 starts, after telling NAS & Plex, who watch Plex's log.
+`TITLES=true` is set by Automatic when Task 11 starts, after telling NAS & Plex, who watch Plex's log: not before Files' trial is over and the deploy after it is live, and not between 02:00 and 03:30 the owner's time.
 
 ## Review Focus
 
@@ -69,7 +73,8 @@ Asked on 2026-12-23; Automatic's answer goes into this table before Task 5 start
 2. A title with a colon in its name in Activity ("Example Show: The Second Part: kept"): the name isn't cut in half. Test: Task 8 `the longest known title wins`.
 3. The files change between the question and the yes: the service asks again, and the app shows the new question instead of sending the old yes twice. Test: Task 5 `a second question replaces the first`.
 4. A drag let go outside every word: nothing moves and no word stays blue. Test: Task 4 `a drag that ends nowhere ends`.
-5. Several titles offloaded at once where one is refused: the others leave, and the one that didn't is named with its reason. Test: Task 6 `one refusal doesn't stop the others and is named`.
+5. A move that fails after the NAS said it was queued: the page says it didn't happen, instead of "moved". Test: Task 2 `a queued move that fails is said`.
+6. Several titles offloaded at once where one is refused: the others leave, and the one that didn't is named with its reason. Test: Task 6 `one refusal doesn't stop the others and is named`.
 
 ## File structure
 
@@ -188,6 +193,7 @@ protocol NasService: Sendable {
     @Published var said: NasSaid?                    // the line with Undo, or a refusal
     @Published private(set) var busy: Set<String>    // title ids
     func refresh(_ parts: Set<NasPart>) async
+    var canLeave: Bool { get }                       // has .trash, and its off is ""
     func title(in folder: String) -> NasTitle?       // the title whose folder holds this path
     func move(_ t: NasTitle, stays: Bool) async
     func undo() async
@@ -211,10 +217,24 @@ fake.fails = ["titles"]
 await model.refresh([.titles])
 check("an answer that fails keeps the last list", model.titles.count == 2)
 
+fake.waits = ""
 await model.move(movie, stays: false)
 check("a move says so, with Undo", model.said == NasSaid(text: "Example Movie moved to Visiting. It stays for at least a month.", undo: movie.id, stays: true, bad: false))
 await model.undo()
 check("undo is the opposite move", fake.calls.suffix(2) == ["keep Example Movie false", "keep Example Movie true"])
+
+fake.waits = "its move to the automated folder is queued"
+await model.move(movie, stays: false)
+check("a queued move isn't called done", model.said?.text == "Example Movie is moving to Visiting. It stays there for at least a month.")
+fake.titles = [staying(keep: NasKeep(why: "moved", until: "2027-01-22"))]; await model.refresh([.titles])
+fake.titles = [staying(keep: nil)]; await model.refresh([.titles])
+check("a queued move that fails is said", model.said == NasSaid(text: "Example Movie didn\u{2019}t move to Visiting. It still stays.", undo: nil, stays: true, bad: true))
+fake.waits = "its move to your own folder is queued"
+await model.move(visitor, stays: true)
+check("kept at once, moved later", model.said?.text == "Example Show stays from now on: its move to your own folder is queued.")
+
+fake.answers404 = ["trash"]; await model.refresh([.trash])
+check("without the Trash nothing can leave", !model.canLeave)
 
 fake.refuses["keep"] = "it is being upscaled now"
 await model.move(movie, stays: false)
@@ -276,6 +296,7 @@ Values from the mockup, all in points: strip 35 high, entries 23 apart, 12 pt me
 | visits, keep `moved` until 2027-01-22 | `Here until January 22` |
 | visits, keep `watching` until 2027-04-29 | `Stays until April 29, 2027` |
 | visits, keep with no end | `Stays` |
+| stays, keep `moved` | `Moving to Visiting` |
 | visits, no keep, since 2026-12-21 | `Since December 21` |
 | visits, no keep, since unknown | `Visiting` |
 
@@ -398,6 +419,8 @@ check("one he moved himself", facts(moved, line: nil, stage: "ask").first == Fac
 check("one that waits for his yes", facts(finished, line: listed, stage: "ask").first == Fact("Leaves", "When you say yes", "You finished it in March", needsHim: true, levers: [.keep]))
 check("no word about coming back", !allWords.contains { $0.range(of: "come back|bring|link", options: [.regularExpression, .caseInsensitive]) != nil })
 
+check("one in two folders", NasWords.minds(inTwoFolders, question).first == "It\u{2019}s in 2 folders, and every copy goes.")
+
 await model.askTrash([movie])
 fake.trashAnswers = [.ask(confirm: "two", bytes: 9)]
 await model.sayYes()
@@ -408,7 +431,7 @@ check("the yes carried what he saw", fake.calls.last == "trash in Example Movie 
 `allWords` is every text `NasWords` gives for the fixtures of this suite; each later task adds its own to it.
 
 - [ ] **Step 2: Run the suite.** Expected: BUILD FAILED.
-- [ ] **Step 3: Implement.** Page: the back link, poster 148 wide, the name at 34 bold, year and "Film" or "TV show", the lead; then ruled rows of label (160), text, levers: Stays, Visiting or Leaves; Space ("43 GB on Disk3"); Files ("Named and described", Do It Again); for a followed show Episodes ("New ones come in as they air", Episodes…, which opens today's page); Trash ("For one you don't want any more", "The Trash deletes it for good after 30 days", Move to Trash…). A move that Visionary or a second folder forbids shows the service's sentence in place of the lever. The question: "Move Example Movie to the Trash?", "It leaves Plex right away. Its files stay in the Trash for 30 days, then they're deleted for good.", "You keep this one." before it for one that stays, "You're still watching it." for `keep.why == "watching"`, then the service's warnings in orange, the row with its size, Cancel and Move to Trash. When `trash.off` says why nothing can go in, the Trash row shows that sentence and no lever.
+- [ ] **Step 3: Implement.** Page: the back link, poster 148 wide, the name at 34 bold, year and "Film" or "TV show", the lead; then ruled rows of label (160), text, levers: Stays, Visiting or Leaves; Space ("43 GB on Disk3"); Files ("Named and described", Do It Again); for a followed show Episodes ("New ones come in as they air", Episodes…, which opens today's page); Trash ("For one you don't want any more", "The Trash deletes it for good after 30 days", Move to Trash…). A move that Visionary or a second folder forbids shows the service's sentence in place of the lever. The question: "Move Example Movie to the Trash?", "It leaves Plex right away. Its files stay in the Trash for 30 days, then they're deleted for good.", "You keep this one." before it for one that stays, "You're still watching it." for `keep.why == "watching"`, "It's in 2 folders, and every copy goes." for one in two, then the service's warnings in orange, the row with its size, Cancel and Move to Trash. When `trash.off` says why nothing can go in, the Trash row shows that sentence and no lever.
 - [ ] **Step 4: Run the suite and `draw.sh`;** look at `title-film`, `title-show`, `ask-trash`.
 - [ ] **Step 5: Commit** `Every title has a page, and Move to Trash asks once with the exact files`
 
@@ -423,7 +446,7 @@ check("the yes carried what he saw", fake.calls.last == "trash in Example Movie 
 
 **Interfaces:**
 - Consumes: `NasWeek`, `NasAsk.offload`, `weekDo`: `{"do":"add","folder"}`, `{"do":"yes","id","files"}`, `{"do":"off","id"}`, `{"do":"take_back","id"}`
-- Produces: `NasModel.offloadAll() async` (every `listed` line, after the list was shown), `NasModel.setAsk(_ on: Bool) async` (stage `ask` or `auto`), `NasWords.zone(volumes:lines:) -> (head: String, sub: String, over: Bool)`, `NasWords.levers(_ line: NasLine) -> [Lever]`
+- Produces: `NasModel.offloadAll() async` (every `listed` line whose title has no copy that stays, after the list was shown), `NasModel.setAsk(_ on: Bool) async` (stage `ask` or `auto`), `NasWords.zone(volumes:lines:) -> (head: String, sub: String, over: Bool)`, `NasWords.levers(_ line: NasLine, stays: Bool = false) -> [Lever]` (stays: the title has a copy in the owner's own folder)
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -431,6 +454,7 @@ check("the yes carried what he saw", fake.calls.last == "trash in Example Movie 
 check("listed by the AI: Keep", NasWords.levers(line("listed", by: "ai")) == [.keep])
 check("put there by hand: off the list", NasWords.levers(line("listed", by: "you")) == [.takeOff])
 check("a question about one that stays", NasWords.levers(line("asked", by: "ai")) == [.letGo, .keepIt])
+check("listed, with a copy that stays: his yes to that line", NasWords.levers(line("listed", by: "ai"), stays: true) == [.letGo, .keepIt])
 check("agreed, not begun", NasWords.levers(line("agreed", by: "ai")) == [.stop])
 check("begun", NasWords.levers(line("going", by: "ai")) == [])
 
@@ -438,7 +462,7 @@ fake.refuses["yes 2"] = "it is playing now"
 await model.offloadAll()
 check("one refusal doesn't stop the others and is named", fake.calls.filter { $0.hasPrefix("yes") } == ["yes 1", "yes 2", "yes 3"] && model.said?.text == "Example Show didn\u{2019}t leave: it is playing now")
 check("a yes is for the files the list showed", fake.files["yes 1"] == lines[0].files)
-check("a question about one that stays is never in the big button", !fake.calls.contains("yes 9"))
+check("neither a question about one that stays nor one with a copy that stays is in the big button", !fake.calls.contains("yes 9") && !fake.calls.contains("yes 8"))
 
 check("enough", NasWords.zone(volumes: [over(by: 40)], lines: [leaves(50)]) == ("Disk2 is over your goal", "Offload this title and it\u{2019}s under it again", true))
 check("not enough", NasWords.zone(volumes: [over(by: 40)], lines: [leaves(10)]).sub == "Offloading this title is still 30 GB short")
@@ -450,7 +474,7 @@ check("nothing to do", NasWords.zone(volumes: [under], lines: []) == ("Every vol
   - "Moved to Visiting" (the wide one, posters in two rows of what the owner moved himself, `keep.why == "moved"`), "Here until January 22", Move to Staying; "Move a Movie…" opens the chooser of what stays. Empty: "Movies you move to Visiting show up here for a month."
   - `leavingHeading`, "Offload a Movie…" opens the chooser of what visits and puts the title on the list. A row: poster 42, name, size, why, what the service said about it in orange, its levers. "Can it leave?" with Let It Leave (which shows the files' size and asks, like every yes) and Keep It. Empty: "Nothing leaves right now. Movies Magnet wants to offload show up here first.", or with choosing off "Magnet won't offload anything by itself. Movies you choose to offload show up here."
 
-  The zone at the bottom: `zone`; the switch "Ask me before offloading" when choosing is on and the limit is `auto`; the solid button "Offload 3 Titles" when lines are listed, else Make Room… when a volume is over (Task 7). The offload dialog lists every title with its size and says "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good. That frees 120 GB once they're deleted." Turning Ask off asks nothing more, but says under the switch "Titles that visit leave by themselves. The ones that stay always need your yes."
+  The zone at the bottom: `zone`; the switch "Ask me before offloading" when choosing is on and the limit is `auto`; the solid button "Offload 3 Titles" when lines are listed, else Make Room… when a volume is over (Task 7). The offload dialog lists every title with its size and says "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good. That frees 120 GB once they're deleted." Turning Ask off asks nothing more, but says under the switch "Titles that visit leave by themselves, and the Trash deletes them for good 30 days later, even if you never looked. The ones that stay always need your yes."
 - [ ] **Step 4: Run the suite and `draw.sh`;** look at `departures-ask`, `departures-auto`, `departures-empty`, `ask-offload`, `choose`.
 - [ ] **Step 5: Commit** `Arrivals & Departures: what leaves, your yes to it, and what you moved`
 
@@ -551,7 +575,7 @@ check("closing it says so to the NAS", fake.calls.last == "message close 4")
 - Test: `tools/tests/library/main.swift`
 
 **Interfaces:**
-- Produces: `enum AIStage { static func written(on: Bool, ask: Bool, limit: String) -> String }` (never above `limit`) and `struct AIForm { enum Service { case own, claude, deepseek, other }; var service, address, model, key, tokens: Int; var body: [String: Any] { get }; var missing: String? { get } }`
+- Produces: `enum AIStage { static func written(on: Bool, ask: Bool, limit: String) -> String }` (never above `limit`) and `struct AIForm { enum Service { case own, claude, deepseek, other }; var service, address, model, key, tokens: Int; var body: [String: Any] { get }; var missing: String? { get }; static func tasteNote(home: Bool) -> String? }`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -561,12 +585,13 @@ check("your own computer needs no limit", AIForm(.own, address: "http://ai.local
 check("another service does", AIForm(.other, address: "https://ai.example.com/v1", model: "m").missing == "Set a monthly limit first")
 check("a company's AI is only connected after his yes", fake.connects.map { $0["agreed"] as? Bool } == [nil, true])
 check("the key is in no answer, line or error", !allTexts.contains("sk-made-up"))
+check("his lines go to a company, and it says so", AIForm.tasteNote(home: false) == "These lines go to the company that runs your AI." && AIForm.tasteNote(home: true) == nil)
 check("switched on where the NAS only practises", AIStage.written(on: true, ask: true, limit: "paper") == "paper")
 check("switched on", AIStage.written(on: true, ask: true, limit: "auto") == "ask" && AIStage.written(on: true, ask: false, limit: "auto") == "auto")
 ```
 
 - [ ] **Step 2: Run the suite.** Expected: BUILD FAILED.
-- [ ] **Step 3: Implement**, in the form style of the other tabs. Service (Your own computer, Claude, DeepSeek, Another service), Address (not for Claude and DeepSeek), API key (a secure field, emptied once it is saved; "Saved" after that), Model, Connect; Connection with what the last test said, and Test; Monthly limit in tokens and what is used of it. Where the service answers with its sentence about a company's AI, that sentence is shown with Cancel and Agree and Connect. What it does: "Choose what may leave", under it "Ask me before offloading" ("Titles in Staying always need your yes, even with this off"), "Order the Recommended rows in Plex" as a state only while the service has no switch for it, "Write to me" ("At most once a week, in its own words. A message can't change anything by itself"). At limit `paper` the first one says "It only practises for now: it lists what it would pick, and nothing leaves." and the second isn't shown. Then "Staying is read-only for it. It knows what's in there and can't change a thing.", About your taste, and under Film and show data the notice "Information courtesy of IMDb (https://www.imdb.com). Used with permission."
+- [ ] **Step 3: Implement**, in the form style of the other tabs. Service (Your own computer, Claude, DeepSeek, Another service), Address (not for Claude and DeepSeek), API key (a secure field, emptied once it is saved; "Saved" after that), Model, Connect; Connection with what the last test said, and Test; Monthly limit in tokens and what is used of it. Where the service answers with its sentence about a company's AI, that sentence is shown with Cancel and Agree and Connect. What it does: "Choose what may leave", under it "Ask me before offloading" ("Titles in Staying always need your yes, even with this off"), "Order the Recommended rows in Plex" as a state only while the service has no switch for it, "Write to me" ("At most once a week, in its own words. A message can't change anything by itself"). At limit `paper` the first one says "It only practises for now: it lists what it would pick, and nothing leaves." and the second isn't shown. Then "Staying is read-only for it. It knows what's in there and can't change a thing.", About your taste (with "These lines go to the company that runs your AI." under it when the connection isn't at home; R9), and under Film and show data the notice "Information courtesy of IMDb (https://www.imdb.com). Used with permission."
 - [ ] **Step 4: Run the suite and `draw.sh`;** look at `settings-ai-own`, `settings-ai-company`.
 - [ ] **Step 5: Commit** `Settings has a page for the AI`
 
@@ -618,10 +643,11 @@ check("the page's name", FileTags.pageLabel(film: true) == "Show Movie Page" && 
 
 - [ ] **Step 1: Every word once more.** The test `no word about coming back` runs over the texts of all pages and dialogs. Then `grep -rniE "come back|bring back|magnet link|incoming|not available" macapp/library`. Expected: nothing.
 - [ ] **Step 2: Full suite** through the lock. Expected: `ALL SUITES PASS`.
-- [ ] **Step 3: Automatic sets `TITLES=true`** after telling NAS & Plex. A program made from the library's sources reads every route once with GET and prints how many titles, volumes, lines and pictures decoded, no names. Expected: no decoding error, and no "need to refresh" from the NAS service in Plex's log for ten minutes; otherwise TITLES goes off again and the hub is told.
+- [ ] **Step 3: Automatic sets `TITLES=true`** after telling NAS & Plex. A program made from the library's sources reads every route once with GET and prints how many titles, volumes, lines and pictures decoded, no names. Expected: no decoding error, and no "need to refresh" from the NAS service in Plex's log for ten minutes; otherwise TITLES goes off again and the hub is told. Automatic looks at the service's memory meanwhile (256 MB for all of it, 91 in use on 2026-12-23).
 - [ ] **Step 4: Draw the pages from the real answers** into the scratch folder, never into the repo, and look at them for what made-up titles don't show: long names, titles without a picture, a volume that is away. Actions are only tried on the stand-in: no move, no Trash, no goal and no switch on the real NAS without the owner's yes.
-- [ ] **Step 5: One fresh reviewer** reads the branch with this plan, the mockup and Review Focus.
-- [ ] **Step 6: Commit** `README: the new pages in Transfer`; push after the hub's go. The install and the release wait for the owner's own yes.
+- [ ] **Step 5: `TRASH=true` for good**, set by Automatic when the hub says so (R7). `GET /v1/trash` then has `off: ""`. Until then the pages show nothing that lets a title leave.
+- [ ] **Step 6: One fresh reviewer** reads the branch with this plan, the mockup and Review Focus.
+- [ ] **Step 7: Commit** `README: the new pages in Transfer`; push after the hub's go. The install and the release wait for the owner's own yes.
 
 ## How the spec is covered
 
