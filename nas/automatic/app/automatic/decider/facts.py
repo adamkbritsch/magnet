@@ -29,6 +29,7 @@ class Unit:
     links: tuple                # nfo.doc.Link, those that cover it and aren't abandoned
     made: bool                  # made here, so no link brings it back
     covered: bool               # every file of it has a link
+    best: bool = False          # a 2160p remux with HDR or Dolby Vision: the hardest copy to replace
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,10 @@ class Facts:
     own: Own
 
 
+def _best(q):
+    return q.resolution == "2160p" and "REMUX" in q.source.upper() and (q.hdr not in ("", "none") or q.dv == "true")
+
+
 def _units(doc):
     links = {ln.id: ln for ln in doc.links if ln.status != "abandoned"}
 
@@ -87,7 +92,7 @@ def _units(doc):
         ids = dict.fromkeys(i for f in files for i in f.covered_by.split() if i in links)
         return Unit(number, sum(f.size or 0 for f in files), tuple(links[i] for i in ids),
                     any(f.made_from and f.made_from.by == "visionary" for f in files),
-                    all(any(i in links for i in f.covered_by.split()) for f in files))
+                    all(any(i in links for i in f.covered_by.split()) for f in files), all(_best(f.quality) for f in files))
     if isinstance(doc, MovieDoc):
         return {v.file: unit(v.redownload, [v]) for v in doc.versions}
     held = [(s, [e for e in s.episodes if e.on_nas]) for s in doc.seasons]

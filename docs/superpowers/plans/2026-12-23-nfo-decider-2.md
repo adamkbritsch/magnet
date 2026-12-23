@@ -277,7 +277,8 @@ def test_only_a_tag_or_a_keep_may_be_asked_about(self):
 - Create: `app/automatic/decider/keep.py`, `tests/test_decider_keep.py`
 
 **Interfaces:**
-- Produces: `score(title: Title, now) -> Keep(points: int, reasons: list[str])`, 0 to 100; `offload_value(gb, points) -> float`; `WEIGHTS`.
+- Produces: `score(title: Title, now, roles={}, back={}) -> Score(points: int, reasons: tuple)`, 0 to 100; `plays_part(ages, first, of) -> float`; `offload_value(gb, points) -> float`; `WEIGHTS`. `facts.Unit` gets `best`: a 2160p remux with HDR or Dolby Vision.
+- A show seen to its end once is worth a film seen once: its plays are divided by its episodes. A version that another version beats isn't scored: the offload takes a film's whole folder.
 
 | Part | Weight | 0 to 1 |
 |---|---|---|
@@ -301,7 +302,6 @@ def test_watched_four_times(self):
 def test_a_film_reaches_100_without_a_shows_part(self): ...  # scaled from 90
 def test_a_small_unloved_film_goes_before_a_big_liked_one(self):
     self.assertAlmostEqual(offload_value(60, 50), 15.0); self.assertAlmostEqual(offload_value(20, 10), 16.2, places=1)
-def test_a_version_beaten_by_another_counts_a_third(self): ...    # x 0.3
 def test_it_stays_between_0_and_100_and_names_three_reasons(self): ...
 ```
 

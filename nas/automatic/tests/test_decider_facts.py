@@ -3,12 +3,13 @@ import os
 import shutil
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from automatic.decider.clock import OwnerClock
 from automatic.decider.facts import Gatherer, NotKnown
 from automatic.decider.tag import Tags
-from automatic.nfo.doc import Episode, Link, MadeFrom, MovieDoc, NfoUnreadable, Season, ShowDoc, Version
+from automatic.nfo.doc import Episode, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality, Season, ShowDoc, Version
 from automatic.nfo.paths import Paths, Roots
 from automatic.plays import Libraries
 from automatic.store import Store
@@ -202,6 +203,13 @@ class Units(Base):
         self.assertEqual({k: (u.number, u.bytes, [ln.id for ln in u.links], u.covered) for k, u in t.units.items()},
                          {"S01": (95, 5 * GB, ["L1"], True), "S02": (84, 4 * GB, ["L1", "L2"], True)})
         self.assertEqual((t.bytes, t.seasons, t.minutes), (9 * GB, 2, 30))
+
+    def test_the_best_copy_there_is(self):
+        best = Quality(resolution="2160p", source="UHD BluRay REMUX", hdr="HDR10")
+        for quality, is_best in ((best, True), (replace(best, hdr="", dv="true"), True), (replace(best, hdr="", dv="false"), False), (replace(best, hdr=""), False), (replace(best, hdr="none"), False),
+                                 (replace(best, source="UHD BluRay"), False), (replace(best, resolution="1080p"), False)):
+            self.film(11, "Example Film", doc=film_doc(Version(file="a.mkv", size=GB, quality=quality)))
+            self.assertEqual(self.one(11).units["a.mkv"].best, is_best, quality)
 
     def test_one_file_without_a_link_leaves_its_season_uncovered(self):
         self.show(21, "Example Show", doc=ShowDoc(seasons=[Season(1, "Season 01", [
