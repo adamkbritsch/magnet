@@ -1,5 +1,6 @@
 """The titles' pictures, from Plex through the service: Plex's token never leaves the NAS. A picture is kept on disk under a key that changes
 with it, so the Mac may keep one for good. Plex's list is read in the background, and nobody waits for it."""
+import http.client
 import os
 import re
 import threading
@@ -11,6 +12,7 @@ PAGE = 200                              # titles in one answer of Plex's: a whol
 WIDTHS = (160, 320, 640)                # what the screens need, small and large, at two pixels a point
 _THUMB = re.compile(r"/library/metadata/(\d+)/thumb/(\d+)")
 KINDS = ("movie", "show")
+AT_ONCE = 2                             # pictures Plex scales at a time: a new screen asks for hundreds
 
 
 class NoPicture(Exception):
@@ -23,7 +25,7 @@ class Posters:
         self.plex, self.folder, self.libraries, self.log = plex, folder, libraries, log
         self._of = {}                   # {(kind, id, edition): (key, when Plex added it, what was played)}
         self._keys = {}                 # {key: Plex's path of the picture}
-        self._silent = False
+        self._silent, self._few = False, threading.BoundedSemaphore(AT_ONCE)
 
     # -- which title has which -------------------------------------------------------------
     def look(self):
@@ -44,7 +46,7 @@ class Posters:
                               "of": None if film else item.get("leafCount"), "last": item.get("lastViewedAt")}
                     for i in [item.get("guid"), *(g["id"] for g in item.get("Guid") or [])]:
                         of.setdefault((section["type"], i, item.get("editionTitle") or ""), (key, item.get("addedAt"), played))
-        except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
+        except (OSError, http.client.HTTPException, ValueError, LookupError, AttributeError, TypeError) as e:
             if not self._silent:
                 self.log(f"posters: Plex gave no list ({type(e).__name__}); the known ones stay")
             self._silent = True
@@ -76,10 +78,16 @@ class Posters:
         """How often a film was played, or how many of a show's episodes, and when last. None while Plex hasn't said."""
         return self._find(kind, ids, edition)[2]
 
-    def run(self):
+    def run(self, wait=lambda: time.sleep(LOOK_S)):
+        told = ""
         while True:
-            self.look()
-            time.sleep(LOOK_S)
+            try:
+                self.look()
+                told = ""
+            except Exception as e:              # whatever it is, the next look may go well
+                if told != (told := type(e).__name__):
+                    self.log(f"posters: a look broke off, the next one is in {LOOK_S // 60} minutes: {told}")
+            wait()
 
     # -- the pictures ----------------------------------------------------------------------
     def picture(self, key, width):
@@ -89,20 +97,31 @@ class Posters:
             return None
         width = next((w for w in WIDTHS if w >= width), WIDTHS[-1])
         path = os.path.join(self.folder, f"{key}-{width}.jpg")
+        data = self._kept(path)
+        if data is None:
+            with self._few:
+                data = self._kept(path) or self._scaled(path, thumb, width)         # another may have asked for the same one
+        return data
+
+    @staticmethod
+    def _kept(path):
         try:
             with open(path, "rb") as f:
                 return f.read()
         except FileNotFoundError:
-            pass
+            return None
+
+    def _scaled(self, path, thumb, width):
+        """From Plex, and then kept."""
         asks = urllib.parse.urlencode({"width": width, "height": width * 3 // 2, "minSize": 1, "upscale": 0, "format": "jpeg", "url": thumb})
         try:
             data = self.plex.fetch(f"/photo/:/transcode?{asks}")
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise NoPicture from e
         if not data.startswith(b"\xff\xd8"):
             raise NoPicture
         os.makedirs(self.folder, exist_ok=True)
-        part = f"{path}.{threading.get_ident()}"                    # two may ask for it at once
+        part = f"{path}.{threading.get_ident()}"
         with open(part, "wb") as f:
             f.write(data)
         os.replace(part, path)

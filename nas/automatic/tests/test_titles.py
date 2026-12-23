@@ -52,6 +52,7 @@ class Library(unittest.TestCase):
         self.ctx.read = lambda folder: (self.read.append(folder), real(folder))[1]
         self.day = dt.date(2027, 1, 15)
         self.titles = Titles(self.ctx, today=lambda: self.day)
+        self.titles.warm()                                  # nothing to read yet
 
     def add(self, folder, doc):
         kind, name = ("movie", "movie.nfo") if isinstance(doc, MovieDoc) else ("show", "tvshow.nfo")
@@ -155,16 +156,19 @@ class Rows(Library):
     def test_the_first_read_waits_before_each_title_while_somebody_streams(self):
         for name in "ABC":
             self.add(f"{FILMS}/{name}", a_film(title=name, imdb=""))
-        watching, waited = [False, True, True, False, False], []
+        self.titles, watching, waited = Titles(self.ctx), [False, True, True, False, False], []
         self.ctx.streaming = lambda: watching.pop(0)
         self.titles.warm(wait=lambda: waited.append(len(self.read)))
         self.assertEqual((waited, len(self.read), watching), ([1, 1], 3, []))
         self.rows()
         self.assertEqual(len(self.read), 3, "the first question finds them read")
 
-    def test_while_somebody_streams_a_question_gets_what_was_read_so_far(self):
+    def test_until_the_first_read_is_done_a_question_gets_what_was_read_so_far_and_reads_nothing(self):
         for name in "ABC":
             self.add(f"{FILMS}/{name}", a_film(title=name, imdb=""))
+        self.titles, asked = Titles(self.ctx), []
+        self.ctx.streaming = lambda: asked.append(1)
+        self.assertEqual((self.titles.listed(), self.read, asked), ({"titles": [], "reading": True}, [], []), "nor does it ask who streams")
         self.ctx.streaming, seen = lambda: len(self.read) == 1 and not seen, []
         self.titles.warm(wait=lambda: seen.append((self.titles.listed(), self.titles.room())))
         (listed, room), = seen
@@ -172,10 +176,46 @@ class Rows(Library):
         listed = self.titles.listed()
         self.assertEqual(([r["title"] for r in listed["titles"]], listed["reading"], self.titles.room()["reading"]), (["A", "B", "C"], False, False))
 
-    def test_a_question_reads_the_rest_itself_when_nobody_streams(self):
+    def test_a_first_read_that_broke_off_leaves_the_rest_to_the_questions(self):
         self.add(f"{FILMS}/{BAY}", a_film())
+        self.titles = Titles(self.ctx)
+        with mock.patch.object(self.store, "nfo_items", side_effect=RuntimeError("locked")), self.assertRaises(RuntimeError):
+            self.titles.warm()
         listed = self.titles.listed()
-        self.assertEqual((len(listed["titles"]), listed["reading"]), (1, False))
+        self.assertEqual((len(listed["titles"]), listed["reading"]), (1, False), "never \"reading\" for good")
+
+    def test_one_odd_nfo_ends_neither_the_first_read_nor_the_list(self):
+        for name in "ABC":
+            self.add(f"{FILMS}/{name}", a_film(title=f"Film {name}", imdb=""))
+        said, real = [], self.ctx.read
+        self.ctx.log = said.append
+
+        def read(folder):
+            if folder.endswith("/B"):
+                raise TypeError("odd")
+            return real(folder)
+        self.ctx.read, self.titles = read, Titles(self.ctx)
+        self.titles.warm()
+        self.assertEqual([r["title"] for r in self.rows()], ["B", "Film A", "Film C"], "that one by its folder's name")
+        self.assertEqual((len(said), "TypeError" in said[0]), (1, True))
+
+    def test_a_volume_that_was_away_for_a_moment_is_read_at_the_next_question(self):
+        self.add(f"{FILMS}/{BAY}", a_film())
+        real = self.ctx.read
+        for away in (mock.Mock(side_effect=OSError("stale")), mock.Mock(return_value=None)):
+            self.ctx.read = away
+            self.assertEqual(self.got("title", "size"), ("Quiet Bay", None))
+        self.ctx.read = real
+        self.assertEqual(self.got("title", "size"), ("Quiet Bay", 20 * GB))
+
+    def test_a_title_that_changed_on_a_volume_that_is_away_keeps_what_was_known(self):
+        folder = self.add(f"{FILMS}/{BAY}", a_film())
+        self.rows()
+        self.add(folder, a_film(size=30 * GB, edition="Harbour Cut"))
+        real, self.ctx.read = self.ctx.read, mock.Mock(side_effect=OSError("stale"))
+        self.assertEqual(self.got("size", "edition"), (20 * GB, ""))
+        self.ctx.read = real
+        self.assertEqual(self.got("size", "edition"), (30 * GB, "Harbour Cut"))
 
     def test_once_all_was_read_a_change_is_read_during_a_stream_too(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film())

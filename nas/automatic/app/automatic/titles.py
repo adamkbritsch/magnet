@@ -94,38 +94,47 @@ class Titles:
         self._all = False                                   # every .nfo was read once
 
     def warm(self, wait=lambda: time.sleep(60)):
-        """Reads every .nfo once, so the first question doesn't have to; not one while somebody streams, as the volumes are spinning disks."""
+        """Reads every .nfo once; not one while somebody streams, as the volumes are spinning disks. Until it is done a question reads none."""
         try:
             for item in self.store.nfo_items():
                 while self.ctx.streaming():
                     wait()
                 self._known(item)
-            self._all = True
-        except Exception as e:                              # the next question tries again
-            self.ctx.log(f"titles: {type(e).__name__}: {e}")
+        finally:
+            self._all = True                                # had it broken off, the questions would read the rest
 
     def _known(self, item):
         """The Summary of one row of the index."""
+        path, stamp = item["path"], (item["mtime"], item["size"])
         with self._lock:
-            stamp, had = (item["mtime"], item["size"]), self._read.get(item["path"])
-            if not had or had[0] != stamp:
-                try:
-                    doc = self.ctx.read(item["path"])
-                except (NfoUnreadable, OSError):
-                    doc = None
-                had = self._read[item["path"]] = stamp, _summary(doc, item["path"])
-            return had[1]
+            had = self._read.get(path)
+            if had and had[0] == stamp:
+                return had[1]
+            try:
+                doc = self.ctx.read(path)
+                if doc is None:
+                    raise FileNotFoundError(path)
+                s = _summary(doc, path)
+            except OSError:                                 # its volume is away now: the next question looks again
+                return had[1] if had else _summary(None, path)
+            except Exception as e:                          # one odd .nfo is a title without details, and not the end of the list
+                if not isinstance(e, NfoUnreadable):
+                    self.ctx.log(f"titles: {path}: {type(e).__name__}: {e}")
+                s = _summary(None, path)
+            self._read[path] = stamp, s
+            return s
 
     def _summaries(self):
-        """([(the index's row, its Summary)], whether some are still to be read). Until all were read once, none is while somebody streams."""
+        """([(the index's row, its Summary)], whether warm() still reads: then only what it has read so far)"""
         items = self.store.nfo_items()
-        out = [(item, self._known(item)) for item in items if self._all or item["path"] in self._read or not self.ctx.streaming()]
+        if not self._all:
+            with self._lock:
+                return [(item, self._read[item["path"]][1]) for item in items if item["path"] in self._read], True
+        out = [(item, self._known(item)) for item in items]
         with self._lock:
             for folder in self._read.keys() - {item["path"] for item in items}:
                 del self._read[folder]
-        reading = len(out) < len(items)
-        self._all = self._all or not reading
-        return out, reading
+        return out, False
 
     def _together(self):
         """([[(item, Summary)]], as _summaries): the folders of one title. They share an id, and films their edition too."""
@@ -165,7 +174,7 @@ class Titles:
         """Its row and what only its page shows, or None when the NAS has no title in that folder."""
         for item in self.store.nfo_items():
             if item["path"] == folder:
-                self._known(item)                           # this one is read, stream or not
+                self._known(item)                           # this one is read, also before warm() is done
         groups, reading = self._together()
         group = next((g for g in groups if any(item["path"] == folder for item, _ in g)), None)
         if group is None:
@@ -174,8 +183,9 @@ class Titles:
         for path in row["folders"]:
             try:
                 docs.append(self.ctx.read(path))
-            except (NfoUnreadable, OSError):                # the page has less to say
+            except Exception:                               # the page has less to say; _known() has told the log
                 pass
+        docs = [d for d in docs if d]
         films = [v for d in docs if isinstance(d, MovieDoc) for v in d.versions if v.on_nas]
         seasons = [s for d in docs if not isinstance(d, MovieDoc) for s in d.seasons]
         files = films + [e for d in docs if not isinstance(d, MovieDoc) for e in _files(e for s in d.seasons for e in s.episodes)]

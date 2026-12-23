@@ -60,13 +60,13 @@ class Films(Page):
         for query in ("", "?id=", "?id=/queue/Disk2/movies-automated", "?id=/etc"):
             self.assertEqual(self.get(f"/v1/title{query}")[0], 404, query)
 
-    def test_the_page_asked_for_is_read_during_a_stream_and_only_that(self):
+    def test_before_the_first_read_is_done_the_page_asked_for_is_read_and_only_that(self):
         folder = self.add(f"{FILMS}/{BAY}", a_film(quality=HD))
         self.add(f"{FILMS}/Gullwing (2022)", a_film(title="Gullwing", year=2022, imdb="tt0000022"))
-        self.ctx.streaming = lambda: True
+        self.titles = self.api.titles = Titles(self.ctx)
         got = self.page(folder)
         self.assertEqual((got["title"], got["format"], got["reading"], set(self.read)), ("Quiet Bay", "1080p, Blu-ray", True, {folder}))
-        self.ctx.streaming = lambda: False
+        self.titles.warm()
         self.assertFalse(self.page(folder)["reading"])
 
     def test_a_nfo_that_cannot_be_read_has_a_page_without_details(self):
@@ -75,6 +75,14 @@ class Films(Page):
             f.write("<movie")
         got = self.page(folder)
         self.assertEqual((got["title"], got["format"], got["versions"]), ("Quiet Bay", "", []))
+
+    def test_a_volume_that_is_away_gives_a_page_without_details(self):
+        folder = self.add(f"{FILMS}/{BAY}", a_film())
+        self.rows()
+        for away in (unittest.mock.Mock(side_effect=OSError("stale")), unittest.mock.Mock(return_value=None)):
+            self.ctx.read = away
+            got = self.page(folder)
+            self.assertEqual((got["title"], got["size"], got["versions"]), ("Quiet Bay", 20 * GB, []))
 
 
 class Shows(Page):
@@ -126,6 +134,7 @@ class Played(Page):
                       "4": [Plex.item(111, "tvdb://111", viewedLeafCount=3, leafCount=4, lastViewedAt=1780000000)]}
         posters = Posters(plex, os.path.join(self.tmp, "posters"), named(plex, "Films", "Shows"), log=lambda m: None)
         self.titles = self.api.titles = Titles(self.ctx, posters)
+        self.titles.warm()
         film, show = self.add(f"{FILMS}/{BAY}", a_film()), self.add(f"{SHOWS}/{SHOW}", a_show())
         self.assertIsNone(self.page(film)["played"], "Plex wasn't asked yet")
         posters.look()

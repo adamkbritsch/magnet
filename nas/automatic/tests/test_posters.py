@@ -1,8 +1,12 @@
 """The pictures of the titles, from Plex through the service (made-up titles only)."""
+import http.client
 import json
 import os
+import threading
+import time
 import urllib.error
 import urllib.parse
+from unittest import mock
 
 from automatic.plays import Libraries
 from automatic.posters import PAGE, Posters
@@ -53,6 +57,7 @@ class Base(Served):
         self.plex, self.folder = Plex(), os.path.join(self.tmp, "posters")
         self.posters = Posters(self.plex, self.folder, named(self.plex, "Films", "Shows", "Songs"), log=lambda m: None)
         self.titles = self.api.titles = Titles(self.ctx, self.posters)
+        self.titles.warm()
         self.bay = self.add(f"{FILMS}/{BAY}", a_film())
 
     def kept(self):
@@ -129,6 +134,34 @@ class Which(Base):
         self.assertEqual(self.got("poster"), ("15-1700000000",))
 
 
+    def test_nothing_ends_the_looking_for_good(self):
+        breaks = [http.client.IncompleteRead(b"half"), RuntimeError("anything"), RuntimeError("again"), None, RuntimeError("later")]
+        said = []
+        self.posters.log = said.append
+
+        def look():
+            if (e := breaks.pop(0)) is not None:
+                raise e
+
+        def wait():
+            if not breaks:
+                raise KeyboardInterrupt
+        with mock.patch.object(self.posters, "look", look), self.assertRaises(KeyboardInterrupt):
+            self.posters.run(wait)
+        self.assertEqual([line.rsplit(" ", 1)[1] for line in said], ["IncompleteRead", "RuntimeError", "RuntimeError"], "each trouble once, until it is over")
+
+    def test_an_answer_that_breaks_off_changes_nothing(self):
+        self.posters.look()
+        self.plex.get = mock.Mock(side_effect=http.client.IncompleteRead(b"half"))
+        self.posters.look()
+        self.assertEqual(self.got("poster"), ("15-1700000000",))
+
+    def test_the_new_list_holds_though_the_old_pictures_cannot_be_deleted(self):
+        with mock.patch.object(self.posters, "_tidy", side_effect=PermissionError("no")), self.assertRaises(PermissionError):
+            self.posters.look()
+        self.assertEqual(self.got("poster"), ("15-1700000000",))
+
+
 class Pictures(Base):
     def setUp(self):
         super().setUp()
@@ -160,6 +193,36 @@ class Pictures(Base):
         self.assertEqual(self.get("/v1/poster/15-1700000000?w=160")[0], 200)
         status, _, body = self.get("/v1/poster/15-1700000000?w=640")
         self.assertEqual((status, json.loads(body)["error"]), (502, "Plex gave no picture"))
+
+    def test_a_picture_that_breaks_off_is_none(self):
+        self.plex.fetch = mock.Mock(side_effect=http.client.IncompleteRead(b"half"))
+        self.assertEqual((self.get("/v1/poster/15-1700000000")[0], self.kept()), (502, []))
+
+    def test_plex_scales_two_at_a_time_and_the_same_one_once(self):
+        self.plex.items["2"] = [Plex.item(n, f"imdb://tt{n}") for n in range(20, 25)]
+        self.posters.look()
+        now, most, asked, lock, go = [0], [0], [], threading.Lock(), threading.Event()
+
+        def fetch(path):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+                asked.append(path)
+            go.wait(5)
+            with lock:
+                now[0] -= 1
+            return JPEG
+        self.plex.fetch, got = fetch, []
+        askers = [threading.Thread(target=lambda key=key: got.append(self.posters.picture(key, 160)))
+                  for key in [f"{n}-1700000000" for n in range(20, 25)] + ["20-1700000000"] * 3]
+        for t in askers:
+            t.start()
+        time.sleep(.2)
+        self.assertEqual(most, [2])
+        go.set()
+        for t in askers:
+            t.join(5)
+        self.assertEqual((most, got, len(asked)), ([2], [JPEG] * 8, 5))
 
     def test_what_is_no_picture_is_never_kept(self):
         self.plex.picture = b"<html>busy</html>"
