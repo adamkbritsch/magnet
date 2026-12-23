@@ -16,6 +16,7 @@ from dataclasses import fields
 from datetime import datetime, timezone
 
 from . import queue
+from .classify import film_state
 from .constants import CHECKS_KEPT, NFO_MOVIE, NFO_SHOW, VIDEO_EXTS, is_extra_video, is_extras_dir, is_hidden
 from .evidence import (EVIDENCE_SOURCES, HEADER, IDENTITY, LEARNED_KEY, add_finding, format_ids, format_states, parse_ids,
                        parse_states)
@@ -299,35 +300,6 @@ class _Missing(Exception):
 
 class _Fail(Exception):
     pass
-
-
-
-def _film_key(name):
-    r = parse_release(name)
-    return re.sub(r"[^a-z0-9]+", " ", (r.title or "").lower()).strip(), r.year
-
-
-def film_state(host_dir):
-    """"film" (its own videos are one film), "several", "collection" (it holds a folder with
-    videos, so its own videos are loose), or "empty". Folder listings and names only."""
-    try:
-        with os.scandir(host_dir) as it:
-            entries = list(it)
-    except OSError:
-        return "empty"
-    videos = [e.name for e in entries if e.is_file() and e.name.lower().endswith(VIDEO_EXTS)
-              and not is_extra_video(e.name)]
-    for e in entries:
-        if e.is_dir() and not e.name.startswith(".") and not is_extras_dir(e.name):
-            for _, _, files in os.walk(e.path):
-                if any(f.lower().endswith(VIDEO_EXTS) and not is_extra_video(f) for f in files):
-                    return "collection"
-    if not videos:
-        return "empty"
-    keys = [_film_key(v) for v in videos]
-    titles = {t for t, _ in keys}
-    years = {y for _, y in keys if y}
-    return "film" if len(titles) == 1 and len(years) <= 1 else "several"
 
 
 def _ts(iso):
