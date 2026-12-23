@@ -142,14 +142,17 @@ def sunday(fresh, decider, day, need):
         if guid in stays:
             return f"stayed: {', '.join(stays[guid])}" if stays[guid] else "could have gone"
         return "not in the pool" if guid in facts.titles else "not here that night"
-    names, after = decider.store.titles(), []
+    names, after, given = decider.store.titles(), [], ""
+    if isinstance(fresh.gatherer, GivenPool):
+        many = "every title" if len(pool) == len(facts.titles) else f"{len(pool)} of the {len(facts.titles)} titles"
+        given = f"As if {many} were Visiting, so this is not what would leave. "
     for guid, plays in sorted(played.items(), key=lambda one: one[1][0]["at"]):
         t, known = facts.titles.get(guid), names.get(guid) or {}
         after.append((one_line(t.title if t else known.get("title") or "?", TITLE), t.year if t else known.get("year"),
                       " and ".join(who for who, his in (("the owner", True), ("somebody else", False)) if any((p["account_id"] == decider.owner) == his for p in plays)),
                       "yes" if any(map(was_finished, plays)) else "no", said(guid)))
     parts = [f"# {day.isoformat()}",
-             f"As if {need // GB} GB had to leave on each volume. The .nfo files, the links' numbers and Plex's list are today's; plays, tags and arrivals are "
+             f"{given}As if {need // GB} GB had to leave on each volume. The .nfo files, the links' numbers and Plex's list are today's; plays, tags and arrivals are "
              "those of that night. Nobody was asked.",
              "## The pool", f"Titles: {len(pool)}. May go: {free}. Why the others stay, a title under each of its reasons:",
              _table(("rule", "titles"), Counter(code for codes in stays.values() for code in codes).most_common()),

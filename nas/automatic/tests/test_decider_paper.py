@@ -121,6 +121,13 @@ class ThatNight(Paper):
         self.assertEqual((night.pool, [r["title"] for r in night.picks]), (1, ["Example Film"]))
         self.assertIn("Quiet Bay", night.text.split("# Kept for good")[1])
 
+    def test_a_report_about_a_given_pool_says_so(self):
+        """Or its picks read as a list of what really leaves."""
+        film, own = self.old(11, "Example Film", OWN_FILMS), f"{OWN_FILMS}/Kestrel (2019)"
+        self.assertIn("As if every title were Visiting, so this is not what would leave.", self.text(pool=[film, own]))
+        self.assertIn("As if 1 of the 2 titles were Visiting, so this is not what would leave.", self.text(pool=[film]))
+        self.assertNotIn("Visiting", self.text().split("## The page")[0])
+
     def test_the_owners_own_words_only_as_far_as_they_were_said(self):
         self.old(11, "Example Film")
         with open(os.path.join(self.private, "words.md"), "w") as f:

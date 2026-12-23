@@ -280,6 +280,13 @@ class Units(Base):
             Episode("S01E01", file="a.mkv", size=GB, covered_by="L1"), Episode("S01E02", file="b.mkv", size=GB)], 95)], links=[Link(id="L1")]))
         self.assertFalse(self.one(21).units["S01"].covered)
 
+    def test_a_title_without_an_nfo_has_no_units(self):
+        """Its .nfo waits, for one, while its name in Plex is another than its folder's."""
+        for root in (FILMS, OWN_FILMS):
+            self.film(11, "Example Film", root, doc=None)
+            t = self.one(11)
+            self.assertEqual((t.units, self.gatherer().whole(t).units), ({}, {}), root)
+
     def test_an_unreadable_nfo_has_no_units(self):
         for doc in (NfoUnreadable("cut off"), OSError("gone"), None):
             self.film(11, "Example Film", doc=doc)

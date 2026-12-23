@@ -112,6 +112,9 @@ BAR, BAR_OF_THE_BEST = 90, 95
 
 
 def _units(doc):
+    """{a film's file, or a show's "S01": its Unit}. None: there is no .nfo."""
+    if doc is None:
+        return {}
     links = {ln.id: ln for ln in doc.links if ln.status != "abandoned"}
 
     def unit(number, files):
@@ -231,7 +234,7 @@ class Gatherer:
                 doc = self.read(folders[0])
             except (OSError, ValueError, NfoUnreadable):
                 pass                                    # no units: nothing is known, so it stays
-        units = _units(doc) if doc else {}
+        units = _units(doc)
         size = sum(u.bytes for u in units.values()) or sum(p.get("size") or 0 for _, p in _parts(item)) or None
         seasons = None
         if item["type"] == "show":
