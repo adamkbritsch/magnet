@@ -154,6 +154,8 @@ enum PageClassifier {
 // MARK: - The queue's fixed numbers
 
 enum LiveQueueConstants {
+    /// Off: Magnet searches no site by itself. LiveQueue.startIfWork is the only way in, and it asks this first.
+    static let isOn = false
     static let site = "1337x"
     /// Where the queue searches before MirrorDirectory's remembered replacement is applied.
     static let home = URL(string: "https://1337x.to/")!

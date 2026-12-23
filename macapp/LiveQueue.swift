@@ -112,7 +112,7 @@ final class LiveQueue: ObservableObject {
     /// Starts a fetch when the route is live, the tab wasn't closed this session, and the queue is idle
     /// with no rest or recheck already counting down.
     func startIfWork() {
-        guard !closedThisSession, !startPending, service() != nil, let m = mirror() else { return }
+        guard LiveQueueConstants.isOn, !closedThisSession, !startPending, service() != nil, let m = mirror() else { return }
         if machine == nil { machine = LiveQueueMachine(mirror: m) }
         // The route is live again after the queue paused for it: carry on where it stopped.
         if machine?.phase == .paused(.noRoute) { return apply { $0.resume(now: Date()) } }

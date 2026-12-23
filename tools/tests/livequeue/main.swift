@@ -26,6 +26,9 @@ let ok = MainResponse(status: 200, cfMitigated: nil, server: "cloudflare", retry
 let hexMagnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=udp%3A%2F%2Ftracker.example%3A1337"
 let b32Magnet = "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH"
 
+// Everything below is about a queue that runs. In the app it doesn't: nobody wants these searches now.
+check("test_the_queue_is_switched_off", LiveQueueConstants.isOn == false)
+
 print("Page classifier")
 check("test_cf_mitigated_header_is_challenge",
       isChallenge(PageClassifier.classify(snap(rows: [row]), response: MainResponse(status: 403, cfMitigated: "challenge", server: "cloudflare", retryAfter: nil), expected: .search)))
