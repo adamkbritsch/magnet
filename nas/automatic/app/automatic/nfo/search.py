@@ -15,10 +15,11 @@ from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from types import SimpleNamespace
 
-from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS
+from .constants import ALIVE_MIN_SEEDERS, LOW_SCORE, MAX_LINKS, SAFE_SCORE
 from .doc import Quality
 from .magnets import PUBLIC_TRACKERS, public_magnet
-from .match import RULES, SeasonFloor, _is_tv, alive, match, match_detail, our_file, rank, version_words
+from .match import (HEALTHY_SEEDERS, KIND_ORDER as MATCH_ORDER, RULES, SeasonFloor, _is_tv, alive, match, match_detail,
+                    our_file, rank, version_words)
 from .names import SEASON_WORDS, country_off, only_extras, other_name, own_release, short_titles, title_key
 from .release import is_visionary_master, parse_release
 from .types import Candidate
@@ -30,7 +31,10 @@ SEARCH_JOB_MAX = 25             # distinct queries per I4 search job
 SEARCH_RETRY_DAYS = 30          # a target with no match is searched again after this
 LOW_SCORE_RESEARCH_DAYS = 7     # a target scoring below LOW_SCORE is searched again weekly
 DEFAULT_TRACKERS = PUBLIC_TRACKERS
-KIND_ORDER = {"movie": 0, "season": 1, "episode": 2}
+KIND_ORDER = {"movie": 0, "show": 1, "season": 2, "episode": 3}
+WHOLE = "all"                   # the unit of a search for a whole show, before those for its seasons
+WHOLE_KINDS = ("multi-season", "complete-series")       # links with places of their own, beside each season's
+PACK_KINDS = WHOLE_KINDS + ("season-pack",)
 _PUNCT = re.compile(r"[:'\"!?,.()\[\]{}]")
 _HEX = re.compile(r"[0-9a-f]{40}")
 _B32 = re.compile(r"[A-Z2-7]{32}")
@@ -44,14 +48,16 @@ def _norm(title):
 
 
 def query_for(target: dict) -> str:
-    """Movie "Title Year Resolution" (resolution left out when unknown); season "Title S01"; episode
-    "Title S01E05" (the first of a multi-episode file); daily "Title YYYY MM DD"."""
+    """Movie "Title Year Resolution" (resolution left out when unknown); a whole show "Title " and the words by_name
+    gives it; season "Title S01"; episode "Title S01E05" (the first of a multi-episode file); daily "Title YYYY MM DD"."""
     title = _norm(target.get("title"))
     kind = target.get("kind")
     if kind == "movie":
         parts = [title, str(target["year"]) if target.get("year") else "", target.get("resolution") or ""]
         return " ".join(p for p in parts if p)
     title = " ".join([title, *version_words(target.get("version"))])
+    if kind == "show":
+        return f"{title} {target['words']}"
     if target.get("air_date"):
         return f"{title} {target['air_date'].replace('-', ' ')}"
     season = int(target.get("season") or 0)
@@ -62,10 +68,13 @@ def query_for(target: dict) -> str:
 
 def by_name(targets: list[dict], limit: int = SEARCH_JOB_MAX) -> list[dict]:
     """The targets, one per name to ask for: a show whose folder has a name of its own ("also") is asked by both.
-    A target whose queries don't all fit in `limit` waits for the next job, so its names' answers come together."""
+    A whole show is asked for in two ways, the ones that found the most of six on 2026-12-23 (packs named "S01-S07"
+    answer a season's search too). A target whose queries don't all fit in `limit` waits for the next job, so its
+    names' answers come together."""
     out, asked = [], set()
     for t in targets:
-        names = [t] + ([dict(t, title=t["also"])] if t.get("also") else [])
+        ways = [dict(t, words=w) for w in ("complete", f"season 1-{t['last_season']}")] if t.get("kind") == "show" else [t]
+        names = ways + ([dict(w, title=t["also"]) for w in ways] if t.get("also") else [])
         new = asked | {query_for(x) for x in names}
         if len(new) <= limit:
             out, asked = out + names, new
@@ -167,6 +176,22 @@ def _group(c):
     return g.lower() if g else None
 
 
+def _groups(existing) -> set:
+    return {_group(e["candidate"]) for e in existing if e.get("candidate")} - {None}
+
+
+def _fill(adds, ranked, free, groups) -> None:
+    """Candidates into the places left: first one of each group not held yet, then by rank."""
+    for c in ranked:
+        g = _group(c)
+        if len(adds) < free and g is not None and g not in groups:
+            adds.append(c)
+            groups.add(g)
+    for c in ranked:
+        if len(adds) < free and c not in adds:
+            adds.append(c)
+
+
 def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: set, stand_in=False,
          season=None) -> Pick:
     """Which candidates join a version's links, and which existing link one of them displaces. stand_in: a
@@ -186,16 +211,9 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
     free = MAX_LINKS - len(existing)
     adds = []
     if free > 0:
-        groups = {_group(e["candidate"]) for e in existing if e.get("candidate")} - {None}
+        groups = _groups(existing)
         for some in (ours, better):                        # better ones fill the places left (the hub, 12-22)
-            for c in some:                                 # first: groups not held yet
-                g = _group(c)
-                if len(adds) < free and g is not None and g not in groups:
-                    adds.append(c)
-                    groups.add(g)
-            for c in some:                                 # then: by rank
-                if len(adds) < free and c not in adds:
-                    adds.append(c)
+            _fill(adds, some, free, groups)
         return Pick(tuple((c, kinds[c.infohash]) for c in adds), ())
     if not ranked or not existing:
         return Pick((), ())
@@ -216,6 +234,48 @@ def pick(nas, nas_size, existing: list[dict], cands: list[Candidate], excluded: 
                  season=season)                                     # its checks say it lives
     if first and first[0].infohash == top.infohash:
         return Pick(((top, kinds[top.infohash]),), (weakest["id"],))
+    return Pick((), ())
+
+
+def _whole_fit(seasons, c):
+    """A release of a whole show against each season on the NAS its name may hold ([(unit, _unit's answer)]):
+    (the match kinds of those it is good enough for, else what refused it)."""
+    r, kinds, why = parse_release(c.name), [], ""
+    for unit, (nas, size, _, _, _, stand_in, season) in seasons:
+        if _names_unit(c.name, unit) is False:
+            continue
+        kind, states = match_detail(nas, r, stand_in=stand_in, cand_name=c.name, nas_size=size, cand_size=c.size,
+                                    season=season)
+        if kind is None:
+            why = why or states["refused"]
+        else:
+            kinds.append(kind)
+    return kinds, "" if kinds else why or "coverage"
+
+
+def pick_whole(seasons, existing: list[dict], cands: list[Candidate], excluded: set) -> Pick:
+    """pick for a whole show's own places: the release good enough for the most seasons first, then one whose name says
+    which it holds, one enough people share, an exact one."""
+    def place(c):
+        kinds = _whole_fit(seasons, c)[0]
+        return (-len(kinds), _claims(c.name) in ("", WHOLE), c.seeders < HEALTHY_SEEDERS, set(kinds) != {"exact"},
+                -c.seeders, c.infohash)
+
+    held = {e["infohash"] for e in existing}
+    fits = {c.infohash: _whole_fit(seasons, c)[0] for c in cands if c.infohash not in held | excluded and alive(c)}
+    ranked = sorted((c for c in cands if fits.get(c.infohash)), key=place)
+    kind = {h: max(kinds, key=lambda k: MATCH_ORDER[k]) for h, kinds in fits.items() if kinds}
+    free, adds = MAX_LINKS - len(existing), []
+    if free > 0:
+        _fill(adds, ranked, free, _groups(existing))
+        return Pick(tuple((c, kind[c.infohash]) for c in adds), ())
+    checked = [e for e in existing if not e.get("unchecked")]
+    dead = [e for e in checked if not e.get("alive")]
+    if not ranked or not checked:
+        return Pick((), ())
+    weakest = max(dead or checked, key=lambda e: place(e["candidate"]))
+    if dead or place(ranked[0])[:-1] < place(weakest["candidate"])[:-1]:
+        return Pick(((ranked[0], kind[ranked[0].infohash]),), (weakest["id"],))
     return Pick((), ())
 
 
@@ -258,10 +318,11 @@ def _old_rules(it) -> bool:
 
 
 def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> list[dict]:
-    """The next targets to search: movie versions, then seasons, then uncovered episodes, then the episodes that
-    are missing on the NAS; never-searched first, then the lowest score. An item is {"id", "kind", "title", "year",
-    "release", "made_from", "search", "score", "alive_links", "season", "episodes", "air_date", "imdb", "covered"[,
-    "rules", "version", "also", "missing"]}; one judged by older rules is due whatever its wait, its score or its links."""
+    """The next targets to search: movie versions, then whole shows, seasons, uncovered episodes, then the episodes
+    that are missing on the NAS; never-searched first, then the lowest score. An item is {"id", "kind", "title",
+    "year", "release", "made_from", "search", "score", "alive_links", "season", "episodes", "air_date", "imdb",
+    "covered"[, "rules", "version", "also", "missing", "last_season"]}; one judged by older rules is due whatever its
+    wait, its score or its links."""
     picked = []
     for it in items:
         kind = it.get("kind")
@@ -284,6 +345,7 @@ def backfill_targets(items: list[dict], now: datetime.datetime, limit: int) -> l
                        "episodes": tuple(it.get("episodes") or ()), "air_date": it.get("air_date"),
                        "imdb": it.get("imdb"), "release": release,
                        "version": it.get("version") or "", "also": it.get("also") or "",
+                       "last_season": it.get("last_season"),
                        "_order": (bool(it.get("missing")), KIND_ORDER[kind],
                                   it.get("search") is not None and bool((it["search"] or {}).get("last")),
                                   score if score is not None else -1)})
@@ -558,7 +620,7 @@ def _covers(link, unit):
 def _held(link):
     seeders = link.checks[0].seeders if link.checks else 0
     confirmed = link.checks[0].confirmed if link.checks else 0
-    return {"id": link.id, "infohash": (link.infohash or "").lower(), "match": link.match,
+    return {"id": link.id, "infohash": (link.infohash or "").lower(), "match": link.match, "kind": link.kind,
             "alive": link.status == "alive", "unchecked": link.status == "unchecked",
             "candidate": Candidate(link.name, (link.infohash or "").lower(), link.uri, seeders, 0, link.size,
                                    link.found.page or None, link.found.site, 0, confirmed)}
@@ -879,10 +941,27 @@ def _unit_of(doc, unit, kind, file, listed=None):
             [_held(l) for l in doc.links if _covers(l, unit)], excluded, [e.key], False, None)
 
 
-def _link_row(c, kind_match, kind, unit, now_iso, via):
-    return {"infohash": c.infohash, "name": c.name, "uri": c.magnet, "size": c.size, "kind": _KIND_LINK[kind],
-            "covers": unit, "covers_from": "name", "match": kind_match, "status": "unchecked", "rules": RULES,
+def _link_row(c, kind_match, kind, unit, now_iso, via, last_season=1):
+    covers, link_kind = unit, _KIND_LINK.get(kind)
+    if kind == "show":
+        covers = _claims(c.name)
+        link_kind = "complete-series" if covers in ("", WHOLE) else "multi-season"
+        if link_kind == "complete-series":              # what it really holds, its file list says (check.pack_covers)
+            covers = f"S01-S{last_season:02d}" if last_season > 1 else "S01"
+    return {"infohash": c.infohash, "name": c.name, "uri": c.magnet, "size": c.size, "kind": link_kind,
+            "covers": covers, "covers_from": "name", "match": kind_match, "status": "unchecked", "rules": RULES,
             "found": {"how": "search", "site": c.site, "via": via, "at": now_iso, "page": c.page or ""}}
+
+
+def _claims(name) -> str:
+    """What a TV release's name says it holds, as covers says it; WHOLE for a complete series, "" when it says nothing."""
+    kind, covers, silent = _link_units(name, True, "")
+    if not silent:
+        return covers
+    m = SEASON_WORDS.search(name)
+    if m is not None:
+        return f"S{int(m[1]):02d}" + (f"-S{int(m[2]):02d}" if m[2] else "")
+    return WHOLE if kind == "complete-series" else ""
 
 
 def _names_unit(name, unit):
@@ -892,15 +971,30 @@ def _names_unit(name, unit):
     check takes one episode of a season as that season. A season's extras or bonus disc is not the season."""
     if unit != "S00" and only_extras(parse_release(name), name):
         return False
-    _, covers, silent = _link_units(name, True, "")
-    if silent:
-        m = SEASON_WORDS.search(name)
-        if m is None:
-            return None
-        covers = f"S{int(m[1]):02d}-S{int(m[2] or m[1]):02d}"
+    covers = _claims(name)
+    if covers in ("", WHOLE):
+        return None
     if _SEASON_TERM.fullmatch(unit):
         return _covers(SimpleNamespace(covers=covers), unit)
     return unit_held(covers, unit)
+
+
+def _places(unit, kind, found) -> dict:
+    """{(unit, kind): the results for its places}, what was asked for first. A pack goes to the season or the whole show
+    its name says, whatever the search that found it asked for; one that says nothing counts as what was asked."""
+    out = {(unit, kind): []}
+    for c in found:
+        claims = _claims(c.name)
+        level = ("" if not claims else "show" if claims == WHOLE or "-S" in claims
+                 else "season" if _SEASON_TERM.fullmatch(claims) else "episode")
+        if kind == "show":
+            if level == "episode" or only_extras(parse_release(c.name), c.name):
+                continue
+        elif _names_unit(c.name, unit) is False:
+            continue
+        to = (WHOLE, "show") if level == "show" else (claims, "season") if level == "season" else (unit, kind)
+        out.setdefault(to, []).append(c)
+    return out
 
 
 def _why_not(nas, c, size, stand_in, season, excluded) -> str:
@@ -992,7 +1086,8 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
     from .evidence import link_evidence
     dropped, listed = set(), _listed(ctx, target)
     for ln in doc.links:
-        if ln.found.how != "search" or (ln.rules or 0) >= RULES or not (unit == "" or _covers(ln, unit)):
+        if ln.found.how != "search" or (ln.rules or 0) >= RULES \
+                or not (unit == "" or _covers(ln, unit) or unit == WHOLE and ln.kind in WHOLE_KINDS):
             continue
         files = (check.link_files(ctx.store, ln.infohash) or {}).get("files")
         how, states, unsure, r = None, None, any(own_files(doc, ln.covers, files)), parse_release(ln.name or "")
@@ -1011,6 +1106,43 @@ def _rejudge(ctx, target, doc, unit, now_iso) -> set:
             dropped.add(ln.infohash.lower())
             ctx.enqueue(nfoqueue.abandon(target, ln.infohash, "wrong", now_iso, ""))
     return dropped
+
+
+def _asked(ctx, target, doc, unit, kind, file, listed):
+    """What a unit's releases are judged against: _unit's answer; for a whole show [(unit, that)] of each season with a
+    file. None when there is nothing to judge by."""
+    def one(u, what):
+        return _unit(doc, u, what, file, target=target, store=ctx.store, listed=listed)
+    if kind != "show":
+        return one(unit, kind)
+    units = [f"S{s.number:02d}" for s in doc.seasons]
+    return [(u, got) for u, got in ((u, one(u, "season")) for u in units) if got is not None] or None
+
+
+def _take(ctx, target, doc, unit, kind, info, found, excluded, now_iso) -> None:
+    """The best of what was found ({hash: (release, by the Mac)}) into the places of one unit, whose links alone count
+    for them: a whole show's use up none of a season's, nor a season's an episode's, and none is put out for one of
+    another size (the hub, 12-23)."""
+    from . import queue as nfoqueue
+    if kind == "show":
+        existing = [_held(ln) for ln in doc.links if ln.kind in WHOLE_KINDS]
+    else:
+        others = {"season": WHOLE_KINDS, "episode": PACK_KINDS}.get(kind, ())
+        existing = [e for e in info[2] if e["kind"] not in others]
+    existing = [e for e in existing if e["infohash"] not in excluded]
+    known = excluded | {(ln.infohash or "").lower() for ln in doc.links} - {e["infohash"] for e in existing}
+    cands = [c for c, _ in found.values()]
+    if kind == "show":
+        p = pick_whole(info, existing, cands, known)
+    else:
+        p = pick(info[0], info[1], existing, cands, known, info[5], info[6])
+    last = max((s.number for s in getattr(doc, "seasons", [])), default=1)
+    for c, kind_match in p.adds:
+        ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso,
+                                                          "mac" if found[c.infohash][1] else "seedbox", last)))
+    by_id = {e["id"]: e["infohash"] for e in existing}
+    for lid in p.displaced:
+        ctx.enqueue(nfoqueue.abandon(target, by_id[lid], "displaced", now_iso, ""))
 
 
 def _handle(ctx, query, rows, units, now, live, acc, tally=None):
@@ -1032,16 +1164,30 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
             continue
         if doc is not None and kind != "movie":
             look_up_names(ctx, target, doc, now)
-        info = _unit(doc, unit, kind, file, target=target, store=ctx.store,
-                     listed=_listed(ctx, target)) if doc is not None else None
+        listed = _listed(ctx, target) if doc is not None and kind != "movie" else None
+        info = _asked(ctx, target, doc, unit, kind, file, listed) if doc is not None else None
         if info is None:
             continue
-        nas, size, existing, excluded, record, stand_in, season = info
         dropped = _rejudge(ctx, target, doc, unit, now_iso)
-        existing, excluded = [e for e in existing if e["infohash"] not in dropped], excluded | dropped
-        cands = found if kind == "movie" else [c for c in found if _names_unit(c.name, unit) is not False]
-        p = pick(nas, size, existing, cands, excluded, stand_in, season)
-        why_not = [_why_not(nas, c, size, stand_in, season, excluded) for c in cands]
+        excluded = {(h.infohash or "").lower() for h in doc.history} | dropped
+        places = {(unit, kind): found} if kind == "movie" else _places(unit, kind, found)
+        for (u, what), some in places.items():
+            got = info if (u, what) == (unit, kind) else _asked(ctx, target, doc, u, what, "", listed)
+            if some and got is not None:                    # placed by _flush, over every question's answers
+                held = acc.setdefault(("place", f"{target}|{u}|{what}|{file}"), {"found": {}, "excluded": set()})
+                held.update(to=(target, doc, u, what, got))
+                held["excluded"] |= excluded
+                for c in some:
+                    if c.infohash not in held["found"] or c.seeders > held["found"][c.infohash][0].seeders:
+                        held["found"][c.infohash] = (c, live)
+        if kind == "show":
+            cands, record = places[unit, kind], [WHOLE]
+            why_not = [_whole_fit(info, c)[1] or ("excluded" if c.infohash in excluded else "" if alive(c) else "seeders")
+                       for c in cands]
+        else:
+            nas, size, _, _, record, stand_in, season = info
+            cands = found if kind == "movie" else [c for some in places.values() for c in some]
+            why_not = [_why_not(nas, c, size, stand_in, season, excluded) for c in cands]
         matched = "" in why_not
         short = (ctx.store.get(SHORT_KEY, {}) or {}).get(f"{target}|{file}") if kind == "movie" and not live else None
         if short and query not in short["asked"]:
@@ -1051,11 +1197,6 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
             if not matched:
                 tally["refused"].update(["coverage"] * (len(found) - len(cands)))
                 tally["refused"].update(why_not)
-        for c, kind_match in p.adds:
-            ctx.enqueue(nfoqueue.link(target, unit, _link_row(c, kind_match, kind, unit, now_iso, "mac" if live else "seedbox")))
-        by_id = {e["id"]: e["infohash"] for e in existing}
-        for lid in p.displaced:
-            ctx.enqueue(nfoqueue.abandon(target, by_id[lid], "displaced", now_iso, ""))
         if kind == "movie" and not (matched or live or short) \
                 and _ask_shorter(ctx, query, doc, [target, unit, kind, file], now, errored):
             continue
@@ -1079,11 +1220,18 @@ def _handle(ctx, query, rows, units, now, live, acc, tally=None):
 
 
 def _flush(ctx, acc, now):
-    """The tick's search rows, one per (target, unit), and RECENT_KEY so the backfill waits for the writer."""
+    """The tick's links, five at most per place over all its questions, its search rows, one per (target, unit), and
+    RECENT_KEY so the backfill waits for the writer."""
     from . import queue as nfoqueue
     if not acc:
         return
     now_iso = now.isoformat(timespec="seconds")
+    for held in [acc.pop(key) for key in list(acc) if key[0] == "place"]:
+        target, doc, unit, kind, info = held["to"]
+        try:
+            _take(ctx, target, doc, unit, kind, info, held["found"], held["excluded"], now_iso)
+        except Exception as e:
+            ctx.log(f"nfo: the links found for {target} {unit} were not taken: {e}")
     shorts = {key: acc.pop((mark, key)) for mark, key in list(acc) if mark == "short"}
     if shorts:
         waiting = ctx.store.get(SHORT_KEY, {}) or {}
@@ -1100,6 +1248,10 @@ def _flush(ctx, acc, now):
         add_live(ctx.store, q, rows[0][2], rows, now)
     recent = ctx.store.get(RECENT_KEY, {}) or {}
     for (target, unit), got in acc.items():
+        if unit == WHOLE:                   # its own record, so that it puts off none of its seasons
+            ctx.store.put(SHOW_PREFIX + target, {"last": now_iso, "result": "matched" if got["matched"] else "no-match",
+                                                 "next": got["next"], "rules": RULES})
+            continue
         ctx.enqueue(nfoqueue.search(target, unit, now_iso, "matched" if got["matched"] else "no-match", got["next"],
                                     RULES))
         recent[f"{target}|{unit}"] = now_iso
@@ -1136,6 +1288,14 @@ def _items(target, doc):
                         "_where": [target, "", "movie", v.file]})
         return out
     also = _also(target, doc)
+    real = [s.number for s in doc.seasons if s.number > 0 and any(e.on_nas or not e.missing for e in s.episodes)]
+    if len(real) > 1 and any(e.on_nas for s in doc.seasons for e in s.episodes):
+        whole = [ln for ln in doc.links if ln.kind in WHOLE_KINDS]
+        out.append({"id": f"{target}|{WHOLE}", "kind": "show", "title": doc.title, "year": None, "version": doc.edition,
+                    "also": also, "release": "", "made_from": None, "search": None, "score": doc.summary.redownload,
+                    "alive_links": sum(ln.status == "alive" for ln in whole), "season": None, "last_season": max(real),
+                    "episodes": (), "air_date": None, "imdb": imdb, "covered": False, "rules": _rules_of([], whole),
+                    "_where": [target, WHOLE, "show", ""]})
     for season in getattr(doc, "seasons", []):
         eps = [e for e in season.episodes if e.on_nas]
         episodes = eps + [e for e in season.episodes if _missing(e)]
@@ -1143,7 +1303,7 @@ def _items(target, doc):
         if eps:                             # a season with no file has no unit: its episodes are asked for one by one
             states = [e.search for e in eps]
             state = None if any(x is None or not x.last for x in states) else min(states, key=lambda x: x.last)
-            alive = sum(1 for l in doc.links if l.status == "alive" and _covers(l, unit))
+            alive = sum(1 for l in doc.links if l.status == "alive" and l.kind not in WHOLE_KINDS and _covers(l, unit))
             out.append({"id": f"{target}|{unit}", "kind": "season", "title": doc.title, "year": None, "version": doc.edition,
                         "also": also,
                         "release": next((e.release for e in eps if e.release), ""), "made_from": None,
@@ -1175,6 +1335,7 @@ def _target_of(path):
 RECENT_KEY = "nfo.search.recent"     # {"target|unit": searched at}: recorded, not yet in the .nfo
 RECENT_HOLD_DAYS = 1
 OWN_PREFIX = "nfo.search.own:"       # + target: the episodes asked for by themselves since their season's last search
+SHOW_PREFIX = "nfo.search.show:"     # + target: the last search for the whole show {"last", "result", "next", "rules"}
 
 
 def _last_of(doc, unit):
@@ -1196,23 +1357,39 @@ def _record_units(it, doc):
     return [unit]
 
 
-def _own_search(ctx, target, doc, items, waits, now) -> list:
-    """The items with each uncovered episode's own search told apart from its season's, which is recorded on every
-    episode and says nothing about their own releases (12-23: they would wait 30 days with it). While the season is
-    due, out or not yet written (waits(item)), its episodes are left out, since a pack may cover them; after that
-    each is asked once by itself."""
+def _unsafe(doc, season) -> bool:
+    """Is a season still under SAFE_SCORE now that every link it has is checked?"""
+    links = [ln for ln in doc.links if _covers(ln, f"S{season.number:02d}")]
+    return season.redownload is not None and season.redownload < SAFE_SCORE \
+        and bool(links) and all(ln.checks for ln in links)
+
+
+def _by_steps(ctx, target, doc, items, waits, now) -> list:
+    """A show's items, a step at a time: the whole show, then its seasons, then its episodes (the owner, 12-23).
+    While a step is due, out or not yet written (waits(item)), the smaller ones under it are left out, since a pack may
+    cover them. An episode's own search is told apart from its season's, which is recorded on every episode and says
+    nothing about their own releases (12-23: they would wait 30 days with it): it is asked once by itself after that,
+    when no link covers it or its season isn't safe."""
     if hasattr(doc, "versions"):
         return items
+    said = ctx.store.get(SHOW_PREFIX + target) or {}
+    items = [dict(it, search=said, rules=min(it["rules"], said.get("rules") or 0)) if it["kind"] == "show" and said else it
+             for it in items]
+    for it in items:
+        if it["kind"] == "show" and (waits(it) or backfill_targets([it], now, 1)):
+            return [it]
     season_of = {e.key: f"S{x.number:02d}" for x in doc.seasons for e in x.episodes}
     held = {it["_where"][1] for it in items if it["kind"] == "season" and (waits(it) or backfill_targets([it], now, 1))}
+    unsafe = {f"S{x.number:02d}" for x in doc.seasons if _unsafe(doc, x)}
     own = set(ctx.store.get(OWN_PREFIX + target, []) or [])
     out = []
     for it in items:
-        if it["kind"] == "episode" and not it["covered"]:
+        if it["kind"] == "episode" and (not it["covered"] or season_of.get(it["_where"][1]) in unsafe):
             if season_of.get(it["_where"][1]) in held:
                 continue
+            it = dict(it, covered=False)
             if it["_where"][1] not in own:
-                it = dict(it, search=None)
+                it["search"] = None
         out.append(it)
     return out
 
@@ -1283,7 +1460,7 @@ def _targets(ctx, now, flying=frozenset()):
         def waits_for(it):
             return tuple(it["_where"]) in flying or any(f"{target}|{u}" in recent for u in _record_units(it, doc))
         due = [it for it in _items(target, doc) if absent or not it.get("missing")]
-        for it in _own_search(ctx, target, doc, due, waits_for, now):
+        for it in _by_steps(ctx, target, doc, due, waits_for, now):
             if waits_for(it):
                 continue
             items[it["id"]] = it

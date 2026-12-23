@@ -768,6 +768,31 @@ class Writer(unittest.TestCase):
                               at="2026-12-22T10:00:00-07:00")
         self.assertEqual(other.name, full, "another film's name is never taken")
 
+    def test_a_pack_covers_what_its_file_list_holds(self):
+        self.tv_torrent()
+        t = f"{TV}/Example Show"
+        for key in ("S01E01", "S01E02", "S02E01", "S02E02"):
+            f = f"Example Show - {key} [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"
+            self.lib.answers[f] = streams(audio="aac", ch=2)
+            self.arrive(f"{t}/Season {key[1:3]}/{f}", infohash=H1 if key == "S01E01" else "")
+        self.w.tick()
+        self.store.nfo_enqueue(*queue.link(t, "all", {
+            "infohash": H2, "uri": f"magnet:?xt=urn:btih:{H2}", "name": "Example.Show.COMPLETE.1080p.WEB-DL.x264-GRP",
+            "kind": "complete-series", "covers": "S01-S02", "covers_from": "name", "size": 9, "found": {"how": "search"}}))
+        self.w.tick()
+
+        def covered():
+            return ["L2" in e.covered_by.split() for s in read_doc(self.nfo(t, "tvshow.nfo")).seasons for e in s.episodes]
+        self.assertEqual(covered(), [True] * 4)
+        for h in (H1, H2):
+            self.store.nfo_enqueue(*queue.evidence(t, h, {"name": "", "attrs": {}, "at": "2026-12-22T09:00:00-07:00",
+                                                          "covers": "S01,S02E02"}))
+        self.w.tick()
+        own, found = read_doc(self.nfo(t, "tvshow.nfo")).links
+        self.assertEqual((found.covers, found.covers_from), ("S01,S02E02", "file-list"))
+        self.assertEqual(covered(), [True, True, False, True])
+        self.assertEqual((own.covers, own.covers_from), ("S01E01", "name"), "a download of ours says which files came from it")
+
     def test_a_finding_for_an_unknown_link_is_dropped(self):
         t = self.with_search_link()
         before = read_doc(self.nfo(t))

@@ -13,6 +13,7 @@ import re
 import time
 import urllib.parse
 import uuid
+from types import SimpleNamespace
 
 from . import detail
 from . import queue as nfoqueue
@@ -971,6 +972,65 @@ def _save_scrape(ctx, job, result, checker, now):
     ctx.store.put(RECENT_KEY, recent)
 
 
+def pack_covers(doc, files):
+    """What a pack's file list holds, as covers says it: a season whole when it has every real episode the show's .nfo
+    lists for it, else its episodes one by one. None when no file names an episode, or the show goes by dates."""
+    held = {}
+    for name, _ in files or ():
+        for season, episode in _held_episodes(str(name)) if _episode_file(name) else ():
+            held.setdefault(season, set()).add(episode)
+    whole, terms = [], []
+    for n in sorted(held):
+        entries = [e for s in doc.seasons if s.number == n for e in s.episodes if e.on_nas or e.missing != "unconfirmed"]
+        real = [(_covered_units(e.key) or {}).get("episodes") for e in entries]
+        if not all(real):
+            return None
+        if real and set().union(*real) <= {(n, e) for e in held[n]}:
+            whole.append(n)
+        else:
+            terms += [(n, f"S{n:02d}E{a:02d}" + (f"-E{b:02d}" if b > a else "")) for a, b in _runs(held[n])]
+    terms += [(a, f"S{a:02d}" + (f"-S{b:02d}" if b > a else "")) for a, b in _runs(whole)]
+    return ",".join(t for _, t in sorted(terms)) or None
+
+
+def _runs(numbers):
+    """[(first, last)] of the consecutive numbers."""
+    out = []
+    for n in sorted(numbers):
+        if out and out[-1][1] == n - 1:
+            out[-1] = (out[-1][0], n)
+        else:
+            out.append((n, n))
+    return out
+
+
+def _pack_holds(ctx, r, files):
+    """(what a pack's file list says it covers, or None; whether it holds any of the show's files here, None for a
+    link whose own name says what it is). A complete series claims every season only because we guessed so, and one of
+    several seasons may lack some: neither is wrong for that. With no episode named, as many videos as we have
+    episodes in those seasons will do."""
+    from . import search
+    if not files or r.get("kind") not in search.PACK_KINDS:
+        return None, None
+    try:
+        doc = ctx.read(r["target"])
+    except Exception as e:
+        ctx.log(f"nfo: the files of {r['infohash']} were not compared with {r['target']}: {e}")
+        return None, None
+    if doc is None:
+        return None, None
+    covers = pack_covers(doc, files)
+    if r["kind"] not in search.WHOLE_KINDS:
+        return covers, None
+    here = [k for s in doc.seasons for e in s.episodes if e.on_nas for k in search._keys(e.key) or [e.key]]
+    if covers:
+        return covers, any(search.unit_held(covers, k) for k in here)
+    link = SimpleNamespace(covers=r.get("covers") or "")
+    need = [k for s in doc.seasons if search._covers(link, f"S{s.number:02d}") for e in s.episodes if e.on_nas
+            for k in search._keys(e.key) or [e.key]]
+    return None, sum(map(_episode_file, (n for n, _ in files))) >= len(need) > 0
+
+
 def _our_files(ctx, r, files):
     """(any, all): does a file list hold the very files a link stands for? A film's holds all with any version's."""
     from . import search
@@ -1086,16 +1146,18 @@ def _save_metadata(ctx, done, now) -> None:
             continue
         fresh = bool(name) and name != (r.get("name") or "")
         ours, all_ours = _our_files(ctx, r, files)
+        covers, holds = _pack_holds(ctx, r, files)
+        read = bool(covers) and (files != before or covers != (r.get("covers") or ""))
         # One that holds our very file counts in full from now on: the .nfo is written again (the hub, 12-23).
-        if fresh or attrs or (ours and files != before):
+        if fresh or attrs or read or (ours and files != before):
             # The torrent's own name and what its own text says, for W1's writer (W4 Task 21): the
             # name replaces a cut site title and fills what it states; the text fills what the name
             # left unknown. W4 never writes the .nfo itself.
             ctx.enqueue(nfoqueue.evidence(r["target"], h, {"name": name if fresh else "", "attrs": attrs,
-                                                           "at": _iso(now)}))
+                                                           "at": _iso(now), **({"covers": covers} if read else {})}))
         if r.get("status") == "dead-a-month":
             continue
-        verdict = "ok" if all_ours else done.get("verdict")
+        verdict = "ok" if all_ours or holds else "wrong" if holds is False else done.get("verdict")
         if verdict == "ok" and _lacks_episodes(ctx, r, name, done.get("files") or []):
             verdict = "wrong"
         ab = abandon(_history(ctx, r["target"], r["link_id"]), verdict, now)

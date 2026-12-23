@@ -1115,12 +1115,15 @@ class NfoWriter:
         """A W4 finding (W4 Task 21): the metadata's full name replaces a cut site title of the
         same film, and fills what it states; each attribute the link's name left unknown takes
         the finding's value, marked evidenced, and counts toward the learned table. A stated
-        value is never overwritten. A finding for a link the doc doesn't have is dropped."""
+        value is never overwritten. A pack covers what its file list holds, once read. A finding
+        for a link the doc doesn't have is dropped."""
         infohash = (b.get("infohash") or "").lower()
         ln = self._link(o.doc, infohash)
         if ln is None:
             self.store.event("nfo_evidence_dropped", infohash, f"{o.target}: no link {infohash} for its finding")
             return
+        if b.get("covers") and ln.found.how != "original-download":     # that one says which files here came from it
+            ln.covers, ln.covers_from = b["covers"], "file-list"
         states = parse_states(ln.states)
         name = str(b.get("name") or "").strip()
         if name and len(name) > len(ln.name or "") and _same_film(name, ln.name):

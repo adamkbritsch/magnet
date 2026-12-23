@@ -452,6 +452,7 @@ class Written(Base):
         found, now = {}, datetime.datetime.fromtimestamp(self.now, datetime.timezone.utc)
         search._handle(self.ctx, "Example Show S01E02", rows, [[SHOW, "S01E02", "episode", ""]], now, False, found)
         self.assertEqual({k: v["matched"] for k, v in found.items() if k[0] == SHOW}, {(SHOW, "S01E02"): True})
+        search._flush(self.ctx, found, now)
         self.writer.tick()
         doc = self.doc()
         self.assertEqual([(ln.name, ln.covers, ln.match) for ln in doc.links], [(name, "S01E02", "exact")])

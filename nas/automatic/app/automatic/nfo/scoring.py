@@ -110,8 +110,9 @@ def rate(doc, store, target=""):
         for e in counted:
             for i in e.covered_by.split():
                 held.setdefault(i, []).append(e.key)
-        # A pack is judged against the season, a link for single episodes against those.
-        weights = {i: _weight(doc, live[i], unit, "season", None, store, target) if search._covers(live[i], unit)
+        # A pack is judged against the season, even one that lacks some of it; a link for single episodes against those.
+        weights = {i: _weight(doc, live[i], unit, "season", None, store, target)
+                   if live[i].kind in search.PACK_KINDS or search._covers(live[i], unit)
                    else min(_weight(doc, live[i], key, "episode", None, store, target) for key in keys)
                    for i, keys in sorted(held.items())}
         for i in [i for i, w in weights.items() if w < 1]:

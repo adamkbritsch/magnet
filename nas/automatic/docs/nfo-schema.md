@@ -130,6 +130,9 @@ The same `<links>` and `<history>`, plus seasons. The unit is the video **file**
   has both, `listed="S01E01, S01E02"`.
 - `covers`: comma-separated `S01`, `S01-S05`, `S02E03`, `S02E03-E05`, `S00E01`, `YYYY-MM-DD`. A file is
   covered when the parts together hold every episode of its key. An empty `covers` is a movie version.
+  `covers_from` is `name`, or `file-list` once a pack's own file list was read: it then covers what that holds, a
+  season only with every episode listed for it here. A link of kind `multi-season` or `complete-series` stands for
+  the whole show and has five places of its own, beside each season's.
 - `covered_by` lists the links that both hold the file's episodes and match its quality, equal or
   better (`app/automatic/nfo/match.py`). A better pack covers lower-quality files too.
 - A missing episode has `on_nas="false"` and empty `file`, `size` and `mtime`. One the episode list is

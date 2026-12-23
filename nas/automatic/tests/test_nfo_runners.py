@@ -1257,6 +1257,8 @@ class SearchRunnerTest(SearchFixture):
         self.season_of_two()
         self.ctx.docs[SHOW].seasons.append(Season(number=2, episodes=[
             Episode(key="S02E05", on_nas=False, quality=Quality(resolution="1080p"))]))
+        self.assertEqual([t["where"][:2] for t in search._targets(self.ctx, NOW)], [[SHOW, "all"]], "it has files here")
+        self.ctx.store.put(search.SHOW_PREFIX + SHOW, {"last": ago(hours=1), "result": "no-match", "next": "", "rules": RULES})
         for state, want in ((None, [[SHOW, "S01"]]), (True, [[SHOW, "S01"], [SHOW, "S02E05"]]), (False, [[SHOW, "S01"]])):
             if state is not None:
                 self.ctx.store.put(search.SEARCH_MISSING_KEY, state)
@@ -1269,6 +1271,8 @@ class SearchRunnerTest(SearchFixture):
         self.eps[1] = Episode(key="S01E02", on_nas=False, quality=hd)
         self.eps.append(Episode(key="S02E05", on_nas=False, quality=hd))
         self.ctx.docs[SHOW].seasons = [Season(number=1, episodes=self.eps[:2]), Season(number=2, episodes=self.eps[2:])]
+        search.tick(self.ctx)
+        self.answer_all()                                   # the whole show comes first (test_nfo_whole_show)
         search.tick(self.ctx)
         self.assertEqual(self.queries_out(), ["Example Show S01", "Example Show S02E05"])
         self.answer_all()

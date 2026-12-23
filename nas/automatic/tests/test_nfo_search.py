@@ -303,7 +303,7 @@ class MissingEpisodesTest(unittest.TestCase):
     def test_a_confirmed_missing_episode_is_searched_after_everything_on_the_nas(self):
         doc = self.doc(self.ep("S01E01"), self.ep("S01E02", on_nas=True), self.ep("S02E01", on_nas=True))
         doc.seasons[0].redownload, doc.seasons[1].redownload = 0, 90        # its season's low score puts it no sooner
-        self.assertEqual(self.asked(doc), ["S01", "S02", "S01E02", "S02E01", "S01E01"])
+        self.assertEqual(self.asked(doc), ["all", "S01", "S02", "S01E02", "S02E01", "S01E01"])
         film = item("film", last=ago(days=40), nxt=ago(days=10))
         items = search._items(self.SHOW, doc)[::-1] + [film]
         self.assertEqual(backfill_targets(items, NOW, 25)[-1]["id"], f"{self.SHOW}|S01E01")

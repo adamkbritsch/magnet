@@ -4,6 +4,7 @@ import re
 # I5 (the master plan's table).
 MAX_LINKS = 5                 # links kept per movie version or season
 LOW_SCORE = 60                # a re-download score below this is weak and gets a search
+SAFE_SCORE = 90               # a score this high is safe: under it, a season's episodes are searched one by one too
 CHECK_EVERY_DAYS = 7          # how often each link is checked
 DEAD_CHECKS = 4               # zero-seeder checks in a row before a link is abandoned
 METADATA_TIMEOUT_S = 300      # how long the metadata check waits before calling a link dead
