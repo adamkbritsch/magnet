@@ -20,6 +20,7 @@ from .check import rows_check
 from .taste import never
 
 STATE = "decider.rows"
+STOOD, KEPT = "decider.stood", timedelta(days=56)       # {night: {row: [[id, IMDb id, title, year]]}} of what really stood in front
 ROWS = ("films", "shows")
 VERSION = 2                 # of both files
 START, WAIT, LAST, ANSWERED, READ = "03:30", "03:40", "03:57", "03:59", "04:00"      # READ: when the script reads the order
@@ -84,8 +85,8 @@ def _plain(titles, known):
     def weight(one):
         return (one.score * one.votes + middle * FEW_VOTES) / (one.votes + FEW_VOTES) if one and one.score is not None else middle
     facts = [found.get(i) for i in ids]
-    rows = [{**{k: t.get(k) for k in FIELDS}, "genres": one.genres if one else (), "score": one.score if one else None}
-            for t, one in zip(titles, facts)]
+    rows = [{**{k: t.get(k) for k in FIELDS}, "imdb": i, "genres": one.genres if one else (), "score": one.score if one else None}
+            for t, i, one in zip(titles, ids, facts)]
     return [row for _, row in sorted(zip(map(weight, facts), rows), key=lambda pair: -pair[0])]
 
 
@@ -105,9 +106,15 @@ def _main(title):
 
 
 def _taken(shown, orders):
-    """Whether the script put one of these orders into Plex: what it shows is that order. Titles that went away since don't count."""
+    """The newest of these orders that the script put into Plex, or None: what it shows is that order. Titles that went away since
+    don't count."""
     there = set(shown)
-    return bool(shown) and any([i for i in ids if i in there][:FRONT] == shown[:FRONT] for ids in orders)
+    return next((ids for ids in reversed(orders) if [i for i in ids if i in there][:FRONT] == shown[:FRONT]), None) if shown else None
+
+
+def _named(titles):
+    """{an id as JSON keeps it: what still names the title once it was watched, and so is in no list any more}"""
+    return {str(t["id"]): [t["imdb"], one_line(t["title"]), t["year"]] for t in titles}
 
 
 def _nights(title, fronts):
@@ -143,6 +150,7 @@ class Run(NamedTuple):
     made: str               # the candidates' own time
     rows: dict              # {name: (shown, titles)}
     fronts: dict            # {day: {name: what stood in front}}
+    stood: dict             # {the last night: {name: the same and what was watched since, each with its name}}, for STOOD
     tried: dict             # taste.by_genre's
     page: object            # (tonight's cells) -> the page
     system: tuple           # system_text's
@@ -230,6 +238,9 @@ class RowsJob:
     def _night(self, night, doc):
         run, result = self._run(night, doc, self.clock.at(ANSWERED)), dict.fromkeys(ROWS, "it broke off")
         self._save(night, result, run.fronts, done=False)       # before the first question: a crash asks nothing twice
+        if run.stood:
+            first = (date.fromisoformat(night) - KEPT).isoformat()
+            self.store.update(STOOD, lambda kept: {d: row for d, row in {**(kept or {}), **run.stood}.items() if d >= first})
         self._order_all(run, result)
         self._save(night, result, run.fronts)
 
@@ -238,14 +249,18 @@ class RowsJob:
         shown_on = (self._local(doc["at"]) - SHOWN_FROM).date().isoformat()
         first = (date.fromisoformat(day) - timedelta(days=NIGHTS)).isoformat()
         fronts, orders = state.get("fronts") or {}, state.get("orders") or []
-        ours = {name: shown[:FRONT] for name, (shown, _) in rows.items() if _taken(shown, [o[name] for o in orders if name in o])}
+        taken = {name: ids for name, (shown, _) in rows.items() if (ids := _taken(shown, [o[name] for o in orders if name in o]))}
+        ours = {name: rows[name][0][:FRONT] for name in taken}
         fronts = {**fronts, shown_on: {**fronts.get(shown_on, {}), **ours}}     # the plain row's nights are none of an AI's page
         fronts = {d: fronts[d] for d in sorted(fronts)[-NIGHTS:] if d >= first}
+        about = {**_named(t for _, titles in rows.values() for t in titles), **state.get("about", {})}
+        stood = {name: [[i, *about.get(str(i), ("", "", None))] for i in dict.fromkeys(ids[:FRONT] + ours[name])]
+                 for name, ids in taken.items()}
         words, counted, lately, tried = self.viewer()
 
         def page(tonight):
             return rows_page(today_line(self.clock.now().date(), self.days), (words, counted), lately, tonight)
-        return Run(day, doc["made"], rows, fronts, tried, page, system_text("rows", self.private), until, self.asker.session())
+        return Run(day, doc["made"], rows, fronts, {shown_on: stood} if stood else {}, tried, page, system_text("rows", self.private), until, self.asker.session())
 
     def _order_all(self, run, result):
         """Fills result: "ordered", or why not, for each row. What the script may take is remembered."""
@@ -256,7 +271,13 @@ class RowsJob:
             except Exception as e:              # its words could hold a title
                 self.log(f"decider: the row {name} broke off ({type(e).__name__})")
         if order:
-            self.store.update(STATE, lambda state: {**(state or {}), "orders": [*(state or {}).get("orders", []), order][-ORDERS:]})
+            self.store.update(STATE, lambda state: self._remembered(state or {}, order, _named(t for _, titles in run.rows.values() for t in titles)))
+
+    @staticmethod
+    def _remembered(state, order, names):
+        orders, about = [*state.get("orders", []), order][-ORDERS:], {**state.get("about", {}), **names}
+        ids = {str(i) for one in orders for row in one.values() for i in row}
+        return {**state, "orders": orders, "about": {i: about[i] for i in about if i in ids}}
 
     def _order_one(self, run, name, titles, order):
         """order: what the file holds so far; this row is added to it."""

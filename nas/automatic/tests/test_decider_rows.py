@@ -279,6 +279,62 @@ class Ordering(Night):
         self.night()
         self.assertEqual({n for n, nights in self.up_front().items() if nights}, {i - 1000 for i in first[:11]} - {first[4] - 1000})
 
+    def stood(self):
+        """{day: the numbers of the films kept for it}, and that each is told whole."""
+        kept = self.store.get("decider.stood") or {}
+        for day in kept.values():
+            for i, *told in day.get("films", []):
+                self.assertEqual(told, [f"tt{i}", f"Quiet Bay {i - 1000}", 2001])
+        return {day: [i - 1000 for i, *_ in row["films"]] for day, row in kept.items()}
+
+    def test_what_stood_in_front_is_kept_with_its_name_after_it_was_watched(self):
+        self.candidates(films=30, shows=0)
+        self.night()
+        first = self.order()["rows"]["films"]
+        self.assertEqual(self.stood(), {}, "Plex hasn't shown it yet")
+        self.next_night("2027-04-21")
+        self.shown = {"films": first[1:]}
+        doc = self.candidates(films=30, shows=0)
+        doc["rows"]["films"]["titles"] = [t for t in doc["rows"]["films"]["titles"] if t["id"] != first[0]]      # it was watched
+        self.write(json.dumps(doc))
+        self.night()
+        self.assertEqual(self.stood(), {"2027-04-20": [i - 1000 for i in first[:11]]}, "the ten, and the one that moved up")
+
+    def test_a_plain_night_is_not_kept(self):
+        for day, taken in ((20, False), (21, True), (22, False), (23, True)):
+            self.next_night(f"2027-04-{day}", taken)
+            self.candidates(films=12, shows=0)
+            self.night()
+        self.assertEqual({day: len(films) for day, films in self.stood().items()}, {"2027-04-20": 10, "2027-04-22": 10})
+
+    def test_eight_weeks_are_kept(self):
+        self.store.put("decider.stood", {"2027-02-23": {"films": []}, "2027-02-24": {"films": []}, "2027-04-01": {"films": []}})
+        self.at("2027-04-20", "03:29")
+        self.candidates(films=12, shows=0)
+        self.night()
+        self.assertEqual(sorted(self.stood()), ["2027-02-23", "2027-02-24", "2027-04-01"])
+        self.next_night("2027-04-21")
+        self.candidates(films=12, shows=0)
+        self.night()
+        self.assertEqual(sorted(self.stood()), ["2027-02-24", "2027-04-01", "2027-04-20"])
+
+    def test_an_order_from_before_the_names_were_kept(self):
+        self.candidates(films=12, shows=0)
+        self.night()
+        self.store.update("decider.rows", lambda state: {k: v for k, v in state.items() if k != "about"})
+        self.next_night("2027-04-21")
+        self.candidates(films=12, shows=0)
+        self.night()
+        self.assertEqual(len(self.stood()["2027-04-20"]), 10, "they are in tonight's list")
+
+    def test_only_the_last_orders_names_are_kept(self):
+        for day in range(20, 26):
+            self.next_night(f"2027-04-{day}")
+            self.candidates(films=12 + day, shows=0)
+            self.night()
+        state = self.store.get("decider.rows")
+        self.assertEqual(set(state["about"]), {str(i) for order in state["orders"] for ids in order.values() for i in ids})
+
     def with_films(self, **genres):
         """The file with films 0 to 11, some of them of other genres."""
         self.candidates(films=12, shows=0)
