@@ -122,10 +122,8 @@ def line(id, title, codes=("own_words",), why="It is long finished.", **kw):
     return {"title": title, "id": id, "why": why, "codes": list(codes), **kw}
 
 
-LISTS = {name: [{"id": first + n, "title": f"{word} {n}", "guid": f"{word}/{n}", "found by": "drama, film"} for n in range(many)]
-         for name, word, first, many in (("may_go", "Leaves", 1, 30), ("staying", "Stays", 31, 3), ("new", "Comes", 41, 12), ("offloaded", "Gone", 61, 3),
-                                         ("against", "Ruled", 71, 3))}
-LISTS["new"][7]["found by"] = "their own words: ships"
+LISTS = {name: [{"id": first + n, "title": f"{word} {n}", "guid": f"{word}/{n}"} for n in range(many)]
+         for name, word, first, many in (("may_go", "Leaves", 1, 30), ("staying", "Stays", 31, 3))}
 
 
 class Picks(unittest.TestCase):
@@ -181,7 +179,7 @@ class Picks(unittest.TestCase):
         self.assertEqual(self.titles("let_go", [line(5, "Eight Quiet Dogs")], lists=lists, only=("let_go",)), ["Eleven Quiet Dogs"])
 
     def test_a_slip_as_close_to_a_title_of_another_list_does_not_count(self):
-        lists = {"may_go": [{"id": 1, "title": "Harbour One", "guid": "a"}], "new": [{"id": 2, "title": "Harbour Two", "guid": "b"}]}
+        lists = {"may_go": [{"id": 1, "title": "Harbour One", "guid": "a"}], "staying": [{"id": 2, "title": "Harbour Two", "guid": "b"}]}
         self.assertEqual(self.titles("let_go", [line(1, "Harbour")], lists=lists), [])
         self.assertEqual(self.titles("let_go", [line(1, "Harbour On")], lists=lists), ["Harbour One"])
         answer = json.dumps({"what_matters": "", "let_go": [line(1, "Harbour On")], "note": ""})
@@ -219,11 +217,10 @@ class Picks(unittest.TestCase):
         self.assertEqual(codes("1x"), no)
         self.assertEqual(self.titles("let_go", [line(1, "Leaves 0")], words=False), ["Leaves 0"], "only keep_longer needs one")
 
-    def test_one_pick_against_a_rule_counts(self):
-        self.assertEqual(self.titles("bring_in", [line(71, "Ruled 0"), line(61, "Gone 0"), line(72, "Ruled 1")]), ["Ruled 0", "Gone 0"])
-
-    def test_what_their_own_words_found_comes_first(self):
-        self.assertEqual(self.titles("bring_in", [line(41, "Comes 0"), line(61, "Gone 0"), line(48, "Comes 7")]), ["Comes 7", "Comes 0", "Gone 0"])
+    def test_an_answer_that_names_something_to_bring_in_names_nothing(self):
+        answer = {"what_matters": "", "keep_longer": [], "let_go": [line(1, "Leaves 0")], "ask_about": [], "bring_in": [line(2, "Leaves 1")], "note": ""}
+        kept, _ = picks_check("choose", LISTS, None, True)(json.dumps(answer))
+        self.assertEqual((list(kept), len(kept["let_go"])), (["what_matters", "keep_longer", "let_go", "ask_about", "note"], 1))
 
     def test_the_second_question_has_one_lever(self):
         lists = {"may_go": LISTS["may_go"][:2], "protected": [{"id": 9, "title": "Ruled", "guid": "r"}]}

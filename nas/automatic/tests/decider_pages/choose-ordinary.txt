@@ -24,11 +24,7 @@ A | 95% | 90% | 0 GB | 500 GB
 B | 88% | 90% | 440 GB | 0 GB
 C | 91% | 90% | 0 GB | 220 GB
 
-Places this week: 3 films and 1 show. Up to 500 GB may leave this week.
-
-# Your record
-
-Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.
+Up to 500 GB may leave this week.
 
 # May go
 
@@ -50,43 +46,14 @@ id | title | year | kind | genres | size | shelf | here | put here by | played |
 22 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
 5 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
 
-# Offloaded
-
-id | title | year | kind | genres | size | gone | played | last played | keep | way back | note
-14 | Mister Halloway's Map | 2009 | film | comedy, adventure | 19 GB | 5 months | 3x | 10 months | 44 | 97 |
-18 | Vale of Tin | 1997 | film | drama | 33 GB | 8 months | 1x | 15 months | 21 | 95 |
-
-# New
-
-id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
-2 | Linden Garden | 1967 | film | comedy | 116 min | 24 GB | 6.6 | 580 | comedy, 1960s | ? | "Nobody in town says a word." |
-10 | Quiet Orbit | 2019 | film | science fiction | 104 min | 28 GB | 7.3 | 22,800 | like Signal from Ostra, which they finished 9 days ago | Ines Tavo | "Two crews share one lifeboat." |
-30 | Tarn Company | 1963 | film | thriller | 110 min | 17 GB | 6.6 | 1,311 | thriller, 1960s | ? | "Nobody in town says a word." |
-6 | Quarry House | 2011 | film | action | 96 min | 35 GB | 6.4 | 1,100 | action, 2010s | ? | "Nobody in town says a word." |
-11 | Tarn Line | 1976 | film | comedy | 93 min | 17 GB | 6.4 | 1,648 | comedy, 1970s | ? | "Nobody in town says a word." |
-29 | The Salt Cartographer | 1994 | film | adventure | 112 min | 31 GB | 7.6 | 14,200 | like The Brass Meridian, which they finished 4 days ago | Yusuf Arden | "A mapmaker hunts for an island that moves." |
-21 | The Orchard Thief | 1959 | film | comedy | 91 min | 14 GB | 7.8 | 8,900 | comedy, 1950s, film | H. Sands | "A thief, an orchard, a very long night." |
-24 | Linden Line | 2017 | film | history | 105 min | 34 GB | 6.5 | 1,034 | history, 2010s | ? | "Nobody in town says a word." |
-12 | Marlow Report | 1985 | film | history | 124 min | 22 GB | 6.8 | 1,714 | history, 1980s | ? | "Nobody in town says a word." |
-8 | Tall Grass County | 1988 | show | drama | 7 seasons, 45 min | 240 GB | 8.1 | 31,000 | drama, 1980s, show | June Hollis | "Three families share one well." |
-
-# Against a rule
-
-id | title | year | kind | genres | length | size | score | votes | found by | makers | about | rule
-27 | Sister Lightning | 2012 | film | action | 118 min | 52 GB | 5.9 | 3,100 | action, 2010s, film | B. Rourke | "Two sisters, one storm." | a score of 5.9, and nothing here is like it
-17 | The Velvet Index | 2022 | film | drama | 141 min | 44 GB | 6.0 | 240 | drama, 2020s, film | ? | "The film of the year. A masterpiece!" | a score of 6.0, and nothing here is like it
-
 # Your form
 
 Answer with one JSON object in this shape, and nothing around it:
 
-{"what_matters": "...", "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "bring_in": [{"title": "...", "id": 44, "why": "...", "codes": ["like_finished"]}], "note": ""}
+{"what_matters": "...", "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "note": ""}
 
 - `keep_longer`: ids from "May go", only when something they said or did speaks for it. Up to 5. `weeks`, counted from today, is 2, 4, 6, 8, 12, 16, 20 or 26.
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
-- `bring_in`: ids from "New" or "Offloaded", the best first. Up to 8.
-- `bring_in` may hold one id from "Against a rule", when something in its row outweighs that rule.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
 - Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
-- Codes for `bring_in`: own_words, like_finished, like_played_again, same_makers, next_in_set, new_season, time_of_year, played_before, good_scores, surprise, smaller.

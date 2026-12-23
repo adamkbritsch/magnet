@@ -273,24 +273,20 @@ class TheRoom(unittest.TestCase):
         rows, line = room(FULL)
         self.assertEqual([[row[c] for c in columns("Room")] for row in rows],
                          [["A", "92%", "90%", 0, 500], ["B", "88%", "90%", 440, 0], ["C", "91%", "90%", 0, 220]])
-        self.assertEqual(line, "Places this week: 3 films and 1 show. Up to 500 GB may leave this week.")
+        self.assertEqual(line, "Up to 500 GB may leave this week.")
 
     def test_no_shelf_asks_for_more_than_a_week_gives(self):
         rows, line = room([volume(over=1200), FULL[1]], week=300 * GB)
-        self.assertEqual((rows[0]["must leave"], line), (300, "Places this week: 3 films and 1 show. Up to 300 GB may leave this week."))
+        self.assertEqual((rows[0]["must leave"], line), (300, "Up to 300 GB may leave this week."))
 
     def test_less_must_leave_than_a_week_allows(self):
-        self.assertIn("Up to 220 GB may leave this week.", room([volume("C", C, over=220), FULL[1]])[1])
+        self.assertEqual("Up to 220 GB may leave this week.", room([volume("C", C, over=220), FULL[1]])[1])
 
     def test_nothing_must_leave(self):
-        self.assertEqual(room([FULL[1]])[1], "Places this week: 3 films and 1 show. There is room for 440 GB of arrivals.")
+        self.assertEqual(room([FULL[1]])[1], "")
 
-    def test_no_shelf_has_room(self):
-        self.assertEqual(room([FULL[0]])[1], "Places this week: 3 films and 1 show. Up to 500 GB may leave this week. Nothing can come in until enough has left.")
-
-    def test_a_goal_and_places_of_his_own(self):
+    def test_a_goal_of_his_own(self):
         self.assertEqual(room([replace(FULL[1], goal=80)])[0][0]["goal"], "80%")
-        self.assertIn("Places this week: 1 film and 2 shows.", room(FULL, places=(1, 2))[1])
 
     def test_the_second_question_says_what_waits_and_shows_all_that_is_missing(self):
         rows, line = room([volume(over=1200), FULL[1]], "C")

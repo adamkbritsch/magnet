@@ -34,9 +34,8 @@
     220
    ]
   ],
-  "line": "Places this week: 3 films and 1 show. Up to 500 GB may leave this week."
+  "line": "Up to 500 GB may leave this week."
  },
- "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
  "lists": {
   "may_go": [
    {
@@ -279,128 +278,6 @@
     "way back": 95,
     "note": null
    }
-  ],
-  "new": [
-   {
-    "id": 17,
-    "title": "Pewter Crossing",
-    "year": 2004,
-    "kind": "film",
-    "genres": "drama",
-    "length": "91 min",
-    "size": 35,
-    "score": 6.7,
-    "votes": 1625,
-    "found by": "drama, 2000s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 6,
-    "title": "Juniper Market",
-    "year": 2014,
-    "kind": "film",
-    "genres": "thriller",
-    "length": "106 min",
-    "size": 34,
-    "score": 6.5,
-    "votes": 1669,
-    "found by": "thriller, 2010s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 14,
-    "title": "Quiet Orbit",
-    "year": "2019",
-    "kind": "film",
-    "genres": "science fiction",
-    "length": "104 min",
-    "size": "28 GB",
-    "score": "7.3",
-    "votes": "22,800",
-    "found by": "like Signal from Ostra, which they finished 9 days ago",
-    "makers": "Ines Tavo",
-    "about": "Two crews share one lifeboat.",
-    "note": ""
-   },
-   {
-    "id": 23,
-    "title": "Lord of Small Rooms",
-    "year": "1983",
-    "kind": "film",
-    "genres": "?",
-    "length": "?",
-    "size": "29 GB",
-    "score": "?",
-    "votes": "?",
-    "found by": "?",
-    "makers": "?",
-    "about": "?",
-    "note": ""
-   },
-   {
-    "id": 12,
-    "title": "Ostrich Hour",
-    "year": "?",
-    "kind": "film",
-    "genres": "?",
-    "length": "?",
-    "size": "?",
-    "score": "?",
-    "votes": "?",
-    "found by": "?",
-    "makers": "?",
-    "about": "?",
-    "note": ""
-   },
-   {
-    "id": 10,
-    "title": "Juniper Garden",
-    "year": 1999,
-    "kind": "film",
-    "genres": "thriller",
-    "length": "92 min",
-    "size": 38,
-    "score": 6.3,
-    "votes": 852,
-    "found by": "thriller, 1990s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 20,
-    "title": "The Orchard Thief",
-    "year": "1959",
-    "kind": "film",
-    "genres": "comedy",
-    "length": "91 min",
-    "size": "14 GB",
-    "score": "?",
-    "votes": "?",
-    "found by": "like A Fox in the Ledger, which they finished 5 days ago",
-    "makers": "H. Sands",
-    "about": "A thief, an orchard, a very long night.",
-    "note": ""
-   },
-   {
-    "id": 21,
-    "title": "Gravel Road",
-    "year": 2022,
-    "kind": "film",
-    "genres": "thriller",
-    "length": "110 min",
-    "size": 17,
-    "score": 6.6,
-    "votes": 1311,
-    "found by": "thriller, 2020s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   }
   ]
  },
  "off": {
@@ -413,7 +290,6 @@
    "what_matters",
    "keep_longer",
    "let_go",
-   "bring_in",
    "note"
   ],
   "properties": {
@@ -551,65 +427,6 @@
          "out_of_season",
          "easy_to_get_back",
          "frees_much"
-        ]
-       }
-      }
-     }
-    }
-   },
-   "bring_in": {
-    "type": "array",
-    "minItems": 0,
-    "maxItems": 8,
-    "items": {
-     "type": "object",
-     "additionalProperties": false,
-     "required": [
-      "title",
-      "id",
-      "why",
-      "codes"
-     ],
-     "properties": {
-      "title": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "id": {
-       "type": "integer",
-       "enum": [
-        6,
-        10,
-        12,
-        14,
-        17,
-        20,
-        21,
-        23
-       ]
-      },
-      "why": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "codes": {
-       "type": "array",
-       "minItems": 1,
-       "maxItems": 3,
-       "items": {
-        "type": "string",
-        "enum": [
-         "own_words",
-         "like_finished",
-         "like_played_again",
-         "same_makers",
-         "next_in_set",
-         "new_season",
-         "time_of_year",
-         "played_before",
-         "good_scores",
-         "surprise",
-         "smaller"
         ]
        }
       }

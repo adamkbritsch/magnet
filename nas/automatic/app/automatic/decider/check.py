@@ -6,7 +6,6 @@ from difflib import SequenceMatcher
 from .page import cut, form_for, one_line, plain
 
 LEAST, AGREE = 5, 2             # good lines a row needs; answers that must have the same pick
-OWN_WORDS = "their own words"
 SLIP = 0.6                      # so much of a title an answer has to get right
 KINDS = {"string": str, "array": list, "boolean": bool, "integer": int, "object": dict}
 
@@ -105,15 +104,13 @@ def picks_check(job, lists, only, words, others=()):
     """The check an Asker takes, for a page with these lists. A bad pick costs only itself. Each that counts has its title's guid.
     words: the page has a line of the owner's own words. others: the titles it names without an id."""
     form, rows = form_for(job, lists, only), {row["id"]: row for some in lists.values() for row in some}
-    against, named = {row["id"] for row in lists.get("against", ())}, [*(row["title"] for row in rows.values()), *others]
+    named = [*(row["title"] for row in rows.values()), *others]
 
     def refused(lever, i, got, kept):
         if i in got:
             return "there twice"
         if lever == "let_go" and any(p["id"] == i for p in kept.get("keep_longer", ())):
             return "it is in keep_longer, so it stays"
-        if i in against and against & set(got):
-            return "a second one against a rule"
         return "over the limit" if len(got) == form["properties"][lever]["maxItems"] else ""
 
     def check(text):
@@ -138,7 +135,7 @@ def picks_check(job, lists, only, words, others=()):
                     out.append(f"left out: {lever}: {why}")
                 if pick:
                     got[pick["id"]] = {**pick, "guid": rows[pick["id"]].get("guid")}
-            kept[lever] = sorted(got.values(), key=lambda p: not str(rows[p["id"]].get("found by")).startswith(OWN_WORDS))
+            kept[lever] = list(got.values())
         return kept, out
     return check
 

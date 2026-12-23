@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 from automatic.decider.facts import Title, Unit
-from automatic.decider.page import AGAINST, GIVES
+from automatic.decider.page import GIVES
 from automatic.decider.stays import RULES, Around, season_ahead, why
 from automatic.nfo.doc import Link
 from automatic.nfo.types import Check
@@ -145,9 +145,8 @@ class Why(unittest.TestCase):
 
     def test_every_rule_of_the_table_is_here(self):
         made = {rule.__name__: rule for rule in RULES}
-        self.assertEqual(set(GIVES) - set(AGAINST) - {"set"}, set(made) & set(GIVES), "a set needs the film series' lists, which come with Look")
+        self.assertEqual(set(GIVES) - {"set"}, set(made) & set(GIVES), "a set needs the lists of film series, which aren't here yet")
         self.assertEqual((GIVES["month"], GIVES["comfort"], GIVES["played_90"]), ("AB", "ABC", "ABCD"))
-        self.assertEqual({code: GIVES[code] for code in ("low_score", "long_show")}, {"low_score": "AD", "long_show": "A"})
 
     # -- the plain no -----------------------------------------------------------------------------
     def test_a_tag_holds_on_its_last_day(self):

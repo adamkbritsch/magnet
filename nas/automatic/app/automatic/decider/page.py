@@ -95,11 +95,10 @@ ONLY_AT_TIMES = re.findall(r'"([^"]+)"', re.search(r"which\s+this\s+page\s+doesn
 # The sentence of the second question, for what waits: A to D.
 WAITS = {why: f"{words} " + " ".join(re.search(r'followed by "([^"]+)"', PAGES)[1].split())
          for why, words in re.findall(r'^  - ([A-D]): "(.+)"$', PAGES, re.M)}
-# {a rule's code: what it gives way to}: A to D as in WAITS. AGAINST: the codes that speak against a title that would come.
+# {a rule's code: what it gives way to}: A to D as in WAITS.
 NEEDED = re.search(r'\bnote: "([^"]+)"', PAGES)[1]           # a title without which the others are too small
-_TABLES = [re.findall(r"^\| `(\w+)` \|.*\| ([^|]+) \|$", table, re.M) for table in PAGES.split("| Code | It speaks ")[1:]]
-GIVES = {code: "".join(re.findall(r"\b[A-D]\b", ways)) for rows in _TABLES for code, ways in rows}
-AGAINST = [code for code, _ in _TABLES[1]]
+GIVES = {code: "".join(re.findall(r"\b[A-D]\b", ways))
+         for code, ways in re.findall(r"^\| `(\w+)` \|.*\| ([^|]+) \|$", PAGES.split("| Code | It speaks ")[1], re.M)}
 WORDS = _the_form("look")["properties"]["searches"]["items"]["properties"]["genre"]["enum"]
 TITLE = _the_form("rows")["properties"]["first"]["items"]["properties"]["title"]["maxLength"]     # a longer one couldn't be given back
 
@@ -181,10 +180,7 @@ def _cell(column, row):
         return "" if column == "note" else "?"
     if type(value) is int and column in ("size", "free for arrivals", "must leave"):
         return f"{value} GB"
-    if type(value) is int and column == "votes":
-        return f"{value:,}"
-    text = one_line(value)
-    return '"' + text.strip('"') + '"' if column == "about" and text != "?" else text
+    return one_line(value)
 
 
 def table(head, rows):

@@ -8,7 +8,7 @@ from .page import NEEDED, TITLE, WAITS, age, genres, one_line
 from .stays import holiday_of, may_ask, sundays, why
 
 GB = 10 ** 9
-MOST, STAYING, WEEK, PLACES = 40, 10, 500 * GB, (3, 1)      # titles on a list; what may leave in a week; films and shows that may come
+MOST, STAYING, WEEK = 40, 10, 500 * GB       # titles on a list; what may leave in a week
 AGAIN = 8                           # weeks until the same title is asked about once more
 CHOICE = 1.5                        # the others on a shelf make its room when they are half as much again as what must leave
 GENRES_NAMED, DECADES_NAMED = 8, 6
@@ -100,7 +100,7 @@ def _some(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def room(volumes, waits="", places=PLACES, week=WEEK):
+def room(volumes, waits="", week=WEEK):
     """(the rows of "Room", the line under them). week: what may still leave this week, in bytes."""
     if waits:
         volumes, week = [v for v in volumes if v.must_leave], max((v.must_leave for v in volumes), default=0)
@@ -108,15 +108,8 @@ def room(volumes, waits="", places=PLACES, week=WEEK):
              "must leave": round(min(v.must_leave, week) / GB)} for v in volumes]
     if waits:
         return rows, WAITS[waits]
-    leaving, free = min(week, sum(v.must_leave for v in volumes)), sum(v.room for v in volumes)
-    line = [f"Places this week: {_some(places[0], 'film')} and {_some(places[1], 'show')}."]
-    if leaving:
-        line.append(f"Up to {round(leaving / GB)} GB may leave this week.")
-    if not free:
-        line.append("Nothing can come in until enough has left.")
-    elif not leaving:
-        line.append(f"There is room for {free // GB} GB of arrivals.")
-    return rows, " ".join(line)
+    leaving = min(week, sum(v.must_leave for v in volumes))
+    return rows, f"Up to {round(leaving / GB)} GB may leave this week." if leaving else ""
 
 
 def kept(own):

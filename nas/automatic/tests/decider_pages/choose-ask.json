@@ -37,9 +37,8 @@
     0
    ]
   ],
-  "line": "Places this week: 3 films and 1 show. Up to 500 GB may leave this week."
+  "line": "Up to 500 GB may leave this week."
  },
- "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
  "lists": {
   "may_go": [
    {
@@ -121,98 +120,6 @@
     "keep": "84",
     "note": ""
    }
-  ],
-  "new": [
-   {
-    "id": 9,
-    "title": "Ember Market",
-    "year": 2002,
-    "kind": "film",
-    "genres": "history",
-    "length": "91 min",
-    "size": 30,
-    "score": 6.6,
-    "votes": 401,
-    "found by": "history, 2000s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 6,
-    "title": "Gravel Affair",
-    "year": 1987,
-    "kind": "film",
-    "genres": "romance",
-    "length": "91 min",
-    "size": 14,
-    "score": 6.7,
-    "votes": 492,
-    "found by": "romance, 1980s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 8,
-    "title": "Gravel Hill",
-    "year": 1965,
-    "kind": "film",
-    "genres": "history",
-    "length": "101 min",
-    "size": 13,
-    "score": 6.3,
-    "votes": 1156,
-    "found by": "history, 1960s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 4,
-    "title": "Quiet Orbit",
-    "year": "2019",
-    "kind": "film",
-    "genres": "science fiction",
-    "length": "104 min",
-    "size": "28 GB",
-    "score": "7.3",
-    "votes": "22,800",
-    "found by": "like Signal from Ostra, which they finished 9 days ago",
-    "makers": "Ines Tavo",
-    "about": "Two crews share one lifeboat.",
-    "note": ""
-   },
-   {
-    "id": 7,
-    "title": "Ember Road",
-    "year": 1997,
-    "kind": "film",
-    "genres": "comedy",
-    "length": "106 min",
-    "size": 25,
-    "score": 6.4,
-    "votes": 541,
-    "found by": "comedy, 1990s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 11,
-    "title": "Beacon House",
-    "year": 1967,
-    "kind": "film",
-    "genres": "history",
-    "length": "115 min",
-    "size": 13,
-    "score": 6.7,
-    "votes": 553,
-    "found by": "history, 1960s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   }
   ]
  },
  "off": {},
@@ -224,7 +131,6 @@
    "keep_longer",
    "let_go",
    "ask_about",
-   "bring_in",
    "note"
   ],
   "properties": {
@@ -384,63 +290,6 @@
          "finished",
          "stopped_watching",
          "frees_much"
-        ]
-       }
-      }
-     }
-    }
-   },
-   "bring_in": {
-    "type": "array",
-    "minItems": 0,
-    "maxItems": 8,
-    "items": {
-     "type": "object",
-     "additionalProperties": false,
-     "required": [
-      "title",
-      "id",
-      "why",
-      "codes"
-     ],
-     "properties": {
-      "title": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "id": {
-       "type": "integer",
-       "enum": [
-        4,
-        6,
-        7,
-        8,
-        9,
-        11
-       ]
-      },
-      "why": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "codes": {
-       "type": "array",
-       "minItems": 1,
-       "maxItems": 3,
-       "items": {
-        "type": "string",
-        "enum": [
-         "own_words",
-         "like_finished",
-         "like_played_again",
-         "same_makers",
-         "next_in_set",
-         "new_season",
-         "time_of_year",
-         "played_before",
-         "good_scores",
-         "surprise",
-         "smaller"
         ]
        }
       }

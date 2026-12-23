@@ -34,9 +34,8 @@
     220
    ]
   ],
-  "line": "Places this week: 3 films and 1 show. Up to 500 GB may leave this week."
+  "line": "Up to 500 GB may leave this week."
  },
- "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
  "lists": {
   "may_go": [
    {
@@ -231,160 +230,6 @@
     "way back": 90,
     "note": null
    }
-  ],
-  "new": [
-   {
-    "id": 13,
-    "title": "Snow on Bellwether Lane",
-    "year": "1954",
-    "kind": "film",
-    "genres": "romance, comedy",
-    "length": "101 min",
-    "size": "15 GB",
-    "score": "7.2",
-    "votes": "12,000",
-    "found by": "holiday, any, film",
-    "makers": "F. Adair",
-    "about": "Two shops, one window prize.",
-    "note": "holiday title: Christmas"
-   },
-   {
-    "id": 17,
-    "title": "Quiet Orbit",
-    "year": "2019",
-    "kind": "film",
-    "genres": "science fiction",
-    "length": "104 min",
-    "size": "28 GB",
-    "score": "7.3",
-    "votes": "22,800",
-    "found by": "like Signal from Ostra, which they finished 9 days ago",
-    "makers": "Ines Tavo",
-    "about": "Two crews share one lifeboat.",
-    "note": ""
-   },
-   {
-    "id": 22,
-    "title": "Port Selwyn",
-    "year": "1974",
-    "kind": "film",
-    "genres": "mystery",
-    "length": "103 min",
-    "size": "21 GB",
-    "score": "8.1",
-    "votes": "15,400",
-    "found by": "mystery, 1970s, film",
-    "makers": "G. Marsh",
-    "about": "A harbour town keeps one secret.",
-    "note": ""
-   },
-   {
-    "id": 1,
-    "title": "The Reindeer Wire",
-    "year": "1990",
-    "kind": "film",
-    "genres": "family, comedy",
-    "length": "97 min",
-    "size": "18 GB",
-    "score": "7.4",
-    "votes": "26,000",
-    "found by": "holiday, any, film",
-    "makers": "S. Lark",
-    "about": "A telegraph line to the North Pole.",
-    "note": "holiday title: Christmas"
-   },
-   {
-    "id": 21,
-    "title": "The Night Clerks",
-    "year": "2005",
-    "kind": "film",
-    "genres": "crime",
-    "length": "108 min",
-    "size": "29 GB",
-    "score": "7.9",
-    "votes": "11,300",
-    "found by": "crime, 2000s, film",
-    "makers": "Lena Vasko",
-    "about": "Two clerks, one locked safe.",
-    "note": ""
-   },
-   {
-    "id": 14,
-    "title": "Pewter Line",
-    "year": 1964,
-    "kind": "film",
-    "genres": "romance",
-    "length": "92 min",
-    "size": 36,
-    "score": 6.6,
-    "votes": 942,
-    "found by": "romance, 1960s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 10,
-    "title": "The Quarry Line",
-    "year": "2010",
-    "kind": "film",
-    "genres": "adventure",
-    "length": "115 min",
-    "size": "33 GB",
-    "score": "7.8",
-    "votes": "17,000",
-    "found by": "adventure, 2010s, film",
-    "makers": "Yusuf Arden",
-    "about": "The last train over the ridge.",
-    "note": ""
-   },
-   {
-    "id": 12,
-    "title": "The Orchard Thief",
-    "year": "1959",
-    "kind": "film",
-    "genres": "comedy",
-    "length": "91 min",
-    "size": "14 GB",
-    "score": "8.0",
-    "votes": "8,900",
-    "found by": "comedy, 1950s, film",
-    "makers": "H. Sands",
-    "about": "A thief, an orchard, a very long night.",
-    "note": ""
-   },
-   {
-    "id": 6,
-    "title": "Gravel Crossing",
-    "year": 1984,
-    "kind": "film",
-    "genres": "history",
-    "length": "119 min",
-    "size": 30,
-    "score": 6.7,
-    "votes": 440,
-    "found by": "history, 1980s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   }
-  ],
-  "against": [
-   {
-    "id": 20,
-    "title": "The Velvet Index",
-    "year": "2022",
-    "kind": "film",
-    "genres": "drama",
-    "length": "141 min",
-    "size": "44 GB",
-    "score": "6.0",
-    "votes": "240",
-    "found by": "drama, 2020s, film",
-    "makers": "?",
-    "about": "The film of the year. A masterpiece!",
-    "rule": "a score of 6.0, and nothing here is like it"
-   }
   ]
  },
  "off": {
@@ -400,7 +245,6 @@
    "what_matters",
    "keep_longer",
    "let_go",
-   "bring_in",
    "note"
   ],
   "properties": {
@@ -532,67 +376,6 @@
          "out_of_season",
          "easy_to_get_back",
          "frees_much"
-        ]
-       }
-      }
-     }
-    }
-   },
-   "bring_in": {
-    "type": "array",
-    "minItems": 0,
-    "maxItems": 8,
-    "items": {
-     "type": "object",
-     "additionalProperties": false,
-     "required": [
-      "title",
-      "id",
-      "why",
-      "codes"
-     ],
-     "properties": {
-      "title": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "id": {
-       "type": "integer",
-       "enum": [
-        1,
-        6,
-        10,
-        12,
-        13,
-        14,
-        17,
-        21,
-        22,
-        20
-       ]
-      },
-      "why": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "codes": {
-       "type": "array",
-       "minItems": 1,
-       "maxItems": 3,
-       "items": {
-        "type": "string",
-        "enum": [
-         "own_words",
-         "like_finished",
-         "like_played_again",
-         "same_makers",
-         "next_in_set",
-         "new_season",
-         "time_of_year",
-         "played_before",
-         "good_scores",
-         "surprise",
-         "smaller"
         ]
        }
       }

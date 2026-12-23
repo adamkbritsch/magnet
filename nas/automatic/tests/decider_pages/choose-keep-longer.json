@@ -37,9 +37,8 @@
     220
    ]
   ],
-  "line": "Places this week: 3 films and 1 show. Up to 500 GB may leave this week."
+  "line": "Up to 500 GB may leave this week."
  },
- "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
  "lists": {
   "may_go": [
    {
@@ -250,113 +249,6 @@
     "way back": 90,
     "note": null
    }
-  ],
-  "new": [
-   {
-    "id": 18,
-    "title": "Linden Letters",
-    "year": 2022,
-    "kind": "film",
-    "genres": "action",
-    "length": "118 min",
-    "size": 34,
-    "score": 6.6,
-    "votes": 424,
-    "found by": "action, 2020s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 10,
-    "title": "Pewter Line",
-    "year": 1964,
-    "kind": "film",
-    "genres": "romance",
-    "length": "92 min",
-    "size": 36,
-    "score": 6.6,
-    "votes": 942,
-    "found by": "romance, 1960s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 12,
-    "title": "Cobble Line",
-    "year": 2018,
-    "kind": "film",
-    "genres": "romance",
-    "length": "110 min",
-    "size": 12,
-    "score": 6.8,
-    "votes": 1027,
-    "found by": "romance, 2010s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 1,
-    "title": "The Orchard Thief",
-    "year": "1959",
-    "kind": "film",
-    "genres": "comedy",
-    "length": "91 min",
-    "size": "14 GB",
-    "score": "7.8",
-    "votes": "8,900",
-    "found by": "comedy, 1950s, film",
-    "makers": "H. Sands",
-    "about": "A thief, an orchard, a very long night.",
-    "note": ""
-   },
-   {
-    "id": 17,
-    "title": "The Salt Cartographer",
-    "year": "1994",
-    "kind": "film",
-    "genres": "adventure",
-    "length": "112 min",
-    "size": "31 GB",
-    "score": "7.6",
-    "votes": "14,200",
-    "found by": "like The Brass Meridian, which they finished 4 days ago",
-    "makers": "Yusuf Arden",
-    "about": "A mapmaker hunts for an island that moves.",
-    "note": ""
-   },
-   {
-    "id": 6,
-    "title": "Cobble Crossing",
-    "year": 1981,
-    "kind": "film",
-    "genres": "romance",
-    "length": "124 min",
-    "size": 33,
-    "score": 6.7,
-    "votes": 882,
-    "found by": "romance, 1980s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 20,
-    "title": "Gravel Crossing",
-    "year": 1984,
-    "kind": "film",
-    "genres": "history",
-    "length": "119 min",
-    "size": 30,
-    "score": 6.7,
-    "votes": 440,
-    "found by": "history, 1980s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   }
   ]
  },
  "off": {},
@@ -367,7 +259,6 @@
    "what_matters",
    "keep_longer",
    "let_go",
-   "bring_in",
    "note"
   ],
   "properties": {
@@ -501,64 +392,6 @@
          "out_of_season",
          "easy_to_get_back",
          "frees_much"
-        ]
-       }
-      }
-     }
-    }
-   },
-   "bring_in": {
-    "type": "array",
-    "minItems": 0,
-    "maxItems": 8,
-    "items": {
-     "type": "object",
-     "additionalProperties": false,
-     "required": [
-      "title",
-      "id",
-      "why",
-      "codes"
-     ],
-     "properties": {
-      "title": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "id": {
-       "type": "integer",
-       "enum": [
-        1,
-        6,
-        10,
-        12,
-        17,
-        18,
-        20
-       ]
-      },
-      "why": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "codes": {
-       "type": "array",
-       "minItems": 1,
-       "maxItems": 3,
-       "items": {
-        "type": "string",
-        "enum": [
-         "own_words",
-         "like_finished",
-         "like_played_again",
-         "same_makers",
-         "next_in_set",
-         "new_season",
-         "time_of_year",
-         "played_before",
-         "good_scores",
-         "surprise",
-         "smaller"
         ]
        }
       }

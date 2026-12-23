@@ -34,11 +34,7 @@ shelf | full | goal | free for arrivals | must leave
 A | 95% | 90% | 0 GB | 420 GB
 B | 88% | 90% | 440 GB | 0 GB
 
-Places this week: 3 films and 1 show. Up to 500 GB may leave this week.
-
-# Your record
-
-Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.
+Up to 500 GB may leave this week.
 
 # May go
 
@@ -53,28 +49,16 @@ id | title | year | kind | genres | size | shelf | here | stays because | played
 2 | Tall Grass County | 1988 | show | drama | 240 GB | A | 5 years | kept | 31 of 154 | 3 years | 34 |
 5 | Parsons & Vale | 1991 | show | comedy | 75 GB | A | 4 years | kept | 60 of 60, 5x | 13 months | 84 |
 
-# New
-
-id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
-9 | Ember Market | 2002 | film | history | 91 min | 30 GB | 6.6 | 401 | history, 2000s | ? | "Nobody in town says a word." |
-6 | Gravel Affair | 1987 | film | romance | 91 min | 14 GB | 6.7 | 492 | romance, 1980s | ? | "Nobody in town says a word." |
-8 | Gravel Hill | 1965 | film | history | 101 min | 13 GB | 6.3 | 1,156 | history, 1960s | ? | "Nobody in town says a word." |
-4 | Quiet Orbit | 2019 | film | science fiction | 104 min | 28 GB | 7.3 | 22,800 | like Signal from Ostra, which they finished 9 days ago | Ines Tavo | "Two crews share one lifeboat." |
-7 | Ember Road | 1997 | film | comedy | 106 min | 25 GB | 6.4 | 541 | comedy, 1990s | ? | "Nobody in town says a word." |
-11 | Beacon House | 1967 | film | history | 115 min | 13 GB | 6.7 | 553 | history, 1960s | ? | "Nobody in town says a word." |
-
 # Your form
 
 Answer with one JSON object in this shape, and nothing around it:
 
-{"what_matters": "...", "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "ask_about": [{"title": "...", "id": 35, "why": "...", "codes": ["long_unplayed"]}], "bring_in": [{"title": "...", "id": 44, "why": "...", "codes": ["like_finished"]}], "note": ""}
+{"what_matters": "...", "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "ask_about": [{"title": "...", "id": 35, "why": "...", "codes": ["long_unplayed"]}], "note": ""}
 
 - `keep_longer`: ids from "May go", only when something they said or did speaks for it. Up to 5. `weeks`, counted from today, is 2, 4, 6, 8, 12, 16, 20 or 26.
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - `ask_about`: one id from "Staying", or none. The viewer decides.
-- `bring_in`: ids from "New" or "Offloaded", the best first. Up to 8.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
 - Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
 - Codes for `ask_about`: own_words, long_unplayed, finished, stopped_watching, frees_much.
-- Codes for `bring_in`: own_words, like_finished, like_played_again, same_makers, next_in_set, new_season, time_of_year, played_before, good_scores, surprise, smaller.

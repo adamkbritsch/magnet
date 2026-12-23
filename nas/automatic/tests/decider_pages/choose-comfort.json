@@ -30,9 +30,8 @@
     220
    ]
   ],
-  "line": "Places this week: 3 films and 1 show. Up to 220 GB may leave this week."
+  "line": "Up to 220 GB may leave this week."
  },
- "record": "Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.",
  "lists": {
   "may_go": [
    {
@@ -227,98 +226,6 @@
     "keep": "66",
     "note": ""
    }
-  ],
-  "new": [
-   {
-    "id": 18,
-    "title": "Cobble Garden",
-    "year": 1980,
-    "kind": "film",
-    "genres": "history",
-    "length": "92 min",
-    "size": 15,
-    "score": 6.6,
-    "votes": 637,
-    "found by": "history, 1980s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 15,
-    "title": "Quiet Orbit",
-    "year": "2019",
-    "kind": "film",
-    "genres": "science fiction",
-    "length": "104 min",
-    "size": "28 GB",
-    "score": "7.3",
-    "votes": "22,800",
-    "found by": "like Signal from Ostra, which they finished 9 days ago",
-    "makers": "Ines Tavo",
-    "about": "Two crews share one lifeboat.",
-    "note": ""
-   },
-   {
-    "id": 1,
-    "title": "Heron Company",
-    "year": 1991,
-    "kind": "film",
-    "genres": "history",
-    "length": "117 min",
-    "size": 23,
-    "score": 6.4,
-    "votes": 668,
-    "found by": "history, 1990s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 17,
-    "title": "Heron Report",
-    "year": 1998,
-    "kind": "film",
-    "genres": "action",
-    "length": "109 min",
-    "size": 34,
-    "score": 6.5,
-    "votes": 1317,
-    "found by": "action, 1990s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   },
-   {
-    "id": 16,
-    "title": "The Salt Cartographer",
-    "year": "1994",
-    "kind": "film",
-    "genres": "adventure",
-    "length": "112 min",
-    "size": "31 GB",
-    "score": "7.6",
-    "votes": "14,200",
-    "found by": "like The Brass Meridian, which they finished 4 days ago",
-    "makers": "Yusuf Arden",
-    "about": "A mapmaker hunts for an island that moves.",
-    "note": ""
-   },
-   {
-    "id": 10,
-    "title": "Cobble Winter",
-    "year": 1977,
-    "kind": "film",
-    "genres": "drama",
-    "length": "124 min",
-    "size": 21,
-    "score": 6.6,
-    "votes": 1003,
-    "found by": "drama, 1970s",
-    "makers": "?",
-    "about": "Nobody in town says a word.",
-    "note": null
-   }
   ]
  },
  "off": {
@@ -334,7 +241,6 @@
    "keep_longer",
    "let_go",
    "ask_about",
-   "bring_in",
    "note"
   ],
   "properties": {
@@ -509,63 +415,6 @@
          "finished",
          "stopped_watching",
          "frees_much"
-        ]
-       }
-      }
-     }
-    }
-   },
-   "bring_in": {
-    "type": "array",
-    "minItems": 0,
-    "maxItems": 8,
-    "items": {
-     "type": "object",
-     "additionalProperties": false,
-     "required": [
-      "title",
-      "id",
-      "why",
-      "codes"
-     ],
-     "properties": {
-      "title": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "id": {
-       "type": "integer",
-       "enum": [
-        1,
-        10,
-        15,
-        16,
-        17,
-        18
-       ]
-      },
-      "why": {
-       "type": "string",
-       "maxLength": 120
-      },
-      "codes": {
-       "type": "array",
-       "minItems": 1,
-       "maxItems": 3,
-       "items": {
-        "type": "string",
-        "enum": [
-         "own_words",
-         "like_finished",
-         "like_played_again",
-         "same_makers",
-         "next_in_set",
-         "new_season",
-         "time_of_year",
-         "played_before",
-         "good_scores",
-         "surprise",
-         "smaller"
         ]
        }
       }

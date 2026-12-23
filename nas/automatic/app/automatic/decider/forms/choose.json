@@ -6,7 +6,6 @@
   "keep_longer",
   "let_go",
   "ask_about",
-  "bring_in",
   "note"
  ],
  "properties": {
@@ -163,60 +162,6 @@
         "finished",
         "stopped_watching",
         "frees_much"
-       ]
-      }
-     }
-    }
-   }
-  },
-  "bring_in": {
-   "type": "array",
-   "minItems": 0,
-   "maxItems": 8,
-   "items": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "title",
-     "id",
-     "why",
-     "codes"
-    ],
-    "properties": {
-     "title": {
-      "type": "string",
-      "maxLength": 120
-     },
-     "id": {
-      "type": "integer",
-      "enum": [
-       "@new",
-       "@offloaded",
-       "@against"
-      ]
-     },
-     "why": {
-      "type": "string",
-      "maxLength": 120
-     },
-     "codes": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 3,
-      "items": {
-       "type": "string",
-       "enum": [
-        "own_words",
-        "like_finished",
-        "like_played_again",
-        "same_makers",
-        "next_in_set",
-        "new_season",
-        "time_of_year",
-        "played_before",
-        "good_scores",
-        "surprise",
-        "smaller"
        ]
       }
      }

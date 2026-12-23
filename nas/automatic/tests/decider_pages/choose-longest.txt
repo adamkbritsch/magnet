@@ -24,11 +24,7 @@ A | 96% | 90% | 0 GB | 500 GB
 B | 95% | 90% | 0 GB | 500 GB
 C | 94% | 90% | 0 GB | 500 GB
 
-Places this week: 3 films and 1 show. Up to 500 GB may leave this week.
-
-# Your record
-
-Arrivals in the last 8 weeks: 12. Finished 5, started 2, never played 5. Long shows this month: 0.
+Up to 500 GB may leave this week.
 
 # May go
 
@@ -72,108 +68,14 @@ id | title | year | kind | genres | size | shelf | here | put here by | played |
 87 | Pewter Hill | 2019 | film | history | 42 GB | A | 10 months | viewer | 1x | 4 months | 40 | 91 |
 107 | Gravel Hill | 1963 | film | drama | 51 GB | A | 12 months | viewer | 1x | 5 months | 42 | 94 |
 
-# Offloaded
-
-id | title | year | kind | genres | size | gone | played | last played | keep | way back | note
-47 | Gravel Road | 2015 | film | comedy | 16 GB | 3 months | 1x | 12 months | 20 | 96 |
-77 | Thistle Market | 2009 | film | romance | 51 GB | 5 months | 1x | 13 months | 16 | 90 |
-80 | Linden Market | 1999 | film | romance | 53 GB | 8 months | 1x | 13 months | 14 | 90 |
-86 | Gravel Report | 1988 | film | action | 20 GB | 7 months | 1x | 11 months | 28 | 93 |
-43 | Pewter Winter | 1966 | film | romance | 46 GB | 7 months | 1x | 11 months | 28 | 91 |
-38 | Beacon Hill | 2016 | film | comedy | 28 GB | 3 months | 1x | 7 months | 26 | 90 |
-74 | Ember Crossing | 2003 | film | thriller | 36 GB | 6 months | 1x | 10 months | 27 | 94 |
-29 | Tarn Report | 1995 | film | history | 18 GB | 6 months | 1x | 14 months | 13 | 93 |
-8 | Thistle Company | 1983 | film | history | 27 GB | 5 months | 1x | 9 months | 21 | 93 |
-19 | Cobble Season | 1964 | film | thriller | 22 GB | 4 months | 1x | 10 months | 26 | 90 |
-71 | Heron Affair | 2022 | film | romance | 54 GB | 8 months | 1x | 14 months | 16 | 94 |
-57 | Ember Season | 1964 | film | drama | 40 GB | 7 months | 1x | 15 months | 12 | 91 |
-51 | Thistle Letters | 2021 | film | thriller | 30 GB | 3 months | 1x | 10 months | 14 | 97 |
-65 | Pewter Garden | 1987 | film | drama | 12 GB | 4 months | 1x | 11 months | 26 | 96 |
-20 | Heron Road | 2001 | film | romance | 24 GB | 8 months | 1x | 12 months | 16 | 95 |
-67 | Pewter Road | 1993 | film | action | 18 GB | 8 months | 1x | 17 months | 18 | 97 |
-94 | Beacon Winter | 1976 | film | drama | 28 GB | 3 months | 1x | 9 months | 13 | 92 |
-54 | Thistle Garden | 1994 | film | romance | 29 GB | 4 months | 1x | 10 months | 12 | 94 |
-111 | Cobble Crossing | 2013 | film | history | 45 GB | 4 months | 1x | 12 months | 30 | 90 |
-48 | Ember Report | 2011 | film | drama | 28 GB | 3 months | 1x | 7 months | 16 | 96 |
-22 | Juniper Road | 1987 | film | drama | 31 GB | 5 months | 1x | 14 months | 19 | 91 |
-12 | Ember Garden | 1968 | film | romance | 53 GB | 9 months | 1x | 16 months | 27 | 96 |
-45 | Canal Crossing | 1989 | film | history | 33 GB | 6 months | 1x | 13 months | 18 | 95 |
-106 | Juniper Report | 2016 | film | comedy | 50 GB | 8 months | 1x | 15 months | 22 | 97 |
-26 | Thistle Line | 1975 | film | comedy | 49 GB | 3 months | 1x | 7 months | 16 | 94 |
-68 | Canal Affair | 1992 | film | history | 19 GB | 8 months | 1x | 16 months | 13 | 95 |
-72 | Cobble Road | 1986 | film | action | 51 GB | 7 months | 1x | 13 months | 28 | 91 |
-59 | Thistle Winter | 1970 | film | thriller | 55 GB | 9 months | 1x | 15 months | 24 | 92 |
-66 | Quarry Company | 2010 | film | action | 37 GB | 9 months | 1x | 13 months | 18 | 90 |
-97 | Canal Road | 1967 | film | romance | 36 GB | 9 months | 1x | 17 months | 21 | 93 |
-46 | Canal Season | 2008 | film | history | 21 GB | 8 months | 1x | 12 months | 28 | 96 |
-91 | Canal Garden | 1976 | film | romance | 37 GB | 3 months | 1x | 10 months | 17 | 93 |
-32 | Thistle Crossing | 1995 | film | action | 41 GB | 6 months | 1x | 13 months | 15 | 93 |
-114 | Quarry Road | 1963 | film | romance | 47 GB | 7 months | 1x | 12 months | 28 | 97 |
-88 | Saffron Season | 2006 | film | comedy | 33 GB | 4 months | 1x | 9 months | 16 | 96 |
-55 | Mister Halloway's Map | 2009 | film | comedy, adventure | 19 GB | 5 months | 3x | 10 months | 44 | 97 |
-53 | Tarn Road | 2002 | film | history | 27 GB | 8 months | 1x | 15 months | 20 | 90 |
-85 | Pewter Market | 1999 | film | history | 44 GB | 6 months | 1x | 11 months | 29 | 92 |
-115 | Pewter Company | 2001 | film | history | 44 GB | 7 months | 1x | 12 months | 20 | 97 |
-
-# New
-
-id | title | year | kind | genres | length | size | score | votes | found by | makers | about | note
-69 | Heron Garden | 1989 | film | comedy | 123 min | 18 GB | 6.4 | 657 | comedy, 1980s | ? | "Nobody in town says a word." |
-116 | Gravel Season | 1981 | film | drama | 92 min | 12 GB | 6.7 | 519 | drama, 1980s | ? | "Nobody in town says a word." |
-93 | Juniper Company | 1975 | film | drama | 111 min | 22 GB | 6.4 | 717 | drama, 1970s | ? | "Nobody in town says a word." |
-95 | Quarry House | 1963 | film | history | 97 min | 25 GB | 6.3 | 423 | history, 1960s | ? | "Nobody in town says a word." |
-24 | Tarn Line | 2020 | film | history | 123 min | 18 GB | 6.7 | 401 | history, 2020s | ? | "Nobody in town says a word." |
-23 | Canal Line | 1990 | film | romance | 108 min | 35 GB | 6.4 | 462 | romance, 1990s | ? | "Nobody in town says a word." |
-5 | Tarn Winter | 1968 | film | romance | 117 min | 13 GB | 6.4 | 1,272 | romance, 1960s | ? | "Nobody in town says a word." |
-96 | Marlow Line | 2003 | film | thriller | 115 min | 21 GB | 6.7 | 344 | thriller, 2000s | ? | "Nobody in town says a word." |
-102 | Quarry Papers | 2004 | film | action | 97 min | 19 GB | 6.8 | 1,193 | action, 2000s | ? | "Nobody in town says a word." |
-7 | Ember Affair | 1977 | film | comedy | 97 min | 21 GB | 6.7 | 1,484 | comedy, 1970s | ? | "Nobody in town says a word." |
-100 | Saffron Company | 1974 | film | action | 115 min | 40 GB | 6.3 | 1,859 | action, 1970s | ? | "Nobody in town says a word." |
-62 | Beacon Road | 1974 | film | history | 100 min | 14 GB | 6.5 | 664 | history, 1970s | ? | "Nobody in town says a word." |
-92 | Quarry Report | 1970 | film | comedy | 118 min | 25 GB | 6.5 | 909 | comedy, 1970s | ? | "Nobody in town says a word." |
-37 | Ember Company | 1996 | film | thriller | 100 min | 22 GB | 6.5 | 1,271 | thriller, 1990s | ? | "Nobody in town says a word." |
-81 | Linden House | 1992 | film | history | 103 min | 29 GB | 6.4 | 1,143 | history, 1990s | ? | "Nobody in town says a word." |
-34 | Quarry Garden | 1997 | film | history | 108 min | 17 GB | 6.8 | 515 | history, 1990s | ? | "Nobody in town says a word." |
-25 | Linden Winter | 2019 | film | thriller | 93 min | 29 GB | 6.7 | 302 | thriller, 2010s | ? | "Nobody in town says a word." |
-31 | The Long Bowsprit | 1953 | film | adventure | 98 min | 16 GB | 7.6 | 9,400 | their own words: ships | F. Adair | "Two rival captains share one ship." |
-40 | Pewter Crossing | 1991 | film | thriller | 104 min | 25 GB | 6.7 | 571 | thriller, 1990s | ? | "Nobody in town says a word." |
-42 | Quarry Market | 1988 | film | comedy | 113 min | 13 GB | 6.5 | 1,250 | comedy, 1980s | ? | "Nobody in town says a word." |
-11 | Beacon Report | 1974 | film | thriller | 98 min | 19 GB | 6.5 | 1,630 | thriller, 1970s | ? | "Nobody in town says a word." |
-89 | Pewter Affair | 1962 | film | romance | 107 min | 38 GB | 6.6 | 609 | romance, 1960s | ? | "Nobody in town says a word." |
-15 | Juniper House | 1982 | film | action | 117 min | 23 GB | 6.7 | 1,520 | action, 1980s | ? | "Nobody in town says a word." |
-82 | Canal Company | 1974 | film | comedy | 121 min | 35 GB | 6.5 | 938 | comedy, 1970s | ? | "Nobody in town says a word." |
-6 | Pewter Report | 2004 | film | thriller | 95 min | 17 GB | 6.6 | 453 | thriller, 2000s | ? | "Nobody in town says a word." |
-39 | Marlow House | 1962 | film | action | 120 min | 14 GB | 6.4 | 710 | action, 1960s | ? | "Nobody in town says a word." |
-44 | Tarn Season | 1995 | film | romance | 115 min | 34 GB | 6.7 | 503 | romance, 1990s | ? | "Nobody in town says a word." |
-10 | Tarn Crossing | 1986 | film | action | 109 min | 26 GB | 6.4 | 305 | action, 1980s | ? | "Nobody in town says a word." |
-36 | Cobble Market | 1981 | film | drama | 89 min | 18 GB | 6.5 | 1,681 | drama, 1980s | ? | "Nobody in town says a word." |
-52 | Ember Line | 1984 | film | action | 115 min | 14 GB | 6.3 | 1,269 | action, 1980s | ? | "Nobody in town says a word." |
-21 | Thistle Road | 2000 | film | romance | 101 min | 38 GB | 6.3 | 970 | romance, 2000s | ? | "Nobody in town says a word." |
-17 | Canal Market | 1994 | film | history | 101 min | 14 GB | 6.4 | 808 | history, 1990s | ? | "Nobody in town says a word." |
-108 | Beacon Company | 2021 | film | thriller | 105 min | 39 GB | 6.3 | 508 | thriller, 2020s | ? | "Nobody in town says a word." |
-60 | Marlow Season | 1983 | film | drama | 119 min | 20 GB | 6.6 | 1,037 | drama, 1980s | ? | "Nobody in town says a word." |
-112 | Gravel Company | 1979 | film | action | 90 min | 20 GB | 6.7 | 1,712 | action, 1970s | ? | "Nobody in town says a word." |
-75 | Marlow Market | 1985 | film | comedy | 107 min | 14 GB | 6.4 | 1,315 | comedy, 1980s | ? | "Nobody in town says a word." |
-83 | Beacon Season | 1995 | film | history | 100 min | 24 GB | 6.4 | 1,530 | history, 1990s | ? | "Nobody in town says a word." |
-110 | The Salt Cartographer | 1994 | film | adventure | 112 min | 31 GB | 7.6 | 14,200 | like The Brass Meridian, which they finished 4 days ago | Yusuf Arden | "A mapmaker hunts for an island that moves." |
-
-# Against a rule
-
-id | title | year | kind | genres | length | size | score | votes | found by | makers | about | rule
-79 | The Velvet Index | 2022 | film | drama | 141 min | 44 GB | 6.0 | 240 | drama, 2020s, film | ? | "The film of the year. A masterpiece!" | a score of 6.0, and nothing here is like it
-117 | Sister Lightning | 2012 | film | action | 118 min | 52 GB | 5.9 | 3,100 | action, 2010s, film | B. Rourke | "Two sisters, one storm." | a score of 5.9, and nothing here is like it
-
 # Your form
 
 Answer with one JSON object in this shape, and nothing around it:
 
-{"what_matters": "...", "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "bring_in": [{"title": "...", "id": 44, "why": "...", "codes": ["like_finished"]}], "note": ""}
+{"what_matters": "...", "keep_longer": [{"title": "...", "id": 31, "weeks": 8, "why": "...", "codes": ["own_words"]}], "let_go": [{"title": "...", "id": 12, "why": "...", "codes": ["never_played"]}], "note": ""}
 
 - `keep_longer`: ids from "May go", only when something they said or did speaks for it. Up to 5. `weeks`, counted from today, is 2, 4, 6, 8, 12, 16, 20 or 26.
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
-- `bring_in`: ids from "New" or "Offloaded", the best first. Up to 8.
-- `bring_in` may hold one id from "Against a rule", when something in its row outweighs that rule.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
 - Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
-- Codes for `bring_in`: own_words, like_finished, like_played_again, same_makers, next_in_set, new_season, time_of_year, played_before, good_scores, surprise, smaller.
