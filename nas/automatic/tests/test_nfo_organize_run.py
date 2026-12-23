@@ -90,11 +90,16 @@ class RunBase(OrganizeBase):
             return json.load(f)
 
     def assertLetGo(self):
-        """Nothing is left on hold once a run has ended well."""
+        """Nothing is left on hold, or lying about, once a run has ended well."""
         self.assertTrue(self.plex.auto)
         self.assertEqual(os.listdir(os.path.join(self.tmp, "holds")), [])
         self.assertEqual(self.store.get(SKIP_KEY) or [], [])
         self.assertEqual(self.lock_state(), {})
+        self.assertEqual(self.copies(), [])
+
+    def copies(self):
+        """The folders with copies of Plex's pictures."""
+        return [n for n in os.listdir(os.path.join(self.tmp, "organize")) if n.endswith("-pictures")]
 
 
 class Batches(RunBase):
@@ -501,31 +506,48 @@ class Check(RunBase):
         self.go()
         self.assertEqual(self.plex.items["7"]["images"]["arts"], "metadata://art/7")
 
-    def test_plexs_own_pick_for_another_of_its_own_is_no_loss(self):
-        def swap(items):
-            items["7"]["images"]["arts"] = "metadata://art/new"
-            items["7"]["offered"]["arts"] = ["metadata://art/new"]
-        self.after(BAY, swap)
+    def no_longer_offered(self, item):
+        """Plex shows another poster by itself, and has forgotten the one that was there."""
+        item["images"]["posters"] = "metadata://posters/new"
+        item["offered"]["posters"] = ["metadata://posters/new"]
+
+    def test_a_picture_plex_no_longer_offers_comes_back_from_its_copy(self):
+        for ref in ("upload://posters/mine", "metadata://posters/7"):
+            with self.subTest(ref):
+                self.setUp()
+                self.plex.items["7"]["images"]["posters"] = ref
+                self.after(BAY, lambda items: self.no_longer_offered(items["7"]))
+                self.start()
+                self.assertEqual(self.go().state, "done", self.run.halt)
+                self.assertEqual(self.plex.fetch("/library/metadata/7/thumb"), ref.encode())
+                self.assertIn("thumb", self.plex.items["7"]["locks"])
+                self.assertLetGo()
+
+    def test_a_picture_that_cannot_be_put_back_stops_the_run_after_its_batch(self):
+        self.after(BAY, lambda items: self.no_longer_offered(items["7"]))
+        self.plex.deaf = True
         self.start()
-        self.assertEqual(self.go().state, "done", self.run.halt)
+        run = self.go()
+        self.assertEqual((run.state, run.halt["reason"], run.halt["film"], run.batches_done), ("halted", "picture", "", 1))
+        self.assertIn("poster", self.attention()["organize-halted"])
+        self.assertEqual((self.plex.auto, self.runner.unsettled()), (True, []), "no film was lost")
+        self.assertTrue(self.copies(), "to put it back by hand")
 
-    def test_a_chosen_picture_that_is_gone_halts(self):
-        self.plex.items["7"].update(images={"posters": "upload://posters/mine", "arts": "metadata://art/7"})
-
-        def swap(items):
-            items["7"]["images"]["posters"] = "metadata://posters/new"
-            items["7"]["offered"]["posters"] = ["metadata://posters/new"]
-        self.after(BAY, swap)
-        self.assertHalted("changed", "poster")
-
-    def test_a_locked_picture_that_is_gone_halts(self):
-        self.plex.items["7"].update(locks=["art"])
-
-        def swap(items):
-            items["7"]["images"]["arts"] = "metadata://art/new"
-            items["7"]["offered"]["arts"] = ["metadata://art/new"]
-        self.after(BAY, swap)
-        self.assertHalted("changed", "background")
+    def test_the_undo_of_a_loss_puts_back_the_pictures_from_before_it(self):
+        def lose(items):
+            items["7"].update(views=0)
+            self.no_longer_offered(items["7"])
+        self.plex.items["7"].update(views=2)
+        self.after(BAY, lose)
+        self.start()
+        self.assertEqual(self.go().state, "halted")
+        self.assertTrue(self.copies())
+        self.plex.on_scan = None
+        self.plex.items["7"]["views"] = 2
+        self.runner.undo(self.run.id)
+        self.assertEqual(self.go().state, "undone", self.run.halt)
+        self.assertEqual(self.plex.fetch("/library/metadata/7/thumb"), b"metadata://posters/7")
+        self.assertLetGo()
 
     def test_the_film_already_in_a_joined_folder_is_checked_too(self):
         self.put(f"Movies/{HOOK}/{HOOK} [720p].mkv")

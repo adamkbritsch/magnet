@@ -13,11 +13,14 @@ import contextlib
 import http.client
 import json
 import os
+import shutil
 import threading
 import time
+import urllib.error
 from dataclasses import asdict, dataclass, field, fields, replace
 
-from ..plex_items import LOCKS, SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
+from ..pictures import Pictures
+from ..plex_items import SUBTITLES, AutoEmptyHold, PlexItems, compare_moved
 from ..sorter import RelayError
 from .classify import is_film_video
 from .constants import NFO_MOVIE, ORGANIZE_BATCH_MAX, ORGANIZE_CHECK_POLL_S, ORGANIZE_CHECK_WAIT_S, VIDEO_EXTS
@@ -38,7 +41,6 @@ RUN_STATES = ("queued", "waiting", "moving", "checking", "done", "halted", "undo
 ENDED = ("done", "halted", "undone")
 PLEX_AWAY = "Waiting for Plex, which is not answering"
 VIDEO_GONE = "its video is no longer there"
-IMAGE_NAMES = {"posters": "poster", "arts": "background", "themes": "theme music", "banners": "banner"}
 
 
 @dataclass
@@ -104,6 +106,7 @@ class Runner:
         self.nas_lock, self.pipeline_lock, self.log = nas_lock, pipeline_lock, log
         self.clock, self.sleep, self.rename, self.mkdir = clock, sleep, rename, mkdir
         self.items = PlexItems(plex)
+        self.pictures = Pictures(self.items, sleep)
         self.hold = AutoEmptyHold(plex, holds_dir, HOLDER, clock)
         self._lock, self._runs, self._renewed = threading.RLock(), {}, 0
         os.makedirs(data_dir, exist_ok=True)
@@ -188,7 +191,7 @@ class Runner:
                 self._batch(run)
             else:
                 self._undo_slice(run)
-        except PlexDown as e:
+        except (PlexDown, urllib.error.HTTPError) as e:
             if not (cut_off and self._await_plex(run)):
                 self._halt(run, "plex", "", str(e), keep_hold=self._begun(run))
         except Exception as e:
@@ -237,7 +240,7 @@ class Runner:
                 films, failed = self._move_batch(run)
             run.state, run.films_moved = "checking", run.batch["base"] + len(films)
             self._save(run)
-            self._check(run, films)
+            changed = self._check(run, films)
         except Loss as e:
             return self._halt(run, e.reason, e.film, e.detail, keep_hold=True)
         for film in films:
@@ -248,6 +251,8 @@ class Runner:
         run.batches, run.tries = run.batches_done + _batches(len(run.todo)), 0
         if failed:
             return self._halt(run, "move failed", *failed)
+        if changed:
+            return self._halt(run, "picture", "", changed)
         if not run.todo:
             return self._end(run, "done")
         run.state, run.note = "waiting", "Waiting for Plex to finish streaming" if self.streaming() else None
@@ -399,6 +404,7 @@ class Runner:
             items += before_loss
             ours |= {b["rk"] for b in before_loss}
             trashed = sorted(self.items.trashed(section, "movie"))
+            self._copy_pictures(run, items, before_loss)
         self.write(self._before_name(run), {"at": self.clock(), "section": section, "films": [asdict(f) for f in films],
                                              "items": items, "ours": sorted(ours), "trashed": trashed})
         have = self.store.get(SKIP_KEY) or []
@@ -417,6 +423,25 @@ class Runner:
         lost = [f for f in films if f.id in ids]
         places = {self.paths.to_plex(m.dst) for f in lost for m in f.files}
         return [b for b in before["items"] if any(p["file"] in places for p in b["parts"])], lost
+
+    def _copies(self, run, tag):
+        """Where the copies of a batch's pictures are, until all are right."""
+        return self.path(f"{run.id}-{tag}-pictures")
+
+    def _copy_pictures(self, run, items, before_loss):
+        """A copy of every picture of the batch, those of the items that lost something as they were before that."""
+        copies, then = self._copies(run, run.batch["tag"]), {b["rk"] for b in before_loss}
+        self.pictures.save([i for i in items if i["rk"] not in then], copies)
+        if then:
+            theirs = self._copies(run, run.lost)
+            for name in os.listdir(theirs) if os.path.isdir(theirs) else ():
+                if name.split("-")[0] in then:
+                    shutil.copyfile(os.path.join(theirs, name), os.path.join(copies, name))
+
+    def _forget_loss(self, run):
+        if run.lost:
+            shutil.rmtree(self._copies(run, run.lost), ignore_errors=True)
+        run.lost = None
 
     def _keep_off(self, run):
         """The .nfo writer leaves the batch's folders alone."""
@@ -587,13 +612,13 @@ class Runner:
 
     # -- the check -------------------------------------------------------------------------
     def _check(self, run, films):
-        """Plex has every item of the batch as it was, at its new place. Raises Loss."""
-        if not films:
-            return
-        before = self.read(self._before_name(run))
-        section = before["section"]
+        """Plex has every item of the batch as it was, at its new place. Raises Loss. A picture Plex changed by itself is
+        put back. Returns what is wrong with those that could not be, in words, or "": their copies then stay."""
+        before = self.read(self._before_name(run)) if films else {"section": None}
+        section, copies = before["section"], self._copies(run, run.batch["tag"])
         if not section:
-            return
+            shutil.rmtree(copies, ignore_errors=True)
+            return ""
         looked = set()
         # The new places first: finding a file there while the old item is still listed, Plex keeps the item.
         for folder in dict.fromkeys(os.path.dirname(m.dst) for f in films for m in f.files):
@@ -604,13 +629,17 @@ class Runner:
             self.plex.refresh(section, self.paths.to_plex(folder))
         self.sleep(SCAN_SHOWS_S)
         still = self._wait(lambda: self.items.scanning())
-        self._settled(before, films, looked)
+        now = self._settled(before, films, looked)
+        _, changed = self.pictures.put_back(section, before["items"], now, copies)
+        if not changed:
+            shutil.rmtree(copies, ignore_errors=True)
         others = self.items.trashed(section, "movie") - set(before["ours"]) - set(before["trashed"])
         if still or others:
             run.keep_hold = True
             why = f"{len(others)} other films went missing from Plex meanwhile" if others else "Plex did not stop scanning"
             attention_post(self.store, "organize-trash", "Plex is not emptying its trash",
                            f"While films were being put in folders, {why}, so its trash is left alone.", self.clock)
+        return f"{changed[0]}{_more(changed)}. A copy is kept beside the run's plan" if changed else ""
 
     def _wait(self, look):
         """Looks until it finds nothing more to wait for, at most half an hour while nobody watches. Returns what it
@@ -634,8 +663,7 @@ class Runner:
 
         def wrong():
             found, problems = compare_moved(self.items, before["section"], "movie", before["items"],
-                                            lambda f: place.get(f, f), lambda b: self._has_subtitle(b, place), looked,
-                                            self._image)
+                                            lambda f: place.get(f, f), lambda b: self._has_subtitle(b, place), looked)
             now.clear()
             now.update(found or {})
             new = [titles[rk] for rk, key in now.items() if key != rk]
@@ -649,15 +677,6 @@ class Runner:
             reason = "not scanned" if what.endswith("not listed") else "changed"
             raise Loss(reason, film["title"] if film else "", (what if film else f"in this batch, {what}") + _more(left))
         return now
-
-    def _image(self, before, after, image, ref):
-        """A picture that is no longer the one chosen is chosen again. It is lost when that can't be done and it was
-        someone's own choice, or there is none now."""
-        if self.items.choose(after["rk"], image, ref):
-            return ""
-        now = after["images"].get(image)
-        chosen = ref.startswith("upload://") or LOCKS.get(image) in before["locks"]
-        return f"its {IMAGE_NAMES[image]} was lost" if chosen or not now else ""
 
     def _has_subtitle(self, item, place):
         """Whether a subtitle file lies beside one of its videos, where they are now."""
@@ -699,6 +718,7 @@ class Runner:
             raise ValueError("only a run that is done or stopped can be undone")
         if run.batch:
             self._let_write(run)
+            shutil.rmtree(self._copies(run, run.batch["tag"]), ignore_errors=True)
             run.batch = None
         run.todo = [i for i, moves in self._moves(run) if any(not self._is_moved(dst, src) for src, dst in moves)]
         run.undo = {"put_back": 0, "folders_removed": [], **(run.undo or {}), "left": [], "folders_left": []}
@@ -748,7 +768,7 @@ class Runner:
                 self._prepare(run, self.planner.plex.section_for(self.paths.to_plex(run.root)), films)
         back = self._all_back(run, films)
         try:
-            self._check(run, back)
+            changed = self._check(run, back)
         except Loss as e:
             return self._halt(run, e.reason, e.film, e.detail, keep_hold=True)
         for film in back:
@@ -759,6 +779,8 @@ class Runner:
                 self.hooks.removed(folder)
         self._close(run)
         run.slices, run.tries = run.slices + 1, 0
+        if changed:
+            return self._halt(run, "picture", "", changed)
         self._save(run)
         if not run.todo:
             self._undone(run)
@@ -876,7 +898,8 @@ class Runner:
             attention_post(self.store, "organize-undo-left", "Undo left something where it is", " ".join(said), self.clock)
         else:
             attention_clear(self.store, "organize-undo-left")
-        run.halt = run.lost = None
+        run.halt = None
+        self._forget_loss(run)
         for folder in self._made(run):
             with contextlib.suppress(OSError):
                 os.rmdir(self._disk(folder))                    # one that a kill left empty
@@ -896,7 +919,7 @@ class Runner:
             if run_id not in self.unsettled():
                 raise ValueError("nothing about that run waits for an answer")
             run = self.load(run_id)
-            run.lost = None
+            self._forget_loss(run)
             self._save(run)
             self._answered(run, "answered")
 

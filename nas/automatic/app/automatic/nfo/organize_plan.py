@@ -6,7 +6,6 @@ extras go with it, under their own names. Whatever is in doubt is held, with the
 folder listings, file times and the small .idx files are all it reads."""
 import hashlib
 import os
-import re
 import time
 import unicodedata
 from collections import Counter
@@ -16,8 +15,7 @@ from ..sorter import FILM_FOLDER, _is_automated_folder, film_folder
 from .classify import classify, film_groups, film_key, is_film_video
 from .constants import NOT_SIDECAR_PREFIXES, NOT_SIDECAR_SUFFIXES, SETTLE_S, SIDECAR_SEPS, is_extras_dir
 from .release import is_visionary_master, parse_release
-
-IDX_TRACK = re.compile(rb"(?mi)^\s*id:\s*\w")
+from .subtitles import idx_tracks
 
 
 @dataclass(frozen=True)
@@ -207,8 +205,7 @@ class Planner:
         st = os.stat(path)
         key = (path, st.st_size, st.st_mtime)
         if key not in self._tracks:
-            with open(path, "rb") as f:
-                self._tracks[key] = len(IDX_TRACK.findall(f.read()))
+            self._tracks[key] = idx_tracks(path)
         return self._tracks[key]
 
     def _film_key(self, disk_path):

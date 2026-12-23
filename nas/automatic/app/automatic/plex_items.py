@@ -187,12 +187,12 @@ def differences(before, after):
     return out
 
 
-def compare_moved(items, section, kind, before, where, beside, looked, image=None):
+def compare_moved(items, section, kind, before, where, beside, looked):
     """(now, wrong) for items moved since they were read as `before`: now is {its key then: its key now}, None
     while files are missing or mixed up; wrong is [(the item's record, what is not as it was, in a sentence)], with
     None for the record where it is about them all. where(file): its place now. beside(record): whether subtitles
-    lie beside it, which Plex must be told to look for, once (`looked` remembers). image(before, after, list, ref),
-    where a changed image matters: what is wrong with it, or ""."""
+    lie beside it, which Plex must be told to look for, once (`looked` remembers). A picture that changed is no matter
+    of this: Pictures puts it back."""
     index = items.walk(section, kind)
     now, missing, wrong, ours = {}, 0, [], {b["rk"] for b in before}
     for b in before:
@@ -233,11 +233,6 @@ def compare_moved(items, section, kind, before, where, beside, looked, image=Non
                 wrong.append((b, f"{b['title']}: a file of it cannot be opened"))
             elif lost_subtitles(p["subs"], q["subs"]):
                 wrong.append((b, f"{b['title']}: a subtitle was lost"))
-        for name, ref in b["images"].items():
-            if image and ref and a["images"].get(name) != ref:
-                why = image(b, a, name, ref)
-                if why:
-                    wrong.append((b, f"{b['title']}: {why}"))
     return now, wrong
 
 

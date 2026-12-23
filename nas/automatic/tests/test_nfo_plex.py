@@ -367,7 +367,11 @@ class Patience(unittest.TestCase):
             raise self.fail.pop(0)
         return {"ok": path}
 
-    put = get
+    put = fetch = get
+
+    def post(self, path, data):
+        self.get(path)
+        self.calls[-1] += (data,)
 
     def refresh(self, section, path):
         return self.get(f"{section} {path}")
@@ -398,7 +402,21 @@ class Patience(unittest.TestCase):
         self.assertEqual(self.patient().get("/library/metadata/1"), {})
         self.assertEqual(self.slept, [])
 
-    def test_at_most_four_calls_a_second(self):
+    def test_a_refusal_is_an_answer_too_and_not_asked_again(self):
+        for ask in (lambda p: p.put("/y"), lambda p: p.post("/z", b"data")):
+            self.fail = [urllib.error.HTTPError("u", 400, "Bad Request", {}, None)]
+            with self.assertRaises(urllib.error.HTTPError):
+                ask(self.patient())
+        self.assertEqual(self.slept, [])
+
+    def test_a_picture_is_given_as_it_is_and_none_where_there_is_none(self):
+        self.assertEqual(self.patient().fetch("/library/metadata/1/thumb"), {"ok": "/library/metadata/1/thumb"})
+        self.fail = [urllib.error.HTTPError("u", 404, "Not Found", {}, None)]
+        self.assertIsNone(self.patient().fetch("/library/metadata/1/thumb"))
+        self.fail = [OSError("away")]
+        self.patient().post("/z", b"data")
+        self.assertEqual(self.calls[-1][1:], ("/z", b"data"))
+
         plex = self.patient()
         for i in range(9):
             plex.get(f"/{i}")

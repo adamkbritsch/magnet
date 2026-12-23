@@ -29,7 +29,8 @@ class PatientPlex:
         self.plex, self.sleep, self.clock = plex, sleep, clock
         self._next = float("-inf")
 
-    def _call(self, fn, *args):
+    def _call(self, fn, *args, gone=None, refused=True):
+        """gone: the answer for what Plex does not have. refused: Plex's no is an answer too, raised as it came."""
         for wait in (*RETRY_WAITS_S, None):
             early = self._next - self.clock()
             if early > 0:
@@ -38,20 +39,29 @@ class PatientPlex:
             try:
                 return fn(*args)
             except (OSError, ValueError, http.client.HTTPException) as e:
-                if isinstance(e, urllib.error.HTTPError) and e.code == 404:
-                    return {}                   # it has no such item
+                code = e.code if isinstance(e, urllib.error.HTTPError) else None
+                if code == 404:
+                    return gone
+                if refused and code in range(400, 500) and code not in (408, 429):
+                    raise
                 if wait is None:
                     raise PlexDown(f"Plex is not answering: {e}") from e
                 self.sleep(wait)
 
     def get(self, path):
-        return self._call(self.plex.get, path)
+        return self._call(self.plex.get, path, gone={}, refused=False)
 
     def put(self, path):
         self._call(self.plex.put, path)
 
+    def fetch(self, path):
+        return self._call(self.plex.fetch, path)
+
+    def post(self, path, data):
+        self._call(self.plex.post, path, data)
+
     def refresh(self, section, path):
-        self._call(self.plex.refresh, section, path)
+        self._call(self.plex.refresh, section, path, refused=False)
 
 
 @dataclass(frozen=True)

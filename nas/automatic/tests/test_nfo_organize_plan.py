@@ -282,6 +282,8 @@ class Holds(PlanCase):
         self.assertEqual(self.only().action, "move")
         self.put(f"{HOOK}.idx", TWO_TRACKS)
         self.assertHeld("two-track-idx", f"{HOOK}.idx")
+        self.put(f"{HOOK}.idx", TWO_TRACKS.replace(b"id: fr", b"id: --") + b"\n")
+        self.assertHeld("two-track-idx", f"{HOOK}.idx")
 
     def test_an_idx_that_cannot_be_read_holds_its_folder_and_stops_nothing(self):
         self.put(f"{BAY}.mkv")
