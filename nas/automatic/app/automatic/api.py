@@ -33,6 +33,7 @@ from .qbit import AuthRejected, UpstreamError
 from .nfo.levers import Doubts, Refused
 from .nfo.service import WEAK_BELOW, NotBuilt
 from .nfo.writer import attention_clear, attention_post
+from .posters import NoPicture
 from .sonarr import SonarrError
 from .sorter import _is_automated_folder
 
@@ -1281,6 +1282,21 @@ def make_handler(api):
             if not same:
                 self.wfile.write(body)
 
+        def _picture(self, key, width):
+            """A title's poster. Its key changes with the picture, so the Mac may keep it."""
+            try:
+                data = api.titles.posters.picture(key, int(width) if width.isdigit() else 320)
+            except NoPicture:
+                return self._json(502, {"error": "Plex gave no picture"})
+            if data is None:
+                return self._json(404, {"error": "no such picture"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _authed(self):
             auth = self.headers.get("Authorization", "")
             return auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].encode(), api.token.encode())
@@ -1405,6 +1421,8 @@ def make_handler(api):
                     return self._json(200, api.post_attention(body))
                 if method == "GET" and path == "/v1/titles" and api.titles:
                     return self._changed({"titles": api.titles.rows()})
+                if method == "GET" and path.startswith("/v1/poster/") and api.titles and api.titles.posters:
+                    return self._picture(path[len("/v1/poster/"):], q.get("w", ""))
                 if method == "GET" and path == "/v1/room" and api.titles:
                     return self._changed({"volumes": api.titles.room()})
                 if method == "GET" and path == "/v1/library":

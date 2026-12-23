@@ -48,9 +48,9 @@ def _volume(folder):
 
 
 class Titles:
-    def __init__(self, ctx):
-        """ctx: the .nfo files' context."""
-        self.ctx, self.store = ctx, ctx.store
+    def __init__(self, ctx, posters=None):
+        """ctx: the .nfo files' context. posters: posters.Posters, or None without Plex."""
+        self.ctx, self.store, self.posters = ctx, ctx.store, posters
         self._read, self._lock = {}, threading.Lock()       # {folder: ((mtime, size), Summary)}
 
     def warm(self):
@@ -99,9 +99,10 @@ class Titles:
         group = sorted(group, key=lambda one: (_home(one[0]["path"]) != STAYING, one[0]["path"]))
         (first, s), folders = group[0], [item["path"] for item, _ in group]
         sizes = [x.size for _, x in group if x.size is not None]
+        poster, since = self.posters.of(first["kind"], [i for _, x in group for i in x.ids], s.edition) if self.posters else ("", None)
         return {"id": folders[0], "folders": folders, "kind": first["kind"], "title": s.title, "year": s.year, "edition": s.edition,
                 "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None,
-                "made": any(x.made for _, x in group)}
+                "made": any(x.made for _, x in group), "poster": poster, "since": since}
 
     # -- the room --------------------------------------------------------------------------
     def disk(self, path):

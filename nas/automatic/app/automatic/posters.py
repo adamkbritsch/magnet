@@ -1,0 +1,95 @@
+"""The titles' pictures, from Plex through the service: Plex's token never leaves the NAS. A picture is kept on disk under a key that changes
+with it, so the Mac may keep one for good. Plex's list is read in the background, and nobody waits for it."""
+import os
+import re
+import threading
+import time
+import urllib.parse
+
+LOOK_S = 600
+WIDTHS = (160, 320, 640)                # what the screens need, small and large, at two pixels a point
+_THUMB = re.compile(r"/library/metadata/(\d+)/thumb/(\d+)")
+KINDS = ("movie", "show")
+
+
+class NoPicture(Exception):
+    """Plex didn't give it now."""
+
+
+class Posters:
+    def __init__(self, plex, folder, log=print):
+        """plex: seasons.Plex. folder: where the pictures are kept."""
+        self.plex, self.folder, self.log = plex, folder, log
+        self._of = {}                   # {(kind, id, edition): (key, when Plex added it)}
+        self._keys = {}                 # {key: Plex's path of the picture}
+        self._silent = False
+
+    # -- which title has which -------------------------------------------------------------
+    def look(self):
+        """Reads Plex's lists. Without an answer, what was known stays."""
+        of, keys = {}, {}
+        try:
+            for section in self.plex.get("/library/sections").get("Directory") or []:
+                if section.get("type") not in KINDS:
+                    continue
+                items = self.plex.get(f"/library/sections/{section['key']}/all?includeGuids=1&excludeFields=summary,tagline")
+                for item in items.get("Metadata") or []:
+                    m = _THUMB.fullmatch(item.get("thumb") or "")
+                    key = f"{m[1]}-{m[2]}" if m else ""
+                    if key:
+                        keys[key] = item["thumb"]
+                    for i in [item.get("guid"), *(g["id"] for g in item.get("Guid") or [])]:
+                        of.setdefault((section["type"], i, item.get("editionTitle") or ""), (key, item.get("addedAt")))
+        except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
+            if not self._silent:
+                self.log(f"posters: Plex gave no list ({type(e).__name__}); the known ones stay")
+            self._silent = True
+            return
+        self._of, self._keys, self._silent = of, keys, False
+        self._tidy(keys)
+
+    def of(self, kind, ids, edition=""):
+        """(its picture's key or "", when Plex added it or None). Plex may not know an edition by its name."""
+        known = self._of
+        return next((known[k] for e in dict.fromkeys((edition, "")) for i in ids if (k := (kind, i, e)) in known), ("", None))
+
+    def run(self):
+        while True:
+            self.look()
+            time.sleep(LOOK_S)
+
+    # -- the pictures ----------------------------------------------------------------------
+    def picture(self, key, width):
+        """The JPEG, or None when no title has that key."""
+        thumb = self._keys.get(key)
+        if not thumb:
+            return None
+        width = next((w for w in WIDTHS if w >= width), WIDTHS[-1])
+        path = os.path.join(self.folder, f"{key}-{width}.jpg")
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            pass
+        asks = urllib.parse.urlencode({"width": width, "height": width * 3 // 2, "minSize": 1, "upscale": 0, "format": "jpeg", "url": thumb})
+        try:
+            data = self.plex.fetch(f"/photo/:/transcode?{asks}")
+        except OSError as e:
+            raise NoPicture from e
+        if not data.startswith(b"\xff\xd8"):
+            raise NoPicture
+        os.makedirs(self.folder, exist_ok=True)
+        part = f"{path}.{threading.get_ident()}"                    # two may ask for it at once
+        with open(part, "wb") as f:
+            f.write(data)
+        os.replace(part, path)
+        return data
+
+    def _tidy(self, keys):
+        """Takes away the pictures no title has any more."""
+        try:
+            for name in os.listdir(self.folder):
+                if name.rsplit("-", 1)[0] not in keys:
+                    os.remove(os.path.join(self.folder, name))
+        except FileNotFoundError:
+            pass

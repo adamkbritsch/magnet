@@ -1,0 +1,139 @@
+"""The pictures of the titles, from Plex through the service (made-up titles only)."""
+import json
+import os
+import urllib.error
+import urllib.parse
+
+from automatic.posters import Posters
+from automatic.titles import Titles
+from test_titles import BAY, FILMS, SHOW, SHOWS, Served, a_film, a_show
+
+JPEG = b"\xff\xd8\xff\xe0 a picture"
+
+
+class Plex:
+    """Its lists and its pictures; down: it gives no answer."""
+
+    def __init__(self):
+        self.asked, self.down, self.picture = [], False, JPEG
+        self.sections = [{"key": "2", "type": "movie"}, {"key": "4", "type": "show"}, {"key": "9", "type": "artist"}]
+        self.items = {"2": [self.item(15, "imdb://tt0000015")], "4": [self.item(111, "tvdb://111")]}
+
+    @staticmethod
+    def item(rk, *ids, stamp=1700000000, **kw):
+        return {"ratingKey": str(rk), "guid": f"plex://x/{rk}", "Guid": [{"id": i} for i in ids], "addedAt": 1690000000 + rk,
+                "thumb": f"/library/metadata/{rk}/thumb/{stamp}", **kw}
+
+    def get(self, path):
+        self.asked.append(path)
+        if self.down:
+            raise OSError("no answer")
+        if path == "/library/sections":
+            return {"Directory": self.sections}
+        return {"Metadata": self.items[path.split("/")[3]]}
+
+    def fetch(self, path):
+        self.asked.append(path)
+        if self.down:
+            raise urllib.error.URLError("no answer")
+        return self.picture
+
+
+class Base(Served):
+    def setUp(self):
+        super().setUp()
+        self.plex, self.folder = Plex(), os.path.join(self.tmp, "posters")
+        self.posters = Posters(self.plex, self.folder, log=lambda m: None)
+        self.titles = self.api.titles = Titles(self.ctx, self.posters)
+        self.bay = self.add(f"{FILMS}/{BAY}", a_film())
+
+    def kept(self):
+        return sorted(os.listdir(self.folder)) if os.path.isdir(self.folder) else []
+
+
+class Which(Base):
+    def test_a_title_has_plexs_picture_and_the_day_it_came(self):
+        self.add(f"{SHOWS}/{SHOW}", a_show())
+        self.assertEqual([(r["poster"], r["since"]) for r in self.titles.rows()], [("", None)] * 2, "Plex wasn't asked yet, and nobody waits")
+        self.posters.look()
+        self.assertEqual({r["title"]: (r["poster"], r["since"]) for r in self.titles.rows()},
+                         {"Quiet Bay": ("15-1700000000", 1690000015), "Made Up Show": ("111-1700000000", 1690000111)})
+        self.assertFalse([p for p in self.plex.asked if "/sections/9/" in p], "music has no title here")
+
+    def test_a_film_and_a_show_with_one_id_are_told_apart(self):
+        self.plex.items = {"2": [], "4": [Plex.item(7, "imdb://tt0000015")]}
+        self.posters.look()
+        self.assertEqual(self.got("poster"), ("",))
+
+    def test_each_edition_has_its_own(self):
+        self.add(f"{FILMS}/{BAY} {{edition-Harbour Cut}}", a_film(edition="Harbour Cut"))
+        self.plex.items["2"].append(Plex.item(16, "imdb://tt0000015", editionTitle="Harbour Cut"))
+        self.posters.look()
+        self.assertEqual([r["poster"] for r in self.titles.rows()], ["15-1700000000", "16-1700000000"])
+
+    def test_an_edition_plex_does_not_name_has_the_films_picture(self):
+        self.add(self.bay, a_film(edition="Harbour Cut"))
+        self.posters.look()
+        self.assertEqual(self.got("poster"), ("15-1700000000",))
+
+    def test_one_plex_has_no_picture_for_has_none(self):
+        for thumb in (None, "/somewhere/else", "/library/metadata/15/thumb/../../x", "/library/metadata/15/thumb/17/x"):
+            self.plex.items["2"][0]["thumb"] = thumb
+            self.posters.look()
+            self.assertEqual(self.got("poster", "since"), ("", 1690000015), thumb)
+
+    def test_what_was_known_stays_while_plex_is_silent(self):
+        self.posters.look()
+        self.plex.down = True
+        self.posters.look()
+        self.assertEqual(self.got("poster"), ("15-1700000000",))
+
+
+class Pictures(Base):
+    def setUp(self):
+        super().setUp()
+        self.posters.look()
+        self.plex.asked.clear()
+
+    def test_the_picture_comes_through_the_service_and_is_asked_for_once(self):
+        status, headers, body = self.get("/v1/poster/15-1700000000?w=320")
+        self.assertEqual((status, headers["Content-Type"], body), (200, "image/jpeg", JPEG))
+        self.assertIn("immutable", headers["Cache-Control"], "another picture has another key")
+        self.assertEqual(self.get("/v1/poster/15-1700000000?w=320")[2], JPEG)
+        self.assertEqual((len(self.plex.asked), self.kept()), (1, ["15-1700000000-320.jpg"]))
+        q = dict(urllib.parse.parse_qsl(self.plex.asked[0].partition("?")[2]))
+        self.assertEqual((q["url"], q["width"], q["height"]), ("/library/metadata/15/thumb/1700000000", "320", "480"))
+
+    def test_only_a_few_widths_are_made(self):
+        for w in ("w=1", "w=160", "w=161", "w=99999", "w=x", ""):
+            self.assertEqual(self.get(f"/v1/poster/15-1700000000?{w}")[0], 200, w)
+        self.assertEqual(self.kept(), [f"15-1700000000-{w}.jpg" for w in (160, 320, 640)])
+
+    def test_only_a_picture_of_the_list_is_fetched(self):
+        for key in ("16-1700000000", "15-1", "..%2F..%2Fsecrets", "15-1700000000%2F..", ""):
+            self.assertEqual(self.get(f"/v1/poster/{key}")[0], 404, key)
+        self.assertEqual((self.plex.asked, self.kept()), ([], []))
+
+    def test_without_plex_a_kept_picture_is_still_there_and_another_is_not(self):
+        self.get("/v1/poster/15-1700000000?w=160")
+        self.plex.down = True
+        self.assertEqual(self.get("/v1/poster/15-1700000000?w=160")[0], 200)
+        status, _, body = self.get("/v1/poster/15-1700000000?w=640")
+        self.assertEqual((status, json.loads(body)["error"]), (502, "Plex gave no picture"))
+
+    def test_what_is_no_picture_is_never_kept(self):
+        self.plex.picture = b"<html>busy</html>"
+        self.assertEqual((self.get("/v1/poster/15-1700000000")[0], self.kept()), (502, []))
+
+    def test_the_picture_plex_changed_goes_and_only_after_plex_answered(self):
+        self.get("/v1/poster/15-1700000000?w=160")
+        self.plex.items["2"] = [Plex.item(15, "imdb://tt0000015", stamp=1800000000)]
+        self.plex.down = True
+        self.posters.look()
+        self.assertEqual(len(self.kept()), 1)
+        self.plex.down = False
+        self.posters.look()
+        self.assertEqual((self.kept(), self.got("poster")), ([], ("15-1800000000",)))
+
+    def test_the_token_is_needed_here_too(self):
+        self.assertEqual(self.get("/v1/poster/15-1700000000", token="no")[0], 401)

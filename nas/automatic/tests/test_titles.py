@@ -180,7 +180,9 @@ class Room(Library):
         self.assertGreater(got[0]["size"], got[0]["free"])
 
 
-class Route(Library):
+class Served(Library):
+    """The real handler on a free port."""
+
     def setUp(self):
         super().setUp()
         gate = types.SimpleNamespace(qbit=types.SimpleNamespace(configured=True, blocked=False, last_error=""), known={})
@@ -200,6 +202,8 @@ class Route(Library):
             with e:
                 return e.code, e.headers, e.read()
 
+
+class Route(Served):
     def test_the_list_is_sent_again_only_when_it_changed(self):
         self.api.titles = self.titles
         self.add(f"{FILMS}/{BAY}", a_film())
@@ -224,4 +228,4 @@ class Route(Library):
         self.assertEqual(self.get("/v1/titles", token="no")[0], 401)
 
     def test_without_nfo_files_there_is_no_such_list(self):
-        self.assertEqual((self.get("/v1/titles")[0], self.get("/v1/room")[0]), (404, 404))
+        self.assertEqual([self.get(path)[0] for path in ("/v1/titles", "/v1/room", "/v1/poster/15-17")], [404] * 3)

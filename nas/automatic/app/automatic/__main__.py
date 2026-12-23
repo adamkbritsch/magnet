@@ -19,6 +19,7 @@ from .space import SeedboxSpace
 from .scout import Scout
 from .seasons import LibraryMap, Plex, Seasons
 from .plexmatch import PlexMatch
+from .posters import Posters
 from .plays import Libraries, PlayLog, plex_sessions
 from .sonarr import Sonarr, read_api_key
 from .sources import Prowlarr, ProwlarrError, SourceSync, read_api_key as prowlarr_key
@@ -418,7 +419,11 @@ def main():
     if nfo_enabled() and sorter and api.mover:
         nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
         start_organize(nfo, api)
-        api.titles = Titles(nfo)
+        px = plex_access()
+        posters = Posters(Plex(*px, timeout=20), os.path.join(data, "posters"), log) if px else None
+        if posters:
+            threading.Thread(target=posters.run, name="posters", daemon=True).start()
+        api.titles = Titles(nfo, posters)
         threading.Thread(target=api.titles.warm, name="titles", daemon=True).start()
     start_catalogue(store, api, data)
     if seasons:
