@@ -1,0 +1,11 @@
+[
+  {"id": 1, "name": "Pilot Light", "season": 1, "number": 1, "type": "regular", "airdate": "2009-01-05", "runtime": 44},
+  {"id": 2, "name": "Second Wind", "season": 1, "number": 2, "type": "regular", "airdate": "2009-01-12", "runtime": 44},
+  {"id": 3, "name": "Third Rail", "season": 1, "number": 3, "type": "regular", "airdate": "2009-01-19", "runtime": 44},
+  {"id": 4, "name": "The Winter Special", "season": 1, "number": null, "type": "significant_special", "airdate": "2009-12-24", "runtime": 60},
+  {"id": 5, "name": "Making Of", "season": 1, "number": null, "type": "insignificant_special", "airdate": "2010-03-01", "runtime": 5},
+  {"id": 6, "name": "Lost Footage", "season": 1, "number": null, "type": "insignificant_special", "airdate": "", "runtime": 5},
+  {"id": 7, "name": "Fresh Start", "season": 2, "number": 1, "type": "regular", "airdate": "2010-09-06", "runtime": 44},
+  {"id": 8, "name": "Long Road", "season": 2, "number": 2, "type": "regular", "airdate": "2010-09-13", "runtime": 44},
+  {"id": 9, "name": "Last Stop", "season": 2, "number": 3, "type": "regular", "airdate": "2099-09-20", "runtime": null}
+]

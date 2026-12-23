@@ -1,0 +1,8 @@
+{
+  "id": 9001,
+  "name": "Example Show",
+  "type": "Scripted",
+  "runtime": 60,
+  "averageRuntime": 44,
+  "externals": {"thetvdb": 100001, "imdb": "tt0000002"}
+}
