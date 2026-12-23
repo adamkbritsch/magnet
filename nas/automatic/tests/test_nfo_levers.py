@@ -1,6 +1,7 @@
 """The owner's levers on a title's links: the list, remove, put back, use first (made-up titles only)."""
 import datetime
 import os
+import shutil
 import threading
 import unittest
 from urllib.parse import quote
@@ -537,6 +538,20 @@ class Routes(unittest.TestCase):
             code, got = self.call(method, f"/v1/nfo/links/{path}", dict(body, target=self.target))
             self.assertEqual((code, got), (200, {"ok": True}), path)
         self.assertEqual([k for k, _ in self.queued()], ["remove_link", "put_back", "choose", "choose"])
+
+    def test_a_title_outside_the_library_shows_its_links_and_says_they_cannot_be_changed(self):
+        """An offloaded one: the writer doesn't take its folder, so an "ok" would be a promise nobody keeps."""
+        away = "/queue/Disk2/movies-offloaded/Quiet Bay (2015)"
+        shutil.copytree(os.path.join(self.disk, "Movies", "Quiet Bay (2015)"), os.path.join(self.disk, "movies-offloaded", "Quiet Bay (2015)"))
+        self.assertEqual(self.call("GET", f"/v1/nfo/links?target={quote(away)}")[0], 200)
+        for method, path, body in (("POST", "remove", {"infohash": hx(1)}), ("POST", "remove", {"infohash": hx(1), "again": True}),
+                                   ("POST", "put-back", {"infohash": hx(3)}), ("PUT", "choice", {"infohash": hx(2)}),
+                                   ("PUT", "choice", {"infohash": None}), ("POST", "find", {}), ("POST", "check", {}),
+                                   ("POST", "look", {"uri": f"magnet:?xt=urn:btih:{hx(9)}"})):
+            code, got = self.call(method, f"/v1/nfo/links/{path}", dict(body, target=away))
+            self.assertEqual((code, list(got)), (409, ["error"]), path)
+            self.assertIn("can't be changed", got["error"])
+        self.assertEqual(self.queued(), [])
 
     def test_taking_off_the_link_a_file_came_from_can_ask_for_it_again(self):
         body = {"target": self.target, "infohash": hx(1), "again": True}

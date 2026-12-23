@@ -284,17 +284,19 @@ class Nfo:
         """find, check, look, remove, put-back or choice; None for anything else."""
         target, infohash, unit = body.get("target"), body.get("infohash"), str(body.get("unit") or "")
         file, ctx = str(body.get("file") or ""), self.ctx
+        if what not in ("find", "check", "look", "remove", "put-back", "choice"):
+            return None
+        target = self._folder(target)
+        got = self.ctx.roots().target(f"{target}/{NFO_MOVIE}")
+        if not got or got[0] != target:         # the writer takes no other folder
+            raise levers.Refused("that title is not in the library folders (offloaded?): its links can't be changed yet")
         again = what == "remove" and body.get("again") is True
         if what in ("find", "check", "look") or again:
             if not self.checks:
                 raise levers.Refused("link checks are switched off")
-            target = self._folder(target)
             if again:
                 return dict(levers.remove(ctx, target, infohash, again=True), ok=True)
             return levers.look(ctx, target, unit, body.get("uri"), file=file) if what == "look" else levers.ask(ctx, what, target, unit)
-        if what not in ("remove", "put-back", "choice"):
-            return None
-        target = self._folder(target)
         if what == "remove":
             levers.remove(ctx, target, infohash)
         elif what == "put-back":
