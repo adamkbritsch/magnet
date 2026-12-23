@@ -44,7 +44,10 @@ class OrganizeBase(unittest.TestCase):
         self.plex = FilmPlex(self.paths)
         self.plex.get = self._sections(self.plex.get)
         self.now, self.page = 1_800_000_000.0, free()
-        self.visionary = Visionary(self.store, "http://mac:1", fetch=self._state, clock=lambda: self.now,
+        key = os.path.join(self.tmp, "visionary-look")
+        with open(key, "w") as f:
+            f.write("k\n")
+        self.visionary = Visionary(self.store, "http://mac:1", key, fetch=self._state, clock=lambda: self.now,
                                    log=lambda m: None, follows=True)
         self.visionary.refresh()
         self.planner = self.make_planner()

@@ -65,6 +65,11 @@ def library_move_enabled():
     return os.environ.get("LIBRARY_MOVE", "").strip().lower() == "true"
 
 
+def organize_enabled():
+    """Offering every loose film a folder of its own, and moving what was approved: ORGANIZE=true."""
+    return os.environ.get("ORGANIZE", "").strip().lower() == "true"
+
+
 def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=None):
     """The .nfo files beside every film and show: one writer thread, fed by the sorter, Sonarr's
     imports, the mover, the season tidy, Files' notes, the relay's finished jobs and a sweep.
@@ -98,8 +103,8 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
 
     def moving(folders):
         from .library_move import in_flight
-        lib = getattr(api, "library_move", None)
-        return in_flight(sorter.relay, api.mover)(folders) or (lib.busy(folders) if lib else "")
+        others = (getattr(api, name, None) for name in ("library_move", "organize"))
+        return in_flight(sorter.relay, api.mover)(folders) or next(filter(None, (o.busy(folders) for o in others if o)), "")
     if sonarr_slow:
         ctx.lists = Lists(ctx, sonarr_slow, TVMaze())
     writer = NfoWriter(store, roots, plex, qbit, log, paths=paths, streaming=api.streaming, lists=ctx.lists,
@@ -123,7 +128,8 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         shared = os.environ.get("RENAMES_COPY", "").strip()
         api.library_move = LibraryMove(
             store, paths, roots, Plex(*px, timeout=60), hooks, sonarr=sonarr, streaming=api.streaming,
-            copying=lambda folders: copies(folders) or sorter.will_replace(folders),
+            copying=lambda folders: copies(folders) or sorter.will_replace(folders) or (
+                api.organize.busy(folders) if api.organize else ""),
             tidying=seasons.busy if seasons else lambda: (), log=log,
             visionary=Visionary(store, os.environ.get("VISIONARY_URL", ""), os.environ.get("VISIONARY_KEY", ""),
                                 follows=bool(shared), log=log),
@@ -132,6 +138,20 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
             journal_dir=os.path.join(data, "library-moves"))
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
     return ctx
+
+
+def start_organize(ctx, api):
+    """The folder organizer, beside the .nfo writer. It checks every batch in Plex, so without Plex it is off."""
+    px = plex_access()
+    if not organize_enabled() or not px:
+        return None
+    from .library_move import in_flight
+    from .nfo.organize import from_parts
+    lib = api.library_move
+    api.organize = from_parts(ctx.store, ctx.paths, ctx.roots, Plex(*px, timeout=60), api.nfo, api.streaming,
+                              lambda paths: in_flight(ctx.relay, api.mover)(paths) or (lib.busy(paths) if lib else ""), log)
+    threading.Thread(target=api.organize.run, name="organize", daemon=True).start()
+    return api.organize
 
 
 def main():
@@ -235,6 +255,7 @@ def main():
     nfo = None
     if nfo_enabled() and sorter and api.mover:
         nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
+        start_organize(nfo, api)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
@@ -248,7 +269,7 @@ def main():
         f" seedbox login {'present' if qbit.configured else 'NOT SET'};"
         f" season folders {'on, ' + str(len(library.roots)) + ' library folders' if seasons else 'off'};"
         f" moves between volumes {'on, ' + str(len(api.mover.roots)) + ' volumes' if api.mover else 'off'};"
-        f" .nfo files {'on' if nfo else 'off'}")
+        f" .nfo files {'on' if nfo else 'off'}; organizer {'on' if api.organize else 'off'}")
     api_srv.serve_forever()
 
 

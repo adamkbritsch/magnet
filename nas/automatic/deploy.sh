@@ -134,10 +134,20 @@ if (env.get("MOVE_ACROSS_VOLUMES") or "true").lower() == "true":
             volumes.append((host, here))
 mounts_out = [(h, s) for h, s, _ in roots] if on else []
 mounts_out += volumes
+# The locks the organizer shares with other tools on the NAS: the folder each is in, at its own path.
+for name in ("ORGANIZE_LOCK", "NAS_LOCK_STATE"):
+    d = os.path.dirname(env.get(name) or "")
+    if not d or (d, d) in mounts_out:
+        continue
+    if clashes(d) or not os.path.isdir(d):
+        print("    " + name + ": not mounting " + d + " -- "
+              + ("the service uses that path itself" if clashes(d) else "it is not there"))
+    else:
+        mounts_out.append((d, d))
 if mounts_out:
     with open("docker-compose.override.yml", "w") as f:
         f.write("# Written by deploy.sh: the TV library at Sonarr's paths, for season folders,\n"
-                "# and the NAS's volumes at the relay's paths, for moves between them.\n")
+                "# the NAS's volumes at the relay's paths, for moves between them, and shared locks.\n")
         f.write("services:\n  automatic:\n    volumes:\n")
         for h, s in mounts_out:
             f.write("      - " + json.dumps(h + ":" + s) + "\n")

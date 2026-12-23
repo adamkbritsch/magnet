@@ -1,0 +1,403 @@
+"""The folder organizer: it looks for films that have no "Title (Year)" folder of their own, offers to give them one,
+and runs what was approved. The Mac's review sheet talks to it through /v1/organize.
+
+A library seen for the first time is always reviewed. Films dropped in loose later get the same offer, or, with the
+automatic setting on, go into their folders by themselves: only films Plex knows, at most one batch, and never a
+Visionary master or a folder of several films, which are still offered for review.
+
+By hand, inside the container (nothing is moved by the first):
+
+    python3 -m automatic.nfo.organize plan [--root R] [--rename-check]
+    python3 -m automatic.nfo.organize undo RUN"""
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections import Counter
+
+from .constants import ORGANIZE_BATCH_MAX
+from .organize_locks import NasLock, PipelineLock
+from .organize_plan import Plan, Planner, find_libraries
+from .organize_run import DECLINED_KEY, ENDED, Runner
+from .plexinfo import PatientPlex, PlexDown, PlexLibrary
+from .renames import record_rename
+from .step1 import describe
+from .visionary import Visionary
+from .writer import attention_clear, attention_post
+
+ORGANIZE_EVERY_H = 6            # how often a library is looked at for new loose films
+TICK_S, PLEX_AWAY_S = 60, 600
+LIBRARIES_KEY, AUTO_KEY = "organize.libraries", "organize.auto"
+ACTIVE_KEY, LAST_KEY = "organize.run", "organize.last"
+REVIEW, UNSETTLED = "organize-review", ("organize-halted", "organize-plex", "organize-trash")
+ID = re.compile(r"[\w-]+")
+
+
+class Conflict(Exception):
+    """Not now, or not any more."""
+
+
+class Missing(Exception):
+    pass
+
+
+class Organizer:
+    def __init__(self, runner, volumes, tv, auto=False):
+        """volumes: the NAS's, as relay paths; tv(): the TV library folders; auto: the setting's starting value."""
+        self.runner, self.volumes, self.tv, self.env_auto = runner, volumes, tv, auto
+        self.store, self.paths, self.planner = runner.store, runner.paths, runner.planner
+        self.clock, self.log = runner.clock, runner.log
+        self._lock, self._wake = threading.RLock(), threading.Event()
+        self._asked, self._retry_at = set(), 0
+
+    # -- the thread ------------------------------------------------------------------------
+    def run(self):
+        while True:
+            try:
+                wait = self.tick()
+            except Exception as e:                  # the thread must outlive any one bad answer
+                self.log(f"organizer: {type(e).__name__}: {e}")
+                wait = TICK_S
+            self._wake.wait(wait)
+            self._wake.clear()
+
+    def tick(self):
+        """One batch of the run that is on, or a look for libraries that are due. Returns when to come back."""
+        run = self.active()
+        if run:
+            before = (run.batches_done, run.slices)
+            self.runner.step(run.id)
+            self.active()
+            return 0 if (run.batches_done, run.slices) != before else TICK_S
+        if not self.runner.streaming() and self.clock() >= self._retry_at:
+            try:
+                self._look()
+            except PlexDown as e:
+                self.log(f"organizer: {e}")
+                self._retry_at = self.clock() + PLEX_AWAY_S
+        return TICK_S
+
+    def active(self):
+        """The run or Undo that has not ended, or None."""
+        with self._lock:
+            rid = self.store.get(ACTIVE_KEY)
+            run = self.runner.load(rid) if rid else None
+            if run and run.state not in ENDED:
+                return run
+            if rid:
+                self.store.put(LAST_KEY, rid)
+                self.store.put(ACTIVE_KEY, None)
+            return None
+
+    def busy(self, paths):
+        """Why the batch that is on has a hand in one of these folders, or "" (the library move asks)."""
+        run = self.active()
+        return self.runner.has_in_hand(run, paths) if run else ""
+
+    # -- looking ---------------------------------------------------------------------------
+    def libraries(self):
+        return find_libraries(self.volumes, self.planner.plex.movie_locations(), self.tv(),
+                              exists=lambda p: os.path.isdir(self.paths.to_disk(p) or ""))
+
+    def _look(self):
+        for root in self.libraries():
+            lib = self._library(root)
+            if lib and root not in self._asked and self.clock() - lib["at"] < ORGANIZE_EVERY_H * 3600:
+                continue
+            if self._scan(root, lib):
+                self._asked.discard(root)
+            if self.active():
+                return                              # a run has begun: the other libraries after it
+
+    def _library(self, root):
+        return (self.store.get(LIBRARIES_KEY) or {}).get(root)
+
+    def _scan(self, root, lib):
+        """False when what it saw is out of date already."""
+        if self.planner.visionary:
+            self.planner.visionary.refresh()
+        plan = self._undeclined(self.planner.scan(root))
+        reviewed = bool(lib and lib["reviewed"])
+        mine = self._by_itself(plan) if reviewed and self.auto() else set()
+        with self._lock:
+            if self.active():
+                return False                        # approved since: its films are not where this scan saw them
+            if mine:
+                run = self.runner.start(plan.only(lambda e: e.id in mine, "auto"), auto=True)
+                self.store.put(ACTIVE_KEY, run.id)
+                plan = plan.only(lambda e: e.id not in mine, "review")
+            self._offer(root, plan, lib, reviewed)
+        return True
+
+    def _undeclined(self, plan):
+        """The plan without the films someone said no to, or put back, as long as they have not changed."""
+        said = self.store.get(DECLINED_KEY) or {}
+        no = {e.id for e in plan.entries if e.videos and all(said.get(m.src) == [m.size, m.mtime] for m in e.videos)}
+        here = {m.src for e in plan.entries for m in e.files}
+        gone = {p for p in said if p.startswith(plan.root + "/") and p not in here}
+        if gone:
+            self.store.update(DECLINED_KEY, lambda have: {p: v for p, v in (have or {}).items() if p not in gone})
+        return Plan(plan.id, plan.root, plan.built_at, plan.visionary, tuple(e for e in plan.entries if e.id not in no),
+                    plan.left)
+
+    def _by_itself(self, plan):
+        """The films an automatic run takes: none when there are too many, when one is only known by its file's name,
+        or while an earlier run waits for someone's look."""
+        mine = [e for e in plan.moves if e.kind == "loose" and not e.master]
+        if (len(mine) > ORGANIZE_BATCH_MAX or any(e.named_from != "plex" for e in mine)
+                or any(k in (self.store.get("attention.posted") or {}) for k in UNSETTLED)):
+            return set()
+        return {e.id for e in mine}
+
+    def _offer(self, root, plan, lib, reviewed):
+        old = lib["plan"] if lib else None
+        if plan.moves and old and self._same(old, plan):
+            plan_id = old                           # the sheet may be open on it
+        else:
+            plan_id = plan.id if plan.moves else None
+            if plan_id:
+                self.runner.write(f"plan-{plan_id}.json", plan.to_json())
+            self._forget(old if old != plan_id else None)
+        self._set(root, state="offered" if plan.moves else "organized", plan=plan_id, moves=len(plan.moves),
+                  held=len(plan.entries) - len(plan.moves), reviewed=reviewed or not plan.moves, at=self.clock())
+
+    def _same(self, plan_id, plan):
+        try:
+            return self._plan(plan_id).entries == plan.entries
+        except Missing:
+            return False
+
+    def _forget(self, plan_id):
+        if plan_id:
+            try:
+                os.remove(self.runner.path(f"plan-{plan_id}.json"))
+            except FileNotFoundError:
+                pass
+
+    def _set(self, root, **what):
+        self.store.update(LIBRARIES_KEY, lambda have: {**(have or {}), root: {**(have or {}).get(root, {}), **what}})
+        offered = [f"{_films(lib['moves'])} in {r}" for r, lib in sorted(self.store.get(LIBRARIES_KEY).items())
+                   if lib["state"] == "offered"]
+        posted = (self.store.get("attention.posted") or {}).get(REVIEW)
+        if offered:
+            detail = ", ".join(offered) + ". Nothing moves until you approve the plan in Files."
+            if not posted or posted["detail"] != detail:
+                attention_post(self.store, REVIEW, "Films to put in their own folders", detail, self.clock)
+        elif posted:
+            attention_clear(self.store, REVIEW)
+
+    # -- the routes ------------------------------------------------------------------------
+    def answer(self, method, path, q, body):
+        """(status, answer) for a /v1/organize route."""
+        routes = {("GET", ""): lambda: self.overview(), ("GET", "/plan"): lambda: self.plan(q.get("id")),
+                  ("GET", "/run"): lambda: self._run(q.get("id")).view(), ("POST", "/scan"): lambda: self.scan(body),
+                  ("POST", "/approve"): lambda: self.approve(body), ("POST", "/undo"): lambda: self.undo(body),
+                  ("POST", "/stop"): lambda: self.stop(body), ("GET", "/settings"): lambda: self.settings(),
+                  ("PUT", "/settings"): lambda: self.set_settings(body)}
+        route = routes.get((method, path[len("/v1/organize"):]))
+        try:
+            return (200, route()) if route else (404, {"error": "no such endpoint"})
+        except Missing as e:
+            return 404, {"error": str(e)}
+        except Conflict as e:
+            return 409, {"error": str(e)}
+
+    def overview(self):
+        run, last = self.active(), self.store.get(LAST_KEY)
+        last = self.runner.load(last) if last else None
+        return {"auto": self.auto(), "run": run.view() if run else None, "last": last.view() if last else None,
+                "libraries": [{"root": root, **{k: lib[k] for k in ("state", "plan", "moves", "held")}}
+                              for root, lib in sorted((self.store.get(LIBRARIES_KEY) or {}).items())]}
+
+    def _plan(self, plan_id):
+        if not ID.fullmatch(str(plan_id or "")):
+            raise Missing("no such plan")
+        try:
+            return Plan.from_json(self.runner.read(f"plan-{plan_id}.json"))
+        except FileNotFoundError:
+            raise Missing("no such plan") from None
+
+    def plan(self, plan_id):
+        return self._plan(plan_id).to_json()
+
+    def _run(self, run_id):
+        run = self.runner.load(run_id) if ID.fullmatch(str(run_id or "")) else None
+        if run is None:
+            raise Missing("no such run")
+        return run
+
+    def scan(self, body):
+        known = set(self.store.get(LIBRARIES_KEY) or {})
+        root = body.get("root")
+        if root is not None and root not in known:
+            raise Missing("no such library")
+        self._asked |= {root} if root else known
+        self._wake.set()
+        return {"queued": True}
+
+    def approve(self, body):
+        plan_id, exclude = body.get("plan"), body.get("exclude") or []
+        if not isinstance(plan_id, str) or not isinstance(exclude, list):
+            raise ValueError('"plan" is a plan\'s id, and "exclude" a list of its entries\' ids')
+        with self._lock:
+            root = next((r for r, lib in (self.store.get(LIBRARIES_KEY) or {}).items() if lib["plan"] == plan_id), None)
+            if root is None:
+                if ID.fullmatch(plan_id) and re.match(r"\d+-", plan_id):
+                    raise Conflict("there is a newer plan for that library")
+                raise Missing("no such plan")
+            if self.active():
+                raise Conflict("another run is still running")
+            plan = self._plan(plan_id)
+            no = [e for e in plan.moves if e.id in exclude]
+            self.store.update(DECLINED_KEY, lambda have: {
+                **(have or {}), **{m.src: [m.size, m.mtime] for e in no for m in e.videos}})
+            run = None
+            if len(no) < len(plan.moves):
+                run = self.runner.start(plan, frozenset(exclude))
+                self.store.put(ACTIVE_KEY, run.id)
+            self._set(root, state="organized", plan=None, moves=0, reviewed=True)
+            self._forget(plan_id)
+        self._wake.set()
+        return {"run": run.id} if run else {"run": None, "declined": len(no)}
+
+    def undo(self, body):
+        with self._lock:
+            run = self._run(body.get("run"))
+            other = self.active()
+            if other and other.id != run.id:
+                raise Conflict("another run is still running")
+            try:
+                self.runner.undo(run.id)
+            except ValueError as e:
+                raise Conflict(str(e)) from None
+            self.store.put(ACTIVE_KEY, run.id)
+        self._wake.set()
+        return {"undo": run.id}
+
+    def stop(self, body):
+        run = self.runner.stop(self._run(body.get("run")).id)
+        self._wake.set()
+        return run.view()
+
+    def auto(self):
+        said = self.store.get(AUTO_KEY)
+        return self.env_auto if said is None else bool(said)
+
+    def settings(self):
+        return {"auto": self.auto()}
+
+    def set_settings(self, body):
+        if not isinstance(body.get("auto"), bool):
+            raise ValueError('"auto" is true or false')
+        self.store.put(AUTO_KEY, body["auto"])
+        return self.settings()
+
+
+def _films(n):
+    return f"{n} film{'' if n == 1 else 's'}"
+
+
+# ---- putting it together ---------------------------------------------------------------------
+def from_parts(store, paths, roots, plex, hooks, streaming, copying, log):
+    """The organizer over these, set up from the environment. plex: a client of its own."""
+    env = lambda name: os.environ.get(name, "").strip()
+    data, shared = env("DATA_DIR") or "/data", env("RENAMES_COPY")
+    patient = PatientPlex(plex)
+    visionary = Visionary(store, env("VISIONARY_URL"), env("VISIONARY_KEY"), follows=bool(shared), log=log)
+    runner = Runner(store, paths, patient, hooks, Planner(paths, PlexLibrary(patient, paths), visionary),
+                    streaming=streaming, copying=copying, log=log,
+                    record=lambda old, new: record_rename(data, old, new, "organizer", "file", copy=shared),
+                    data_dir=os.path.join(data, "organize"), created_log=os.path.join(data, "nfo-created.jsonl"),
+                    holds_dir=env("AUTOEMPTY_HOLDS_DIR") or os.path.join(data, "autoempty-holds"),
+                    nas_lock=NasLock(env("NAS_LOCK_STATE")), pipeline_lock=PipelineLock(env("ORGANIZE_LOCK")))
+    return Organizer(runner, sorted(paths.relay_map), lambda: roots().tv,
+                     auto=env("ORGANIZE_AUTO").lower() in ("1", "true", "yes"))
+
+
+def _from_env():
+    """The same, for the command line: beside the service, which goes on working."""
+    from ..__main__ import plex_access
+    from ..plays import plex_sessions
+    from ..seasons import LibraryMap, Plex
+    from ..sorter import MOVIES, TV
+    from ..store import Store
+    from .paths import Paths, Roots
+    from .watch import NfoHooks
+    pairs = lambda spec: dict(p.split("=", 1) for p in (spec or "").split("|") if "=" in p)
+    library = LibraryMap(os.environ.get("LIBRARY_MAP", ""))
+    paths = Paths(pairs(os.environ.get("RELAY_MAP")), pairs(os.environ.get("PLEX_MAP")),
+                  library if library.roots else None, on_disk_at_relay=True)
+    store = Store(os.path.join(os.environ.get("DATA_DIR") or "/data", "automatic.db"))
+
+    def roots():
+        cats = store.get("sorter.categories") or []
+        return Roots([f for c in cats if c["kind"] == MOVIES for f in c["folders"]],
+                     [f for c in cats if c["kind"] == TV for f in c["folders"]])
+    px = plex_access()
+    if not px:
+        raise SystemExit("no Plex: PLEX_URL and PLEX_PREFS are needed")
+    log = lambda m: print(m, file=sys.stderr)
+    sessions = plex_sessions(*px)
+    os.umask(0o002)
+    return from_parts(store, paths, roots, Plex(*px), NfoHooks(store, roots, paths, log),
+                      lambda: bool((sessions().get("MediaContainer") or {}).get("size")), lambda paths: "", log)
+
+
+def _dry_run(organizer, root, rename_check):
+    """Counts over the real library. Each plan is kept beside the runs; nothing else is written."""
+    planner, runner = organizer.planner, organizer.runner
+    out = {"libraries": 0, "films_to_move": 0, "files_to_move": 0, "held": Counter(),
+           "left": {"film_folders": 0, "collection_folders": 0}, "masters": 0}
+    risk = 0
+    if planner.visionary:
+        planner.visionary.refresh()
+    for r in [root] if root else organizer.libraries():
+        while runner.streaming():
+            runner.sleep(TICK_S)
+        plan = planner.scan(r)
+        runner.write(f"dry-{plan.id}.json", plan.to_json())
+        counts = plan.to_json()["counts"]
+        out["libraries"] += 1
+        for k in ("films_to_move", "files_to_move"):
+            out[k] += counts[k]
+        for k in out["left"]:
+            out["left"][k] += plan.left[k]
+        out["held"].update(e.reason for e in plan.entries if e.action == "hold")
+        out["masters"] += sum(e.master for e in plan.moves)
+        out["visionary_answered"] = plan.visionary["answered"]
+        if rename_check:
+            risk += sum(_name_would_change(planner.plex, e, m) for e in plan.moves for m in e.videos)
+    return {**out, **({"rename_risk": risk} if rename_check else {})}
+
+
+def _name_would_change(plex, entry, move):
+    """Whether the new folder's name would change the name the renamer gives this file."""
+    streams = plex.find(move.src, "movie")
+    if not streams:
+        return False
+    name, old, new = (os.path.basename(p) for p in (move.src, os.path.dirname(move.src), entry.folder))
+    return describe(name, old, streams, "movie").planned_name != describe(name, new, streams, "movie").planned_name
+
+
+def main(argv):
+    if argv[:1] == ["plan"]:
+        root = argv[argv.index("--root") + 1].rstrip("/") if "--root" in argv else None
+        print(json.dumps(_dry_run(_from_env(), root, "--rename-check" in argv)))
+        return 0
+    if argv[:1] == ["undo"] and len(argv) == 2:
+        organizer = _from_env()
+        try:
+            run = organizer.runner.undo_offline(argv[1])
+        except ValueError as e:
+            print(f"not undone: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps(run.undo))
+        return 1 if run.undo["left"] or run.undo["folders_left"] else 0
+    print("usage: python3 -m automatic.nfo.organize plan [--root R] [--rename-check] | undo RUN", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

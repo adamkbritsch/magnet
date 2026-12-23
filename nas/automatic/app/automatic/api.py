@@ -133,6 +133,7 @@ class API:
         self.torrents = torrents  # Torrents: the seedbox's torrents and search, for Magnet's MCP server
         self.space = None         # SeedboxSpace: the room the seedbox plan really has
         self.mover = None         # Mover: moves between the NAS's volumes
+        self.organize = None     # nfo.organize.Organizer: films without a folder of their own; None = off (404)
         self.library_move = None  # LibraryMove: a show or film between a library folder and its automated twin
         self.sorter = sorter      # Sorter, or None: categories are not sorted
         self.match = match        # SeasonMatch, or None: seasons are not matched
@@ -1390,6 +1391,9 @@ def make_handler(api):
                             str(body.get("hash") or ""), str(body.get("action") or ""),
                             name=body.get("name"), category=body.get("category")))
                     return self._json(200, api.sorter.unmatched_items())
+                if path == "/v1/organize" or path.startswith("/v1/organize/"):
+                    return self._json(*(api.organize.answer(method, path, q, body) if api.organize
+                                        else (404, {"error": "no such endpoint"})))
                 if path == "/v1/library/move" or path.startswith("/v1/library/move/"):
                     if not api.library_move:
                         return self._json(404, {"error": "no such endpoint"})

@@ -59,6 +59,11 @@ class Run:
     keep_hold: bool = False
     tries: int = 0
 
+    def view(self):
+        """What the Mac sees."""
+        names = [f.name for f in fields(self)]
+        return {k: v for k, v in asdict(self).items() if names.index(k) < names.index("todo")}
+
     def to_json(self):
         return asdict(self)
 
@@ -94,31 +99,31 @@ class Runner:
         os.makedirs(data_dir, exist_ok=True)
 
     # -- runs on disk ----------------------------------------------------------------------
-    def _path(self, name):
+    def path(self, name):
         return os.path.join(self.data_dir, name)
 
-    def _write(self, name, doc):
-        path = self._path(name)
+    def write(self, name, doc):
+        path = self.path(name)
         with open(path + ".tmp", "w") as f:
             json.dump(doc, f)
             f.flush()
             os.fsync(f.fileno())
         os.replace(path + ".tmp", path)
 
-    def _read(self, name):
-        with open(self._path(name)) as f:
+    def read(self, name):
+        with open(self.path(name)) as f:
             return json.load(f)
 
     def _save(self, run):
         with self._lock:
-            self._write(f"{run.id}.json", run.to_json())
+            self.write(f"{run.id}.json", run.to_json())
 
     def load(self, run_id):
         """The run, or None."""
         with self._lock:
             if run_id not in self._runs:
                 try:
-                    self._runs[run_id] = Run.from_json(self._read(f"{run_id}.json"))
+                    self._runs[run_id] = Run.from_json(self.read(f"{run_id}.json"))
                 except FileNotFoundError:
                     return None
             return self._runs[run_id]
@@ -128,12 +133,12 @@ class Runner:
         with self._lock:
             rid = base = time.strftime("%Y%m%d-%H%M%S", time.gmtime(self.clock()))
             n = 1
-            while os.path.exists(self._path(f"{rid}.json")):
+            while os.path.exists(self.path(f"{rid}.json")):
                 n += 1
                 rid = f"{base}-{n}"
             run = Run(rid, plan.id, plan.root, auto, total=len(chosen.entries), started_at=self.clock(),
                       todo=[e.id for e in chosen.entries], batches=_batches(len(chosen.entries)))
-            self._write(f"{rid}.plan.json", chosen.to_json())
+            self.write(f"{rid}.plan.json", chosen.to_json())
             self._runs[rid] = run
             self._save(run)
         for key in ("organize-halted", "organize-plex"):        # about a run before this one
@@ -231,10 +236,24 @@ class Runner:
         except OSError as e:
             return f"Waiting for the NAS lock, which can't be used: {e}"
         self._renewed = self.clock()
-        if not self.pipeline_lock.try_take():
-            self.nas_lock.release()
-            return "Waiting for the library's maintenance to finish"
-        return ""
+        try:
+            if self.pipeline_lock.try_take():
+                return ""
+            why = "Waiting for the library's maintenance to finish"
+        except OSError as e:
+            why = f"Waiting for the library's maintenance lock, which can't be used: {e}"
+        self.nas_lock.release()
+        return why
+
+    def has_in_hand(self, run, paths):
+        """Why the batch that is moving touches one of these, or ""."""
+        batch = run.batch
+        if not batch:
+            return ""
+        plan = self._entries(run)
+        theirs = [p for i in batch["ids"] for p in (plan[i].folder, *(m.src for m in plan[i].files))]
+        near = any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in theirs for b in paths)
+        return "its films are being put in folders" if near else ""
 
     def _still_ours(self):
         """Renews the NAS lock when it is due. False once it is lost."""
@@ -253,7 +272,7 @@ class Runner:
         return self.paths.to_disk(relay) or ""
 
     def _entries(self, run):
-        return {e.id: e for e in Plan.from_json(self._read(f"{run.id}.plan.json")).entries}
+        return {e.id: e for e in Plan.from_json(self.read(f"{run.id}.plan.json")).entries}
 
     def _hold_back(self, run, film, reason, detail):
         run.held = [h for h in run.held if h["entry"] != film.id]
@@ -313,7 +332,7 @@ class Runner:
             items += before_loss
             ours |= {b["rk"] for b in before_loss}
             trashed = sorted(self.items.trashed(section, "movie"))
-        self._write(self._before_name(run), {"at": self.clock(), "section": section, "films": [asdict(f) for f in films],
+        self.write(self._before_name(run), {"at": self.clock(), "section": section, "films": [asdict(f) for f in films],
                                              "items": items, "ours": sorted(ours), "trashed": trashed})
         have = self.store.get(SKIP_KEY) or []
         run.batch["skipped"] = [f for f in dict.fromkeys(f.folder for f in films) if f not in have]
@@ -325,7 +344,7 @@ class Runner:
         is measured against what was there then, not against the loss."""
         if run.undo is None or not run.lost:
             return [], []
-        before = self._read(f"{run.id}-{run.lost}-before.json")
+        before = self.read(f"{run.id}-{run.lost}-before.json")
         ids = {f["id"] for f in before["films"]}
         lost = [f for f in films if f.id in ids]
         places = {self.paths.to_plex(m.dst) for f in lost for m in f.files}
@@ -348,7 +367,7 @@ class Runner:
 
     def _line(self, run, **what):
         """A line of the rollback file, on the disk when this returns."""
-        path = self._path(f"{run.id}.rollback.jsonl")
+        path = self.path(f"{run.id}.rollback.jsonl")
         new = not os.path.exists(path)
         with open(path, "a") as f:
             f.write(json.dumps({**what, "batch": run.batch["tag"], "at": int(self.clock())}) + "\n")
@@ -425,7 +444,7 @@ class Runner:
 
     def _lines(self, run):
         try:
-            with open(self._path(f"{run.id}.rollback.jsonl")) as f:
+            with open(self.path(f"{run.id}.rollback.jsonl")) as f:
                 return [json.loads(line) for line in f if line.endswith("\n")]
         except FileNotFoundError:
             return []
@@ -458,11 +477,11 @@ class Runner:
         """A batch a restart cut off: the film it was at is put back, those it had not come to wait for the next
         batch, and the ones that had moved are returned. None when it had not come to moving any."""
         try:
-            films = [Entry.from_json(e) for e in self._read(self._before_name(run))["films"]]
+            films = [Entry.from_json(e) for e in self.read(self._before_name(run))["films"]]
         except FileNotFoundError:
             run.todo, run.batch = run.batch["ids"] + run.todo, None
             return None
-        self._quiet(run, self._read(self._before_name(run))["section"])
+        self._quiet(run, self.read(self._before_name(run))["section"])
         begun = [line for line in self._lines(run) if line["op"] == "mv" and line["batch"] == run.batch["tag"]]
         if begun and self._is_moved(begun[-1]["src"], begun[-1]["dst"]):
             self.record(begun[-1]["src"], begun[-1]["dst"])         # it may have stopped just before this
@@ -490,7 +509,7 @@ class Runner:
         """Plex has every item of the batch as it was, at its new place. Raises Loss."""
         if not films:
             return
-        before = self._read(self._before_name(run))
+        before = self.read(self._before_name(run))
         section = before["section"]
         if not section:
             return
@@ -617,7 +636,7 @@ class Runner:
         if run.note:
             return self._save(run)
         try:
-            before = self._read(self._before_name(run)) if run.batch else None
+            before = self.read(self._before_name(run)) if run.batch else None
         except FileNotFoundError:
             before = None
         if before:
@@ -727,7 +746,7 @@ class Runner:
         if folder not in self._made(run) or not os.path.isdir(disk):
             return
         if os.listdir(disk) == [NFO_MOVIE] and self._wrote(f"{folder}/{NFO_MOVIE}"):
-            nfo, kept = os.path.join(disk, NFO_MOVIE), self._path(f"{run.id}-nfo")
+            nfo, kept = os.path.join(disk, NFO_MOVIE), self.path(f"{run.id}-nfo")
             os.makedirs(kept, exist_ok=True)
             with open(nfo, "rb") as f, open(os.path.join(kept, f"{film.id}.nfo"), "wb") as g:
                 g.write(f.read())

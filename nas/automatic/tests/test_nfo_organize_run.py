@@ -337,6 +337,15 @@ class Gates(RunBase):
         self.assertTrue(other.try_take())
         other.release()
 
+    def test_a_lock_that_cannot_be_used_is_waited_for(self):
+        self.runner = self.make_runner(pipeline_lock=PipelineLock(os.path.join(self.tmp, "gone", "x.lock")))
+        self.start()
+        self.assertWaits("maintenance lock")
+        self.assertEqual(self.lock_state(), {})
+        self.runner = self.make_runner(nas_lock=NasLock(os.path.join(self.tmp, "gone", "nas-lock.json")))
+        self.start()
+        self.assertWaits("NAS lock")
+
     def test_takes_the_nas_lock_around_every_batch(self):
         self.start()
         seen = []

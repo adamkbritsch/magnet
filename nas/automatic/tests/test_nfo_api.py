@@ -494,7 +494,7 @@ class Startup(unittest.TestCase):
                                        will_replace=lambda paths: "a replace" if paths == [MOVIES + "/Quiet Bay (2015)"] else "",
                                        categories=lambda: [{"kind": "tv", "folders": [TV]},
                                                            {"kind": "movies", "folders": [MOVIES]}])
-        api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None,
+        api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None, organize=None,
                                     mover=types.SimpleNamespace(nfo=None, view=lambda: {"jobs": []}))
         self.jobs = []
         tmp = tempfile.mkdtemp()
@@ -643,6 +643,9 @@ class Startup(unittest.TestCase):
         moves.clear()
         api.library_move = types.SimpleNamespace(busy=lambda paths: f"library move of {paths[0]}")
         self.assertIn("library move", writer.moving([here]), "and the library mover's")
+        api.library_move = None
+        api.organize = types.SimpleNamespace(busy=lambda paths: f"organizer has {paths[0]}")
+        self.assertIn("organizer", writer.moving([here]), "and the organizer's")
 
 
 if __name__ == "__main__":
