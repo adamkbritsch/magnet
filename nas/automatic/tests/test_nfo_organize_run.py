@@ -413,9 +413,9 @@ class Gates(RunBase):
         self.page = free(movies={"selected": {"items": [{"name": f"{BAY}.mkv"}]}})
         self.assertEqual([h["reason"] for h in self.go().held], ["visionary-busy"])
 
-    def queue(self):
+    def queue(self, library="Movies"):
         """What the pipeline's watcher leaves when it finds its lock taken."""
-        open(self.pipeline + ".pending.Movies", "w").close()
+        open(f"{self.pipeline}.pending.{library}", "w").close()
 
     def free(self):
         """Whether the pipeline and the other chats could take their locks now."""
@@ -454,6 +454,23 @@ class Gates(RunBase):
         with mock.patch.object(PipelineLock, "pending", side_effect=PermissionError("not yours")):
             self.go(steps=1)
         self.assertEqual((self.run.state, self.free(), "not yours" in self.run.note), ("waiting", True, True))
+
+    def test_the_notice_names_the_libraries_and_the_way_out(self):
+        self.queue()
+        self.queue("TV_Shows")
+        self.start()
+        self.go()
+        self.assertEqual(self.attention()["organize-pipeline-pending"],
+                         "It did not start by itself for Movies and TV Shows. Start it by hand in OliveTin.")
+
+    def test_a_request_that_comes_later_gets_ten_minutes_of_its_own(self):
+        self.queue()
+        self.start()
+        self.go(steps=9)
+        self.queue("TV_Shows")
+        self.go(steps=9)
+        self.assertEqual((self.renamed, self.run.state), ([], "waiting"))
+        self.assertEqual((self.go().state, len(self.renamed)), ("done", 1))
 
     def test_only_minutes_with_the_lock_free_count(self):
         self.queue()

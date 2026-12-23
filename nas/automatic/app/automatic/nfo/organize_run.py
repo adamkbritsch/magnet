@@ -111,7 +111,7 @@ class Runner:
         self.pictures = Pictures(self.items, sleep)
         self.hold = AutoEmptyHold(plex, holds_dir, HOLDER, clock)
         self._lock, self._runs, self._renewed = threading.RLock(), {}, 0
-        self._left_free = None                  # since when the pipeline's lock has been left free for a queued run
+        self._left_free = {}                    # {queued run's flag: since when the pipeline's lock was left free for it}
         os.makedirs(data_dir, exist_ok=True)
         # Between the service and an Undo by hand. Both end with their process.
         self.serving = PipelineLock(self.path("serving.lock"))      # the service is there
@@ -290,7 +290,7 @@ class Runner:
                 if not why:
                     return ""
             else:
-                self._left_free = None
+                self._left_free = {}
                 why = "Waiting for the library's maintenance to finish"
         except OSError as e:
             why = f"Waiting for the library's maintenance lock, which can't be used: {e}"
@@ -302,16 +302,16 @@ class Runner:
         """What to wait for when a run of the pipeline queued behind its lock, or "". The pipeline looks once a minute
         whether the lock is free, and batches follow each other at once, so the lock is left alone for a while. When
         nobody took it, the organizer goes on, and a notice says so."""
-        waiting = self.pipeline_lock.pending()
-        if not waiting:
-            self._left_free = None
+        now = self.clock()
+        self._left_free = {flag: self._left_free.get(flag, now) for flag in self.pipeline_lock.pending()}
+        if not self._left_free:
             self.queued_over()
-            return ""
-        self._left_free = self._left_free or self.clock()
-        if self.clock() - self._left_free < QUEUED_S:
+        elif now - max(self._left_free.values()) < QUEUED_S:
             return "Waiting for library maintenance that queued up to have its turn"
-        attention_post(self.store, QUEUED, "Library maintenance is still waiting",
-                       f"The lock was free for it, but it did not start: {', '.join(waiting)}", self.clock)
+        else:
+            libraries = " and ".join(flag.rpartition(".")[2].replace("_", " ") for flag in self._left_free)
+            attention_post(self.store, QUEUED, "Library maintenance is still waiting",
+                           f"It did not start by itself for {libraries}. Start it by hand in OliveTin.", self.clock)
         return ""
 
     def queued_over(self):
