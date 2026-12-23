@@ -868,143 +868,251 @@ do {
           && NfoNotes.forExpect(src: "/seedbox/downloads/a", destDir: "/seedbox/downloads/b", destName: nil, hash: h) == [])
 }
 
-// MARK: - The organizer's review sheet (W7, design 7b), against a stub of the service
+// MARK: - The organizer's review sheet (W7), against a stub of the NAS service
 
 MainActor.assumeIsolated {
-    let planJSON = """
-    {"id": "p1", "made_at": "2026-12-21T20:00:00Z",
-     "films": [{"id": "f1", "title": "Film", "year": 2020, "root": "/queue/Disk2/Movies",
-                "from": "/queue/Disk2/Movies/Film.2020.1080p.mkv", "to": "/queue/Disk2/Movies/Film (2020)",
-                "action": "own_folder", "files": 3},
-               {"id": "f2", "title": "Other Film", "year": 1999, "root": "/queue/Disk2/Movies",
-                "from": "/queue/Disk2/Movies/Two Films", "to": "/queue/Disk2/Movies/Two Films/Other Film (1999)",
-                "action": "split", "files": 1}],
-     "left": [{"path": "/queue/Disk2/Movies/Thing.mkv", "why": "unknown"},
-              {"path": "/queue/Disk3/Movies/Master (2001)", "why": "visionary"}],
-     "already": {"films": 1204, "collections": 12}, "later": true}
-    """
-    let plan = try? JSONDecoder().decode(OrganizePlan.self, from: Data(planJSON.utf8))
-    check("the organizer's plan decodes from the service's JSON",
-          plan?.id == "p1" && plan?.films.map(\.id) == ["f1", "f2"] && plan?.films.first?.files == 3
-              && plan?.left.map(\.why) == ["unknown", "visionary"] && plan?.already.films == 1204,
+    func decode<T: Decodable>(_ json: String) -> T? {
+        do { return try Wire.decoder.decode(T.self, from: Data(json.utf8)) } catch { print("        \(error)"); return nil }
+    }
+    func planJSON(_ id: String, root: String = "/queue/Disk2/Movies") -> String {
+        """
+        {"id": "\(id)", "root": "\(root)", "built_at": 1800000000.5,
+         "visionary": {"on": true, "answered": true, "saved_at": null},
+         "counts": {"films_to_move": 2, "files_to_move": 3, "held": 1},
+         "left": {"film_folders": 1204, "collection_folders": 12, "listed": []},
+         "entries": [
+          {"id": "e1", "action": "move", "kind": "loose", "title": "Quiet Bay", "year": 2015, "named_from": "plex",
+           "folder": "\(root)/Quiet Bay (2015)", "join": false, "master": true,
+           "files": [{"src": "\(root)/Quiet Bay (2015).mkv", "dst": "\(root)/Quiet Bay (2015)/Quiet Bay (2015).mkv",
+                      "role": "video", "size": 10, "mtime": 1.5},
+                     {"src": "\(root)/Quiet Bay (2015).en.srt",
+                      "dst": "\(root)/Quiet Bay (2015)/Quiet Bay (2015).en.srt",
+                      "role": "sidecar", "size": 1, "mtime": 1.5}],
+           "reason": null, "detail": "", "rating_keys": ["7"]},
+          {"id": "e2", "action": "move", "kind": "several", "title": "Sky-Hook", "year": 2011, "named_from": "plex",
+           "folder": "\(root)/Box Set/Sky-Hook (2011)", "join": true, "master": false,
+           "files": [{"src": "\(root)/Box Set/Sky-Hook (2011).mkv",
+                      "dst": "\(root)/Box Set/Sky-Hook (2011)/Sky-Hook (2011).mkv",
+                      "role": "video", "size": 10, "mtime": 1.5}],
+           "reason": null, "detail": "", "rating_keys": ["8"]},
+          {"id": "e3", "action": "hold", "kind": "loose", "title": "VID_0001", "year": null, "named_from": "name",
+           "folder": "", "join": false, "master": false,
+           "files": [{"src": "\(root)/VID_0001.mkv", "dst": "", "role": "video", "size": 10, "mtime": 1.5}],
+           "reason": "unidentified", "detail": "Plex does not know this film", "rating_keys": []}]}
+        """
+    }
+    func run(_ state: String, id: String = "r1", moved: Int = 0, note: String? = nil, halt: String = "null",
+             held: String = "[]", undo: String = "null") -> OrganizeRun {
+        decode("""
+        {"id": "\(id)", "plan": "p1", "root": "/queue/Disk2/Movies", "auto": false, "state": "\(state)",
+         "note": \(note.map { "\"\($0)\"" } ?? "null"), "total": 120, "films_moved": \(moved), "batches": 3,
+         "batches_done": 1, "held": \(held), "halt": \(halt), "undo": \(undo), "started_at": 1800000000.0,
+         "finished_at": null}
+        """)!
+    }
+    let plan: OrganizePlan? = decode(planJSON("p1"))
+    check("organize plan decodes",
+          plan?.id == "p1" && plan?.root == "/queue/Disk2/Movies" && plan?.counts.filmsToMove == 2
+              && plan?.moves.map(\.id) == ["e1", "e2"] && plan?.held.map(\.id) == ["e3"]
+              && plan?.entries.first?.files.map(\.role) == ["video", "sidecar"] && plan?.entries[1].join == true
+              && plan?.held.first?.year == nil,
           "\(String(describing: plan))")
-    let runJSON = """
-    {"run": "r1", "state": "stopped", "done": 50, "total": 120,
-     "stopped_at": {"title": "Film (2020)", "reason": "its poster is gone"}, "can_undo": true}
+    guard let plan, let second: OrganizePlan = decode(planJSON("p2", root: "/queue/Disk3/movies-automated")) else { return }
+    let overviewJSON = """
+    {"auto": false, "run": null, "last": null,
+     "libraries": [{"root": "/queue/Disk2/Movies", "state": "offered", "plan": "p1", "moves": 2, "held": 1},
+                   {"root": "/queue/Media/Movies", "state": "organized", "plan": null, "moves": 0, "held": 0}]}
     """
-    let stopped = try? JSONDecoder().decode(OrganizeRun.self, from: Data(runJSON.utf8))
-    check("a run decodes, stopped with its reason",
-          stopped == OrganizeRun(run: "r1", state: "stopped", done: 50, total: 120, why: nil,
-                                 stoppedAt: .init(title: "Film (2020)", reason: "its poster is gone"), canUndo: true),
-          "\(String(describing: stopped))")
-    guard let plan else { return }
+    let overview: OrganizeOverview? = decode(overviewJSON)
+    check("the overview decodes, with the plans it offers", overview?.offered == ["p1"], "\(String(describing: overview))")
 
     // The words.
-    check("the sheet's title counts the movies",
-          OrganizeText.title(plan) == "2 movies need their own folders"
-              && OrganizeText.title(OrganizePlan(id: "x", films: [plan.films[0]], left: [], already: plan.already))
-                  == "1 movie needs its own folder")
-    check("a film says where it goes, from its Movies folder",
-          OrganizeText.name(plan.films[0]) == "Film (2020)"
-              && OrganizeText.route(plan.films[0]) == "Movies \u{203A} Film.2020.1080p.mkv  \u{2192}  Movies \u{203A} Film (2020)"
-              && OrganizeText.route(plan.films[1])
-                  == "Movies \u{203A} Two Films  \u{2192}  Movies \u{203A} Two Films \u{203A} Other Film (1999)")
-    check("what is left alone says why",
-          plan.left.map(OrganizeText.why) == ["Can\u{2019}t tell which film this is", "A Visionary master"]
-              && OrganizeText.why(.init(path: "/queue/Disk2/Movies/x", why: "skip")) == "On the skip list"
-              && OrganizeText.shown(plan.left[0].path) == "Disk2 \u{203A} Movies \u{203A} Thing.mkv")
-    check("what is already in order is counted",
-          OrganizeText.already(plan.already)
-              == "1,204 films already in their own folders and 12 collection folders stay as they are.")
-    func run(_ state: String, _ done: Int, stop: OrganizeRun.Stop? = nil) -> OrganizeRun {
-        OrganizeRun(run: "r1", state: state, done: done, total: 120, why: nil, stoppedAt: stop, canUndo: true)
-    }
-    check("progress says where the run is",
-          OrganizeText.progress(run("running", 50)) == "Moving 50 of 120 films"
-              && OrganizeText.progress(run("paused", 50)) == "Paused while Plex is playing: 50 of 120 moved"
-              && OrganizeText.progress(run("stopped", 50, stop: .init(title: "Film (2020)", reason: "its poster is gone")))
-                  == "Stopped after 50 of 120: Plex lost track of Film (2020) (its poster is gone). Nothing more moves."
-              && OrganizeText.progress(run("done", 120)) == "Done: all 120 films are in their own folders."
-              && OrganizeText.progress(run("undoing", 50)) == "Putting everything back"
-              && OrganizeText.progress(run("undone", 0)) == "Undone: everything is back where it was.")
+    let halted = run("halted", moved: 50, halt: """
+        {"film": "Quiet Bay (2015)", "reason": "lost", "detail": "Plex has no poster for it any more"}
+        """)
+    check("a run says where it is",
+          OrganizeText.state(run("queued")) == "Starting"
+              && OrganizeText.state(run("waiting", moved: 50, note: "Waiting while Plex is playing"))
+                  == "Waiting while Plex is playing. 50 of 120 films moved."
+              && OrganizeText.state(run("moving", moved: 50)) == "Moving films: 50 of 120 moved."
+              && OrganizeText.state(run("checking", moved: 50)) == "Checking them in Plex: 50 of 120 moved."
+              && OrganizeText.state(run("done", moved: 120)) == "Done. 120 films are in their own folders."
+              && OrganizeText.state(run("done", moved: 1)) == "Done. 1 film is in its own folder."
+              && OrganizeText.state(halted)
+                  == "Stopped after 50 of 120 films. Quiet Bay (2015): Plex has no poster for it any more."
+              && OrganizeText.state(run("halted", halt: #"{"film": "", "reason": "stopped", "detail": ""}"#))
+                  == "Stopped after 0 of 120 films."
+              && OrganizeText.state(run("halted", moved: 50, halt: #"{"film": "", "reason": "plex", "detail": "no answer"}"#,
+                                        undo: #"{"put_back": 9, "left": [], "folders_removed": [], "folders_left": []}"#))
+                  == "Undo stopped. No answer."
+              && OrganizeText.state(run("done")) == "Done. Nothing was moved."
+              && OrganizeText.state(run("undoing", moved: 50)) == "Putting the films back."
+              && OrganizeText.state(run("undone", moved: 50, undo: """
+                  {"put_back": 50, "left": [], "folders_removed": [], "folders_left": []}
+                  """)) == "Undone. The films are back where they were."
+              && OrganizeText.state(run("undone", moved: 50, undo: """
+                  {"put_back": 49, "left": [{"path": "/queue/Disk2/Movies/a.mkv", "why": "it is no longer there"}],
+                   "folders_removed": [], "folders_left": []}
+                  """)) == "Undone, except for what is listed here.",
+          OrganizeText.state(halted))
+    check("what a run or its Undo left is listed with why",
+          OrganizeText.left(run("done", held: """
+              [{"entry": "e1", "title": "Quiet Bay (2015)", "reason": "changed", "detail": "it changed since the plan"}]
+              """)) == ["Quiet Bay (2015): it changed since the plan"]
+              && OrganizeText.left(run("undone", undo: """
+                  {"put_back": 1, "left": [{"path": "/queue/Disk2/Movies/a.mkv", "why": "it is no longer there"}],
+                   "folders_removed": [], "folders_left": [{"path": "/queue/Disk2/Movies/B (2001)", "why": "something else is in it"}]}
+                  """)) == ["a.mkv: it is no longer there", "B (2001): something else is in it"])
+    check("a film's row names its new folder, below its library",
+          OrganizeText.folder(plan.entries[0], in: plan) == "Quiet Bay (2015)"
+              && OrganizeText.folder(plan.entries[1], in: plan) == "Box Set \u{203A} Sky-Hook (2011)"
+              && OrganizeText.library(plan) == "Movies on Disk2"
+              && OrganizeText.name(plan.entries[2]) == "VID_0001")
+    check("a master entry decodes and its row is marked",
+          plan.entries[0].master && OrganizeText.mark(plan.entries[0]) == "Visionary master"
+              && OrganizeText.mark(plan.entries[1]) == nil)
+    check("the button counts the ticked films",
+          OrganizeText.confirm(2) == "Organize 2 Films" && OrganizeText.confirm(1) == "Organize 1 Film"
+              && OrganizeText.confirm(0) == "Leave Them All")
+    let states = ["queued", "waiting", "moving", "checking", "done", "halted", "undoing", "undone"]
+    check("undo shows only for a done or halted run",
+          states.filter { run($0, moved: 1).canUndo } == ["done", "halted"] && !run("done").canUndo
+              && states.filter { run($0).going } == ["queued", "waiting", "moving", "checking", "undoing"])
 
-    // The review, step by step, against a stub of the service.
+    // The review, step by step.
     final class Stub {
-        var plans: [OrganizePlan] = [], approvals: [String?] = [], runs: [OrganizeRun] = []
-        var approved: [String] = [], undone: [String] = [], runAsked = 0, noRun = true
+        var overviews: [OrganizeOverview] = [], plans: [String: OrganizePlan] = [:], runs: [OrganizeRun] = []
+        var approved: [String] = [], excluded: [[String]] = [], undone: [String] = []
+        var answer: Result<String?, Error> = .success("r1"), down = false
     }
-    func service(_ s: Stub) -> OrganizeService {
-        OrganizeService(
-            plan: { s.plans.removeFirst() },
-            approve: { id in s.approved.append(id); return s.approvals.removeFirst() },
-            run: {
-                s.runAsked += 1
-                if s.noRun { throw FileTags.Refusal(message: "no run yet") }
-                return s.runs.count > 1 ? s.runs.removeFirst() : s.runs[0]
+    struct Refusal: LocalizedError { let errorDescription: String? }
+    func next<T>(_ list: inout [T]) -> T { list.count > 1 ? list.removeFirst() : list[0] }
+    @MainActor func use(_ s: Stub) {
+        OrganizeReview.service = OrganizeService(
+            overview: {
+                if s.down { throw Refusal(errorDescription: "Cannot reach the NAS") }
+                return next(&s.overviews)
             },
+            plan: { id in
+                guard let p = s.plans[id] else { throw Refusal(errorDescription: "no such plan") }
+                return p
+            },
+            approve: { id, exclude in
+                s.approved.append(id)
+                s.excluded.append(exclude)
+                try? await Task.sleep(for: .milliseconds(10))
+                return try s.answer.get()
+            },
+            run: { _ in next(&s.runs) },
             undo: { id in s.undone.append(id) })
     }
-    final class Seen { var opened: OrganizeReview.Phase?, approvedPhase: OrganizeReview.Phase?, ended: OrganizeReview.Phase?
-                       var staleNote: String?, stalePhase: OrganizeReview.Phase?, going: OrganizeReview.Phase?
-                       var undoEnd: OrganizeReview.Phase?, twice = 0, done = false }
-    let seen = Seen()
-    let a = Stub(), b = Stub(), c = Stub(), d = Stub(), e = Stub()
-    var newer = plan.films
-    newer.removeLast()
-    let plan2 = OrganizePlan(id: "p2", films: newer, left: [], already: plan.already)
-    a.plans = [plan]; a.approvals = ["r1"]; a.runs = [run("running", 50), run("running", 100), run("done", 120)]
-    b.plans = [plan, plan2]; b.approvals = [nil]
-    c.noRun = false; c.runs = [run("paused", 30)]
-    d.noRun = false; d.runs = [run("stopped", 50, stop: .init(title: "Film (2020)", reason: "its poster is gone")),
-                               run("undoing", 20), run("undone", 0)]
-    e.plans = [plan]; e.approvals = ["r1"]; e.runs = [run("done", 120)]
-    Task { @MainActor in
-        let ra = OrganizeReview(service: service(a), every: 0.02)
-        await ra.open()
-        seen.opened = ra.phase
-        await ra.approve()
-        a.noRun = false
-        seen.approvedPhase = ra.phase
-        for _ in 0..<100 where ra.phase != .run(run("done", 120)) { try? await Task.sleep(for: .milliseconds(20)) }
-        seen.ended = ra.phase
-        let rb = OrganizeReview(service: service(b), every: 0.02)
-        await rb.open()
-        await rb.approve()
-        seen.staleNote = rb.note
-        seen.stalePhase = rb.phase
-        let rc = OrganizeReview(service: service(c), every: 0.02)
-        await rc.open()
-        seen.going = rc.phase
-        rc.close()
-        let rd = OrganizeReview(service: service(d), every: 0.02)
-        await rd.open()
-        await rd.undo()
-        for _ in 0..<100 where rd.phase != .run(run("undone", 0)) { try? await Task.sleep(for: .milliseconds(20)) }
-        seen.undoEnd = rd.phase
-        let re = OrganizeReview(service: service(e), every: 0.02)
-        await re.open()
-        async let one: Void = re.approve()
-        async let two: Void = re.approve()
-        _ = await (one, two)
-        seen.twice = e.approved.count
-        re.close()
-        seen.done = true
+    func over(_ plans: [OrganizePlan], run: OrganizeRun? = nil, last: OrganizeRun? = nil) -> OrganizeOverview {
+        OrganizeOverview(libraries: plans.map { .init(root: $0.root, state: "offered", plan: $0.id, moves: 2, held: 1) },
+                         run: run, last: last)
     }
-    let deadline = Date().addingTimeInterval(10)
-    while !seen.done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    check("the sheet opens on the plan when nothing is running", seen.opened == .plan(plan), "\(String(describing: seen.opened))")
-    check("Approve sends the plan's id and shows the run", a.approved == ["p1"]
-              && { if case .run(let r) = seen.approvedPhase { return r.run == "r1" && r.total == 2 } else { return false } }(),
-          "\(String(describing: seen.approvedPhase))")
-    check("the run is followed until it is done", seen.ended == .run(run("done", 120)), "\(String(describing: seen.ended))")
-    check("a stale plan is made again, saying so",
-          seen.stalePhase == .plan(plan2) && seen.staleNote == "The library changed since that plan was made. This is the new one.",
-          "\(String(describing: seen.stalePhase)) \(seen.staleNote ?? "nil")")
-    check("a run still going is shown when the sheet opens", seen.going == .run(run("paused", 30)),
-          "\(String(describing: seen.going))")
-    check("Undo after a stop puts them back, followed to the end",
-          d.undone == ["r1"] && seen.undoEnd == .run(run("undone", 0)), "\(String(describing: seen.undoEnd))")
-    check("Approve pressed twice sends once", seen.twice == 1, "\(seen.twice)")
+    @MainActor func settle(_ r: OrganizeReview, _ until: () -> Bool) async {
+        for _ in 0..<150 where !until() { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+    var done = false
+    Task { @MainActor in
+        OrganizeReview.service = nil
+        let none = OrganizeReview(every: 0.02)
+        await none.open()
+        check("no service: open does nothing", !none.showing && none.plans.isEmpty)
+
+        let a = Stub()
+        a.overviews = [over([plan, second]), over([second], last: run("done", moved: 1))]
+        a.plans = ["p1": plan, "p2": second]
+        a.runs = [run("moving", moved: 0), run("checking", moved: 1), run("done", moved: 1)]
+        use(a)
+        let ra = OrganizeReview(every: 0.02)
+        await ra.open()
+        check("the sheet shows every offered library, all ticked",
+              ra.showing && ra.plans.map(\.id) == ["p1", "p2"] && ra.run == nil && ra.ticked(plan) == 2
+                  && ra.isTicked(plan.entries[0], in: plan))
+        ra.toggle(plan.entries[2], in: plan)
+        check("held entries are listed and never tickable",
+              plan.held.map(\.detail) == ["Plex does not know this film"] && !ra.isTicked(plan.entries[2], in: plan)
+                  && ra.ticked(plan) == 2)
+        ra.toggle(plan.entries[1], in: plan)
+        ra.toggle(second.entries[0], in: second)
+        ra.toggle(second.entries[0], in: second)
+        check("a tick is one library's own", ra.ticked(plan) == 1 && ra.ticked(second) == 2)
+        async let one: Void = ra.approve(plan)
+        async let two: Void = ra.approve(plan)
+        _ = await (one, two)
+        check("unticked entries go as exclude, once", a.approved == ["p1"] && a.excluded == [["e2"]],
+              "\(a.approved) \(a.excluded)")
+        check("the run is followed, and nothing else can be approved meanwhile",
+              ra.run?.going == true && ra.plans.isEmpty, "\(String(describing: ra.run))")
+        await settle(ra) { ra.run?.state == "done" && !ra.plans.isEmpty }
+        check("when it is done, the next library is offered", ra.run?.state == "done" && ra.plans.map(\.id) == ["p2"],
+              "\(String(describing: ra.run)) \(ra.plans.map(\.id))")
+
+        let b = Stub()
+        b.overviews = [over([plan]), over([second])]
+        b.plans = ["p1": plan, "p2": second]
+        b.answer = .failure(Refusal(errorDescription: "there is a newer plan for that library"))
+        use(b)
+        let rb = OrganizeReview(every: 0.02)
+        await rb.open()
+        await rb.approve(plan)
+        check("a refused approval says why and shows what is offered now",
+              rb.error == "there is a newer plan for that library" && rb.plans.map(\.id) == ["p2"] && rb.run == nil,
+              "\(rb.error ?? "nil") \(rb.plans.map(\.id))")
+
+        let c = Stub()
+        c.overviews = [over([plan]), over([])]
+        c.plans = ["p1": plan]
+        c.answer = .success(nil)
+        use(c)
+        let rc = OrganizeReview(every: 0.02)
+        await rc.open()
+        for e in plan.moves { rc.toggle(e, in: plan) }
+        await rc.approve(plan)
+        check("leaving them all sends every film as exclude and starts nothing",
+              c.excluded == [["e1", "e2"]] && rc.run == nil && rc.plans.isEmpty && rc.error == nil)
+
+        let d = Stub()
+        d.overviews = [over([plan], last: halted), over([plan], last: run("undone"))]
+        d.plans = ["p1": plan]
+        d.runs = [run("undoing"), run("undone")]
+        use(d)
+        let rd = OrganizeReview(every: 0.02)
+        await rd.open()
+        check("a run that stopped is shown above what is offered", rd.run == halted && rd.plans.map(\.id) == ["p1"])
+        await rd.undo()
+        check("Undo is asked for once and followed", d.undone == ["r1"] && rd.run?.state == "undoing" && rd.plans.isEmpty)
+        await rd.undo()
+        await settle(rd) { rd.run?.state == "undone" && !rd.plans.isEmpty }
+        check("an Undo is followed to its end", d.undone == ["r1"] && rd.run?.state == "undone",
+              "\(String(describing: rd.run))")
+        rd.showing = false
+        await rd.open()
+        check("an old Undo is not shown again", rd.run == nil && rd.plans.map(\.id) == ["p1"])
+
+        let e = Stub()
+        e.overviews = [over([], run: run("moving", moved: 3))]
+        e.runs = [run("moving", moved: 3)]
+        use(e)
+        let re = OrganizeReview(every: 0.02)
+        await re.open()
+        check("a run that is going is shown when the sheet opens", re.run?.filmsMoved == 3 && re.following)
+        re.close()
+        check("closing stops asking the NAS", !re.following && !re.showing)
+
+        let f = Stub()
+        f.down = true
+        use(f)
+        let rf = OrganizeReview(every: 0.02)
+        await rf.open()
+        check("a NAS that is away is said in the sheet", rf.showing && rf.error == "Cannot reach the NAS" && !rf.loading)
+        OrganizeReview.service = nil
+        done = true
+    }
+    let deadline = Date().addingTimeInterval(20)
+    while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check("the review's steps all ran", done)
 }
 
 // The upload guard's question, "is the NAS's own .nfo there?": only the relay's 404 is
