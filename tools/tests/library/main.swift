@@ -20,6 +20,7 @@ await departuresTests()
 await storageTests()
 await activityTests()
 await aiSettingsTests()
+await leaveTests()
 
 let hints = allTexts.filter { $0.range(of: "come back|bring|link", options: [.regularExpression, .caseInsensitive]) != nil }
 check("no text says that a title can come back", !allTexts.isEmpty && hints.isEmpty, hints.joined(separator: " | "))
