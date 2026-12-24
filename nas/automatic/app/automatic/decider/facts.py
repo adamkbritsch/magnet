@@ -33,7 +33,7 @@ class Unit:
     number: int | None          # how sure a comeback is
     bytes: int
     links: tuple                # nfo.doc.Link, those that cover it and aren't abandoned
-    made: bool                  # made here, so no link brings it back
+    made: bool                  # made here: once it is deleted, it has to be made again
     covered: bool               # every file of it has a link
     best: bool = False          # a 2160p remux with HDR or Dolby Vision: the hardest copy to replace
     bar: int = 90               # the number it needs to leave
