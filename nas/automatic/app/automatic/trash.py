@@ -6,7 +6,8 @@ with his yes to a line, or without one at its stage "auto" only. A yes covers wh
 title with its exact files, so it carries the question's own checksum; when anything has changed since, it is asked again.
 The library mover does the moving (streams first, its journal, its way back), and may wait for hours. As long as it has begun
 with none of a title's folders, that yes can be taken back. What is deleted is the list from that yes.
-Whatever isn't as it was stops the thirty days for that title, and it waits for the owner.
+Whatever isn't as it was stops the thirty days for that title, and it waits for the owner. The thirty days are days in which the
+service ran, for only then could he have it put back.
 """
 import hashlib
 import json
@@ -23,8 +24,9 @@ from .nfo.release import is_visionary_master
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import attention_clear, attention_post
 
-ITEMS_KEY, ID_KEY, DEPARTED_KEY, HOME_KEY = "trash.items", "trash.id", "trash.departed", "trash.home"
+ITEMS_KEY, ID_KEY, DEPARTED_KEY, HOME_KEY, LOOK_KEY = "trash.items", "trash.id", "trash.departed", "trash.home", "trash.ticked"
 DAYS, DAY = 30, 86400
+SANE, PAUSE_S = 1577836800, 3600        # the start of 2020: a clock before that was never set. PAUSE_S: longer between two looks is time off
 HOME_DAYS = 56                  # how long a no keeps a title (decider/week.py): after that nobody needs to know that it came home
 DEPARTED = 500                  # titles that have left, as many as are remembered
 TOLD_S = 2 * DAY                # how long a move into it that didn't work is shown
@@ -33,6 +35,24 @@ OWN_UPSCALE = "This is your own upscale. Once it's deleted, it has to be made ag
 TWO_TRACKS = "One of its subtitle files holds more than one language. After Put Back, Plex may show only one of them."
 NO_STOP = "it can't be stopped any more: once it is in the Trash, use Put Back there"
 NOT_WAITING = "nothing of it waits for the Trash"
+
+
+@contextmanager
+def later(store, key, now):
+    """For dates that only count time in which the service ran and its clock was set; to be asked at every look. It gives a function (a date,
+    the whole time that led to it) -> that date now, or None while the clock isn't set: then nothing is due. The dates go on by what lies
+    between two looks when that is more than an hour, or when there was no clock in between. A clock that goes back makes none earlier.
+    A date from an unset clock has its whole time from now, and so has one that was over before the first look there ever was.
+    The look is written down last, when the dates are: after a cut they are later still, and never too early."""
+    last = store.get(key) or {}
+    if now < SANE:
+        yield None
+        return store.put(key, {**last, "set": False})
+    off = max(now - last.get("at", now), 0)
+    if off <= PAUSE_S and last.get("set", True):
+        off = 0
+    yield lambda date, whole: now + whole if date < SANE or date <= now and "at" not in last else date + off
+    store.put(key, {"at": now, "set": True})
 
 
 class Trash:
@@ -255,6 +275,8 @@ class Trash:
 
     def tick(self):
         with self._lock:
+            with later(self.store, LOOK_KEY, self.clock()) as date:
+                self._put_off(date)
             if self.store.get(DEPARTED_KEY) is None:    # what was in it before there was this list
                 self.store.put(DEPARTED_KEY, [])
                 for item in [i for i in self._items if i["folder"]]:
@@ -264,7 +286,7 @@ class Trash:
                     self._follow(item)
                 elif item["state"] == "not moved" and self.clock() - item["at"] > TOLD_S:
                     self._drop(item)
-                elif item["state"] == "in" and self.clock() >= item["until"]:
+                elif item["state"] == "in" and date and self.clock() >= item["until"]:
                     item["state"] = "deleting"
             self._save()
             for h in self.store.get(HOME_KEY) or []:
@@ -273,6 +295,15 @@ class Trash:
             due = [i for i in self._items if i["state"] == "deleting"]
         for item in due:
             self._delete(item)
+
+    def _put_off(self, date):
+        """Every date here, as later() has it now."""
+        for item in self._items if date else ():
+            if item["until"]:
+                item.update(until=date(item["until"], DAYS * DAY), at=self.clock() if item["until"] < SANE else item["at"])
+        self._save()
+        if date:
+            self.store.update(HOME_KEY, lambda had: [{**h, "until": date(h["until"], HOME_DAYS * DAY)} for h in had or []])
 
     def _follow(self, item):
         """What became of its move."""
@@ -313,7 +344,7 @@ class Trash:
             return self._stop(item, f"{other} is not as it was when it left for the Trash")
         item["list"] = now
         self._said(f"{folder}: in the Trash for {DAYS} days")
-        self._told(item, f"in the Trash until {self._day(item['until'])}")
+        self._told(item, f"in the Trash until {self._day(item['until'])}" if item["until"] >= SANE else f"in the Trash for {DAYS} days")
 
     # -- what has left ---------------------------------------------------------------------
     def _departs(self, item):
@@ -486,7 +517,8 @@ def _question(do, title, lists):
 
 
 def _seen(item):
-    """why: what is the matter with it now. by and reason: who let it go, and why."""
-    return {**{k: item[k] for k in ("title", "from", "folder", "state", "at", "until", "why")},
+    """why: what is the matter with it now. by and reason: who let it go, and why. until: None as long as nobody knows the day."""
+    return {**{k: item[k] for k in ("title", "from", "folder", "state", "at", "why")},
+            "until": item["until"] if (item["until"] or 0) >= SANE else None,
             "by": item.get("by", "you"), "reason": item.get("reason", ""),
             "files": len(item["list"]), "bytes": _bytes(item["list"])}

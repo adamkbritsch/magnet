@@ -66,6 +66,12 @@ class Base(unittest.TestCase):
     def make(self):
         return Week(self.store, OwnerClock("", lambda: self.now), self.offload, self.fresh, lambda: self.stage, self.said.append)
 
+    def runs(self, seconds):
+        """So long the service runs, with a look every minute."""
+        self.now += seconds
+        for key in ("trash.ticked", "decider.week_ticked"):
+            self.store.put(key, {"at": self.now, "set": True})
+
     def fresh(self):
         self.looks += 1
         if self.titles is None:
@@ -197,7 +203,7 @@ class Yes(Base):
         self.put("Quiet Bay")
         with self.assertRaisesRegex(Conflict, "nothing leaves"):
             self.yes()
-        self.now += 9 * DAY
+        self.runs(9 * DAY)
         self.week.tick()
         self.assertEqual(self.offload.asked, [])
 
@@ -218,14 +224,14 @@ class Yes(Base):
 
     def test_a_rule_that_speaks_only_now_is_shown_and_his_second_yes_goes_through(self):
         self.put("Quiet Bay")
-        self.now += 2 * DAY
+        self.runs(2 * DAY)
         self.change("Quiet Bay", others_last=self.now - DAY, last=self.now - DAY)
         with self.assertRaisesRegex(Conflict, "^someone else in the house played it lately$"):
             self.yes()
         row = self.row()
         self.assertEqual((self.offload.asked, row["state"], row["codes"], row["early"], row["said"]),
                          ([], "listed", ["others_90"], True, "someone else in the house played it lately"))
-        self.now += DAY + 60
+        self.runs(DAY + 60)
         self.week.tick()
         self.assertEqual((self.row()["state"], self.row()["said"]), ("listed", row["said"]), "it waits for his second yes, with the same words")
         self.assertEqual(self.yes()["state"], "agreed")
@@ -266,7 +272,7 @@ class Yes(Base):
         self.change("Old Harbour", others_last=NOW, last=NOW)
         with self.assertRaises(Conflict):
             self.yes()
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual((self.states(), self.offload.asked), ({"Quiet Bay": "off", "Old Harbour": "off"}, []))
 
@@ -380,14 +386,14 @@ class Yes(Base):
         self.week.take_back(self.row()["id"])
         self.assertEqual(self.store.tags(), before)
         for _ in range(3):
-            self.now += WEEK_S
+            self.runs(WEEK_S)
             self.week.tick()
         self.assertEqual((len(self.offload.asked), self.offload.jobs[self.row()["folder"]]["state"]), (1, "cancelled"), "only his yes")
 
     def test_a_yes_taken_back_does_not_go_by_itself_a_minute_later(self):
         self.stage = "auto"
         self.put("Quiet Bay")
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.week.take_back(self.row()["id"])
         self.week.tick()
@@ -399,7 +405,7 @@ class Yes(Base):
         self.assertEqual(self.yes()["yes"], "you")
         self.assertEqual(self.week.take_back(self.row()["id"])["yes"], "")
         self.change("Quiet Bay", others_last=NOW, last=NOW)
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual((self.row()["state"], len(self.offload.asked)), ("off", 1), "the rules count again")
 
@@ -461,12 +467,12 @@ class HandedOver(Base):
     def test_one_that_is_no_longer_there_is_not_asked_for_again(self):
         self.stage = "auto"
         self.put("Quiet Bay")
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual(self.row()["state"], "going")
         self.offload.jobs = {}                          # put back, before this list looked again
         for _ in range(3):
-            self.now += WEEK_S
+            self.runs(WEEK_S)
             self.week.tick()
         self.assertEqual((len(self.offload.asked), self.row()["state"], self.row()["said"]), (1, "off", "it isn't in the Trash any more"))
 
@@ -478,14 +484,14 @@ class No(Base):
         facts, around = self.fresh()
         self.assertEqual([r.code for r in why(facts.titles["plex://Quiet Bay"], around, "A")], ["tag"], "it gives way to nothing")
         self.assertEqual([t["reason"] for t in self.store.tags()], ["no"])
-        self.now += 57 * DAY
+        self.runs(57 * DAY)
         facts, around = self.fresh()
         self.assertEqual(why(facts.titles["plex://Quiet Bay"], around), [], "for 8 weeks")
 
     def test_a_no_for_good(self):
         self.put("Quiet Bay")
         self.week.off(self.row()["id"], forever=True)
-        self.now += 900 * DAY
+        self.runs(900 * DAY)
         facts, around = self.fresh()
         self.assertEqual([r.code for r in why(facts.titles["plex://Quiet Bay"], around)], ["tag"])
 
@@ -552,7 +558,7 @@ class MayItLeave(Base):
     def test_auto_never_agrees_by_itself(self):
         self.stage = "auto"
         self.ask()
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual((self.offload.asked, self.row("Old Harbour")["state"]), ([], "off"))
         self.assertEqual(self.store.tags()[0]["ended"], None, "no answer: it stays")
@@ -736,7 +742,7 @@ class ByHand(Base):
 class ByItself(Base):
     def test_in_ask_a_list_nobody_answered_is_dropped(self):
         self.put("Quiet Bay")
-        self.now += WEEK_S - 60
+        self.runs(WEEK_S - 60)
         self.week.tick()
         self.assertEqual(self.row()["state"], "listed")
         self.now += 120
@@ -751,7 +757,7 @@ class ByItself(Base):
             self.yes()
         self.store.play_add(self.now + 5, guid="plex://Example Film")
         titles, self.titles, self.looks, self.said[:] = self.titles, None, 0, []
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         for looks in (1, 2):
             self.week.tick()
             self.assertEqual((self.looks, self.said), (looks, ["decider: the week's list waits: Plex gave no answer"]), "once a minute, and said once")
@@ -765,7 +771,7 @@ class ByItself(Base):
     def test_auto_waits_its_week_and_names_no_title(self):
         self.stage = "auto"
         self.put("Quiet Bay")
-        self.now += WEEK_S - 60
+        self.runs(WEEK_S - 60)
         self.week.tick()
         self.assertEqual(self.offload.asked, [])
         self.now += 120
@@ -776,7 +782,7 @@ class ByItself(Base):
     def test_auto_lets_an_early_one_go_after_a_day(self):
         self.stage = "auto"
         self.put("Quiet Bay", waits="C")
-        self.now += EARLY_S - 60
+        self.runs(EARLY_S - 60)
         self.week.tick()
         self.assertEqual(self.offload.asked, [], "he has a day for his no")
         self.now += 120
@@ -789,14 +795,14 @@ class ByItself(Base):
         self.store.tag_put("plex://Quiet Bay", "watching", "2027-01-01", "2099-01-01", "magnet")
         self.change("Old Harbour", pool=False)
         self.change("Example Film", own_last=self.now, last=self.now)
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual((self.offload.asked, set(self.states().values())), ([], {"off"}))
 
     def test_nothing_goes_by_itself_while_nothing_is_known(self):
         self.stage = "auto"
         self.put("Quiet Bay")
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         titles, self.titles = self.titles, None
         self.week.tick()
         self.assertEqual((self.offload.asked, self.row()["state"]), ([], "listed"))
@@ -808,7 +814,7 @@ class ByItself(Base):
         self.stage = "auto"
         self.put("Quiet Bay")
         folder = self.row()["folder"]
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.offload.files[folder] = [{"path": folder + "/b.mkv", "size": 40 * GB}]
         self.week.tick()
         self.assertEqual((self.offload.jobs, self.row()["state"], self.row()["due"]), ({}, "listed", self.now + WEEK_S))
@@ -821,7 +827,7 @@ class ByItself(Base):
         self.change("Quiet Bay", units={"x": Unit(**{**unit.__dict__, "links": links})})
         self.week.tick()
         self.assertEqual(self.row()["state"], "listed", "it is looked at once a day")
-        self.now += DAY + 1
+        self.runs(DAY + 1)
         self.week.tick()
         self.assertEqual((self.row()["state"], self.row()["said"]), ("off", "its links lost more than half of the people who share them"))
 
@@ -838,27 +844,27 @@ class ByItself(Base):
         for name, gb in (("Quiet Bay", 300), ("Old Harbour", 250), ("Example Film", 150)):
             self.sized(name, gb)
         self.put("Quiet Bay", "Old Harbour", "Example Film")
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual(self.states(), {"Quiet Bay": "agreed", "Old Harbour": "listed", "Example Film": "agreed"}, "500 GB a week")
         self.assertEqual(self.week.spent(), (450 * GB, 2))
         self.assertEqual(self.yes("Old Harbour")["state"], "agreed", "his own yes isn't held up by it")
         self.assertEqual(self.week.spent(), (700 * GB, 3), "and it counts")
-        self.now += 8 * DAY
+        self.runs(8 * DAY)
         self.assertEqual(self.week.spent(), (0, 0))
 
     def test_what_makes_room_for_something_that_waits_is_not_counted(self):
         self.stage = "auto"
         self.sized("Quiet Bay", 600)
         self.put("Quiet Bay", waits="A")
-        self.now += EARLY_S + 60
+        self.runs(EARLY_S + 60)
         self.week.tick()
         self.assertEqual((self.row()["state"], self.week.spent()), ("agreed", (0, 0)))
 
     def test_one_that_leaves_by_itself_is_the_weeks(self):
         self.stage = "auto"
         self.put("Quiet Bay")
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual([(b["by"], b["why"]) for b in self.offload.asked], [("week", "It is long finished.")])
 
@@ -868,18 +874,18 @@ class ByItself(Base):
             folder = self.titles["plex://" + name].folder
             self.offload.files[folder] = [{"path": f"{f}/a.mkv", "size": GB} for f in (folder, folder.replace("Disk1", "Disk2"))]
         self.put("Quiet Bay", "Old Harbour", waits="B")
-        self.now += EARLY_S + 60
+        self.runs(EARLY_S + 60)
         self.week.tick()
         self.assertEqual((self.offload.asked, self.states()), ([], {"Quiet Bay": "listed", "Old Harbour": "listed"}))
         self.assertEqual(self.yes()["state"], "agreed")
-        self.now += WEEK_S
+        self.runs(WEEK_S)
         self.week.tick()
         self.assertEqual((len(self.offload.asked), self.row("Old Harbour")["state"], self.row("Old Harbour")["said"]), (1, "off", "nobody answered in time"))
 
     def test_switched_off_while_plex_is_asked(self):
         self.stage = "auto"
         self.put("Quiet Bay")
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         fresh = self.week.fresh
 
         def off_meanwhile():
@@ -904,7 +910,8 @@ class ByItself(Base):
         self.looks = 0
         self.week.tick()
         self.stage = "auto"
-        self.now += EARLY_S + 60
+        self.week.tick()
+        self.runs(EARLY_S + 60)
         self.week.tick()
         self.assertEqual(self.states(), {"Quiet Bay": "off", "Old Harbour": "agreed", "Example Film": "off"}, "what the AI had listed is over")
         self.assertEqual([b["folder"] for b in self.offload.asked], [self.titles["plex://Old Harbour"].folder])
@@ -917,6 +924,87 @@ class ByItself(Base):
             self.assertEqual((self.row(name)["state"], len(self.offload.asked)), ("listed", n - 1), "it waits for his yes")
             self.assertEqual(self.yes(name)["state"], "agreed")
             self.assertEqual((len(self.offload.asked), self.offload.asked[-1]["by"]), (n, "you"))
+
+    def test_the_switch_to_auto_starts_the_week_anew(self):
+        """On paper nothing could go, so nobody had a reason to say no."""
+        for before in ("paper", "ask"):
+            for waits, whole in (("", WEEK_S), ("C", EARLY_S)):
+                with self.subTest(before + waits):
+                    self.setUp()
+                    self.stage = before
+                    self.put("Quiet Bay", waits=waits)
+                    self.week.tick()
+                    self.runs(6 * DAY)
+                    self.stage = "auto"
+                    self.assertEqual(self.week.view()["leaving"][0]["due"], self.now + whole, "and he reads the new day at once")
+                    self.week.tick()
+                    self.runs(whole - 60)
+                    self.week = self.make()
+                    self.week.tick()
+                    self.assertEqual((self.row()["state"], self.offload.asked), ("listed", []))
+                    self.runs(120)
+                    self.week.tick()
+                    self.assertEqual(self.row()["state"], "agreed")
+
+    def test_each_switch_to_auto_counts(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.runs(6 * DAY)
+        self.week.tick()
+        self.stage = "ask"
+        self.week.tick()
+        self.stage = "auto"
+        self.week.tick()
+        self.assertEqual(self.row()["due"], self.now + WEEK_S)
+
+    def test_a_line_that_goes_later_anyway_keeps_its_day(self):
+        self.stage = "ask"
+        self.put("Quiet Bay", "Old Harbour")
+        self.store.decider_week_set(self.row()["id"], due=self.now + 9 * DAY)
+        self.stage = "auto"
+        self.runs(60)
+        self.week.tick()
+        self.assertEqual((self.row()["due"], self.row("Old Harbour")["due"]), (NOW + 9 * DAY, self.now + WEEK_S))
+
+    def test_a_week_is_one_in_which_the_service_ran(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.week.tick()
+        self.runs(DAY)
+        left = self.row()["due"] - self.now
+        for away in (8 * DAY, 3601):
+            self.now += away
+            self.week = self.make()
+            self.week.tick()
+            self.assertEqual((self.row()["state"], self.row()["due"] - self.now), ("listed", left))
+        self.now += 3600
+        self.week.tick()
+        self.assertEqual(self.row()["due"] - self.now, left - 3600)
+
+    def test_a_clock_that_jumps(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.week.tick()
+        self.now += 8 * DAY
+        self.week.tick()
+        due = self.row()["due"]
+        self.now -= 8 * DAY
+        self.week.tick()
+        self.assertEqual((self.row()["state"], self.row()["due"]), ("listed", due), "never earlier")
+
+    def test_a_clock_that_was_not_set(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.week.tick()
+        right, left, self.now = self.now, WEEK_S, 60
+        self.week = self.make()
+        self.put("Old Harbour")
+        self.now += 8 * DAY
+        self.week.tick()
+        self.assertEqual(self.states(), {"Quiet Bay": "listed", "Old Harbour": "listed"}, "it is nobody's day")
+        self.now = right + 600
+        self.week.tick()
+        self.assertEqual({r["title"]: r["due"] - self.now for r in self.week.rows()}, {"Quiet Bay": left, "Old Harbour": left})
 
     def test_a_restart_with_the_ai_on_paper_keeps_his_yes_to_his_own_line_only(self, stage="paper"):
         self.put("Quiet Bay")
@@ -959,7 +1047,7 @@ class ByItself(Base):
         folder = self.yes()["folder"]
         self.stage = "off"
         self.offload.jobs[folder]["state"] = "offloaded"
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual(self.states(), {"Quiet Bay": "gone", "Old Harbour": "off"})
 

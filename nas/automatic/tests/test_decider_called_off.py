@@ -50,6 +50,12 @@ class Base(real.WithTheTrash.__bases__[0]):
         self.week.tick()
         self.keeping.tick()
 
+    def runs(self, seconds):
+        """So long the service runs, with a look every minute."""
+        self.now += seconds
+        for key in ("trash.ticked", "decider.week_ticked"):
+            self.store.put(key, {"at": self.now, "set": True})
+
     def row(self):
         return self.week.rows()[-1]
 
@@ -63,7 +69,7 @@ class Base(real.WithTheTrash.__bases__[0]):
         """The week lets it go by itself, and the mover waits: somebody watches another title."""
         self.listed()
         self.watching = True
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.minute()
         self.assertEqual((self.row()["state"], self.items(), self.there(self.home)), ("agreed", ["moving"], True))
@@ -143,7 +149,7 @@ class WhileItWaits(Base):
 
     def test_this_very_title_is_started(self):
         self.listed()
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()                                # nobody watched while Plex was read
         self.watching, self.playing = True, frozenset({GUID})
         self.store.play_add(self.now + 5, guid=GUID, episode_guid="e1", rating_key="12", kind="episode", account_id="1", watched_s=5, last=self.now + 1400)
@@ -164,7 +170,7 @@ class WhileItWaits(Base):
 
     def test_once_it_has_begun_it_is_only_said(self):
         self.listed()
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.mover.tick()                               # it is in the Trash's folder already, and nobody has looked
         for do in (self.week.off, self.week.take_back):
@@ -179,7 +185,7 @@ class WhileItWaits(Base):
     def test_one_that_had_begun_and_waits_again(self):
         """The mover puts a move off when somebody starts to watch at the last moment."""
         self.listed()
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         look, seen = self.mover._last_look, []
 

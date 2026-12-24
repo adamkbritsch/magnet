@@ -80,7 +80,7 @@ class Base(TrashBase):
         self.titles[t.guid] = t.__class__(**{**t.__dict__, "folder": folder, **kw})
 
     def minute(self, seconds=60):
-        self.now += seconds
+        self.runs(seconds)
         self.mover.ends()
         self.trash.tick()
         self.week.tick()
@@ -283,7 +283,7 @@ class WithTheWeek(Base):
         self.assertEqual(self.agree()["state"], "agreed")
         self.minute()
         self.assertEqual((self.said_of(), self.item()["state"], self.item()["by"]), (("gone", ""), "in", "you"))
-        self.now += DAYS * DAY
+        self.runs(DAYS * DAY)
         self.minute()
         self.assertEqual((self.items(), self.row()["state"]), ([], "gone"))
 
@@ -434,7 +434,7 @@ class WithTheWeek(Base):
                 self.setUp()
                 self.stage = "auto"
                 self.listed()
-                self.now += WEEK_S + 60
+                self.runs(WEEK_S + 60)
                 fresh, self.week.fresh = self.fresh, lambda: (fresh(), does())[0]
                 self.week.tick()
                 self.assertEqual((self.items(), self.said_of()), ([], ("off", said)))
@@ -455,7 +455,7 @@ class WithTheWeek(Base):
         self.assertEqual((self.week.holds(), self.week.leaving()), ({"/queue/Disk1": both}, set()))
         self.ask(harbour()["folder"], "back")
         self.assertLess(self.week.holds()["/queue/Disk1"], both, "one on its way home stays")
-        self.now += DAYS * DAY
+        self.runs(DAYS * DAY)
         self.minute()
         self.assertEqual(self.week.holds(), {})
 
@@ -485,7 +485,7 @@ class WithTheWeek(Base):
         self.stage = "auto"
         self.listed()
         self.yes(BAY)
-        self.now += WEEK_S + 60
+        self.runs(WEEK_S + 60)
         self.week.tick()
         self.assertEqual((self.said_of(), len(self.items())), (("refused", "it is on its way already"), 1))
 
@@ -599,10 +599,13 @@ class ComesHome(Base):
         self.mover.ends()
         self.trash.tick()
         self.home()
-        fresh, self.week.fresh = self.fresh, mock.Mock(side_effect=NotKnown("Plex gave no answer"))
+        self.stage = "auto"
         self.listed()
+        self.runs(WEEK_S + 60)
+        fresh, self.week.fresh = self.fresh, mock.Mock(side_effect=NotKnown("Plex gave no answer"))
         self.minute()
         self.minute()
+        self.assertEqual(self.week.fresh.call_count, 2, "once a minute, also for the line that is due")
         self.assertEqual((self.tags(), [m for m in self.said if m.startswith("decider")]), ([], ["decider: the week's list waits: Plex gave no answer"]))
         self.week.fresh = fresh
         self.minute()

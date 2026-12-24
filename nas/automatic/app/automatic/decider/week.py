@@ -20,12 +20,14 @@ from contextlib import suppress
 from datetime import timedelta
 
 from ..library_move import _listing
+from ..trash import later
 from .choose import AGAIN, WEEK
 from .facts import NotKnown
 from .service import Conflict
 from .stays import DAY, HIS, LONGER, MOVED, NO, sundays, why
 
 WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
+LOOK_KEY, STAGE_KEY = "decider.week_ticked", "decider.week_stage"
 NO_DAYS, UNITS, SHOWN_S = 7 * AGAIN, 50, 7 * AGAIN * DAY
 STATES = {"waiting": "sent", "checking": "sent", "running": "going", "offloaded": "gone", "cancelled": "off"}    # the offload's -> ours
 AGREED = ("agreed", "sent")     # the yes is given, and nothing has begun. "sent": the offload has it. Outside, both are "agreed"
@@ -113,7 +115,7 @@ class Week:
 
     def view(self):
         size, units = self.spent()
-        stage, rows = self.stage(), self.rows()
+        stage, rows = self._stage(), self.rows()
         if stage == "off":                              # tick() ends these
             rows = [r for r in rows if r["by"] != "ai" or r["state"] not in ("listed", "asked")]
         return {"stage": stage, "leaving": [r for r in rows if r["side"] == "leave"], "asked": [r for r in rows if r["side"] == "ask"], "week": {"bytes": size, "units": units, "most_bytes": WEEK, "most_units": UNITS}}
@@ -167,8 +169,20 @@ class Week:
 
     def _since(self, got, waits):
         """From now on these files are what the list shows."""
+        self._stage()
         now = self.clock.clock()
-        return {"files": json.dumps(got["files"]), "at": now, "looked": now, "due": now + (EARLY_S if waits in WAITING else WEEK_S)}
+        return {"files": json.dumps(got["files"]), "at": now, "looked": now, "due": now + _whole(waits)}
+
+    def _stage(self):
+        """The stage. When it has just become auto, every line has its whole time from now on: before, none could go by itself, so the
+        owner had no reason to say no."""
+        with self._lock:
+            stage = self.stage()
+            if self.store.get(STAGE_KEY) != stage:
+                for row in self._open() if stage == "auto" else ():
+                    self._save(row, due=max(row["due"], self.clock.clock() + _whole(row["waits"])))
+                self.store.put(STAGE_KEY, stage)
+            return stage
 
     def add(self, folder):
         """The owner puts it there. That is no yes yet: the line shows the files first."""
@@ -383,7 +397,10 @@ class Week:
 
     def tick(self):
         """Every minute. Plex is asked only when a line is due, and once a day for the others."""
-        stage, known, unknown = self.stage(), None, ""
+        with self._lock, later(self.store, LOOK_KEY, self.clock.clock()) as date:
+            for row in self._open() if date else ():
+                self.store.decider_week_set(row["id"], due=date(row["due"], _whole(row["waits"])))
+        stage, known, unknown = self._stage(), None, ""
         try:
             known = self._home()
         except NotKnown as e:
@@ -392,7 +409,7 @@ class Week:
             self.log(f"decider: what came home from the Trash: {type(e).__name__}: {e}")
         for row in self._open():
             try:
-                step = self._step(row, stage)
+                step = self._step(row, stage, bool(date))
                 if not step or unknown:                 # one question to Plex a minute, whatever the answer
                     continue
                 known = known or self.fresh()
@@ -412,8 +429,8 @@ class Week:
         self._unknown = str(e)
         return self._unknown
 
-    def _step(self, row, stage):
-        """What is left to do with fresh facts; what needs none is done here."""
+    def _step(self, row, stage, dated):
+        """What is left to do with fresh facts; what needs none is done here. dated: the clock is set."""
         with self._lock:
             if self._row(row["id"]) != row:
                 return None
@@ -436,7 +453,7 @@ class Week:
             elif not job:
                 if said := self._touched(row):
                     self._end(row, "off", said)
-                else:
+                elif dated:
                     return self._due(row, stage, now)
         return None
 
@@ -505,6 +522,11 @@ class Week:
             self._end(row, "off", reasons[0].told if reasons else "it isn't in Plex any more")
         else:
             self._save(row, looked=self.clock.clock())
+
+
+def _whole(waits):
+    """How long a line has before it goes by itself."""
+    return EARLY_S if waits in WAITING else WEEK_S
 
 
 def _bytes(row):
