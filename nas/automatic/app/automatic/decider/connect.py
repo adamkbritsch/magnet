@@ -2,11 +2,14 @@
 
 The key stays in a file of its own that only the service's user can read. It is given out for the one address it was
 entered for, so a changed address never gets it."""
+import contextlib
+import glob
 import ipaddress
 import json
 import os
 import secrets
 import socket
+import threading
 import urllib.parse
 from dataclasses import asdict, dataclass, fields
 
@@ -94,28 +97,37 @@ def at_home(address, resolve=socket.getaddrinfo):
 
 class KeyFile:
     def __init__(self, data_dir):
-        self._path = os.path.join(data_dir, KEY_FILE)
+        self._path, self._lock = os.path.join(data_dir, KEY_FILE), threading.Lock()
 
     def save(self, address, key):
         key = key.strip()
         if not key or not key.isascii() or not key.isprintable() or " " in key:
             raise ValueError("that is no key: a key is one word of plain letters, numbers and signs")
         tmp = f"{self._path}.{secrets.token_hex(4)}"
-        try:
-            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-                json.dump({"address": normal_address(address), "key": key, "id": secrets.token_hex(8)}, f)
-            os.replace(tmp, self._path)
-        except BaseException:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            raise
+        with self._lock:
+            self._remove(*self._half_made())
+            try:
+                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                    json.dump({"address": normal_address(address), "key": key, "id": secrets.token_hex(8)}, f)
+                os.replace(tmp, self._path)
+            except BaseException:
+                self._remove(tmp)
+                raise
 
     def remove(self):
         """OSError when it can't."""
-        try:
-            os.remove(self._path)
-        except FileNotFoundError:
-            pass
+        with self._lock:
+            self._remove(*self._half_made(), self._path)
+
+    def _half_made(self):
+        """What a kill in the middle of a save left. The key is in it too."""
+        return glob.glob(glob.escape(self._path) + "." + "[0-9a-f]" * 8)
+
+    @staticmethod
+    def _remove(*paths):
+        for path in paths:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
 
     def _field(self, name, address):
         try:

@@ -1,4 +1,5 @@
 """Which AI is connected, and its key (made-up addresses and keys only)."""
+import concurrent.futures
 import contextlib
 import io
 import json
@@ -6,6 +7,7 @@ import os
 import shutil
 import stat
 import tempfile
+import threading
 import traceback
 import unittest
 from unittest import mock
@@ -122,6 +124,47 @@ class Key(Base):
         self.keys.remove()
         self.assertEqual((os.path.exists(self.path), self.keys.read("https://ai.example.com")), (False, ""))
         self.keys.remove()
+
+    def files(self):
+        return [f for f in sorted(os.listdir(self.tmp)) if "key" in f]
+
+    def test_a_save_that_fails_leaves_the_key_before_it_and_nothing_else(self):
+        self.keys.save("https://ai.example.com", "sk-made-up")
+        for broken in ("os.replace", "json.dump"):
+            with mock.patch(broken, side_effect=OSError("no space")), self.assertRaises(OSError):
+                self.keys.save("https://ai.example.com", "sk-made-up-2")
+            self.assertEqual((self.files(), self.keys.read("https://ai.example.com")), (["decider-key.json"], "sk-made-up"), broken)
+
+    def test_what_a_kill_left_goes_with_the_next_save_and_with_the_key(self):
+        def killed():
+            with mock.patch("os.replace"):          # it is never put in place, and nobody tidies up
+                self.keys.save("https://ai.example.com", "sk-made-up")
+        killed()
+        self.assertRegex(" ".join(self.files()), r"^decider-key\.json\.\w+$")
+        with open(self.path + ".mine", "w") as f:
+            f.write("a file of the owner's")
+        self.keys.save("https://ai.example.com", "sk-made-up-2")
+        self.assertEqual((self.files(), self.keys.read("https://ai.example.com")), (["decider-key.json", "decider-key.json.mine"], "sk-made-up-2"))
+        for there in (True, False):
+            killed()
+            self.keys.remove()
+            self.assertEqual(self.files(), ["decider-key.json.mine"], there)
+
+    def test_two_saves_at_once_both_end_well(self):
+        """What the first one has half made isn't what a kill left."""
+        half, both, real = threading.Event(), threading.Barrier(2), os.replace
+
+        def replace(*paths):
+            half.set()
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(0.2)                      # for the other one, which must not get here
+            real(*paths)
+        with mock.patch("os.replace", replace), concurrent.futures.ThreadPoolExecutor(2) as pool:
+            first = pool.submit(self.keys.save, "https://ai.example.com", "sk-made-up")
+            half.wait(5)
+            second = pool.submit(self.keys.save, "https://ai.example.com", "sk-made-up-2")
+            first.result(), second.result()
+        self.assertEqual((self.files(), self.keys.read("https://ai.example.com")), (["decider-key.json"], "sk-made-up-2"))
 
     def test_no_file_or_a_broken_one_is_no_key(self):
         self.assertEqual((self.keys.read("https://ai.example.com"), self.keys.id("https://ai.example.com")), ("", ""))
