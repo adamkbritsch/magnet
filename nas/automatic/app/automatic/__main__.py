@@ -229,23 +229,28 @@ def named_libraries(plex):
     return Libraries(names, lambda: {d["title"]: d["key"] for d in plex.get("/library/sections").get("Directory") or []})
 
 
-def choose_limit():
-    """How far the list of what may leave can go here. "ask" and "auto" need a job that offloads a title, and there is none."""
-    limit = os.environ.get("DECIDER_CHOOSE", "").strip().lower() or "off"
-    if limit in ("off", "paper"):
+def choose_limit(trash=None):
+    """How far the list of what may leave can go here: DECIDER_CHOOSE is off, paper, ask or auto. trash: the Trash, or None. A title
+    leaves only through it, so without it no yes could do anything, and paper is the most."""
+    limit = os.environ.get("DECIDER_CHOOSE", "").strip().lower()
+    if limit in ("ask", "auto") and not trash:
+        log(f"DECIDER_CHOOSE is {limit}, but titles leave only through the Trash, and that is off; it goes as far as paper")
+        return "paper"
+    if limit in ("off", "paper", "ask", "auto"):
         return limit
-    log(f"DECIDER_CHOOSE is off or paper, not {limit}; it stays off")
+    log(f"DECIDER_CHOOSE is off, paper, ask or auto, not {limit}; it stays off" if limit else "DECIDER_CHOOSE isn't set, so it is off")
     return "off"
 
 
-def make_decider(store, data, plex, catalogue):
-    """The owner's AI, if one is connected. plex: its client, or None; catalogue: what its pages say of a title's genres and score."""
+def make_decider(store, data, plex, catalogue, trash=None):
+    """The owner's AI, if one is connected. plex: its client, or None; catalogue: what its pages say of a title's genres and score;
+    trash: the Trash, or None."""
     from .decider.ask import Asker
     from .decider.connect import KeyFile
     from .decider.known import Known
     from .decider.service import Decider
     clock, zone = owner_clock()
-    keys, limit = KeyFile(data), choose_limit()
+    keys, limit = KeyFile(data), choose_limit(trash)
     return Decider(store, keys, Asker(store, keys, clock, log), clock, zone=zone, libraries=named_libraries(plex), log=log,
                    private=os.path.join(data, "decider"), owner=owner_account(), known=Known(catalogue), limit=limit,
                    switches={"rows": os.environ.get("DECIDER_ROWS", "").strip().lower() == "on", "choose": limit != "off",
@@ -459,7 +464,7 @@ def main():
     # The play log: every Plex play, once a minute, during streams too; with or without .nfo files.
     px = plex_access()
     item = Plex(*px, timeout=20) if px else None
-    api.decider = make_decider(store, data, item, api.catalogue)
+    api.decider = make_decider(store, data, item, api.catalogue, api.trash)
     if api.mover:
         from .decider.goal import Goals
         api.decider.goals = Goals(store, api.mover.roots, log)
