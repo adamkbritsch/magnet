@@ -189,13 +189,23 @@ class StopKeeping(Lever):
 
 
 class Asked(Lever):
-    def test_only_this_title_in_this_folder(self):
-        for body in ({}, [], None, {"folder": self.folder, "title": "Quiet Bay"}, {"folder": self.folder, "title": "Quiet Bay", "keep": 1},
-                     {"folder": self.folder, "title": "Old Harbour", "keep": True}, {"folder": "/queue/Disk9/x", "title": "Quiet Bay", "keep": True},
-                     {"folder": "", "title": "Quiet Bay", "keep": True}):
-            with self.assertRaises(ValueError, msg=body):
+    def test_only_a_titles_own_folder(self):
+        self.change("Old Harbour", folder="", pool=False)       # Plex shows it in two folders
+        for body in ({}, [], None, {"folder": self.folder}, {"folder": self.folder, "keep": 1}, {"title": "Quiet Bay", "keep": True},
+                     {"folder": "", "title": "Old Harbour", "keep": True}, {"folder": None, "keep": True}, {"folder": 1, "keep": True}):
+            with self.assertRaisesRegex(ValueError, "needs folder, and keep", msg=body):
                 self.keeping.act(body)
+        for folder in ("/queue/Disk9/x", self.folder + "/", self.folder.rsplit("/", 1)[0]):
+            with self.assertRaisesRegex(ValueError, "^no title of this library has that folder$", msg=folder):
+                self.keeping.act({"folder": folder, "title": "Quiet Bay", "keep": True})
         self.assertEqual((self.held(), self.mover.jobs), (set(), []))
+
+    def test_the_folder_alone_says_which_title_it_is(self):
+        """The app sends the name of the .nfo, and Plex can have another."""
+        for more in ({"title": "The Quiet Bay"}, {"title": None}, {}):
+            got = self.keeping.act({"folder": self.folder, "keep": True, **more})
+            self.assertEqual((got["title"], got["folder"], got["kept"]), ("Quiet Bay", self.folder, True), "the name is Plex's")
+        self.assertEqual(len(self.mover.jobs), 1)
 
     def test_when_nothing_is_known(self):
         body = {"folder": self.folder, "title": "Quiet Bay", "keep": True}

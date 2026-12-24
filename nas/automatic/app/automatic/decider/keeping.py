@@ -21,16 +21,18 @@ class Keeping:
         self._lock = threading.RLock()
 
     def act(self, body):
-        """{"folder", "title", "keep": true | false}: the title has to be the one Plex shows in that folder."""
-        if not isinstance(body, dict) or type(body.get("keep")) is not bool or not all(body.get(k) and isinstance(body[k], str) for k in ("folder", "title")):
-            raise ValueError("keep needs folder, title, and keep: true or false")
+        """{"folder", "keep": true | false}: a title's own folder says which one it is. Its name may come too and isn't looked at, for the one
+        in the .nfo can differ from Plex's."""
+        folder = body.get("folder") if isinstance(body, dict) else None
+        if not (folder and isinstance(folder, str)) or type(body.get("keep")) is not bool:         # "" is a title in several folders
+            raise ValueError("keep needs folder, and keep: true or false")
         try:
             facts, _ = self.fresh()
         except NotKnown as e:
             raise Conflict(str(e)) from e
-        t = next((t for t in facts.titles.values() if (t.folder, t.title) == (body["folder"], body["title"])), None)
+        t = next((t for t in facts.titles.values() if t.folder == folder), None)
         if not t:
-            raise ValueError("no title of this library has that folder and that name")
+            raise ValueError("no title of this library has that folder")
         with self._lock:
             waits = self._keep(t) if body["keep"] else self._stop(t)
         self.store.event("decider", "", f"{t.title}: {'kept' if body['keep'] else 'no longer kept'}")
