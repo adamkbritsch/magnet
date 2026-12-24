@@ -2,6 +2,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from automatic.mover import PARTIAL, Mover, MoveError, tree
 from automatic.store import Store
@@ -117,6 +118,72 @@ class MoverTest(unittest.TestCase):
         self.mover.floor = 10 ** 18
         with self.assertRaisesRegex(MoveError, "GB every volume keeps"):
             self.mover.enqueue(src, self.b)
+
+    def short(self, answers):
+        """A move without room for it, and what the Trash answers each time it is asked."""
+        src, self.asked = self.write("Disk2/Movies/Quiet Bay (2015).mkv"), []
+        self.mover.floor = 10 ** 18
+        self.mover.make_room = lambda *a: self.asked.append(a) or answers.pop(0)
+        return src
+
+    def test_it_waits_while_the_trash_makes_room(self):
+        src = self.short([True, True])
+        job = self.mover.enqueue(src, self.b)["job"]
+        self.assertEqual((job["state"], job["note"], self.asked), ("queued", "the Trash makes room for it", [([self.b], 1000, "Quiet Bay (2015)")]))
+        self.assertIsNone(self.mover.next_job(), "it still doesn't fit")
+        again = Mover([self.a, self.b], self.store, log=self.logged.append, floor=10 ** 18)
+        again.make_room = lambda *a: True
+        self.assertIsNone(again.next_job(), "nor after a restart")
+        self.mover.floor = 0
+        job = self.mover.next_job()
+        self.assertEqual((job["state"], job["note"]), ("running", None))
+        self.mover.move(job)
+        self.assertTrue(os.path.exists(os.path.join(self.b, "Quiet Bay (2015).mkv")))
+
+    def test_one_that_waits_for_room_keeps_no_other_one(self):
+        src = self.short([True, True])
+        self.mover.enqueue(src, self.b)
+        self.mover.floor = 0
+        self.mover.enqueue(self.write("Disk2/Movies/B.mkv"), self.b)
+        self.mover.floor = 10 ** 18
+        self.assertEqual(self.mover.next_job()["dest_name"], "B.mkv")
+
+    def test_when_the_trash_cant_make_room_it_is_refused_as_before(self):
+        src = self.short([False])
+        with self.assertRaisesRegex(MoveError, "GB every volume keeps"):
+            self.mover.enqueue(src, self.b)
+        self.assertEqual(self.mover.view()["jobs"], [])
+
+    def test_when_the_room_doesnt_come_it_fails_with_its_reason(self):
+        src = self.short([True, False])
+        self.mover.enqueue(src, self.b)
+        self.assertIsNone(self.mover.next_job())
+        job, = self.mover.view()["jobs"]
+        self.assertEqual((job["state"], "GB every volume keeps" in job["error"], os.path.exists(src)), ("failed", True, True))
+
+    def test_room_that_comes_while_the_trash_is_asked(self):
+        """It says no then, as nothing is needed any more."""
+        src = self.short([])
+        self.mover.make_room = lambda *a: setattr(self.mover, "floor", 0)
+        self.assertEqual(self.mover.enqueue(src, self.b)["job"]["state"], "queued")
+        self.mover.floor = 10 ** 18
+        self.assertIsNone(self.mover.next_job(), "at the next look it goes")
+        self.assertEqual(self.mover.next_job()["state"], "running")
+
+    def test_a_volume_that_is_away_ends_only_the_move_that_waits_for_it(self):
+        src = self.short([True])
+        self.mover.enqueue(src, self.b)
+        self.mover.floor = 0
+        self.mover.enqueue(self.write("Disk3/Movies/B.mkv"), self.a)
+        with mock.patch("automatic.mover.shutil.disk_usage", side_effect=OSError("no such volume")):
+            self.assertEqual(self.mover.next_job()["dest_name"], "B.mkv")
+        self.assertEqual([j["error"] for j in self.mover.view()["jobs"] if j["state"] == "failed"], ["OSError: no such volume"])
+
+    def test_a_name_that_is_taken_is_asked_about_before_anything_is_deleted(self):
+        src = self.short([])
+        self.write("Disk3/Quiet Bay (2015).mkv")
+        self.assertIn("conflict", self.mover.enqueue(src, self.b))
+        self.assertEqual(self.asked, [])
 
     def test_a_copy_that_does_not_check_out_keeps_the_original_and_leaves_nothing(self):
         src = self.write("Disk2/Movies/A.mkv", 5000)

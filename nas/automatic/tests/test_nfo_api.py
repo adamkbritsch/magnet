@@ -599,8 +599,8 @@ class Startup(unittest.TestCase):
                                        categories=lambda: [{"kind": "tv", "folders": [TV]},
                                                            {"kind": "movies", "folders": [MOVIES]}])
         api = types.SimpleNamespace(streaming=lambda: False, torrents=None, nfo=None, nfo_api=None, organize=None, trash=None,
-                                    mover=types.SimpleNamespace(nfo=None, view=lambda: {"jobs": []}))
-        self.jobs = []
+                                    mover=types.SimpleNamespace(nfo=None, view=lambda: {"jobs": []}, floor=50))
+        self.jobs, self.sorter = [], sorter
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         with mock.patch.object(main.threading, "Thread", Thread), \
@@ -635,6 +635,8 @@ class Startup(unittest.TestCase):
         self.assertEqual(trash.remove.folder, "/jobs")
         self.assertEqual(trash.libraries, trash.mover.items.folders)
         self.assertEqual((str(trash.zone), trash.read), ("UTC", ctx.read))
+        self.assertEqual((trash.floor, self.sorter.make_room, self.api.mover.make_room), (50, trash.make_room, trash.make_room), "what is new asks it for room")
+        self.assertIs(self.api.make_room([], 1), False, "an import too")
         self.assertIs(self.api.library_move.trash(), trash, "right before it begins it asks the Trash")
         self.api.decider = None
         self.assertIsNone(trash.week(), "and the Trash the week's list, which comes up later")

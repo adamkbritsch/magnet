@@ -430,6 +430,15 @@ def safe_folder(name):
     return re.sub(r'[\\/:*?"<>|]+', " ", name).strip().rstrip(".") or "Unknown Show"
 
 
+class NoRoom(str):
+    """Why something isn't copied now: none of these folders' volumes has room for so many bytes."""
+
+    def __new__(cls, why, folders, size):
+        self = super().__new__(cls, why)
+        self.folders, self.size = list(folders), size
+        return self
+
+
 class Sorter:
     def __init__(self, qbit, relay, store, sonarr=None, library=None, relay_map=None, plex=None, plex_map=None,
                  seedbox_map=("/downloads/", "/seedbox/downloads/"), log=print, clock=time.time, floor=FLOOR_BYTES):
@@ -445,6 +454,7 @@ class Sorter:
         self.log = log
         self.now = clock
         self.floor = floor
+        self.make_room = lambda folders, size, title: False     # trash.Trash.make_room, when there is a Trash
         self._sections = (0.0, [])
         self._automatic = set()   # Automatic's own torrents this pass (the gate's decisions)
         self._review_lock = threading.RLock()
@@ -865,8 +875,8 @@ class Sorter:
             return f"refused: {self._another_film(together)}"
         size = sum(int(f.get("size") or 0) for f in self.qbit.files(t["hash"]) if f.get("priority", 1) != 0)
         if self._free(together) - size < self.floor:
-            return (f"{together} would drop below {self.floor // 1000 ** 3} GB free "
-                    f"({size / 1024 ** 3:.1f} GB to copy)")
+            return NoRoom(f"{together} would drop below {self.floor // 1000 ** 3} GB free "
+                          f"({size / 1024 ** 3:.1f} GB to copy)", [together], size)
         if together != target and self.relay.stat(target) is not None:
             parent, name = os.path.split(target)
             taken = {e["name"] for e in self._browse(together)}
@@ -946,8 +956,8 @@ class Sorter:
             parts = name.split("/", 1)
             src = root if single else f"{root}/{parts[1]}" if len(parts) == 2 else f"{root}/{name}"
         if self._free(dest) - size < self.floor:
-            return (f"{dest} would drop below {self.floor // 1000 ** 3} GB free "
-                    f"({size / 1024 ** 3:.1f} GB to copy)")
+            return NoRoom(f"{dest} would drop below {self.floor // 1000 ** 3} GB free "
+                          f"({size / 1024 ** 3:.1f} GB to copy)", [dest], size)
         return [(src, dest)]
 
     def _retire_legacy(self, torrents, have):
@@ -1383,6 +1393,8 @@ class Sorter:
                 return
             else:
                 plan = self.plan(t, cat)
+            if isinstance(plan, NoRoom) and self.make_room(plan.folders, plan.size, self._title(t, cat)):
+                plan = f"{plan}; the Trash makes room for it"
             if isinstance(plan, str):
                 if plan.startswith("refused"):
                     entry.update(status="refused", why=plan, at=self.now())
@@ -1699,6 +1711,11 @@ class Sorter:
         except MatchUnavailable as e:
             return None, str(e), None
 
+    def _title(self, t, cat):
+        """What a person calls it."""
+        name = (self._copy_as(t, cat) if cat else None) or t.get("name") or ""
+        return (show_title(name) if cat and cat["kind"] == TV else display_title(name)) or name or "something new"
+
     def _copy_as(self, t, cat):
         """The name Magnet gave it (or the sorter chose) so Plex matches it, in this category."""
         got = self.store.get("sorter.copy_as", {}).get(t["hash"].lower()) or {}
@@ -1903,7 +1920,7 @@ class Sorter:
             return (root, True) if root else self._no_room(cat, size)
         if dest := self._film_folder(cat, name):
             if not same(dest) and self._free(dest) - size < self.floor:
-                return f"the volume {dest} is on has less than {self.floor // 1000 ** 3} GB free"
+                return NoRoom(f"the volume {dest} is on has less than {self.floor // 1000 ** 3} GB free", [dest], size)
             return dest, False
         root = root or self._roomiest(cat["folders"], size)
         if not root:
@@ -1983,7 +2000,7 @@ class Sorter:
         else:
             # A move within one volume adds nothing to it; a copy needs the room.
             if not same(show) and self._free(show) - size < self.floor:
-                return f"the volume {show} is on has less than {self.floor // 1000 ** 3} GB free"
+                return NoRoom(f"the volume {show} is on has less than {self.floor // 1000 ** 3} GB free", [show], size)
             # Sonarr can know a show whose folder is not made yet.
             if not dry:
                 self.relay.mkdir(os.path.dirname(show), os.path.basename(show))
@@ -2105,8 +2122,8 @@ class Sorter:
     def _no_room(self, cat, size):
         if not cat["folders"]:
             return f"the category {self.called(cat['name'])} has no NAS folder yet"
-        return (f"every {self.called(cat['name'])} folder would drop below {self.floor // 1000 ** 3} GB free "
-                f"({size / 1024 ** 3:.1f} GB to copy)")
+        return NoRoom(f"every {self.called(cat['name'])} folder would drop below {self.floor // 1000 ** 3} GB free "
+                      f"({size / 1024 ** 3:.1f} GB to copy)", cat["folders"], size)
 
     # -- paths ---------------------------------------------------------------------------
     def _seedbox_path(self, t, files=None):

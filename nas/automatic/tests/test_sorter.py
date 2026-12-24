@@ -822,6 +822,40 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Disk3/Movies/Old Film (2011)"])
 
+    def test_what_has_no_room_asks_the_trash_for_it(self):
+        self.entry("/queue/Disk3/Movies", "Old Film (2011)", True)
+        asked, coming = [], [True, False]
+        self.s.make_room = lambda *a: asked.append(a) or coming.pop(0)
+        h = "a" * 40
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)])
+        self.s.tick()
+        self.assertEqual(asked, [(["/queue/Disk3/Movies/Old Film (2011)"], 20 * GB, "Old Film (2011)")])
+        entry = self.store.get("sorter.torrents")[h]
+        self.assertEqual((entry["status"], entry["why"].endswith("; the Trash makes room for it"), self.relay.jobs), ("waiting", True, []))
+        self.s.tick()
+        self.assertEqual((len(asked), "the Trash" in self.store.get("sorter.torrents")[h]["why"]), (2, False), "it asks as long as it waits")
+        self.relay._free["/queue/Disk3"] = 200 * GB
+        self.s.tick()
+        self.assertEqual((len(asked), len(self.relay.jobs)), (2, 1))
+
+    def test_a_new_show_asks_for_room_on_any_of_its_categorys_volumes(self):
+        asked = []
+        self.s.make_room = lambda *a: asked.append(a)
+        for v in self.relay._free:
+            self.relay._free[v] = 55 * GB
+        self.torrent("a" * 40, "Quiet.Harbor.S01.2160p.WEB-GRP", [("Quiet.Harbor.S01.2160p.WEB-GRP/Quiet.Harbor.S01E01.mkv", 20 * GB)])
+        self.s.tick()
+        folders, size, title = asked[-1]
+        self.assertEqual((sorted(folders), size, title), ([f"/queue/{v}/TV-Shows" for v in ("Disk2", "Disk3", "Media")], 20 * GB, "Quiet Harbor"))
+
+    def test_only_a_copy_that_begins_now_asks_for_room(self):
+        """Not Files' question of where something would go."""
+        self.s.make_room = lambda *a: self.fail("nothing may be deleted for a question")
+        for v in self.relay._free:
+            self.relay._free[v] = 0
+        with self.assertRaisesRegex(ValueError, "would drop below"):
+            self.place_movie("Quiet.Bay.2015.2160p.WEB-DL.x265-GRP", self.FILM, dry=True)
+
     def test_one_file_in_a_folder_of_its_own_is_copied_from_where_it_is(self):
         # qBittorrent's content path for a one-file torrent is the FILE, even inside a folder.
         name = "Paper.Harbour.2026.1080p.HDTS.x264-GRP"

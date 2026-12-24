@@ -9,14 +9,18 @@ with none of a title's folders, that yes can be taken back, and right before it 
 What is deleted is the list from that yes.
 Whatever isn't as it was stops the thirty days for that title, and it waits for the owner. The thirty days are days in which the
 service ran, for only then could the owner have it put back.
+The Trash gives way to what is new: when a copy doesn't fit on a volume, or less is free there than every volume keeps, the
+oldest in that volume's trash folder are deleted before their time, as many as it takes. Only titles whose folders all came from
+automated folders: what the owner took out of their own has all of its thirty days.
 """
 import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 
 from .library_move import NFO_MOVIE, NFO_SHOW, Refused, exact_files, first_change, trash_of
@@ -24,14 +28,18 @@ from .nfo.paths import overlap
 from .nfo.release import is_visionary_master
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import attention_clear, attention_post
+from .sorter import _is_automated_folder
 
 ITEMS_KEY, ID_KEY, DEPARTED_KEY, HOME_KEY, LOOK_KEY = "trash.items", "trash.id", "trash.departed", "trash.home", "trash.ticked"
+SHORT_KEY = "trash.short"
 DAYS, DAY = 30, 86400
 SANE, PAUSE_S = 1577836800, 3600        # the start of 2020: a clock before that was never set. PAUSE_S: longer between two looks is time off
 HOME_DAYS = 56                  # how long a no keeps a title (decider/week.py): after that nobody needs to know that it came home
 DEPARTED = 500                  # titles that have left, as many as are remembered
 TOLD_S = 2 * DAY                # how long a move into it that didn't work is shown
 EVERY_S = 60
+FRESH_S = 15 * 60               # who needs room asks again before that; after it nobody does any more
+SPARE = 1000 ** 3               # an import that leaves less than this doesn't fit
 OWN_UPSCALE = "This is your own upscale. Once it's deleted, it has to be made again."
 TWO_TRACKS = "One of its subtitle files holds more than one language. After Put Back, Plex may show only one of them."
 NO_STOP = "it can't be stopped any more: once it is in the Trash, use Put Back there"
@@ -59,6 +67,19 @@ def later(store, key, now):
     store.put(key, {"at": now, "set": True})
 
 
+def import_room(sonarr, paths, trash):
+    """(ids of Sonarr's shows, bytes) -> whether the Trash makes room on the volume where an import of theirs goes. One that fits goes
+    at once: when less than the floor is left then, the Trash frees that again by itself."""
+    def asks(shows, size):
+        for one in shows:
+            show = sonarr.get(f"series/{one}")
+            folder = paths.from_sonarr(show.get("path"))
+            if folder and not trash.fits(folder, size) and trash.make_room([folder], size, show.get("title") or "a new episode"):
+                return True
+        return False
+    return asks
+
+
 class Trash:
     def __init__(self, store, paths, roots, mover, remove, *, libraries, streaming, log=print, clock=time.time,
                  zone=timezone.utc, read=lambda folder: None, on=True):
@@ -69,6 +90,8 @@ class Trash:
         self.libraries, self.streaming, self.log, self.clock = libraries, streaming, log, clock
         self.zone, self.read, self.on = zone, read, on
         self.week = lambda: None                        # the week.Week, which is made after this
+        self.floor, self.free = 0, lambda disk: shutil.disk_usage(disk).free        # bytes that every volume keeps free, and what one has
+        self._wanted = {}                               # {(trash folder, title): (bytes that have to be free there, when it was asked)}
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._items = list(store.get(ITEMS_KEY) or [])
         self.removing = None                            # the folder the remover has now
@@ -320,6 +343,7 @@ class Trash:
         item = self._in_it(folder)
         item.update(back=self.mover.enqueue(folder, "the owner", to="back", journal=item["move"])["id"], state="going back",
                     why="")
+        item.pop("early", None)
         self._save()
         self._said(f"{folder}: on its way back to {item['from']}")
         return {"state": "going back", "title": item["title"]}
@@ -331,6 +355,7 @@ class Trash:
         if confirm != plan["confirm"]:
             return plan
         item.update(list=files, state="deleting", why="")
+        item.pop("early", None)
         self._save()
         self._said(f"{folder}: to be deleted now")
         return {"state": "deleting", "title": item["title"]}
@@ -348,6 +373,123 @@ class Trash:
         if gone := self._is_gone(item):
             raise Refused(gone)
         return item
+
+    # -- room for what is new --------------------------------------------------------------
+    def make_room(self, folders, size, title):
+        """For something new of so many bytes that has to go to one of these folders. Whether room is being made for it: it has to
+        wait then, and to ask again until it fits. False when it fits already, or when all that waits here isn't enough: then
+        nothing is deleted for it."""
+        if not self.on:
+            return False
+        with self._lock:
+            free = {}
+            for bin in {trash_of(f) for f in folders}:
+                with suppress(OSError):
+                    if self._mounted(bin):
+                        free[bin] = self.free(self._disk(bin))
+            if any(got >= size + self.floor for got in free.values()):
+                return False
+            for bin in sorted(free, key=lambda b: ((b, title) not in self._wanted, -free[b], b)):
+                if self._early(bin, free[bin], size + self.floor, title):
+                    self._wake.set()
+                    return True
+        return False
+
+    def fits(self, folder, size):
+        """Whether so many bytes fit on this folder's volume, whatever has to be free there. True when nobody knows."""
+        with suppress(OSError):
+            return self.free(self._disk(trash_of(folder))) >= size + SPARE
+        return True
+
+    def _early(self, bin, free, want, title):
+        """Lets the oldest in this trash folder go, until as much is free as is wanted. title: what it is for; "": for the floor, which
+        takes whatever may go."""
+        here = [i for i in self._items if i["folder"] and trash_of(i["folder"]) == bin]
+        short, going = want - free - sum(_bytes(i["list"]) for i in here if i["state"] == "deleting"), []
+        for item in sorted((i for i in here if i["state"] == "in"), key=lambda i: (i["at"], i["id"])):
+            if short <= 0:
+                break
+            if frees := self._frees(item):
+                going.append(item)
+                short -= frees
+        if short > 0 and title:
+            return False
+        self._wanted[bin, title] = (want, self.clock())
+        for item in going:
+            item.update(state="deleting", early=title)
+            self._said(f"{item['folder']}: to be deleted early: {f'room for {title}' if title else 'too little is free there'}")
+        self._save()
+        return True
+
+    def _owners(self, item):
+        """Whether a folder of this title in the Trash came from one of the owner's own folders."""
+        return any(not _is_automated_folder(os.path.dirname(i["from"])) for i in self._of_its_title(item))
+
+    def _of_its_title(self, item):
+        """It, the other folders of its yes, and those of its name from another yes."""
+        return [i for i in self._items if yes_of(i) == yes_of(item) or i["title"] == item["title"]]
+
+    def _frees(self, item):
+        """The bytes that deleting it early would free. 0 when it may not go early: it is the owner's, or a folder of the same
+        title is on its way or waits for the owner."""
+        if self._owners(item) or any(i["state"] not in ("in", "deleting") for i in self._of_its_title(item)):
+            return 0
+        try:
+            files = [os.lstat(self._disk(f"{item['folder']}/{f['path']}")) for f in item["list"]]
+        except OSError:
+            return 0
+        return sum(f.st_size for f in files if f.st_nlink == 1)
+
+    def _in_the_way(self, item):
+        """Whether one that is to be deleted early still has to be, and may. One that is half deleted has to."""
+        if any(not os.path.lexists(self._disk(f"{item['folder']}/{f['path']}")) for f in item["list"]):
+            return True
+        if self._owners(item):
+            return False
+        bin, now = trash_of(item["folder"]), self.clock()
+        wants = [want for (b, _), (want, at) in self._wanted.items() if b == bin and 0 <= now - at <= FRESH_S]
+        try:
+            return bool(wants) and self.free(self._disk(bin)) < max(wants)
+        except OSError:
+            return False
+
+    def _floors(self):
+        """Each trash folder's volume keeps so much free, whoever writes to it."""
+        said = self.store.get(SHORT_KEY) or []          # the trash folders whose owner knows that the rest of it is theirs
+        short = []
+        for bin in sorted({trash_of(i["folder"]) for i in self._items if i["folder"]}) if self.floor else ():
+            try:
+                if not self._mounted(bin) or (free := self.free(self._disk(bin))) >= self.floor:
+                    continue
+            except OSError:
+                short += [bin] * (bin in said)          # it isn't known, so nothing has changed
+                continue
+            self._early(bin, free, self.floor, "")
+            here = [i for i in self._items if i["folder"] and trash_of(i["folder"]) == bin]
+            if bin in said or (any(self._owners(i) for i in here) and not any(i["state"] == "deleting" for i in here)):
+                short.append(bin)
+                if bin not in said:
+                    self.store.event("trash", "", f"{self._less(bin)}. What is still in its Trash is from your own folders, "
+                                                  f"so it keeps its {DAYS} days")
+        if short != said:
+            self.store.put(SHORT_KEY, short)
+
+    def _less(self, folder):
+        return f"{folder.split('/')[2]} has less than {self.floor / 1000 ** 3:.0f} GB free"
+
+    def _stays_after_all(self, item):
+        """Nobody needs its room any more, so it has the rest of its thirty days."""
+        del item["early"]
+        item.update(state="in", why="")
+        self._save()
+        self._said(f"{item['folder']}: it stays in the Trash: the room isn't needed any more")
+
+    def _gone_for_good(self, item):
+        """What its owner reads once it is deleted."""
+        if "early" not in item:
+            return "deleted for good"
+        return "deleted from the Trash early" + (f" to make room for {item['early']}" if item["early"] else
+                                                 f", as {item['folder'].split('/')[2]} had less than {self.floor / 1000 ** 3:.0f} GB free")
 
     # -- the worker ------------------------------------------------------------------------
     def check(self):
@@ -385,6 +527,9 @@ class Trash:
                         pass
                     elif item["state"] == "in" and date and self.clock() >= item["until"]:
                         item["state"] = "deleting"
+                    elif item["state"] == "deleting" and "early" in item and not item.get("asked") and not self._in_the_way(item):
+                        self._stays_after_all(item)
+            self._floors()
             self._save()
             for h in self.store.get(HOME_KEY) or []:
                 if self.clock() >= h["until"]:
@@ -479,7 +624,7 @@ class Trash:
         if not item.get("asked") and self._lies(item["from"]):
             self._came_back(item)
             return "it is where it was again"
-        why = "deleted for good" if item.get("asked") else GONE
+        why = self._gone_for_good(item) if item.get("asked") else GONE
         self._said(f"{item['folder']}: {why}")
         self._told(item, why)
         self._drop(item)
@@ -534,6 +679,8 @@ class Trash:
                 return self._save()
             if self._is_gone(item):
                 return
+            if "early" in item and not item.get("asked") and not self._in_the_way(item):    # the one before it was enough
+                return self._stays_after_all(item)
             try:
                 self.libraries()                        # streaming() says no when Plex can't be asked
                 watching = self.streaming()
@@ -558,7 +705,7 @@ class Trash:
             item["asked"] = False
             if got["state"] == "removed" or self._mounted(folder) and not self._lies(folder):
                 self._said(f"{folder}: deleted for good")
-                self._told(item, "deleted for good")
+                self._told(item, self._gone_for_good(item))
                 self._drop(item)
             elif got["state"] == "waiting":
                 item["why"] = why

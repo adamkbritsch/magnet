@@ -152,7 +152,7 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
     if renamer:
         from .removals import Removals
-        from .trash import Trash
+        from .trash import Trash, import_room
         on = trash_enabled()                            # before the mover goes on: it may not have heard of a yes yet, or of the switch
         trash = Trash(store, paths, roots, api.library_move, Removals("/jobs", log=log) if on else None,
                       libraries=api.library_move.items.folders, streaming=api.streaming, log=log,
@@ -160,6 +160,9 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         api.library_move.trash, trash.week = lambda: trash, lambda: api.decider.week if api.decider else None
         if on:
             api.trash = trash
+            trash.floor = api.mover.floor               # and what is new may ask it for room
+            sorter.make_room = api.mover.make_room = trash.make_room
+            api.make_room = import_room(sonarr, paths, trash)
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
         if api.trash:
             threading.Thread(target=api.trash.run, name="trash", daemon=True).start()

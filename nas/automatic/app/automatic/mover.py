@@ -23,6 +23,7 @@ import time
 PARTIAL = ".magnet-moving-"
 CHUNK = 8 * 1024 * 1024
 KEPT = 100                          # finished moves remembered
+WAITS = "the Trash makes room for it"
 SKIP = {"@eaDir"}                   # the NAS's own thumbnail folders: never copied, not counted
 STREAMING_MBPS = 0.0               # while Plex streams: 0 pauses a move (the hub, 12-22: playback first)
 ID_KEY = "mover.next_id"
@@ -86,6 +87,11 @@ def _public(job):
     return {k: v for k, v in job.items() if not k.startswith("_") and k != "cancel"}
 
 
+def _title(job):
+    name = job["dest_name"]
+    return name if job["is_dir"] else os.path.splitext(name)[0]
+
+
 def _copy_times(src, dst):
     """The original's times and nothing else. On the NAS a chmod swaps the share's
     inherited permissions for bare Unix ones, so a copy keeps whatever its folder gives
@@ -122,6 +128,7 @@ class Mover:
         self._saved = 0.0
         self._streams = (0.0, False)
         self._pace0 = None
+        self.make_room = lambda folders, size, title: False     # trash.Trash.make_room, when there is a Trash
         self.nfo = None                 # nfo.watch.NfoHooks: each finished move queued for its .nfo
 
     # -- paths -----------------------------------------------------------------
@@ -172,11 +179,7 @@ class Mover:
                 if os.path.isdir(dest) or os.path.isdir(src):
                     raise MoveError(f"a folder named {name} is there already: a move only replaces "
                                     "a file with a file, so rename one of them")
-            room = shutil.disk_usage(dest_dir).free - total
-            if room < self.floor:
-                raise MoveError(f"{os.path.basename(self.volume(dest_dir))} would be left with "
-                                f"{max(room, 0) / 1000 ** 3:.0f} GB free, under the "
-                                f"{self.floor / 1000 ** 3:.0f} GB every volume keeps")
+            short = self._short(dest_dir, total)
             jid = int(self.store.get(ID_KEY, 1) or 1)
             self.store.put(ID_KEY, jid + 1)
             now = time.time()
@@ -184,13 +187,26 @@ class Mover:
                    "dest_dir": dest_dir, "dest_name": name, "keep": bool(keep),
                    "overwrite": bool(overwrite), "bytes_done": 0, "bytes_total": total,
                    "percent": 0.0, "speed": 0.0, "eta": -1, "files_done": 0,
-                   "files_total": len(files), "error": None, "note": None,
+                   "files_total": len(files), "error": None, "note": WAITS if short else None,
                    "created_at": now, "updated_at": now, "finished_at": None}
             self._jobs.append(job)
             self._save(force=True)
+        if short and not self._makes_room(job):
+            with self._lock:
+                if job["state"] == "queued":            # the worker hasn't found any meanwhile
+                    self._jobs.remove(job)
+                    self._save(force=True)
+                    raise MoveError(short)
         self._wake.set()
         self.log(f"mover: queued {src} -> {dest}" + (" (copy)" if keep else ""))
         return {"job": _public(job)}
+
+    def _short(self, dest_dir, total):
+        """Why so many bytes don't fit there, or ""."""
+        room = shutil.disk_usage(dest_dir).free - total
+        return "" if room >= self.floor else (f"{os.path.basename(self.volume(dest_dir))} would be left with "
+                                              f"{max(room, 0) / 1000 ** 3:.0f} GB free, under the "
+                                              f"{self.floor / 1000 ** 3:.0f} GB every volume keeps")
 
     @staticmethod
     def _conflict(src, dest, name, total):
@@ -283,12 +299,7 @@ class Mover:
         if not _idle_disk():
             self.log("mover: could not lower its disk priority; moves run at normal priority")
         while True:
-            with self._lock:
-                job = next((j for j in sorted(self._jobs, key=lambda j: j["created_at"])
-                            if j["state"] == "queued"), None)
-                if job:
-                    job.update(state="running", updated_at=time.time())
-                    self._save(force=True)
+            job = self.next_job()
             if not job:
                 self._wake.wait(30)
                 self._wake.clear()
@@ -299,6 +310,39 @@ class Mover:
                 self.log(f"mover: {job['src']}: {type(e).__name__}: {e}")
                 if job["state"] == "running":
                     self._finish(job, "failed", error=f"{type(e).__name__}: {e}")
+
+    def next_job(self):
+        """The oldest that can go now, which is running from here on. One that waits for room keeps no other one."""
+        with self._lock:
+            queued = [j for j in sorted(self._jobs, key=lambda j: j["created_at"]) if j["state"] == "queued"]
+        for job in queued:
+            try:
+                if job["note"] == WAITS and not self._has_room(job):
+                    continue
+            except Exception as e:                          # its volume is away, say: the worker goes on
+                self._finish(job, "failed", error=f"{type(e).__name__}: {e}")
+                continue
+            with self._lock:
+                if job["state"] == "queued":            # nobody stopped it meanwhile
+                    job.update(state="running", note=None, updated_at=time.time())
+                    self._save(force=True)
+                    return job
+        return None
+
+    def _has_room(self, job):
+        """Whether one that waited for the Trash fits now. When the Trash can't help after all, it has failed."""
+        why = self._short(job["dest_dir"], job["bytes_total"])
+        if why and not self._makes_room(job):
+            with self._lock:
+                if job["state"] == "queued":
+                    self._finish(job, "failed", error=why)
+        return not why
+
+    def _makes_room(self, job):
+        """Whether the Trash makes room for it, or it fits by now: the Trash says no then too. Never with the lock: the Trash has
+        one of its own, and asks what moves here."""
+        dest_dir, total = job["dest_dir"], job["bytes_total"]
+        return self.make_room([dest_dir], total, _title(job)) or not self._short(dest_dir, total)
 
     def move(self, job):
         src, dest_dir, name = job["src"], job["dest_dir"], job["dest_name"]
