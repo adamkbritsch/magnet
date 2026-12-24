@@ -478,7 +478,7 @@ class Slow(Whole):
         self.assertEqual(self.ways(), [("automated", "rolled_back")])
 
     def forgotten(self, end):
-        """The mover forgets a move before anybody has looked: fifty others end in the same minute."""
+        """The mover forgets a move before anybody has looked: so many others end in the same minute."""
         self.begin("show")
         self.watching = True
         self.ask(False)

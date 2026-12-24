@@ -372,7 +372,7 @@ class LibraryMove:
     def _save(self):
         with self._lock:
             done = [j for j in self._jobs if j["state"] not in ("queued", "running")]
-            for j in sorted(done, key=lambda j: j.get("ended", 0))[:-KEPT]:     # one from before doesn't say when
+            for j in sorted(done, key=lambda j: j.get("ended", 0))[:-KEPT]:     # the last to end stay; one from before doesn't say when
                 self._jobs.remove(j)
             self.store.put(JOBS_KEY, self._jobs)
 
