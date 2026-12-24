@@ -15,7 +15,7 @@ from automatic.decider.page import WAITS, columns, form_for, genres, numbered, o
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGES = sorted(glob.glob(os.path.join(HERE, "decider_pages", "*.json")))
 GUIDES = os.path.join(HERE, "..", "app", "automatic", "decider", "guides")
-COMES_BACK = re.compile(r"way back|(?:come|comes|coming|came|get|bring|brings|brought)[ _](?:\w+ ){0,3}back|get \w* ?again", re.I)
+COMES_BACK = re.compile(r"way back|(?:come|comes|coming|came|get|bring|brings|brought)[ _](?:\w+ ){0,3}back|get \w* ?again|again later|comeback|download|fetch", re.I)
 NOW = 1_800_000_000
 DAY = 86400
 
