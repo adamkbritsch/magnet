@@ -95,6 +95,7 @@ extension NasModel {
     func putBack(_ item: NasTrashed) async {
         guard let folder = item.folder, busy.insert(item.id).inserted else { return }
         defer { busy.remove(item.id) }
+        said = nil          // a deletion that isn't clear would count as done once the title is out of the Trash
         await change(has.intersection([.titles, .room, .trash, .departed]), no: "\(item.title) can\u{2019}t be put back", open: ("\(item.title) is being put back", {
             guard let now = self.trash?.items.first(where: { $0.id == item.id }) else { return self.title(in: item.from) == nil ? nil : .good("\(item.title) is back.") }
             return now.state == "going back" ? .good("\(item.title) is being put back.") : nil

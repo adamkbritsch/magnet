@@ -316,6 +316,53 @@ import Foundation
     await model.choose([other], leave: false)
     check("the one it was for closes when all is done", model.asking == nil)
 
+    // Delete Now without an answer, and then the owner puts it back.
+    (fake, model) = await start([])
+    let held = NasTrashed(title: "Example Movie (2020)", from: here.id, folder: "/queue/Disk3/magnet-trash/Example Movie (2020) #1", state: "in", at: 5, until: nil, why: "", bytes: 43)
+    fake.trashNow = NasTrash(days: 30, off: "", items: [held])
+    await model.refresh([.trash])
+    fake.loses = ["trash now Example Movie (2020) #1 one"]
+    await model.askDelete(held)
+    await model.sayYes()
+    check("a deletion without an answer isn't clear", model.said?.text == "The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie (2020) was deleted.", model.said?.text ?? "nothing")
+    fake.loses = []
+    (fake.trashNow, fake.titles) = (NasTrash(days: 30, off: "", items: []), [here])
+    await model.putBack(held)
+    check("what was put back since isn't said to be deleted", fake.calls.last == "trash back Example Movie (2020) #1" && model.said == nil, model.said?.text ?? "nothing")
+
+    // Stop Keeping without an answer, for one that visits.
+    let keeps = Made.title("Example Movie", stays: false, keep: NasKeep(why: "keeping", until: nil))
+    (fake, model) = await start([keeps])
+    fake.loses = ["keep"]
+    await model.move(keeps, stays: false)
+    check("one that is still kept didn't move", model.said?.text == "The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie moved.", model.said?.text ?? "nothing")
+    fake.titles = [Made.title("Example Movie", stays: false, keep: NasKeep(why: "moved", until: "2027-01-22"))]
+    await model.refresh([.titles])
+    check("until the list doesn't keep it any more", model.said?.text == "Example Movie moved to Visiting. It stays there for at least a month." && model.said?.undo == keeps.id, model.said?.text ?? "nothing")
+
+    // Three to Visiting, two without an answer, and only one of those is clear later.
+    let third = Made.title("Placeholder")
+    (fake, model) = await start([here, other, third])
+    fake.loses = ["keep Example Movie", "keep Placeholder"]
+    await model.moveToVisiting([here, other, third])
+    fake.titles = [Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22")), other, third]
+    await model.refresh([.titles])
+    check("while one of them isn't clear, the line stays", model.said?.undo == other.id && model.said?.text.contains("Placeholder moved") == true, model.said?.text ?? "nothing")
+    fake.forgetCalls()
+    await model.undo()
+    check("and its Undo is about the one it names", fake.calls == ["keep Another Example true"], "\(fake.calls)")
+
+    // One yes for a title in two folders, and neither gets there.
+    let twice = Made.title("Example Movie", folders: ["/queue/Disk3/Movies/Example Movie (2020)", "/queue/Disk2/Movies/Example Movie (2020)"])
+    (fake, model) = await start([twice])
+    await model.askTrash([twice])
+    await model.sayYes()
+    fake.trashNow = NasTrash(days: 30, off: "", items: twice.folders.enumerated().map { i, folder in
+        NasTrashed(title: "Example Movie (2020)", from: folder, folder: nil, state: "not moved", at: 5 + Double(i), until: nil, why: "a file is open", bytes: 43)
+    })
+    await model.refresh([.trash])
+    check("why it didn't go is said once", model.said == .no("Example Movie didn\u{2019}t go to the Trash: a file is open."), model.said?.text ?? "nothing")
+
     // The AI's message, while the NAS is still being asked something.
     (fake, model) = await start([here])
     fake.writingNow = NasWriting(write: true, running: false, next: nil,

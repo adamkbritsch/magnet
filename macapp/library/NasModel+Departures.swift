@@ -48,10 +48,12 @@ extension NasModel {
         return (titles ?? []).filter { $0.film == film && !$0.moved && week.contains($0.since ?? 0) }.sorted { ($1.since ?? 0, $0.title) < ($0.since ?? 0, $1.title) }
     }
 
-    /// Whether it stays, for the owner to change. Nothing while nothing can leave, nor for what is leaving or always stays.
+    /// Whether it stays, for the owner to change, as the title's own page has it. Nothing while nothing can leave or while it is
+    /// leaving, and the NAS moves none that lies in several folders.
     func arrivalLever(_ t: NasTitle) -> Lever? {
-        guard canLeave, !t.made, !isLeaving(t) else { return nil }
-        return NasWords.kept(t) ? .stopKeeping : .keep
+        guard canLeave, !isLeaving(t), t.folders.count < 2 else { return nil }
+        let page = NasPage(title: t, format: nil, seasons: [], move: NasWay(to: "", why: ""))
+        return facts(for: page, followed: false).flatMap(\.levers).first { $0 == .keep || $0 == .stopKeeping }
     }
 
     // MARK: Asking
@@ -145,8 +147,12 @@ extension NasModel {
         /// nil while it still isn't clear about one of them.
         func clear() -> NasSaid? {
             var all: [(NasTitle, NasSaid)] = []
+            let last = lastMoved
             for t in tried {
-                guard let said = t.happened == nil ? t.said : t.happened?() else { return nil }
+                guard let said = t.happened == nil ? t.said : t.happened?() else {
+                    lastMoved = last
+                    return nil
+                }
                 all.append((t.title, said))
             }
             return together(all)

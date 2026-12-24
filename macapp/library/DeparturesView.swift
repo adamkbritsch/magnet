@@ -218,25 +218,25 @@ private struct PlainPart: View {
 
 /// Three parts side by side. The one in the middle is 1.7 times as wide as the others, and the first is as tall as the taller of
 /// the other two.
-private struct ThreeParts: Layout {
-    private let gap: CGFloat = 28, least: CGFloat = 150
+struct ThreeParts: Layout {
+    private static let gap: CGFloat = 28, least: CGFloat = 150
 
-    private func widths(_ width: CGFloat) -> [CGFloat] {
+    static func widths(_ width: CGFloat) -> [CGFloat] {
         let room = max(0, width - 2 * gap) / 3.7
         return [room, room * 1.7, room]
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 800, height: 0)).width
-        let heights = zip(subviews, widths(width)).dropFirst().map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
-        return CGSize(width: width, height: max(least, heights.max() ?? 0))
+        let heights = zip(subviews, Self.widths(width)).dropFirst().map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+        return CGSize(width: width, height: max(Self.least, heights.max() ?? 0))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
-        for (i, (part, width)) in zip(subviews, widths(bounds.width)).enumerated() {
+        for (i, (part, width)) in zip(subviews, Self.widths(bounds.width)).enumerated() {
             part.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: i == 0 ? bounds.height : nil))
-            x += width + gap
+            x += width + Self.gap
         }
     }
 }

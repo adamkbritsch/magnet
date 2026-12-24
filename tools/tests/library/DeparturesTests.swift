@@ -254,6 +254,23 @@ import Foundation
     check("one that visits can be kept", model.arrivalLever(late) == .keep)
     check("one that stays can stop that", model.arrivalLever(dropped) == .stopKeeping && model.arrivalLever(keeping) == .stopKeeping)
     check("one made here stays anyway", model.arrivalLever(mine) == nil)
+    let split = Made.title("In Two Places", stays: false, since: today - day, folders: ["/queue/Disk3/movies-automated/In Two Places (2020)", "/queue/Disk2/movies-automated/In Two Places (2020)"])
+    check("the NAS moves none that lies in several folders", model.arrivalLever(split) == nil)
+    func lever(_ t: NasTitle, _ line: NasLine, stage: String = "ask") async -> Lever? {
+        fake.weekNow = NasWeek(stage: stage, leaving: line.side == "leave" ? [line] : [], asked: line.side == "ask" ? [line] : [])
+        await model.refresh([.week])
+        return model.arrivalLever(t)
+    }
+    var now = await lever(late, Made.line(1, of: late))
+    check("one the AI listed can be kept, as on its page", now == .keep)
+    now = await lever(late, Made.line(1, of: late, by: "you"))
+    check("one the owner listed is taken off the list instead", now == nil)
+    now = await lever(late, Made.line(1, of: late, state: "agreed"))
+    check("one the owner said yes to is stopped instead", now == nil)
+    now = await lever(dropped, Made.line(1, of: dropped, state: "asked", side: "ask"))
+    check("and one the AI asks about is answered there", now == nil)
+    fake.weekNow = week
+    await model.refresh([.week])
     await model.pull(.keep, of: late)
     fake.titles = fake.titles.map { $0.id == late.id ? new("Another Example", 0.1, keep: NasKeep(why: "keeping", until: nil)) : $0 }
     await model.refresh([.titles])
@@ -263,6 +280,8 @@ import Foundation
     fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: late, state: "going")], asked: [])
     await model.refresh([.week, .titles])
     check("one on its way out has nothing to keep", model.arrivalLever(late) == nil && model.arrivalLever(early) == .keep)
+    let columns = ThreeParts.widths(860)
+    check("the part in the middle is 1.7 times as wide as the two beside it", columns.count == 3 && columns[0] == columns[2] && abs(columns[1] - columns[0] * 1.7) < 0.01 && abs(columns.reduce(0, +) + 56 - 860) < 0.01, "\(columns)")
     check("a week without any says what belongs there", NasWords.nothingNew(film: true) == "Movies show up here for a week once they\u{2019}re in Plex."
           && NasWords.nothingNew(film: false) == "Shows show up here for a week once they\u{2019}re in Plex.")
     allTexts += ["New arrivals", "in Plex this week", NasWords.inPlex(late), NasWords.nothingNew(film: true), NasWords.nothingNew(film: false)]

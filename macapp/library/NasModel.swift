@@ -261,7 +261,8 @@ final class NasModel: ObservableObject {
         for item in new.items where item.state != "moving" {
             guard let (title, before) = sent[item.from], !before.contains(item.id) else { continue }
             sent[item.from] = nil
-            if item.state == "not moved" { not.append("\(title) didn\u{2019}t go to the Trash" + (item.why.isEmpty ? "." : ": \(item.why).")) }
+            let line = "\(title) didn\u{2019}t go to the Trash" + (item.why.isEmpty ? "." : ": \(item.why).")
+            if item.state == "not moved", !not.contains(line) { not.append(line) }      // a title can lie in two folders
         }
         if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
         trash = new
@@ -372,7 +373,7 @@ final class NasModel: ObservableObject {
             said = leaveOpen("\(t.title) moved") {
                 guard let now = self.title(from: t.id) else { return nil }
                 if stays { return now.stays && !now.moved || now.keep?.why == "keeping" ? moved("") : nil }
-                return now.moved || !now.stays ? moved(now.stays ? "it waits" : "") : nil
+                return now.moved || !now.stays && now.keep?.why != "keeping" ? moved(now.stays ? "it waits" : "") : nil
             }
         } catch {
             said = NasSaid(text: "\(t.title) can\u{2019}t move: \(error.localizedDescription)", undo: nil, stays: t.stays, bad: true)
