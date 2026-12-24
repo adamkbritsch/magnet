@@ -1,6 +1,7 @@
 """The page the AI reads and the form it fills in, from the hub's texts in guides/ and forms/ (forms/PAGES.md has the rules).
 
 What comes from outside becomes one harmless cell. Paths, files, people and volumes have no column here at all."""
+import difflib
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ GENRES = 3
 
 
 def _read(name, folder=HERE):
-    with open(os.path.join(folder, name), encoding="utf-8") as f:
+    with open(os.path.join(folder, name), encoding="utf-8-sig") as f:      # some editors put a mark at the start
         return f.read()
 
 
@@ -317,22 +318,37 @@ def own_shown(words):
 
 
 def own_changed(words, typed, today):
-    """The text of words.md with the lines of typed in place of the ones it has. A line that is there already stays as it stands, with
-    its date; any other gets today's. What is no line of the owner's stays too: what stood above their first line above them all, the
-    rest below. ValueError for more than the AI's page would take."""
-    there, lines = {}, []
-    for line in OWN.findall(words):
-        there.setdefault(own_typed(line), []).append(line)
+    """The text of words.md with the lines of typed in place of the ones it has. A line that is there already stays as and where it stands,
+    with its date, wherever typed has it. Any other gets today's, and comes after the one before it in typed; but one that is much like a
+    line that is gone from there was only edited, and takes its place. What is no line of the owner's stays where it is. ValueError for a
+    new line that is longer than the AI's page would take, and for too many lines, unless they are fewer than before."""
+    found = [m for m in OWN.finditer(words) if own_typed(m[1])]
+    there, lines = {}, []               # {a line as typed: its places}, [(a line of typed, its place or None)]; the first place is 1
+    for place, m in enumerate(found, 1):
+        there.setdefault(own_typed(m[1]), []).append(place)
     for n, one in enumerate(map(str.strip, typed.splitlines()), 1):
         if one_line(one):
-            line = there[one].pop(0) if there.get(one) else f"{today} {one}"
-            if len(one_line(line, len(line))) > OWN_LINE:
+            lines.append((one, there[one].pop(0) if there.get(one) else None))
+            if not lines[-1][1] and len(one_line(line := f"{today} {one}", len(line))) > OWN_LINE:
                 raise ValueError(f"line {n} is too long: a line has {OWN_LINE - len(f'{today} ')} characters at most")
-            lines.append(line)
-    if len(lines) > OWN_LINES:
-        raise ValueError(f"there are {len(lines)} lines, and {OWN_LINES} is the most")
-    if list(map(own_typed, lines)) == own_shown(words):
+    gone = {one: places[0] for one, places in there.items() if places}
+    if not gone and all(place for _, place in lines):
         return words
-    first = OWN.search(words)
-    above, rest = (words[:first.start()], OWN.sub("", words[first.start():])) if first else (words, "")
-    return above + "\n" * (above[-1:] not in ("", "\n")) + "".join(f"- {line}\n" for line in lines) + rest
+    if len(lines) > OWN_LINES and len(lines) >= len(found):
+        raise ValueError(f"there are {len(lines)} lines, and {OWN_LINES} is the most")
+    at, texts = 0, [[] for _ in range(len(found) + 1)]          # what stands at each place and right after it; 0 is above the first
+    for n, (one, place) in enumerate(lines, 1):
+        text = found[place - 1][0] if place else f"- {today} {one}\n"
+        if not place:
+            until = next((later for _, later in lines[n:] if later), len(texts))
+            like = difflib.get_close_matches(one, [old for old, p in gone.items() if at < p < until], 1)
+            place = gone.pop(like[0]) if like else at
+        at = place
+        texts[at].append(text)
+    rest = [words[a:b] for a, b in zip([0, *(m.end() for m in found)], [*(m.start() for m in found), len(words)])]
+    parts, out = [rest[0], *texts[0]], ""
+    for new, after in zip(texts[1:], rest[1:]):
+        parts += [*new, after]
+    for part in parts:
+        out += "\n" * (part != "" and out[-1:] not in ("", "\n")) + part
+    return out

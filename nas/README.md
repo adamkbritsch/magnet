@@ -51,7 +51,8 @@ With no order from that night it uses its own. `GET /v1/decider/runs` lists what
 whole page and answer. `POST /v1/decider/rows` orders both rows now, through the same checks; the script takes that
 order if it runs again the same day, and the night's own order comes all the same. Your own lines about your taste go into `decider/words.md` in the service's data folder,
 each beginning with its date: `- 2027-10-02: more films with ships`. `GET` and `PUT /v1/decider/words` read and change them as plain `text`, a line each: the service
-puts the dates before them, and leaves whatever else is in the file.
+puts the dates before them, and leaves whatever else is in the file. A `PUT` has the text it started from as `was`, and is refused (409) when the
+lines there now are others.
 
 The same AI can say once a week which titles in the automated folders would be missed least.
 

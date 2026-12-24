@@ -4,6 +4,7 @@ Nothing here decides anything. ready() is the gate in front of every job that as
 import json
 import os
 import secrets
+import stat
 import threading
 import time
 from dataclasses import asdict, replace
@@ -148,7 +149,7 @@ class Decider:
     def _words_file(self):
         """Its text. One that can't be read is an error: taken for an empty one, the next change would throw it away."""
         try:
-            with open(os.path.join(self.private, "words.md"), encoding="utf-8") as f:
+            with open(os.path.join(self.private, "words.md"), encoding="utf-8-sig") as f:       # some editors put a mark at the start
                 return f.read()
         except FileNotFoundError:
             return ""
@@ -160,26 +161,31 @@ class Decider:
         return {"text": "\n".join(own_shown(self._words_file()))}
 
     def set_words(self, body):
-        """{"text"}: their lines from now on. Only that they changed is logged, never what they say."""
-        text = body.get("text") if isinstance(body, dict) else None
+        """{"text", "was"}: their lines from now on, and the ones they were made of, as words() had them. When those aren't there any more
+        nothing changes: somebody else's would be lost. Only that they changed is logged, never what they say."""
+        text, was = (body.get(k) if isinstance(body, dict) else None for k in ("text", "was"))
         if not isinstance(text, str):
             raise ValueError("your lines are sent as text")
+        if not isinstance(was, str):
+            raise ValueError("a change comes with the lines it started from: was")
         with self._lock:
-            was = self._words_file()
-            words = own_changed(was, text, self.clock.now().date().isoformat())
-            if words != was:
+            there = self._words_file()
+            if was != "\n".join(own_shown(there)):
+                raise Conflict("The lines have changed since you opened them.")
+            words = own_changed(there, text, self.clock.now().date().isoformat())
+            if words != there:
                 self._write_words(words.encode())
                 self.log("decider: the owner's own lines were changed")
         return self.words()
 
     def _write_words(self, data):
-        """Whole or not at all."""
-        path = os.path.join(self.private, "words.md")
+        """Whole or not at all. The file keeps its mode, and a link to it stays one."""
+        path = os.path.realpath(os.path.join(self.private, "words.md"))
         tmp = f"{path}.{secrets.token_hex(4)}"
         try:
             os.makedirs(self.private, 0o750, exist_ok=True)
             with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640), "wb") as f:
-                os.fchmod(f.fileno(), 0o640)        # whatever the umask is
+                os.fchmod(f.fileno(), stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else 0o640)     # whatever the umask is
                 f.write(data)
             os.replace(tmp, path)
         except OSError as e:
