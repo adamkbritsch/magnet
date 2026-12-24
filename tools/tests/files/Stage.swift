@@ -57,14 +57,7 @@ import SwiftUI
     /// The parts of one split, in order.
     func parts(_ key: String) -> [NSRect] { stores.splits.split(key)?.splitViewItems.map { place($0.viewController.view) } ?? [] }
 
-    func picture() -> NSBitmapImageRep {
-        let size = host.bounds.size
-        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
-                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        picture.size = size
-        host.cacheDisplay(in: host.bounds, to: picture)
-        return picture
-    }
+    func picture() -> NSBitmapImageRep { drawn(host) }
 
     /// Nothing of an earlier one, and nothing kept.
     static func forget() {
@@ -77,6 +70,7 @@ import SwiftUI
     let text: String, button: Bool
     fileprivate let node: AnyObject
     func press() { _ = node.accessibilityPerformPress?() }
+    var frame: NSRect { node.accessibilityFrame?() ?? .zero }
 }
 
 /// What VoiceOver finds in a view, in order. SwiftUI makes it only for whom it takes for one.
@@ -96,4 +90,57 @@ import SwiftUI
         return (text.map { [Spoken(text: $0, button: button, node: node)] } ?? []) + (button ? [] : (below ?? []).flatMap { all($0 as AnyObject, depth + 1) })
     }
     return all(view, 0)
+}
+
+@MainActor func drawn(_ view: NSView) -> NSBitmapImageRep {
+    let size = view.bounds.size
+    let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    picture.size = size
+    view.cacheDisplay(in: view.bounds, to: picture)
+    return picture
+}
+
+/// A question off screen, as VoiceOver and the keyboard get it.
+@MainActor
+final class Question {
+    let host: NSHostingView<AnyView>, window: NSWindow
+
+    init(_ view: some View, dark: Bool = false) {
+        host = NSHostingView(rootView: AnyView(view))
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        settle()
+    }
+
+    func settle() {
+        let end = Date().addingTimeInterval(0.15)
+        while Date() < end { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+    }
+
+    func picture() -> NSBitmapImageRep {
+        settle()
+        // Its own size: the window is larger than it.
+        window.setContentSize(host.fittingSize)
+        settle()
+        return drawn(host)
+    }
+
+    var buttons: [Spoken] { settle(); return spoken(host).filter(\.button) }
+
+    /// With the keyboard in the first field, if there is one.
+    func type(_ characters: String, _ code: UInt16) {
+        func field(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(field).first }
+        if let f = field(host) { window.makeFirstResponder(f) }
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            NSApp.postEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                             context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!, atStart: false)
+            // Taken from the app's queue, so that it is the app's current event: a field passes Return and Escape on by that.
+            guard let event = NSApp.nextEvent(matching: [.keyDown, .keyUp], until: Date().addingTimeInterval(1), inMode: .default, dequeue: true) else { return }
+            window.sendEvent(event)
+        }
+        settle()
+    }
 }

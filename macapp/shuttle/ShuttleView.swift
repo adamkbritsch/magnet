@@ -156,7 +156,7 @@ struct ShuttleView: View {
         .sheet(item: $conflict) { pending in
             ConflictSheet(report: pending.report,
                           sourceName: (pending.src as NSString).lastPathComponent,
-                          destinationPath: pending.destDir,
+                          place: FilesWords.spot(pending.destDir),
                           onCancel: {
                               conflict = nil
                               store.show("Transfer cancelled — nothing was overwritten",
@@ -169,7 +169,7 @@ struct ShuttleView: View {
                           })
         }
         .sheet(item: $deleting) { pending in
-            DeleteSheet(items: pending.items, stat: deleteStat,
+            DeleteSheet(items: pending.items, stat: deleteStat, place: FilesAsk.place(pending.items),
                         onCancel: { deleting = nil; deleteStat = nil },
                         onConfirm: {
                             let paths = pending.items.map(\.path)
@@ -254,7 +254,7 @@ struct ShuttleView: View {
                             })
         }
         .sheet(item: $newFolderParent) { pending in
-            NewFolderSheet(parent: pending.path, name: $newFolderName,
+            NewFolderSheet(place: FilesWords.spot(pending.path), name: $newFolderName,
                            onCancel: { newFolderParent = nil },
                            onConfirm: { name in
                                let parent = pending.path
@@ -288,7 +288,7 @@ struct ShuttleView: View {
                               onConfirm: performMove)
         }
         .sheet(item: $moveClash) { clash in
-            MoveClashSheet(name: clash.name, folder: clash.folder,
+            MoveClashSheet(name: clash.name, place: FilesWords.spot(clash.folder),
                            rename: $moveClashName,
                            onCancel: { moveClash = nil },
                            onOverwrite: { resolveMoveClash(overwrite: true) },
@@ -296,7 +296,7 @@ struct ShuttleView: View {
         }
         .sheet(item: $renaming) { entry in
             RenameSheet(entry: entry, name: $renameDraft,
-                        arriving: renamingIsSeedbox ? dest.path : nil,
+                        arriving: renamingIsSeedbox ? FilesWords.spot(dest.path) : nil,
                         onCancel: { renaming = nil },
                         onConfirm: { newName in
                             let path = entry.path
@@ -1785,78 +1785,6 @@ struct ShuttleSettingsView: View {
 }
 
 
-/// Rename an item that has landed on the NAS.
-private struct RenameSheet: View {
-    let entry: Entry
-    @Binding var name: String
-    /// Non-nil on the seedbox side: the folder the copy will land in. Renaming a
-    /// seedbox item does not rename it there, and the sheet has to say so — the
-    /// menu item alone would imply the opposite.
-    var arriving: String? = nil
-    let onCancel: () -> Void
-    let onConfirm: (String) -> Void
-
-    @FocusState private var focused: Bool
-
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var valid: Bool {
-        !trimmed.isEmpty && trimmed != "." && trimmed != ".."
-            && !trimmed.contains("/") && trimmed != entry.name
-    }
-
-    /// The seedbox wording is not decoration. "Rename" on a source you do not own
-    /// implies the source changes, and it does not — saying where the copy lands
-    /// is the only way the sheet is honest about what the button does.
-    private var explanation: String {
-        if let arriving {
-            return "Nothing on the seedbox changes. This transfers it to \(arriving) "
-                 + "and names the copy when the download finishes."
-        }
-        return "If a transfer is still writing here, the rename is applied the moment "
-             + "it finishes — it will not interrupt the download or lose its place."
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(arriving == nil ? "Rename" : "Rename on arrival")
-                .font(.system(size: 15, weight: .semibold))
-            Text(entry.path)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.head)
-                .padding(.top, 4)
-
-            TextField("", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .focused($focused)
-                .onSubmit { if valid { onConfirm(trimmed) } }
-                .padding(.top, 14)
-
-            Text(explanation)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-
-            HStack {
-                Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button(arriving == nil ? "Rename" : "Download and Rename") {
-                    onConfirm(trimmed)
-                }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!valid)
-            }
-            .padding(.top, 18)
-        }
-        .padding(22)
-        .frame(width: 430)
-        .onAppear { focused = true }
-    }
-}
-
-
 /// One unanswered conflict, plus the selection still waiting behind it.
 struct PendingConflict: Identifiable {
     let src: String
@@ -2032,6 +1960,12 @@ struct ModeSwitch: View {
 /// is copied to another volume.
 @MainActor
 enum RecategoryText {
+    static func title(_ p: PendingRecategory) -> String {
+        let name = "\u{201C}\(p.entry.name)\u{201D}", into = " into \(p.category.shown)?"
+        if p.plan.moves.map(\.entry) == [p.entry] { return "Move " + name + into }
+        return "Move the " + (p.category.kind == "tv" && p.category.checkFiles ? "episodes" : "movie") + " in " + name + into
+    }
+
     static func whatMoves(entry: Entry, plan: FileTags.Plan, category: FileTags.Category) -> String {
         let moves = plan.moves
         let whole = moves.map(\.entry) == [entry]
@@ -2119,22 +2053,10 @@ private struct FileTagsPrompts: ViewModifier {
                     Task { await tags.follow(c, folder: p.folder) }
                 }, onCancel: { tags.picking = nil })
             }
-            .confirmationDialog(recategorizing.map {
-                                    ($0.plan.moves.map(\.entry) == [$0.entry] ? "Move \u{201C}\($0.entry.name)\u{201D}"
-                                        : ($0.category.kind == "tv" && $0.category.checkFiles) ? "Move the episodes in \u{201C}\($0.entry.name)\u{201D}"
-                                        : "Move the movie in \u{201C}\($0.entry.name)\u{201D}")
-                                        + " into \($0.category.shown)?" } ?? "",
-                                isPresented: Binding(get: { recategorizing != nil },
-                                                     set: { if !$0 { recategorizing = nil } }),
-                                titleVisibility: .visible, presenting: recategorizing) { p in
-                Button("Move") {
-                    recategorizing = nil
-                    onMove(p)
-                }
-                Button("Cancel", role: .cancel) { recategorizing = nil }
-            } message: { p in
-                Text(RecategoryText.whatMoves(entry: p.entry, plan: p.plan, category: p.category)
-                    + RecategoryText.after(plan: p.plan, category: p.category, folder: p.folder))
+            .sheet(item: $recategorizing) { p in
+                CategorySheet(title: RecategoryText.title(p), text: RecategoryText.whatMoves(entry: p.entry, plan: p.plan, category: p.category)
+                                  + RecategoryText.after(plan: p.plan, category: p.category, folder: p.folder),
+                              onCancel: { recategorizing = nil }, onConfirm: { recategorizing = nil; onMove(p) })
             }
     }
 }

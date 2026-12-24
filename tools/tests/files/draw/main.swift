@@ -26,6 +26,7 @@ NSApplication.shared.setActivationPolicy(.prohibited)
 @MainActor func toggle(_ s: Stage, _ split: Int, _ part: Int) { s.stores.splits.toggle(FilesLayout.keys[split], pane: part, animated: false) }
 
 MainActor.assumeIsolated {
+    drawQuestions()
     draw("files")
     draw("files-narrow", width: 700, height: 640) { $0.stores.seedbox.selection = ["/seedbox/downloads/Movies/Placeholder.2023.1080p.WEB-DL.H264.mkv"] }
     draw("files-replacing") { s in

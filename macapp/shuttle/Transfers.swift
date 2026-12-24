@@ -172,12 +172,6 @@ struct JobRow: View {
         }
     }
 
-    /// "Media / Movies": as the path over its side reads.
-    static func place(_ folder: String) -> String {
-        let root = ["/queue", "/seedbox"].first { folder == $0 || folder.hasPrefix($0 + "/") }
-        return FilesWords.place(folder, root: root ?? (NSHomeDirectory() as NSString).deletingLastPathComponent)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -189,7 +183,7 @@ struct JobRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 16) {
-                    Text("to " + Self.place(job.destDir)).font(.system(size: 11.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+                    Text("to " + FilesWords.place(job.destDir)).font(.system(size: 11.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
                         .help(job.destPath)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(Self.acts(job), id: \.self) { a in PlainAction(a.rawValue) { act(a) }.help(a.help) }
@@ -232,85 +226,5 @@ struct JobRow: View {
                 Button("Remove from List") { act(.clear) }
             }
         }
-    }
-}
-
-private struct LogSheet: View {
-    let job: Job
-    let text: String
-    let close: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Log — j\(job.id) \(job.destName)")
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1).truncationMode(.middle)
-                .padding(.bottom, 10)
-            ScrollView {
-                Text(text)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: 340)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ShuttleTheme.cardFill))
-            HStack {
-                Spacer()
-                Button("Close", action: close).keyboardShortcut(.cancelAction)
-            }
-            .padding(.top, 12)
-        }
-        .padding(20)
-        .frame(width: 620)
-    }
-}
-
-private struct VerifySheet: View {
-    let job: Job
-    let result: VerifyResult?
-    let busy: Bool
-    let close: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Verify — j\(job.id)")
-                .font(.system(size: 13, weight: .semibold))
-            Text("Walks both trees and counts files. rclone's own totals are what lied "
-                 + "once before, so this is the check that actually catches a silent drop.")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if busy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Walking both sides…").font(.system(size: 11.5))
-                }
-                .padding(.vertical, 6)
-            } else if let result {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
-                        Image(systemName: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(result.ok ? ShuttleTint.good.color : ShuttleTint.bad.color)
-                        Text(result.summary)
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    Text(result.src.path).font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                    Text(result.dest.path).font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ShuttleTheme.cardFill))
-            }
-
-            HStack {
-                Spacer()
-                Button("Close", action: close).keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 470)
     }
 }

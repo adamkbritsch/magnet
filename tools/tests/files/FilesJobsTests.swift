@@ -19,9 +19,9 @@ func testFilesJobs() {
         ("a move on the NAS, under way", job(move, "running"), [.stop]), ("a failed move", job(move, "failed"), [.tryAgain, .clear]), ("a finished move", job(move, "done"), [.clear])]
     for (what, j, want) in acts { check("what can be done with \(what)", JobRow.acts(j) == want, "\(JobRow.acts(j))") }
 
-    check("a row says which folder it goes to", JobRow.place("/queue/Media/Movies") == "Media / Movies" && JobRow.place("/seedbox/downloads/Movies") == "downloads / Movies")
+    check("a row says which folder it goes to", FilesWords.place("/queue/Media/Movies") == "Media / Movies" && FilesWords.place("/seedbox/downloads/Movies") == "downloads / Movies")
     let home = NSHomeDirectory()
-    check("also on this Mac", JobRow.place(home + "/Downloads") == (home as NSString).lastPathComponent + " / Downloads", JobRow.place(home + "/Downloads"))
+    check("also on this Mac", FilesWords.place(home + "/Downloads") == (home as NSString).lastPathComponent + " / Downloads", FilesWords.place(home + "/Downloads"))
 
     let s = Stage { $0.stockTransfers() }
     func part() -> NSView { s.stores.splits.split(FilesLayout.keys[0])!.splitViewItems[FilesLayout.queue].viewController.view }

@@ -12,6 +12,8 @@ enum Ink {
     static let field = Theme.dynamic(light: Theme.hsl(0, 0, 91), dark: Theme.hsl(0, 0, 17))
     /// The band at the bottom of a page.
     static let zone = Theme.dynamic(light: Theme.hsl(0, 0, 97), dark: Theme.hsl(0, 0, 12))
+    /// Red under white words; `Theme.red` is for words and too light for that.
+    static let danger = Color(nsColor: Theme.hsl(352, 56, 43)), dangerHover = Color(nsColor: Theme.hsl(352, 56, 50))
     /// A dialog: darker than `soft`, so that its rows' lines show.
     static let dialog = Theme.dynamic(light: Theme.hsl(0, 0, 100), dark: Theme.hsl(0, 0, 14))
 }
@@ -74,11 +76,13 @@ struct SolidButton: View {
     let busy: Bool
     /// Not while its dialog has only just opened.
     let ready: Bool
+    /// Red: what it does can't be undone.
+    let danger: Bool
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: String, busy: Bool = false, ready: Bool = true, action: @escaping () -> Void) {
-        (self.title, self.busy, self.ready, self.action) = (title, busy, ready, action)
+    init(_ title: String, busy: Bool = false, ready: Bool = true, danger: Bool = false, action: @escaping () -> Void) {
+        (self.title, self.busy, self.ready, self.danger, self.action) = (title, busy, ready, danger, action)
     }
 
     var body: some View {
@@ -88,7 +92,8 @@ struct SolidButton: View {
                 .overlay { if busy { ProgressView().controlSize(.small) } }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16).frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 6).fill(hovering && !busy && ready ? Theme.hover : Theme.accent))
+                .background(RoundedRectangle(cornerRadius: 6).fill(danger ? (hovering && !busy && ready ? Ink.dangerHover : Ink.danger)
+                                                                   : hovering && !busy && ready ? Theme.hover : Theme.accent))
                 .opacity(ready ? 1 : 0.5)
                 .contentShape(Rectangle())
         }
@@ -380,11 +385,13 @@ struct NasDialog<Content: View>: View {
     /// A small line above it: who asks.
     let over: String
     let width: CGFloat
+    /// Not in a sheet: that is a card already.
+    let card: Bool
     let onClose: () -> Void
     let content: Content
 
-    init(_ label: String, over: String = "", width: CGFloat = 460, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        (self.label, self.over, self.width, self.onClose, self.content) = (label, over, width, onClose, content())
+    init(_ label: String, over: String = "", width: CGFloat = 460, card: Bool = true, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        (self.label, self.over, self.width, self.card, self.onClose, self.content) = (label, over, width, card, onClose, content())
     }
 
     var body: some View {
@@ -408,8 +415,8 @@ struct NasDialog<Content: View>: View {
         .padding(.init(top: 22, leading: 24, bottom: 20, trailing: 24))
         .frame(width: width)
         // The shadow is the shape's: one on the whole dialog falls from its texts and buttons too.
-        .background(RoundedRectangle(cornerRadius: 10).fill(Ink.dialog).shadow(color: .black.opacity(0.35), radius: 24, y: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        .background { if card { RoundedRectangle(cornerRadius: 10).fill(Ink.dialog).shadow(color: .black.opacity(0.35), radius: 24, y: 10) } }
+        .overlay { if card { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border) } }
         // While the keyboard is in a field, Escape doesn't reach the X.
         .onExitCommand(perform: onClose)
         .accessibilityElement(children: .contain)

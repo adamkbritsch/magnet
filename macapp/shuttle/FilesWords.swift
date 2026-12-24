@@ -70,6 +70,18 @@ enum FilesWords {
     /// "Media / Movies".
     static func place(_ path: String, root: String) -> String { crumbs(path, root: root).map(\.name).joined(separator: " / ") }
 
+    /// The same for a path of any side, as the line over its list reads.
+    static func place(_ path: String) -> String {
+        let root = ["/queue", "/seedbox"].first { path == $0 || path.hasPrefix($0 + "/") }
+        return place(path, root: root ?? (NSHomeDirectory() as NSString).deletingLastPathComponent)
+    }
+
+    /// For a sentence: "In Media / Movies.", and at the top of a side "In the seedbox."
+    static func spot(_ path: String) -> String {
+        let place = place(path)
+        return !place.isEmpty ? place : path.hasPrefix("/seedbox") ? "the seedbox" : path.hasPrefix("/queue") ? "the NAS" : "this Mac"
+    }
+
     // MARK: Under a list
 
     static func footer(folders: Int, files: Int, bytes: Int64) -> String {

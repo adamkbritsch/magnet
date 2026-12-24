@@ -328,10 +328,10 @@ struct ConflictReport: Decodable, Equatable {
 /// "Resume file transfer" is absent on purpose: rclone restarts an interrupted
 /// file from zero rather than resuming, so the option would be a button that lies.
 enum ConflictAction: String, CaseIterable, Identifiable {
+    case overwriteSizeOrNewer   = "overwrite_size_or_newer"
     case overwrite
     case overwriteNewer         = "overwrite_newer"
     case overwriteSize          = "overwrite_size"
-    case overwriteSizeOrNewer   = "overwrite_size_or_newer"
     case rename
     case skip
 
@@ -339,12 +339,12 @@ enum ConflictAction: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .overwrite:             return "Overwrite file"
-        case .overwriteNewer:        return "Overwrite file if source file is newer"
-        case .overwriteSize:         return "Overwrite file if size differs"
-        case .overwriteSizeOrNewer:  return "Overwrite file if size differs or source file is newer"
-        case .rename:                return "Rename file…"
-        case .skip:                  return "Skip file"
+        case .overwrite:             return "Replace it"
+        case .overwriteNewer:        return "Replace it if the new one is newer"
+        case .overwriteSize:         return "Replace it if the size differs"
+        case .overwriteSizeOrNewer:  return "Replace it if the size differs or the new one is newer"
+        case .rename:                return "Keep both, the new one gets another name"
+        case .skip:                  return "Leave what is there and skip the new one"
         }
     }
 
