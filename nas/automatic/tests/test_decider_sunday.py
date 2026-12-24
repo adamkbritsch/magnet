@@ -289,7 +289,33 @@ class WhatCounts(Night):
         self.turn("2027-03-22")
         self.assertEqual(len(self.ai.asked), asked + 3)
 
+    def test_on_paper_keep_longer_is_only_shown(self):
+        """The mark would be real: it goes into the title's .nfo file, and holds for weeks."""
+        self.ai.wants = {"keep_longer": ["Quiet Bay"], "let_go": ["Example Film"]}
+        self.turn()
+        until = (date(2027, 3, 14) + timedelta(weeks=8)).isoformat()
+        self.assertEqual((self.store.tags(), self.listed()), ([], [("Example Film", "")]))
+        quiet = self.titles["plex://Quiet Bay"]
+        self.assertEqual(self.week.view()["keep_longer"], [{"guid": quiet.guid, "folder": quiet.folder, "title": "Quiet Bay", "weeks": 8, "until": until,
+                                                            "why": "About Quiet Bay."}])
+        for stage in ("off", "ask", "auto"):
+            self.stage = stage
+            self.assertEqual(self.week.view()["keep_longer"], [], "what was only tried says nothing there")
+
+    def test_on_paper_the_next_run_shows_its_own(self):
+        self.ai.wants = {"keep_longer": ["Quiet Bay"]}
+        self.turn()
+        self.ai.wants = {}
+        self.turn("2027-03-21")
+        self.assertEqual(self.week.view()["keep_longer"], [])
+
+    def test_past_paper_keep_longer_is_real(self):
+        self.stage, self.ai.wants = "ask", {"keep_longer": ["Quiet Bay"]}
+        self.turn()
+        self.assertEqual(([(t["guid"], t["reason"], t["by"]) for t in self.store.tags()], self.week.view()["keep_longer"]), ([("plex://Quiet Bay", "longer", "ai")], []))
+
     def test_keep_longer_only_ever_adds_time(self):
+        self.stage = "ask"
         self.ai.wants = {"keep_longer": ["Quiet Bay", "Old Harbour"]}
         self.store.tag_put("plex://Old Harbour", "longer", SUNDAY, "2027-08-01", "ai")
         self.store.tag_end("plex://Old Harbour", "longer", self.now)        # over: it counts no more

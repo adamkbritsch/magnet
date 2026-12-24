@@ -28,7 +28,7 @@ from .stays import DAY, LONGER, MOVED, NO, OWNERS, sundays, why
 from .trashed import same_files
 
 WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
-LOOK_KEY, STAGE_KEY = "decider.week_ticked", "decider.week_stage"
+LOOK_KEY, STAGE_KEY, PAPER_KEY = "decider.week_ticked", "decider.week_stage", "decider.week_paper"
 NO_DAYS, UNITS, SHOWN_S = 7 * AGAIN, 50, 7 * AGAIN * DAY
 STATES = {"waiting": "sent", "checking": "sent", "running": "going", "offloaded": "gone", "cancelled": "off"}    # the offload's -> ours
 AGREED = ("agreed", "sent")     # the yes is given, and nothing has begun. "sent": the offload has it. Outside, both are "agreed"
@@ -119,7 +119,12 @@ class Week:
         stage, rows = self._stage(), self.rows()
         if stage == "off":                              # tick() ends these
             rows = [r for r in rows if r["by"] != "ai" or r["state"] not in ("listed", "asked")]
-        return {"stage": stage, "leaving": [r for r in rows if r["side"] == "leave"], "asked": [r for r in rows if r["side"] == "ask"], "week": {"bytes": size, "units": units, "most_bytes": WEEK, "most_units": UNITS}}
+        return {"stage": stage, "leaving": [r for r in rows if r["side"] == "leave"], "asked": [r for r in rows if r["side"] == "ask"], "week": {"bytes": size, "units": units, "most_bytes": WEEK, "most_units": UNITS},
+                "keep_longer": self.store.get(PAPER_KEY) or [] if stage == "paper" else []}
+
+    def on_paper(self, keep_longer):
+        """What the AI would have kept longer in the last run, as view() shows it: on paper no title gets that mark."""
+        self.store.put(PAPER_KEY, keep_longer)
 
     def act(self, body):
         """One lever by hand: {"do": "add", "folder"}, {"do": "yes", "id", "files"}, {"do": "off", "id", "forever"} or

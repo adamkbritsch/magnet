@@ -205,10 +205,14 @@ class ChooseJob:
         if whole and (some := staying(run.facts, volumes, run.around, self.fresh.whole, self.week.asked(), moves=bool(self.week.move))):
             rows["staying"] = some
         got = self._ask(run, "", volumes, rows, None if whole else LET_GO, "", week)
+        paper, only_shown = self.week.stage() == "paper", []
         for p in got.get("keep_longer", ()):
-            t = run.facts.titles[p["guid"]]
-            run.facts.titles[t.guid] = replace(t, tags=(*t.tags, (LONGER, self._keep(p))))
-        if self.week.stage() != "paper":                    # there no yes could do anything
+            t, until = run.facts.titles[p["guid"]], self._keep(p, paper)
+            run.facts.titles[t.guid] = replace(t, tags=(*t.tags, (LONGER, until)))
+            only_shown.append({"guid": t.guid, "folder": t.folder, "title": t.title, "weeks": p["weeks"], "until": until, "why": p["why"]})
+        if whole:
+            self.week.on_paper(only_shown if paper else [])
+        if not paper:                                       # there no yes could do anything
             for p in _picked(got.get("ask_about"), rows.get("staying", [])):
                 self.week.ask(p)
         picks = _picked(got.get("let_go"), may_go)
@@ -255,13 +259,15 @@ class ChooseJob:
         run.listed += len(listed)
         return len(listed)
 
-    def _keep(self, pick):
-        """The last day it is kept longer. What was there already is never cut short."""
+    def _keep(self, pick, paper=False):
+        """The last day it is kept longer. What was there already is never cut short. paper: it gets no mark, which would hold for weeks."""
         guid, today = pick["guid"], self.clock.now().date()
         until = (today + timedelta(weeks=pick["weeks"])).isoformat()
         had = next((t["until"] for t in self.store.tags() if t["guid"] == guid and t["reason"] == LONGER and not t["ended"]), until)
         if not had or had > until:
             return had
+        if paper:
+            return until
         self.store.tag_put(guid, LONGER, today.isoformat(), until, "ai")
         return until
 
