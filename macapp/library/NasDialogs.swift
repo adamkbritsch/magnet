@@ -20,6 +20,7 @@ enum NasAsk: Equatable {
     case keep(NasTitle)
     case room(NasVolume)
     case choose(film: Bool, leave: Bool)
+    case getTitle(film: Bool)
     case message(NasMessage)
 }
 
@@ -42,6 +43,7 @@ struct NasDialogHost: View {
         case .trash(let plan): TrashDialog(model: model, plan: plan, onClose: close)
         case .offload(let plan): OffloadDialog(model: model, plan: plan, onClose: close)
         case .choose(let film, let leave): ChooseDialog(model: model, film: film, leave: leave, onClose: close)
+        case .getTitle(let film): ArrivalGetTitle(model: model, film: film, onClose: close)
         case .delete(_, let question, let again): DeleteDialog(model: model, question: question, again: again, onClose: close)
         case .keep(let title): KeepDialog(model: model, title: title, onClose: close)
         case .room(let volume): RoomDialog(model: model, volume: volume, onClose: close)

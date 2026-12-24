@@ -38,7 +38,7 @@ extension NasModel {
         case .stopKeeping: await move(t, stays: false)
         case .again: await describeAgain(t)
         case .trash: await askTrash([t])
-        case .letGo, .keepIt, .takeOff, .stop, .episodes: break
+        case .letGo, .keepIt, .takeOff, .stop, .episodes, .lookAgain, .getItNow: break
         }
     }
 

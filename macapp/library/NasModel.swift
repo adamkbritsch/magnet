@@ -1,7 +1,7 @@
 import Foundation
 
 /// A part of what the NAS says, each from a route of its own.
-enum NasPart: Hashable, CaseIterable { case titles, room, week, trash, departed, decider, message }
+enum NasPart: Hashable, CaseIterable { case titles, room, week, trash, departed, arrivals, decider, message }
 
 /// The line that says what just happened: with Undo, or why it didn't.
 struct NasSaid: Equatable {
@@ -34,6 +34,10 @@ final class NasModel: ObservableObject {
     @Published private(set) var week: NasWeek?
     @Published private(set) var trash: NasTrash?
     @Published private(set) var gone: [NasGone] = []
+    /// What the NAS is getting back from offload. nil until the NAS has answered once.
+    @Published private(set) var arriving: [ArrItem]?
+    /// The paths this app asked the NAS to fetch from offload, while the NAS's own list does not mark them yet.
+    @Published var broughtBack: Set<String> = []
     @Published private(set) var decider: NasDecider?
     @Published private(set) var writing: NasWriting?
     /// What this NAS can answer. A page that needs a part it doesn't have isn't shown.
@@ -177,8 +181,8 @@ final class NasModel: ObservableObject {
         if has.contains(.titles) { parts.insert(.week) }
         if title { parts.formUnion([.room]) }
         switch pane {
-        case .library: parts.formUnion([.room, .departed])
-        case .departures: parts.formUnion([.room, .decider])
+        case .library: parts.formUnion([.room, .departed, .arrivals])
+        case .departures: parts.formUnion([.room, .decider, .arrivals])
         case .storage: parts.formUnion([.room])
         case .activity: parts.formUnion([.decider, .departed])
         case .following, nil: break
@@ -261,6 +265,7 @@ final class NasModel: ObservableObject {
         case .week: return { [now = try await service.week()] in self.listed(now) }
         case .trash: return { [now = try await service.trash()] in self.arrived(now) }
         case .departed: return { [now = try await service.departed()] in self.gone = now }
+        case .arrivals: return { [now = try await service.arrivals()] in self.arriving = now }
         case .decider: return { [now = try await service.decider()] in self.decider = now }
         case .message: return { [now = try await service.message()] in self.writing = now }
         }
@@ -508,7 +513,7 @@ final class NasModel: ObservableObject {
         case .offload(let plan):
             finish(asked, nil)
             await offload(plan)
-        case .keep, .room, .choose, .message:
+        case .keep, .room, .choose, .getTitle, .message:
             break
         }
     }

@@ -69,7 +69,7 @@ extension NasModel {
                 ["listed", "asked"].contains(self.line(line.id)?.state)
             }
         case .letGo: askOffload([line])
-        case .stopKeeping, .again, .episodes, .trash: break
+        case .stopKeeping, .again, .episodes, .trash, .lookAgain, .getItNow: break
         }
     }
 

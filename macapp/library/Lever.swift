@@ -2,7 +2,7 @@ import Foundation
 
 /// The small actions beside a title or a line of the week's list.
 enum Lever: String, CaseIterable, Identifiable {
-    case keep, stopKeeping, letGo, keepIt, takeOff, stop, again, episodes, trash
+    case keep, stopKeeping, letGo, keepIt, takeOff, stop, again, episodes, trash, lookAgain, getItNow
 
     var id: String { rawValue }
 
@@ -17,6 +17,8 @@ enum Lever: String, CaseIterable, Identifiable {
         case .again: return "Do It Again"
         case .episodes: return "Episodes\u{2026}"
         case .trash: return "Move to Trash\u{2026}"
+        case .lookAgain: return "Look Again"
+        case .getItNow: return "Get It Now"
         }
     }
 }

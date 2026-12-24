@@ -46,8 +46,24 @@ import Foundation
     let tab = NasWords.arrivalOffloaded
     check("the Offloaded tab says how one returns", tab.contains("Bring one back") && tab.contains("comes back for good"))
 
+    // The Incoming column, and the Get a title dialog (extraction: the dialog's empty states).
+    let back = try! JSONDecoder().decode(ArrItem.self, from: Data(#"{"path":"/queue/Media/Example Movie (2020)","title":"Example Movie (2020)","year":2020,"type":"movie","days_since_play":12,"health":"One link still strong","state":"last-legs"}"#.utf8))
+    check("the column's heading and its button", NasWords.incoming == "Incoming" && NasWords.getTitleAction(film: false) == "Get a Show\u{2026}")
+    check("a row on its way says so", NasWords.incomingState("arriving") == "On its way")
+    check("a row says when it was last watched", NasWords.incomingRow(back).contains("12 days"))
+    check("the dialog's head and sentence", NasWords.getTitleHead(film: true) == "Get a Movie" && NasWords.getTitleText(film: false).contains("Search for any show"))
+    check("the dialog's empty states", NasWords.nothingOffloaded(film: true).contains("None of your movies") && NasWords.nothingByName(film: false) == "No show by that name.")
+
     arrivalTexts += [NasWords.arrivalWorking, NasWords.arrivalUnhealthy, NasWords.arrivalNoneYet, NasWords.arrivalLooking,
                      NasWords.arrivalCheckedYesterday, NasWords.arrivalCheckedJustNow, NasWords.arrivalStaysUntilHere,
                      NasWords.arrivalOffloaded, NasWords.arrivalLinks(1), NasWords.arrivalLinks(3), NasWords.arrivalRing(96),
-                     NasWords.arrivalFound(3), newer, tab]
+                     NasWords.arrivalFound(3), newer, tab,
+                     NasWords.incoming, NasWords.getTitleAction(film: true), NasWords.nothingIncoming(film: true),
+                     NasWords.nothingIncoming(film: false), NasWords.incomingState("arriving"), NasWords.incomingRow(back),
+                     NasWords.getTitleHead(film: true), NasWords.getTitleHead(film: false),
+                     NasWords.getTitleText(film: true), NasWords.getTitleText(film: false),
+                     NasWords.getTitleField, NasWords.offloadedSection, NasWords.newSection, NasWords.youHaveIt,
+                     NasWords.nothingOffloaded(film: true), NasWords.nothingOffloaded(film: false),
+                     NasWords.nothingByName(film: true), NasWords.nothingByName(film: false),
+                     NasWords.nothingElse, NasWords.searchUnanswered, NasWords.thenIt, NasWords.thenVisiting, NasWords.thenStaying]
 }

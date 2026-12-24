@@ -21,7 +21,7 @@ struct DeparturesView: View {
             PageHeading(title: film ? "Movies" : "TV Shows")
             VStack(alignment: .leading, spacing: 28) {
                 ThreeParts {
-                    PlainPart()
+                    ArrivalIncoming(model: model, film: film)
                     new(film: film)
                     leaving(film: film)
                 }
@@ -231,7 +231,7 @@ struct ThreeParts: Layout {
 }
 
 /// A picture or a name that opens its title's page; its words are orange under the pointer.
-private struct OpensTitle<Label: View>: View {
+struct OpensTitle<Label: View>: View {
     let model: NasModel
     /// nil: the list of titles doesn't have it, so there is no page.
     let title: NasTitle?
