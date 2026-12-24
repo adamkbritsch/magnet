@@ -48,6 +48,9 @@ class OnlyPlans:
     def holds(self, listed):
         return {}
 
+    def came_home(self):
+        return []
+
     def ask(self, body):
         folder, no = body["folder"], NO_OFFLOAD if body.get("confirm") or body.get("stop") else ""
         found = {} if no else _listing(self.disk(folder) or "")
@@ -61,7 +64,7 @@ class Week:
         """clock: the owner's. offload: trashed.IntoTheTrash, or OnlyPlans. fresh() -> (Facts, Around), or NotKnown. stage() -> off | paper | ask | auto.
         move: the LibraryMove, or None when it is off. whole(title) -> it with its units, also from the owner's own folders."""
         self.store, self.clock, self.offload, self.fresh, self.stage, self.log = store, clock, offload, fresh, stage, log
-        self.move, self.whole, self._unknown = move, whole, ""
+        self.move, self.whole, self._unknown, self._sought = move, whole, "", {}
         self._lock = threading.RLock()
 
     # -- the lines -------------------------------------------------------------------------
@@ -134,7 +137,7 @@ class Week:
         with self._lock:
             have, listed = {r["guid"] for r in self._open()}, []
             for p in picks:
-                if p["guid"] not in have:
+                if p["guid"] not in have and not self._came_home(p):
                     got = self.offload.ask({"folder": p["folder"]})
                     if got["state"] in ("plan", "refused"):         # any other: it leaves already, by another door
                         listed += [p["guid"]] if self._list(p, got, "ai", waits)["state"] == "listed" else []
@@ -143,7 +146,7 @@ class Week:
     def ask(self, pick):
         """The AI's one question: may this title leave, that only the owner's own word keeps?"""
         with self._lock:
-            if all(r["guid"] != pick["guid"] for r in self._open()):
+            if all(r["guid"] != pick["guid"] for r in self._open()) and not self._came_home(pick):
                 self._list(pick, {**self.offload.ask({"folder": pick["folder"]}), "why": []}, "ai", "A", "ask")
 
     def asks(self):
@@ -191,10 +194,42 @@ class Week:
             if row["state"] not in STOPS:
                 raise Conflict(_not_now(row))
             self._stop(row)
-            today, forever = self.clock.now().date(), forever or row["state"] == "moving"       # that one was in their own folder
-            self.store.tag_put(row["guid"], NO, today.isoformat(), "" if forever else (today + timedelta(days=NO_DAYS)).isoformat(), "viewer")
+            self._no(row["guid"], forever or row["state"] == "moving")      # that one was in their own folder
             self._end(row, "off", "you said no")
             return _shown(self._row(id))
+
+    def _no(self, guid, forever=False):
+        """The tag of a no. One for good stays one."""
+        today = self.clock.now().date()
+        if forever or all(t["ended"] or t["until"] for t in self.store.tags() if (t["guid"], t["reason"]) == (guid, NO)):
+            self.store.tag_put(guid, NO, today.isoformat(), "" if forever else (today + timedelta(days=NO_DAYS)).isoformat(), "viewer")
+
+    def _came_home(self, title):
+        """Whether the Trash has just given it back. That is a no, whoever had sent it there. title: {"guid", "folder"}."""
+        if title["folder"] not in self.offload.came_home():
+            return False
+        self._no(title["guid"])
+        self.offload.stays_now(title["folder"])
+        return True
+
+    def _home(self):
+        """Finds what came home by its folder: in a line of this list, or else in the facts, which are the answer then. Plex may not show
+        it yet, so it is asked again a day later; until then put() knows it."""
+        if not self.offload.came_home():
+            return None
+        with self._lock:
+            for title in {r["folder"]: r for r in self.store.decider_week(0)}.values():
+                self._came_home(title)
+        now = self.clock.clock()
+        left = [f for f in self.offload.came_home() if not 0 <= now - self._sought.get(f, -DAY) < DAY]
+        if not left:
+            return None
+        known, self._unknown = self.fresh(), ""
+        with self._lock:
+            for t in known[0].titles.values():
+                self._came_home({"guid": t.guid, "folder": t.folder})
+        self._sought = {**self._sought, **dict.fromkeys(left, now)}
+        return known
 
     def kept(self, guid):
         """The owner keeps it: whatever the list has of it is over, a question too."""
@@ -349,6 +384,12 @@ class Week:
     def tick(self):
         """Every minute. Plex is asked only when a line is due, and once a day for the others."""
         stage, known, unknown = self.stage(), None, ""
+        try:
+            known = self._home()
+        except NotKnown as e:
+            unknown = self._waits(e)
+        except Exception as e:
+            self.log(f"decider: what came home from the Trash: {type(e).__name__}: {e}")
         for row in self._open():
             try:
                 step = self._step(row, stage)
@@ -360,12 +401,16 @@ class Week:
                     if self._row(row["id"]) == row and self.stage() == stage:       # Plex took its time
                         step(row, known)
             except NotKnown as e:
-                unknown = str(e)
-                if unknown != self._unknown:
-                    self.log(f"decider: the week's list waits: {unknown}")
-                self._unknown = unknown
+                unknown = self._waits(e)
             except Exception as e:                      # one line must not keep the others
                 self.log(f"decider: {row['title']} on the week's list: {type(e).__name__}: {e}")
+
+    def _waits(self, e):
+        """Said once, however long it lasts."""
+        if str(e) != self._unknown:
+            self.log(f"decider: the week's list waits: {e}")
+        self._unknown = str(e)
+        return self._unknown
 
     def _step(self, row, stage):
         """What is left to do with fresh facts; what needs none is done here."""
