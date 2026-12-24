@@ -669,8 +669,14 @@ class TheWords(Service):
         self.assertEqual((status, list(got)), (200, ["text"]))
         return got["text"]
 
-    def type(self, text):
-        return self.call("PUT", "/v1/decider/words", {"text": text})
+    def type(self, text, was=None):
+        """was: the lines the app had; None: the ones that are there."""
+        return self.call("PUT", "/v1/decider/words", {"text": text, "was": self.call("GET", "/v1/decider/words")[1].get("text", "") if was is None else was})
+
+    def changed(self, hand, typed):
+        self.by_hand(hand)
+        self.assertEqual(self.type(typed)[0], 200, typed)
+        return self.file()
 
     def test_each_line_gets_its_day_and_keeps_it(self):
         self.assertEqual(self.text(), "")
@@ -698,13 +704,87 @@ class TheWords(Service):
     def test_a_change_keeps_whatever_else_is_in_the_file(self):
         self.by_hand(self.HAND)
         self.type('and no westerns\nno jokes\ncomedies  when it rains\n"more ships"')
-        self.assertEqual(self.file(), '# Mine\n\nabout me\n- 2027-03-01: and no\n  westerns\n- 2027-04-20 no jokes\n- comedies  when it rains\n- 2027-04-02: "more ships"\n\n'
-                                      '  an indented note\n# Later\n\nthe end\n')
+        self.assertEqual(self.file(), '# Mine\n\nabout me\n- 2027-04-02: "more ships"\n- 2027-03-01: and no\n  westerns\n- 2027-04-20 no jokes\n\n'
+                                      '  an indented note\n# Later\n- comedies  when it rains\n\nthe end\n')
         self.type("")
         self.assertEqual((self.file(), self.text()), ("# Mine\n\nabout me\n\n  an indented note\n# Later\n\nthe end\n", ""))
         self.by_hand("# Mine")
         self.type("ships")
         self.assertEqual(self.file(), "# Mine\n- 2027-04-20 ships\n")
+
+    def test_every_line_stays_under_its_own_heading(self):
+        hand = "# Films\n- 2027-01-01 ships\n<!-- note -->\n\n# Never\n- 2027-01-02 westerns\n- comedies\n"
+        for typed, now in (
+                ("ships\nwesterns\ncomedies\nno jokes", hand + "- 2027-04-20 no jokes\n"),
+                ("ships\nlong nights\nwesterns\ncomedies", hand.replace("ships\n", "ships\n- 2027-04-20 long nights\n")),
+                ("long nights\nships\nwesterns\ncomedies", hand.replace("- 2027-01-01 ships", "- 2027-04-20 long nights\n- 2027-01-01 ships")),
+                ("ships\ncomedies", hand.replace("- 2027-01-02 westerns\n", "")),
+                ("ships\nno westerns\ncomedies", hand.replace("2027-01-02 westerns", "2027-04-20 no westerns")),          # only edited: it keeps its place
+                ("no westerns\nships\ncomedies", hand.replace("- 2027-01-02 westerns\n", "").replace("- 2027-01-01 ships", "- 2027-04-20 no westerns\n- 2027-01-01 ships")),     # and moved
+                ("small ships\nand boats\nwesterns\ncomedies", hand.replace("- 2027-01-01 ships\n", "- 2027-04-20 small ships\n- 2027-04-20 and boats\n")),
+                ("ships\nlong nights\ncomedies", hand.replace("- 2027-01-02 westerns\n", "").replace("ships\n", "ships\n- 2027-04-20 long nights\n")),
+                ("comedies\nwesterns\nships", hand)):
+            self.assertEqual(self.changed(hand, typed), now, typed)
+        self.assertEqual(self.changed("# Films\n- ships", "ships\nwesterns"), "# Films\n- ships\n- 2027-04-20 westerns\n", "its last line had no end")
+
+    def test_a_file_made_by_hand_may_be_over_the_limits(self):
+        long, many = "ships " * 100, [f"film {n}" for n in range(45)]
+        self.assertEqual(self.changed(f"- {long}\n- comedies\n", f"{long.strip()}\nno jokes"), f"- {long}\n- 2027-04-20 no jokes\n")
+        self.assertEqual(self.type(f"{long}x\nno jokes"), (400, {"error": "line 1 is too long: a line has 489 characters at most"}), "a new one may not")
+        hand = "".join(f"- {line}\n" for line in many)
+        self.assertEqual(self.changed(hand, "\n".join(many[1:])), "".join(f"- {line}\n" for line in many[1:]))
+        self.assertEqual(self.type("\n".join(["ships", *many[3:]]))[0], 200, "43 of 44")
+        self.assertEqual(self.type("\n".join(["ships", "comedies", *many[4:]])), (400, {"error": "there are 43 lines, and 40 is the most"}))
+
+    def test_lines_that_came_since_are_not_lost(self):
+        self.by_hand("- ships\n")
+        was = self.text()
+        self.by_hand("- ships\n- 2027-04-19 by hand\n")
+        since = (409, {"error": "The lines have changed since you opened them."})
+        self.assertEqual((self.type("ships\nno jokes", was), self.file()), (since, "- ships\n- 2027-04-19 by hand\n"))
+        was = self.text()
+        self.assertEqual(self.type("ships\nby hand\none", was)[0], 200)
+        self.assertEqual((self.type("ships\nby hand\ntwo", was), self.text()), (since, "ships\nby hand\none"))
+        for body in ({"text": "ships"}, {"text": "ships", "was": None}, {"text": "ships", "was": ["ships"]}):
+            self.assertEqual(self.call("PUT", "/v1/decider/words", body), (400, {"error": "a change comes with the lines it started from: was"}), body)
+        self.assertEqual(self.text(), "ships\nby hand\none")
+
+    def test_of_two_changes_at_once_only_one_is_taken(self):
+        writes, both = self.decider._write_words, threading.Barrier(2)
+        writing, got = threading.Event(), []
+
+        def write(data):
+            writing.set()
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(0.3)                      # for the other one, which must not get here
+            writes(data)
+        with mock.patch.object(self.decider, "_write_words", write):
+            threads = [threading.Thread(target=lambda line=line: got.append((line, self.type(line, "")[0]))) for line in ("one", "two")]
+            threads[0].start()
+            writing.wait(5)
+            threads[1].start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual((dict(got), self.text()), ({"one": 200, "two": 409}, "one"))
+
+    def test_a_mark_at_the_files_start_hides_no_line(self):
+        with open(self.path, "wb") as f:
+            f.write(b"\xef\xbb\xbf- 2027-04-01 caf\xc3\xa9s\n- ships\n")
+        self.assertEqual((self.text(), self.decider.viewer()[0]), ("caf\u00e9s\nships", ["2027-04-01 caf\u00e9s", "ships"]))
+        self.type("caf\u00e9s\nships\nno jokes")
+        self.assertEqual((self.file(), self.text()), ("- 2027-04-01 caf\u00e9s\n- ships\n- 2027-04-20 no jokes\n", "caf\u00e9s\nships\nno jokes"))
+
+    def test_the_file_keeps_its_mode_and_a_link_to_it_stays_one(self):
+        folder = os.path.join(self.tmp, "elsewhere")
+        os.mkdir(folder)
+        there = os.path.join(folder, "mine.md")
+        os.symlink(there, self.path)
+        for mode in (None, 0o664, 0o600):
+            if mode:
+                os.chmod(there, mode)
+            self.assertEqual(self.type(f"ships {mode}")[0], 200)
+            self.assertEqual((os.readlink(self.path), os.listdir(folder), stat.S_IMODE(os.stat(there).st_mode), self.text()), (there, ["mine.md"], mode or 0o640, f"ships {mode}"))
+        self.assertFalse([name for name in os.listdir(self.tmp) if name.startswith("words.md.")])
 
     def test_too_much_is_refused_and_never_cut(self):
         most = "x" * 489
@@ -746,6 +826,7 @@ class TheWords(Service):
     def test_what_was_typed_is_in_no_log_and_no_event(self):
         self.type("a secret taste")
         self.type("a secret taste\n" + "secret" * 100)
+        self.assertNotIn("secret", json.dumps(self.type("a secret taste", "a secret")))
         self.type("a secret taste")
         self.assertEqual(self.lines, ["decider: the owner's own lines were changed"])
         self.assertNotIn("secret", json.dumps(self.store.events(500)))
