@@ -674,6 +674,157 @@ class Told(Base):
         self.assertEqual(self.told(), ["Quiet Harbor: in the Trash until 5 May 2027", "Quiet Harbor: put back"])
 
 
+class Departed(Base):
+    """What has left the NAS through the Trash: /v1/departed."""
+    TWIN = f"{AUTO}/Quiet Harbor (2019)"
+
+    def left(self):
+        return [(e["title"], e["at"]) for e in self.trash.departed()["titles"]]
+
+    def back(self, folder, state="moved", error=None):
+        self.assertEqual(self.ask(folder, "back")[0], 202)
+        self.mover.ends(state, error)
+        self.trash.tick()
+
+    def both(self):
+        """Both of its folders in the Trash."""
+        self.put(f"{self.TWIN}/Season 02/Quiet Harbor - S02E01.mkv")
+        self.in_the_trash()
+        return [i["folder"] for i in self.items()]
+
+    def test_it_has_left_when_it_is_in_the_trash_and_still_when_it_is_deleted(self):
+        self.yes()
+        self.assertEqual(self.trash.departed(), {"titles": []}, "it is only on its way")
+        self.now += 7200
+        self.mover.ends()
+        self.trash.tick()
+        gone = {"titles": [{"title": "Quiet Harbor", "year": 2019, "kind": "show", "at": self.now, "by": "you", "why": ""}]}
+        self.assertEqual(self.trash.departed(), gone)
+        self.now += DAYS * DAY
+        self.trash.tick()
+        self.assertEqual((self.items(), self.trash.departed()), ([], gone))
+        self.start()
+        self.assertEqual(self.trash.departed(), gone, "over a restart too")
+
+    def test_the_newest_first_and_who_let_it_go(self):
+        self.in_the_trash()
+        self.now += 60
+        _, plan = self.ask(FILM)
+        self.trash.put_in(FILM, plan["confirm"], by="week", why="It is long finished.")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual([(e["title"], e["kind"], e["by"], e["why"]) for e in self.trash.departed()["titles"]],
+                         [("Quiet Bay", "movie", "week", "It is long finished."), ("Quiet Harbor", "show", "you", "")])
+
+    def test_its_name_is_the_nfos_when_that_can_be_read(self):
+        self.docs = {"Quiet Harbor (2019)": SimpleNamespace(title="Quiet Harbor: The Second Part", year=2020),
+                     "Quiet Bay (2015)": ValueError("no such document")}
+        self.put(f"{FILMS}/Third Show/a.mkv")
+        for folder in (SHOW, FILM, f"{FILMS}/Third Show"):
+            self.now += 1
+            self.in_the_trash(folder)
+        self.assertEqual([(e["title"], e["year"]) for e in self.trash.departed()["titles"]],
+                         [("Third Show", None), ("Quiet Bay", 2015), ("Quiet Harbor: The Second Part", 2020)])
+
+    def test_put_back_takes_it_off_once_it_is_home(self):
+        folder = self.in_the_trash()
+        self.ask(folder, "back")
+        self.trash.tick()
+        self.assertEqual(len(self.left()), 1, "it is still on its way")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(self.left(), [])
+
+    def test_one_that_cannot_go_back_has_left(self):
+        folder = self.in_the_trash()
+        self.put(f"{SHOW}/Season 01/a.mkv")
+        self.back(folder, "refused", "a folder of that name is there again")
+        self.assertEqual(len(self.left()), 1, "what is there again is another one")
+
+    def test_only_the_last_time_is_undone(self):
+        folder = self.in_the_trash()
+        first = self.now
+        self.yes(folder, "now")
+        self.trash.tick()
+        self.put(f"{SHOW}/Season 01/a.mkv")             # there again, and he lets it go once more
+        self.now += 9 * DAY
+        folder = self.in_the_trash()
+        self.assertEqual(self.left(), [("Quiet Harbor", self.now), ("Quiet Harbor", first)])
+        self.back(folder)
+        self.assertEqual(self.left(), [("Quiet Harbor", first)])
+
+    def test_two_folders_are_one_title(self):
+        show, twin = self.both()
+        self.assertEqual(len(self.left()), 1)
+        self.back(twin)
+        self.assertEqual(self.left(), [], "one of them is home, so it has not left")
+        self.now += DAYS * DAY
+        self.trash.tick()
+        self.assertEqual((self.left(), self.items(), self.there(self.TWIN)), ([], [], True), "and the other one's end changes nothing")
+
+    def test_two_folders_that_both_go_back(self):
+        for last in ("moved", "failed"):
+            with self.subTest(last):
+                show, twin = self.both()
+                self.ask(show, "back")
+                self.ask(twin, "back")
+                other = self.mover.jobs[max(self.mover.jobs)]
+                other["state"] = "running"
+                self.mover.ends()
+                self.trash.tick()
+                self.assertEqual((len(self.left()), self.there(SHOW)), (1, True), "the other one is still on its way")
+                other["state"] = "queued"
+                self.mover.ends(last, "no")
+                self.trash.tick()
+                self.assertEqual(self.left(), [])
+
+    def test_one_that_leaves_a_folder_behind_has_not_left(self):
+        self.put(f"{self.TWIN}/Season 02/Quiet Harbor - S02E01.mkv")
+        self.yes()
+        self.mover.jobs[2].update(state="refused", error="not this one")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(([i["state"] for i in self.items()], self.left()), (["in", "not moved"], []))
+        self.in_the_trash(self.TWIN)
+        self.assertEqual(len(self.left()), 1, "with its last folder it has")
+
+    def test_one_that_comes_home_before_its_other_folder_has_left(self):
+        self.put(f"{self.TWIN}/Season 02/Quiet Harbor - S02E01.mkv")
+        self.yes()
+        self.mover.jobs[2]["state"] = "running"
+        self.mover.ends()
+        self.trash.tick()
+        self.back(f"{BIN}/Quiet Harbor (2019) #1")
+        self.mover.jobs[2]["state"] = "queued"
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(([i["from"] for i in self.items()], self.left()), ([self.TWIN], []))
+
+    def test_a_film_and_a_show_of_one_name_are_two(self):
+        self.put(f"{FILMS}/Quiet Harbor (2019)/a.mkv")
+        self.in_the_trash()
+        self.back(self.in_the_trash(f"{FILMS}/Quiet Harbor (2019)"))
+        self.assertEqual([e["kind"] for e in self.trash.departed()["titles"]], ["show"])
+
+    def test_what_was_in_it_before_there_was_a_list_is_on_it(self):
+        self.in_the_trash()
+        self.store._exec("DELETE FROM kv WHERE key='trash.departed'")
+        at, self.now = self.now, self.now + DAY
+        self.start()
+        self.trash.tick()
+        self.assertEqual(self.left(), [("Quiet Harbor", at)])
+        self.back(f"{BIN}/Quiet Harbor (2019) #1")
+        self.start()
+        self.trash.tick()
+        self.assertEqual(self.left(), [], "only once")
+
+    def test_it_has_an_end(self):
+        with mock.patch("automatic.trash.DEPARTED", 1):
+            self.in_the_trash()
+            self.in_the_trash(FILM)
+        self.assertEqual([t for t, _ in self.left()], ["Quiet Bay"])
+
+
 class Asked(Base):
     def test_what_it_does_not_know(self):
         self.assertEqual(self.ask(do="burn")[0], 400)
@@ -717,8 +868,8 @@ class Asked(Base):
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
 
-        def call(method, body=None):
-            req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/v1/trash", method=method,
+        def call(method, body=None, path="/v1/trash"):
+            req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", method=method,
                                          data=json.dumps(body).encode() if body else None,
                                          headers={"Authorization": "Bearer tok", "Content-Type": "application/json"})
             try:
@@ -727,11 +878,13 @@ class Asked(Base):
             except urllib.error.HTTPError as e:
                 with e:
                     return e.code, json.loads(e.read())
-        self.assertEqual(call("GET")[0], 404, "off")
+        self.assertEqual((call("GET")[0], call("GET", path="/v1/departed")[0]), (404, 404), "off")
         api.trash = self.trash
         self.assertEqual(call("GET"), (200, {"days": 30, "off": "", "items": []}))
         self.assertEqual(call("POST", {"folder": SHOW, "do": "in"})[1]["title"], "Quiet Harbor (2019)")
         self.assertEqual(call("POST", {"folder": SHOW, "do": "back"})[0], 409)
+        self.assertEqual(call("GET", path="/v1/departed"), (200, {"titles": []}))
+        self.assertEqual(call("POST", {"folder": SHOW}, "/v1/departed")[0], 404)
 
     def test_no_timer_and_no_list_puts_a_title_in(self):
         self.now += 400 * DAY
