@@ -38,36 +38,46 @@ class Pictures:
 
     def put_back(self, section, items, now, folder):
         """Every picture of `items`, as recorded before, on the item `now` names for it, with the lock it had. Returns
-        (how many were put back, [what could not be, in words]). A picture an item did not have before is left to Plex."""
-        unlocked = self._lock_again(section, items, now)        # first: Plex changes none of them from then on
-        left, put = [(i, image) for i in items for image, ref in i["images"].items() if ref], 0
+        (how many were put back, [what could not be, in words], [the titles that are gone from Plex by now]). A picture an
+        item did not have before is left to Plex. One that is gone costs the others nothing."""
+        gone = {}
+        unlocked = self._lock_again(section, items, now, gone)      # first: Plex changes none of them from then on
+        left, put = [(i, image) for i in items for image, ref in i["images"].items() if ref], []
         for n in range(ROUNDS + 1):
-            after = self._after(now[i["rk"]] for i, _ in left)
+            after, left = self._after(left, now, gone)
             left = [(i, image) for i, image in left
                     if self._differs(i, after[now[i["rk"]]], image, self._copy(folder, i, image), n > 0)]
-            put = put or len(left)
+            put = put or left
             if not left or n == ROUNDS:
                 break
             for i, image in left:
                 self._restore(section, i, now[i["rk"]], image, self._copy(folder, i, image), n > 0)
             self.sleep(SETTLE_S)
-        return put - len(left), [f"{i['title']}: its {WORDS[image]} changed and could not be put back"
-                                 for i, image in left] + unlocked
+        return (sum(i["rk"] not in gone for i, _ in put) - len(left),
+                [f"{i['title']}: its {WORDS[image]} changed and could not be put back" for i, image in left] + unlocked,
+                list(gone.values()))
 
-    def _after(self, rks):
-        """{item: its record now}, all of them."""
-        rks = sorted(set(rks))
+    def _after(self, pairs, now, gone):
+        """({item: its record now}, the (item, picture) pairs whose item Plex still has). One that is gone, which Plex
+        leaves out twice while it has others of `now`, goes into `gone` with its title."""
+        rks = sorted({now[i["rk"]] for i, _ in pairs})
         after = {a["rk"]: a for a in self.items.items(rks)}
         if len(after) < len(rks):
-            raise OSError(f"Plex gave the details of {len(after)} of {len(rks)} items")
-        return after
+            self.sleep(SETTLE_S)
+            after.update({a["rk"]: a for a in self.items.items([rk for rk in rks if rk not in after])})
+            if not after:                           # gone, or Plex can't say: does it have the others, and them after all?
+                there = self.items.details(sorted(set(now.values())))
+                if not there or there.keys() & set(rks):
+                    raise OSError(f"Plex gave the details of none of {len(rks)} items")
+        gone.update({i["rk"]: i["title"] for i, _ in pairs if now[i["rk"]] not in after})
+        return after, [(i, image) for i, image in pairs if i["rk"] not in gone]
 
-    def _lock_again(self, section, items, now):
+    def _lock_again(self, section, items, now, gone):
         """Locks what was locked. Returns the pictures that are not, in words: Plex does not take it, or has filled in one
         that was locked with none, and to lock that would keep it."""
         had = [(i, image) for i in items for image in i["images"] if FIELDS[image] in i["locks"]]
         for n in range(ROUNDS + 1):
-            after = self._after(now[i["rk"]] for i, _ in had)
+            after, had = self._after(had, now, gone)
             had = [(i, image) for i, image in had if FIELDS[image] not in after[now[i["rk"]]]["locks"]]
             can = [(i, image) for i, image in had if i["images"][image] or not after[now[i["rk"]]]["images"].get(image)]
             if not can or n == ROUNDS:

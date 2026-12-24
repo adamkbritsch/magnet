@@ -117,6 +117,7 @@ class FakePlex:
              "viewCount": it["views"] or None, "viewOffset": it["offset"] or None, "index": it["index"],
              "addedAt": 1000, "Label": [{"tag": t} for t in it["labels"]],
              "Collection": [{"tag": t} for t in it["collections"]],
+             **{f.capitalize(): [{"tag": t} for t in tags] for f, tags in it.get("tags", {}).items()},
              "Field": [{"name": n, "locked": True} for n in it["locks"]], "Image": []}
         for field, image in ONE.items():        # what it shows: a season without a background shows its show's
             of = next((i["rk"] for i in (it, self.items.get(it["show"])) if i and i["images"].get(image)), None)
@@ -165,6 +166,8 @@ class FakePlex:
             return {"Metadata": found[start:start + size]}
         rks = bits[2].split(",")
         if len(bits) == 3:
+            if not self.items.keys() & set(rks):        # it leaves out one that is gone, when it has another of them
+                raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
             return {"Metadata": [self._meta(self.items[r], "includeExtras" in q) for r in rks if r in self.items]}
         it = self.items[rks[0]]
         if bits[3] == "children":
@@ -889,6 +892,132 @@ class Pictures(Base):
         self.assertIn("12-posters", self.copies())
         self.assertClean()
 
+    def at_the_pictures(self, do):
+        """Does this right before the pictures are looked at."""
+        put_back = self.mover.pictures.put_back
+
+        def first(*args):
+            do()
+            return put_back(*args)
+        self.mover.pictures.put_back = first
+
+    def test_an_episode_that_is_gone_by_then_costs_the_others_nothing_and_is_told(self):
+        self.change()
+        self.plex.items["11"]["locks"] = ["thumb"]
+        self.at_the_pictures(lambda: (self.plex.items.pop("13", None), self.plex.items["11"].update(locks=[])))
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.served(), self.plex.items["12"]["locks"], self.plex.items["11"]["locks"]),
+                         (b"metadata://posters/12", ["thumb"], ["thumb"]))
+        self.assertEqual(self.attention()[0]["detail"].count("gone from Plex"), 1)
+        self.assertIn("Two: it is gone from Plex, so its pictures were not looked at", self.attention()[0]["detail"])
+        self.assertIn("13-posters", self.copies())
+
+    def test_one_that_goes_while_they_are_put_back_is_told_too(self):
+        self.change()
+        self.change(rk="13")
+        put = self.plex.put
+
+        def gone(path):
+            put(path)
+            if "/13/poster?" in path:
+                del self.plex.items["13"]
+        self.plex.put = gone
+        both = self.plex.on_scan
+        self.plex.on_scan = lambda plex, path: (both(plex, path), path == f"/media/tv/{SHOW}" and plex.items["12"]["images"].update(posters=self.NEW))
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertIn("Two: it is gone from Plex, so its pictures were not looked at", self.attention()[0]["detail"])
+
+    def test_one_plex_leaves_out_of_one_answer_is_not_gone(self):
+        self.change()
+        get, short = self.plex.get, []
+
+        def once(path):
+            got = get(path)
+            if short and "checkFiles" in path and "13" in path:
+                short.pop()
+                got["Metadata"] = [m for m in got["Metadata"] if m["ratingKey"] != "13"]
+            return got
+        self.plex.get = once
+        self.at_the_pictures(lambda: short.append(1))
+        self.assertEqual((self.move()["state"], short), ("moved", []))
+        self.assertPutBack()
+
+    def test_the_only_one_with_a_locked_picture_is_gone_by_then(self):
+        self.change()
+        self.plex.items["13"]["locks"] = ["thumb"]
+        self.at_the_pictures(lambda: self.plex.items.pop("13", None))
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.served(), self.plex.items["12"]["locks"]), (b"metadata://posters/12", ["thumb"]))
+        self.assertIn("Two: it is gone from Plex", self.attention()[0]["detail"])
+
+    def test_a_plex_that_has_none_of_them_is_asked_again_later(self):
+        self.change()
+        get, times, none = self.plex.get, [], []
+
+        def empty(path):
+            if none and "checkFiles" in path:
+                raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+            return get(path)
+
+        def first():
+            times.append(1)
+            none[:] = [1] if len(times) == 1 else []
+        self.plex.get = empty
+        self.at_the_pictures(first)
+        got = self.go_on(self.mover.enqueue(self.src, "test")["id"])
+        self.assertEqual((got["state"], len(times)), ("moved", 2), got)
+        self.assertEqual((self.served(), self.plex.items["12"]["locks"]), (b"metadata://posters/12", ["thumb"]))
+
+    def test_one_plex_has_after_all_is_not_gone(self):
+        """Two answers without it, and the one about all of them has it."""
+        self.change()
+        self.plex.items["12"]["locks"] = ["thumb"]
+        get, none, times = self.plex.get, [], []
+
+        def empty(path):
+            if none and "checkFiles" in path:
+                none.pop()
+                raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+            return get(path)
+
+        def first():
+            times.append(1)
+            none.extend([1, 1] if len(times) == 1 else [])
+        self.plex.get = empty
+        self.at_the_pictures(first)
+        got = self.go_on(self.mover.enqueue(self.src, "test")["id"])
+        self.assertEqual((got["state"], got["note"], len(times)), ("moved", None, 2), got)
+        self.assertEqual(self.served(), b"metadata://posters/12")
+
+    def test_a_plex_that_is_busy_has_lost_nothing(self):
+        self.change()
+        get, busy = self.plex.get, []
+
+        def late(path):
+            if busy and "checkFiles" in path:
+                busy.pop()
+                raise urllib.error.HTTPError(path, 503, "Busy", None, None)
+            return get(path)
+        self.plex.get = late
+        self.at_the_pictures(lambda: busy.append(1) if not self.plex.items["12"].get("asked") else None)
+        jid = self.mover.enqueue(self.src, "test")["id"]
+        self.mover.tick()
+        self.assertEqual((self.mover.view(jid)["state"], self.mover.view(jid)["step"], busy), ("running", "pictures", []))
+        self.plex.items["12"]["asked"] = True
+        self.assertEqual((self.go_on(jid)["state"], self.served()), ("moved", b"metadata://posters/12"))
+
+    def test_one_that_went_is_not_counted_as_put_back(self):
+        self.change(rk="13")
+        put, said = self.plex.put, []
+
+        def gone(path):
+            put(path)
+            if "/13/poster?" in path:
+                del self.plex.items["13"]
+        self.plex.put, self.mover.log = gone, said.append
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual([s for s in said if "put back" in s], [])
+
     def test_the_copies_go_once_everything_is_right(self):
         self.change()
         seen = []
@@ -1000,6 +1129,11 @@ class FilmMoves(Base):
                if k not in ("20", "21") and i["type"] == "movie"}
         self.assertEqual(new, {"metadata://posters/20": True, "metadata://posters/21": False})
 
+    def test_a_field_written_over_while_it_moves_is_no_loss(self):
+        self.plex.items["20"]["tags"] = {"genre": ["Western"], "director": ["Ann Example"]}
+        self.plex.on_scan = lambda plex, path: plex.items["20"].update(tags={"genre": ["Drama"]}, locks=["genre"])
+        self.assertEqual(self.move()["state"], "moved")
+
     def test_a_film_plex_recreates_without_another_lock_is_rolled_back(self):
         self.plex.new_film_items, self.plex.items["20"]["locks"] = True, ["genre"]
 
@@ -1007,7 +1141,7 @@ class FilmMoves(Base):
             for k, i in plex.items.items():
                 i["locks"] = [] if k not in ("20", "21") else i["locks"]
         self.plex.on_scan = unlocked
-        self.assertIn("a locked field came unlocked", self.move()["error"])
+        self.assertIn("its genre is no longer locked", self.move()["error"])
 
     def test_two_editions_that_became_one_are_rolled_back(self):
         def one(plex, path):

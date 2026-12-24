@@ -573,8 +573,8 @@ class LibraryMove:
         old = self.paths.to_plex(job["src"])
         rks = [rk for top in job["top"] for rk in self.items.family(top)] if job["kind"] == "show" else job["top"]
         items = self.items.items(rks)
-        if len(items) != len(rks):
-            raise Halt(f"Plex gave the details of {len(items)} of its {len(rks)} items")
+        if len(items) != len(rks):                  # none: it has another key by now, or Plex can't say, so it waits
+            raise (Halt if items else OSError)(f"Plex gave the details of {len(items)} of its {len(rks)} items")
         extras = self.items.extras(rks, old)
         for x in extras:
             x["others"] = self.items.others_views(x["rk"])
@@ -833,7 +833,8 @@ class LibraryMove:
         items = [b for b in self._journal(job)["plex"]["items"] if b["rk"] in now]
         if job["to"] == "back":
             items = forgotten(items, now)
-        put, left = self.pictures.put_back(job["section"], items, now, self._copies(job))
+        put, left, gone = self.pictures.put_back(job["section"], items, now, self._copies(job))
+        left += [f"{title}: it is gone from Plex, so its pictures were not looked at" for title in gone]
         if put:
             self.log(f"library move {job['id']}: {put} pictures Plex had changed were put back and locked")
         if left:

@@ -2,6 +2,7 @@
 forgotten (made-up titles only)."""
 import json
 import os
+import re
 import sys
 import unittest
 import urllib.error
@@ -27,6 +28,8 @@ class ForgetfulPlex(FakePlex):
     def __init__(self, paths):
         super().__init__(paths)
         self.known, self.plays, self.takes_for = {}, True, {}       # takes_for: {title: the guid it gives it by itself}
+        self.finds = {}                                             # {title: {field: the tags it finds for it}}
+        self.keeps = self.sorts = False                             # True: takes no tag away; has them in its own order
         self.late = False                                           # True: it doesn't take another added date
         self.playlists, self.next_entry = {}, 500                   # {its key: {"title", "smart", "items": [[entry, item]]}}
         self.refuses = ()                                           # what a path has in it that it answers with a 400
@@ -84,7 +87,7 @@ class ForgetfulPlex(FakePlex):
         self.add(self.next_rk, old["type"], old.get("found", old["title"]), list(files), guid=guid, index=old["index"],
                  parent=old["parent"], show=of, edition=old["edition"], subs=old["subs"], extras=old["extras"],
                  views=old["views"] if self.plays else 0, offset=old["offset"] if self.plays else 0,
-                 added=2000, images={k: v if v.startswith("metadata") else f"metadata://{k}/new" for k, v in old["images"].items() if v})
+                 added=2000, tags=self.finds.get(old["title"], {}), images={k: v if v.startswith("metadata") else f"metadata://{k}/new" for k, v in old["images"].items() if v})
         return str(self.next_rk)
 
     def _meta(self, it, extras=False):
@@ -133,6 +136,11 @@ class ForgetfulPlex(FakePlex):
             for field, tags in (("label", "labels"), ("collection", "collections")):
                 got = [v for k, v in q.items() if k.startswith(field + "[")]
                 it[tags] = got or it[tags]
+            for field in ("genre", "director", "writer", "producer", "country"):    # it adds them to what is there, in front
+                gone = [urllib.parse.unquote(t) for t in q.get(f"{field}[].tag.tag-", "").split(",") if not self.keeps]
+                got = [v for k, v in q.items() if re.fullmatch(rf"{field}\[\d+\]\.tag\.tag", k)]
+                have = [t for t in it.get("tags", {}).get(field, []) if t not in gone and t not in got]
+                it["tags"] = {**it.get("tags", {}), **({field: sorted({*got, *have}) if self.sorts else got + have} if got or have else {})}
             if "addedAt.value" in q and not self.late:
                 it["added"] = int(q["addedAt.value"])
             it.update({name: q[f"{k}.value"] for k, name in (("title", "title"), ("titleSort", "sort")) if f"{k}.value" in q})
@@ -479,7 +487,211 @@ class BackHome(TrashBase):
 
     def test_a_lock_that_is_lost_is_told(self):
         self.plex.items["20"]["locks"] = ["genre", "title", "label", "thumb"]
-        self.assertIn("Example Film: a locked field came unlocked", self.back(self.away(self.film))["note"])
+        self.assertIn("Example Film: its genre is no longer locked", self.back(self.away(self.film))["note"])
+
+    def test_the_fields_the_owner_wrote_over_are_as_they_were_and_locked(self):
+        owned = {"genre": ["Western", "Drama"], "director": ["Ann Example"], "writer": ["Bo Example"],
+                 "producer": ["Cy Example"], "country": ["Norway"]}
+        self.plex.items["20"].update(tags={**owned}, locks=sorted(owned))
+        self.plex.finds = {"Example Film": {"genre": ["Action"], "director": ["Dee Example"], "country": ["Norway"]}}
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        film = self.item("Example Film")
+        self.assertEqual((film["tags"], film["locks"]), (owned, sorted([*owned, "addedAt", "label"])))
+
+    def test_the_fields_of_a_show_and_an_episode_too(self):
+        self.plex.items["10"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        self.plex.items["12"].update(tags={"director": ["Ann Example"]}, locks=["director"])
+        self.plex.finds = {"Example Show": {"genre": ["Action"]}, "One": {"director": ["Dee Example"]}, "Two": {"director": ["Dee Example"]}}
+        self.assertIsNone(self.back(self.away())["note"])
+        self.assertEqual([self.item(t)["tags"] for t in ("Example Show", "One", "Two")],
+                         [{"genre": ["Western"]}, {"director": ["Ann Example"]}, {"director": ["Dee Example"]}])
+
+    def test_one_put_in_the_trash_before_these_were_recorded(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        self.plex.finds = {"Example Film": {"genre": ["Action"]}}
+        got = self.away(self.film)
+        path = os.path.join(self.journal, f"library-move-{got['id']}.json")
+        with open(path) as f:
+            journal = json.load(f)
+        for i in journal["plex"]["items"]:
+            del i["tags"]
+        with open(path, "w") as f:
+            json.dump(journal, f)
+        self.assertEqual(self.back(got)["note"], "Example Film: its genre is no longer locked")
+        self.assertEqual(self.item("Example Film")["tags"], {"genre": ["Action"]})
+
+    def test_a_list_that_is_another_in_the_end_is_told(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        self.plex.finds, self.plex.keeps = {"Example Film": {"genre": ["Action"]}}, True
+        self.assertEqual(self.back(self.away(self.film))["note"], "Example Film: its genre changed")
+
+    def test_a_plex_with_an_order_of_its_own_and_no_name_twice_is_no_change(self):
+        self.plex.items["20"].update(tags={"genre": ["Western", "Drama", "Western"]}, locks=["genre"])
+        self.plex.sorts = True
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        self.assertEqual(self.item("Example Film")["tags"], {"genre": ["Drama", "Western"]})
+
+    def test_a_plex_that_is_busy_or_away_is_asked_again(self):
+        for late in (OSError("no route"), urllib.error.HTTPError("", 503, "Busy", None, None)):
+            with self.subTest(late):
+                self.setUp()
+                self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+                got, put, away = self.away(self.film), self.plex.put, [late]
+
+                def once(path):
+                    if "genre" in path and away:
+                        raise away.pop()
+                    put(path)
+                self.plex.put = once
+                back = self.go_on(self.mover.enqueue(got["dest"], "test", to="back", journal=got["id"])["id"])
+                self.assertEqual((back["state"], back["note"], away), ("moved", None, []))
+                self.assertEqual(self.item("Example Film")["tags"], {"genre": ["Western"]})
+
+    def test_one_that_gets_another_key_just_before_gets_everything_back_all_the_same(self):
+        """Plex joined it with another copy, or split it off."""
+        for title, path in (("Example Film", self.film), ("One", self.home)):
+            with self.subTest(title):
+                self.setUp()
+                self.plex.items["20" if path == self.film else "12"].update(labels=["Kept"])
+                got, items, once = self.away(path), self.mover.items.items, [1]
+
+                def late(rks):
+                    if once and got["state"] == "moved" and not self.there(got["dest"]):
+                        once.pop()
+                        old = self.item(title)
+                        del self.plex.items[old["rk"]]
+                        self.plex.items["950"] = {**old, "rk": "950"}
+                    return items(rks)
+                self.mover.items.items = late
+                back = self.go_on(self.mover.enqueue(got["dest"], "test", to="back", journal=got["id"])["id"])
+                self.assertEqual((back["state"], back["note"], once), ("moved", None, []))
+                self.assertEqual((self.item(title)["rk"], self.item(title)["labels"]), ("950", ["Kept"]))
+
+    def test_a_field_plex_fails_at_every_time_costs_the_others_nothing(self):
+        self.plex.items["10"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        self.plex.items["12"].update(tags={"director": ["Ann Example"]}, locks=["director"])
+        self.plex.items["13"]["labels"] = ["Second"]
+        got, put = self.away(), self.plex.put
+
+        def broken(path):
+            if "genre" in path:
+                raise urllib.error.HTTPError(path, 500, "Internal Server Error", None, None)
+            put(path)
+        self.plex.put = broken
+        back = self.go_on(self.mover.enqueue(got["dest"], "test", to="back", journal=got["id"])["id"], 60)
+        self.assertEqual(back["state"], "moved", back)
+        self.assertEqual((self.item("One")["tags"], self.item("Two")["labels"]), ({"director": ["Ann Example"]}, ["Second"]))
+
+    def test_a_field_plex_fails_at_once_or_twice_is_given_again(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        got, put, late = self.away(self.film), self.plex.put, [1]
+
+        def busy(path):
+            if "genre" in path and late:
+                late.pop()
+                raise urllib.error.HTTPError(path, 503, "Busy", None, None)
+            put(path)
+        self.plex.put = busy
+        self.assertIsNone(self.back(got)["note"])       # in one tick
+        self.assertEqual((self.item("Example Film")["tags"], late), ({"genre": ["Western"]}, []))
+        got = self.away(self.film)
+        late += [1, 1]
+        back = self.go_on(self.mover.enqueue(got["dest"], "test", to="back", journal=got["id"])["id"])    # and later
+        self.assertEqual((back["note"], self.item("Example Film")["tags"], late), (None, {"genre": ["Western"]}, []))
+
+    def test_one_that_gets_another_key_while_its_fields_are_given_gets_them_all_the_same(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        got, put, before = self.away(self.film), self.plex.put, []
+
+        def late(path):
+            if "genre" in path:
+                old = self.item("Example Film")
+                if not before:
+                    before.append(old["rk"])
+                    del self.plex.items[old["rk"]]
+                    self.plex.items["950"] = {**old, "rk": "950"}
+                if f"id={before[0]}&" in path:
+                    raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+            put(path)
+        self.plex.put = late
+        back = self.go_on(self.mover.enqueue(got["dest"], "test", to="back", journal=got["id"])["id"])
+        self.assertEqual((back["note"], self.item("Example Film")["tags"]), (None, {"genre": ["Western"]}))
+
+    def test_one_that_gets_another_key_before_the_second_look_gives_its_fields_is_tried_again(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        got, put, times = self.away(self.film), self.plex.put, []
+
+        def late(path):
+            if "genre" in path:
+                old = self.item("Example Film")
+                times.append(old["rk"])
+                if len(times) == 1:                     # Plex finds more just before the first lock,
+                    old["tags"] = {"genre": ["Action"]}
+                elif len(times) == 2:                   # and has another key for it before the second
+                    del self.plex.items[old["rk"]]
+                    self.plex.items["950"] = {**old, "rk": "950"}
+                if f"id={self.item('Example Film')['rk']}&" not in path:
+                    raise urllib.error.HTTPError(path, 404, "Not Found", None, None)
+            put(path)
+        self.plex.put = late
+        back = self.go_on(self.mover.enqueue(got["dest"], "test", to="back", journal=got["id"])["id"])
+        self.assertEqual((back["note"], self.item("Example Film")["tags"], times[2:]), (None, {"genre": ["Western"]}, ["950"]))
+
+    def test_what_plex_finds_just_before_the_lock_is_taken_away_again(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]}, locks=["genre"])
+        got, put, once = self.away(self.film), self.plex.put, [1]
+
+        def late(path):
+            if "genre" in path and once:
+                once.pop()
+                self.item("Example Film")["tags"] = {"genre": ["Action"]}
+            put(path)
+        self.plex.put = late
+        self.assertIsNone(self.back(got)["note"])
+        self.assertEqual((self.item("Example Film")["tags"], once), ({"genre": ["Western"]}, []))
+
+    def test_a_film_with_another_key_just_before_its_records_are_written_waits(self):
+        snapshot, once = self.mover._snapshot, [1]
+
+        def late(job):
+            if once and once.pop():
+                self.plex.items["820"] = {**self.plex.items.pop("20"), "rk": "820"}
+            snapshot(job)
+        self.mover._snapshot = late
+        jid = self.mover.enqueue(self.film, "test", to="trash", name=f"{FILM} #1", files=exact_files(self.paths.to_disk(self.film)))["id"]
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+
+    def test_a_name_with_a_comma_in_it_is_one_name(self):
+        self.plex.items["20"].update(tags={"writer": ["Bo Example, Jr."]}, locks=["writer"])
+        self.plex.finds = {"Example Film": {"writer": ["Cy Example, Sr.", "Dee & Co", "100% Example"]}}
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        self.assertEqual(self.item("Example Film")["tags"], {"writer": ["Bo Example, Jr."]})
+
+    def test_the_same_names_in_another_order_are_put_in_the_owners(self):
+        self.plex.items["20"].update(tags={"genre": ["Western", "Drama"]}, locks=["genre"])
+        self.plex.finds = {"Example Film": {"genre": ["Drama", "Western"]}}
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        self.assertEqual(self.item("Example Film")["tags"], {"genre": ["Western", "Drama"]})
+
+    def test_a_field_that_was_not_locked_is_left_to_plex(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"]})
+        self.plex.finds = {"Example Film": {"genre": ["Action"]}}
+        self.assertIsNone(self.back(self.away(self.film))["note"])
+        self.assertEqual((self.item("Example Film")["tags"], "genre" in self.item("Example Film")["locks"]), ({"genre": ["Action"]}, False))
+
+    def test_a_field_locked_with_nothing_in_it_is_never_locked_with_something(self):
+        self.plex.items["20"].update(tags={"genre": []}, locks=["genre"])
+        self.plex.finds = {"Example Film": {"genre": ["Action"]}}
+        self.assertEqual(self.back(self.away(self.film))["note"], "Example Film: its genre is no longer locked")
+        self.assertNotIn("genre", self.item("Example Film")["locks"])
+
+    def test_a_field_plex_does_not_take_is_told_and_costs_the_others_nothing(self):
+        self.plex.items["20"].update(tags={"genre": ["Western"], "director": ["Ann Example"]}, locks=["director", "genre", "label"])
+        self.plex.finds = {"Example Film": {"genre": ["Action"]}}
+        self.plex.refuses = ("genre",)
+        self.assertEqual(self.back(self.away(self.film))["note"], "Example Film: its genre is no longer locked")
+        film = self.item("Example Film")
+        self.assertEqual((film["labels"], film["tags"], "director" in film["locks"]), (["Kept"], {"genre": ["Action"], "director": ["Ann Example"]}, True))
 
     def test_a_picture_he_locked_stays_locked_when_plex_shows_the_same_by_itself(self):
         logo = {"clearLogos": "metadata://clearLogos/20"}

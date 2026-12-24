@@ -5,6 +5,7 @@ import urllib.error
 from .plex_items import UNKNOWN, _parts, differences, lost_subtitles, same_guid
 
 TAGS = {"labels": "label", "collections": "collection"}
+REKEYED = "an item is no longer in Plex under the key it had a moment ago"      # or gone: the next look knows
 PLAYED = ("movie", "episode")       # a show's or a season's plays are the sum of these
 
 
@@ -71,12 +72,14 @@ def no_place(before, now, folder):
 
 def put_back(items, section, before, now):
     """Labels, collections, the date it was added and what somebody had written over, and a play or a resume point that did
-    not come by itself."""
-    before = forgotten(before, now)
+    not come by itself. A field that was locked with nothing in it stays as Plex fills it, unlocked, and is told. What
+    Plex fails at is raised once all the others have theirs, for another try."""
+    before, failed = forgotten(before, now), None
     after = {i["rk"]: i for i in items.items(sorted({now[b["rk"]] for b in before}))}
     for b in before:
         a = after.get(now[b["rk"]])
         if a is None:
+            failed = OSError(REKEYED)
             continue
         tags = {field: sorted({*b[t], *a[t]}) for t, field in TAGS.items()
                 if not set(b[t]) <= set(a[t]) or field in b["locks"] and field not in a["locks"]}
@@ -86,10 +89,32 @@ def put_back(items, section, before, now):
             edits["addedAt"] = b["added"]
         if tags or edits:
             items.edit(section, b, a["rk"], tags, edits)
+        failed = _give_fields(items, section, b, a) or failed
         if b["type"] in PLAYED and b["views"] and not a["views"]:
             items.plex.scrobble(a["rk"])
         if b["type"] in PLAYED and b["offset"] and not a["offset"] and a["views"] <= b["views"]:
             items.plex.progress(a["rk"], b["offset"])
+    if failed:
+        raise failed
+
+
+def _give_fields(items, section, b, a):
+    """The fields that were locked, each by itself: a no from Plex costs the others nothing, and not_as_before tells it.
+    Returns what Plex failed at, or None."""
+    owned = {f: names for f, names in b.get("tags", {}).items() if f in b["locks"]}
+    for again in (True, False):                     # twice: Plex may have found more just before the first lock
+        wrong = [f for f, names in owned.items() if a["tags"].get(f) != names or f not in a["locks"]]
+        failed = None
+        for field in wrong:
+            try:
+                items.give_tags(section, b, a["rk"], field, owned[field], a["tags"].get(field, []))
+            except urllib.error.HTTPError as e:
+                failed = e if e.code == 404 or e.code >= 500 else failed       # 404: it has another key by now
+        if wrong and again:
+            a = next(iter(items.items([a["rk"]])), None)
+            if a is None:
+                return OSError(REKEYED)
+    return failed
 
 
 def not_as_before(items, before, now, folder):

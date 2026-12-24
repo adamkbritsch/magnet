@@ -2,6 +2,7 @@
 that scans it."""
 import errno
 import fcntl
+import contextlib
 import json
 import os
 import unittest
@@ -586,6 +587,32 @@ class Check(RunBase):
                 self.assertIn("thumb", self.plex.items["7"]["locks"])
                 self.assertLetGo()
 
+    def test_a_film_that_goes_just_before_the_pictures_is_a_loss(self):
+        """Its Undo is then measured against what was there before, and Plex's trash is left alone."""
+        for new in (False, True):
+            with self.subTest(new=new):
+                self.setUp()
+                self.loose(8, HOOK)
+                self.plex.items["7"].update(labels=["Mine"], views=3)
+                self.start()
+                put_back, once = self.runner.pictures.put_back, [1]
+
+                def first(*args):
+                    if once and once.pop():
+                        it = self.plex.items.pop("7")
+                        if new:
+                            self.plex.items["99"] = {**it, "rk": "99", "labels": [], "views": 0}
+                    return put_back(*args)
+                self.runner.pictures.put_back = first
+                for _ in range(200):
+                    with contextlib.suppress(OSError):
+                        self.runner.step(self.run.id)
+                    if self.run.state in ("done", "halted"):
+                        break
+                    self.now += 60
+                self.assertEqual((self.run.state, self.run.halt["reason"]), ("halted", "recreated" if new else "not scanned"))
+                self.assertEqual((self.run.lost, self.plex.auto, len(self.runner.unsettled())), (self.run.lost or "a batch", False, 1))
+
     def test_a_picture_that_cannot_be_put_back_stops_the_run_after_its_batch(self):
         self.after(BAY, lambda items: self.no_longer_offered(items["7"]))
         self.plex.deaf = True
@@ -595,6 +622,16 @@ class Check(RunBase):
         self.assertIn("poster", self.attention()["organize-halted"])
         self.assertEqual((self.plex.auto, self.runner.unsettled()), (True, []), "no film was lost")
         self.assertTrue(self.copies(), "to put it back by hand")
+        self.assertIn("could not be put back. Copies of the pictures from before are kept", self.attention()["organize-halted"])
+
+    def test_a_picture_lock_plex_does_not_take_back_is_told_as_that(self):
+        self.plex.items["7"]["locks"] = ["thumb"]
+        self.after(BAY, lambda items: items["7"].update(locks=[]))
+        put = self.plex.put
+        self.plex.put = lambda path: None if "thumb.locked" in path else put(path)
+        self.start()
+        self.assertEqual((self.go().halt or {}).get("reason"), "picture")
+        self.assertIn("its poster is no longer locked. Copies of the pictures from before are kept", self.attention()["organize-halted"])
 
     def test_the_undo_of_a_loss_puts_back_the_pictures_from_before_it(self):
         def lose(items):

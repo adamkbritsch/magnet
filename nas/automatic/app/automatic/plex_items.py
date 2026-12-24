@@ -16,6 +16,7 @@ LOCKS = {"posters": "thumb", "arts": "art"}                 # what a season and 
 FIELDS = {**IMAGES, "posters": "thumb"}                     # list -> the item's field: what it shows, what is locked
 EDITS = ("title", "titleSort", "originalTitle", "summary", "tagline", "studio", "contentRating",
          "originallyAvailableAt")                           # what somebody can write over, which then locks it
+TAGS = ("genre", "director", "writer", "producer", "country")   # and what it can have several of, locked the same way
 NONE = ("tv.plex.agents.none", "com.plexapp.agents.none")   # the agent of a library of other videos, now and before
 UNKNOWN = ("local://", *(f"{a}://" for a in NONE))          # then mostly its own key: the guid of what Plex does not know
 SCANNING = ("library.update.section", "library.update.item.metadata")
@@ -73,12 +74,18 @@ class PlexItems:
                                                             "&trash=1")}
 
     def details(self, rks, extras=False):
-        """{item: its details}, each file looked for on the disk."""
+        """{item: its details}, each file looked for on the disk. Plex leaves out one that is gone, and answers 404 when it
+        has none of those it is asked for."""
         out, rks = {}, list(rks)
         for i in range(0, len(rks), BATCH):
-            for m in self._list(f"/library/metadata/{','.join(rks[i:i + BATCH])}?checkFiles=1"
-                                + ("&includeExtras=1" if extras else "")):
-                out[str(m.get("ratingKey"))] = m
+            try:
+                found = self._list(f"/library/metadata/{','.join(rks[i:i + BATCH])}?checkFiles=1"
+                                   + ("&includeExtras=1" if extras else ""))
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                found = []
+            out.update({str(m.get("ratingKey")): m for m in found})
         return out
 
     def family(self, show):
@@ -118,6 +125,7 @@ class PlexItems:
                 "locks": sorted(f.get("name") for f in m.get("Field") or [] if f.get("locked")),
                 "edits": {f["name"]: m[f["name"]] for f in m.get("Field") or []
                           if f.get("locked") and f.get("name") in EDITS and m.get(f["name"])},
+                "tags": {f: [t.get("tag") or "" for t in m[f.capitalize()]] for f in TAGS if m.get(f.capitalize())},
                 "views": m.get("viewCount") or 0, "offset": m.get("viewOffset") or 0,
                 "images": self._images(rk, kind, m),
                 "parts": [{"file": p.get("file") or "", "there": bool(p.get("exists") and p.get("accessible")),
@@ -176,12 +184,21 @@ class PlexItems:
         self.plex.post(f"/library/metadata/{rk}/{image}", data)
 
     def edit(self, section, item, rk, tags, fields):
-        """Gives an item exactly these tags ({"label": [...]}) and these values of its own ({"title": ...}), locked."""
+        """Gives an item these tags ({"label": [...]}: all it shall have, for Plex may add them or replace what is there) and
+        these values of its own ({"title": ...}), locked."""
         q = {f"{t}[{n}].tag.tag": name for t, names in tags.items() for n, name in enumerate(names)}
         q.update({f"{f}.value": value for f, value in fields.items()})
         q.update({f"{name}.locked": 1 for name in (*tags, *fields)})
         self.plex.put(f"/library/sections/{section}/all?type={TYPES[item['type']]}&id={rk}&"
                       + urllib.parse.urlencode(q, quote_via=urllib.parse.quote))
+
+    def give_tags(self, section, item, rk, field, names, now):
+        """Exactly these tags in one field, locked, where Plex has `now`: it adds what it is given to what is there."""
+        q = {f"{field}[{n}].tag.tag": name for n, name in enumerate(names)}
+        if gone := [t for t in now if t not in names]:      # a comma stands between two names, so none in a name itself
+            q[f"{field}[].tag.tag-"] = ",".join(urllib.parse.quote(t, safe="") for t in gone)
+        self.plex.put(f"/library/sections/{section}/all?type={TYPES[item['type']]}&id={rk}&"
+                      + urllib.parse.urlencode({**q, f"{field}.locked": 1}, quote_via=urllib.parse.quote))
 
     def match(self, rk, guid, title):
         """Tells Plex what a film or show is."""
@@ -239,7 +256,11 @@ def differences(before, after):
     out = [] if same_guid(before["guid"], after["guid"]) else ["its guid changed"]
     out += [f"its {f} changed" for f in ("title", "index", "parent", "edition") if before[f] != after[f]]
     out += [f"its {f} changed" for f in ("labels", "collections") if before[f] != after[f]]
-    if not set(before["locks"]) - {FIELDS[n] for n in before["images"]} <= set(after["locks"]):
+    out += [f"its {f} changed" for f, names in before.get("tags", {}).items()       # what isn't locked is Plex's own
+            if f in before["locks"] and f in after["locks"] and set(names) != set(after["tags"].get(f, []))]
+    lost = set(before["locks"]) - {FIELDS[n] for n in before["images"]} - set(after["locks"])
+    out += [f"its {f} is no longer locked" for f in TAGS if f in lost]
+    if lost - set(TAGS):
         out.append("a locked field came unlocked")
     if after["views"] < before["views"]:
         out.append("its watched mark was lost")

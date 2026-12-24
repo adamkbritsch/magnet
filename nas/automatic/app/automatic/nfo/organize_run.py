@@ -659,7 +659,9 @@ class Runner:
         self.sleep(SCAN_SHOWS_S)
         still = self._wait(lambda: self.items.scanning())
         now = self._settled(before, films, looked)
-        _, changed = self.pictures.put_back(section, before["items"], now, copies)
+        _, changed, gone = self.pictures.put_back(section, before["items"], now, copies)
+        if gone:                                    # the next try looks for it again, and says what was lost
+            raise OSError(f"{gone[0]} is gone from Plex" + _more(gone))
         if not changed:
             shutil.rmtree(copies, ignore_errors=True)
         others = self.items.trashed(section, "movie") - set(before["ours"]) - set(before["trashed"])
@@ -668,7 +670,7 @@ class Runner:
             why = f"{len(others)} other films went missing from Plex meanwhile" if others else "Plex did not stop scanning"
             attention_post(self.store, "organize-trash", "Plex is not emptying its trash",
                            f"While films were being put in folders, {why}, so its trash is left alone.", self.clock)
-        return f"{changed[0]}{_more(changed)}. A copy is kept beside the run's plan" if changed else ""
+        return f"{changed[0]}{_more(changed)}. Copies of the pictures from before are kept beside the run's plan" if changed else ""
 
     def _wait(self, look):
         """Looks until it finds nothing more to wait for, at most half an hour while nobody watches. Returns what it
