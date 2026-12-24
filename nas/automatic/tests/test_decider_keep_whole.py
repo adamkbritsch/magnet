@@ -224,9 +224,10 @@ class ToTheTrash(Whole):
 
     def assertRefused(self, words):
         before = self.state()
-        with self.assertRaisesRegex(Conflict, words):
-            self.keeping.act({"folder": self.home, "keep": True})
-        self.assertEqual(self.state(), before)
+        for keep in (True, False):
+            with self.assertRaisesRegex(Conflict, words):
+                self.keeping.act({"folder": self.home, "keep": keep})
+            self.assertEqual(self.state(), before)
 
     def test_keep_is_refused_from_the_yes_to_the_trash_until_it_is_home(self):
         for where in ("own", "auto"):
@@ -259,6 +260,26 @@ class ToTheTrash(Whole):
 
     def ask_at(self, keep):
         return self.keeping.act({"folder": self.home, "keep": keep})["waits"]
+
+    def test_an_older_one_of_its_name_is_in_the_trash(self):
+        """The page shows the title where it was before its move. What went to the Trash from there was another one."""
+        for where, keep in (("auto", True), ("own", False)):
+            with self.subTest(where):
+                self.begin(where)
+                jid = self.trash()
+                self.mover.tick()
+                self.assertEqual(self.mover.view(jid)["state"], "moved")
+                folder, page = ("movies-automated", self.auto) if where == "auto" else ("Movies", self.own)
+                self.put(f"{folder}/{FILM}/{FILM}.mkv")
+                self.plex.add(30, "movie", "Example Film", [f"/media/{'movies-automated' if where == 'auto' else 'movies'}/{FILM}/{FILM}.mkv"])
+                self.home = page
+                self.ask_at(keep)
+                self.minute(5)
+                self.assertNotEqual(self.lies(), page)
+                self.assertEqual(self.ask_at(keep), "", "pressed once more")
+                self.ask_at(not keep)
+                self.minute(5)
+                self.assertEqual(self.lies(), page, "and the other lever takes it back")
 
     def test_one_that_goes_to_visiting_first_and_to_the_trash_after(self):
         """Its move to the Trash is from the folder it has just left. When Plex doesn't take the first one, it goes there after all."""
