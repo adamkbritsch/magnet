@@ -184,16 +184,17 @@ class Trash:
             raise Refused("only a title's own folder in a Movies or TV library folder can go to the Trash")
         return [folder] + [f"{r}/{name}" for r in kind if f"{r}/{name}" != folder and os.path.isdir(self._disk(f"{r}/{name}"))]
 
-    def put_in(self, folder, confirm=None, by="you", why=""):
+    def put_in(self, folder, confirm=None, by="you", why="", own=False):
         """Without a yes to exactly this: what is asked. With it: the moves begin. by: "you", or "week" for one that leaves
-        by itself. why: in words, "" when the owner only said so."""
+        by itself. why: in words, "" when the owner only said so. own: it came out of one of the owner's own folders for this, though
+        it is in an automated one now."""
         plan, lists = self.question(folder)
         if confirm != plan["confirm"]:
             return plan
         ids, had = [self._next_id() for _ in lists], self._items
         new = [{"id": id, "with": ids[0], "title": plan["title"], "from": c, "folder": None, "state": "moving",
                 "list": files, "move": None, "back": None, "at": self.clock(), "until": None, "why": "",
-                "by": by, "reason": why, **self._named(c)}
+                "by": by, "reason": why, "own": own, **self._named(c)}
                for id, (c, files) in zip(ids, lists.items())]
         self._items = [i for i in had if not (i["from"] in lists and i["state"] == "not moved")] + new
         try:
@@ -423,7 +424,7 @@ class Trash:
 
     def _owners(self, item):
         """Whether a folder of this title in the Trash came from one of the owner's own folders."""
-        return any(not _is_automated_folder(os.path.dirname(i["from"])) for i in self._of_its_title(item))
+        return any(i.get("own") or not _is_automated_folder(os.path.dirname(i["from"])) for i in self._of_its_title(item))
 
     def _of_its_title(self, item):
         """It, the other folders of its yes, and those of its name from another yes."""

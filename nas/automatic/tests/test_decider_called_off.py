@@ -83,6 +83,50 @@ class Base(real.WithTheTrash.__bases__[0]):
             self.minute()
 
 
+class WhereItCameFrom(Base):
+    """What the owner took out of their own folders keeps its thirty days in the Trash, whichever way it went there."""
+
+    def up(self, **trash):
+        super().up(**trash)
+        self.week.move, self.week.whole = self.mover, lambda t: t.__class__(**{**t.__dict__, "units": self.title.units})
+
+    def fresh(self):
+        facts, around = super().fresh()
+        if self.there(self.dest):                       # it stays: nothing of it is in the pool
+            facts.titles[GUID] = self.title.__class__(**{**self.title.__dict__, "folder": self.dest, "pool": False, "units": {}})
+        return facts, around
+
+    def moves(self, folder, to):
+        self.mover.enqueue(folder, to=to)
+        self.stream_ends()
+
+    def made_room(self):
+        """What is left of it when its volume is full."""
+        self.assertEqual(self.items(), ["in"])
+        self.trash.free, self.trash.floor = lambda disk: 0, 1
+        self.trash.make_room([self.home], 1, "Quiet Orbit (2020)")
+        self.trash._floors()
+        return self.items()
+
+    def test_one_that_stays_and_is_let_go_on_the_list(self):
+        self.moves(self.home, "library")
+        self.assertTrue(self.there(self.dest))
+        self.week.ask({"guid": GUID, "folder": self.dest, "title": "Example Show", "units": 1, "why": "Long finished.", "codes": []})
+        self.assertEqual(self.week.yes(self.row()["id"], self.row()["files"])["state"], "moving")
+        for _ in range(3):
+            self.stream_ends()
+        self.assertEqual((self.row()["state"], self.trash.items()[0]["from"]), ("gone", self.home), "from the automated folder, so that alone says nothing")
+        self.assertEqual(self.made_room(), ["in"])
+
+    def test_one_that_the_owner_had_moved_there_before(self):
+        self.moves(self.home, "library")
+        self.moves(self.dest, "automated")
+        self.listed()
+        self.week.yes(self.row()["id"], self.row()["files"])
+        self.stream_ends()
+        self.assertEqual(self.made_room(), ["deleting"])
+
+
 class WhileItWaits(Base):
     def stays(self, said):
         self.stream_ends()

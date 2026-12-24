@@ -334,6 +334,24 @@ class FromTheOwnersOwnFolders(Room):
             self.trash.tick()
         self.assertEqual(self.states(), dict.fromkeys(both, "in"))
 
+    def test_one_that_went_through_an_automated_folder_on_its_way(self):
+        """The week's list moves one that stays there first, once the owner says yes. put_in is told so, and it counts for each folder of the yes."""
+        twins = f"{AUTO}/Two Homes (2018)", "/queue/Disk2/tv2-automated/Two Homes (2018)"
+        self.roots = Roots([], [AUTO, os.path.dirname(twins[1])])
+        for folder in twins:
+            self.put(f"{folder}/a.mkv", "x" * 100)
+            self.size["/queue/Disk2"] += 100
+        self.trash.put_in(twins[0], self.trash.question(twins[0])[0]["confirm"], by="you", own=True)
+        self.mover.ends()
+        self.trash.tick()
+        self.trash.floor = 10 ** 6
+        for _ in range(3):
+            self.trash.tick()
+        self.assertEqual((self.states(), len(self.activity())), (dict.fromkeys(twins, "in"), 1))
+        self.start()
+        self.trash.tick()
+        self.assertEqual(self.states(), dict.fromkeys(twins, "in"), "also after a restart")
+
     def test_after_thirty_days_it_goes_as_always(self):
         self.mine(f"{MINE}/Quiet Harbor (2019)")
         self.runs(DAYS * DAY)

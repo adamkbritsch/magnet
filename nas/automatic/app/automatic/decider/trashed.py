@@ -54,8 +54,8 @@ class IntoTheTrash:
         self.trash.stays_now(folder)
 
     def ask(self, body):
-        """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why" and "title" -> it is "waiting". Either can be
-        "refused", with why, and then nothing moves. For one that is waiting: with "stop" it is "cancelled", or a ValueError once it has
+        """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why", "title" and "own" -> it is "waiting". Either can
+        be "refused", with why, and then nothing moves. "own": it was in a folder of the owner's own until this yes. For one that is waiting: with "stop" it is "cancelled", or a ValueError once it has
         begun, and with "again" it is "refused" when the yes was to something else, or when one of its folders won't go."""
         folder, yes = body["folder"], body.get("confirm") is True
         got = {"folder": folder, "title": os.path.basename(folder), "state": "refused", "why": [], "files": []}
@@ -78,7 +78,8 @@ class IntoTheTrash:
             if not yes:
                 return {**got, "state": "plan", "why": plan["warnings"], "files": files}
             try:
-                sent = self.trash.put_in(folder, plan["confirm"], by=body.get("by", "week"), why=body.get("why", ""))
+                sent = self.trash.put_in(folder, plan["confirm"], by=body.get("by", "week"), why=body.get("why", ""),
+                                         own=body.get("own") is True)
             except (Refused, OSError) as e:
                 return {**got, "why": [_words(e)], "files": files}
         # Asked again instead of sent: something changed since the look above.
