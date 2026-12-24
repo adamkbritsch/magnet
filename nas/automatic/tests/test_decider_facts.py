@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
-        self.store, self.plex, self.docs, self.genres = Store(os.path.join(tmp, "s.db")), Plex(), {}, {}
+        self.store, self.plex, self.docs, self.genres, self.sizes = Store(os.path.join(tmp, "s.db")), Plex(), {}, {}, {}
         self.addCleanup(self.store.close)
         self.at, self.waited = NOW, []
         self.clock = OwnerClock("", lambda: self.at)
@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
         paths = Paths({"/queue/Disk1": "/host1", "/queue/Disk2": "/host2"}, {"/host1": "/data/disk1", "/host2": "/data/disk2"})
         return Gatherer(self.store, self.plex.get, self.libraries, paths, lambda: Roots([FILMS, OWN_FILMS], [SHOWS, OWN_SHOWS]), self.read,
                         Tags(self.store, "1", clock=self.clock), "1", self.clock, Known(Catalogue(**{i: (g, 7.0, 10) for i, g in self.genres.items()})),
-                        wait=lambda: self.waited.append(1))
+                        wait=lambda: self.waited.append(1), size=lambda folder: self.sizes.get(folder, 0))
 
     def gather(self, at=None):
         return self.gatherer().gather(at)
@@ -387,6 +387,13 @@ class Units(Base):
         self.assertEqual({k: (u.number, u.bytes, [ln.id for ln in u.links], u.covered) for k, u in t.units.items()},
                          {"S01": (95, 5 * GB, ["L1"], True), "S02": (84, 4 * GB, ["L1", "L2"], True)})
         self.assertEqual((t.bytes, t.seasons, t.minutes), (9 * GB, 2, 30))
+
+    def test_its_size_is_everything_that_leaves_with_it(self):
+        """What isn't an episode, a featurette for one, leaves with the folder too: the week's list shows it."""
+        self.sizes[self.show(21, "Example Show")] = 13 * GB
+        self.sizes[self.film(11, "Example Film", OWN_FILMS)] = 99 * GB
+        self.assertEqual((self.one(21).bytes, sum(u.bytes for u in self.one(21).units.values())), (13 * GB, 9 * GB))
+        self.assertEqual(self.one(11).bytes, 20 * GB, "no folder outside the pool is read")
 
     def test_the_best_copy_there_is(self):
         best = Quality(resolution="2160p", source="UHD BluRay REMUX", hdr="HDR10")

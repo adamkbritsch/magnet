@@ -1224,6 +1224,21 @@ class TheChooseJob(unittest.TestCase):
             job.week.act({"do": "yes", "id": line["id"], "files": line["files"]})
         self.assertTrue(os.path.exists(self.disk + "/movies-automated/Example Film (2019)/Example Film.mkv"))
 
+    def test_the_ais_page_and_the_list_count_the_same_size(self):
+        """A featurette is no version of the film, and leaves with it."""
+        for name, size in (("Featurettes/On the Set.mkv", 4), ("movie.nfo", 50)):
+            path = f"{self.disk}/movies-automated/Example Film (2019)/{name}"
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b"x" * size)
+        disk = types.SimpleNamespace(f_frsize=1, f_blocks=1000, f_bavail=95)
+        self.decider.goals = Goals(self.store, ["/queue/Disk1"], self.lines.append, stat=lambda path: disk, device=lambda path: 1)
+        self.store.put("decider.stage", "paper")
+        job = self.choose()
+        t = job.fresh()[0].titles["plex://movie/11"]
+        job.week.put([{"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []}])
+        self.assertEqual((t.bytes, job.week.view()["leaving"][0]["bytes"]), (13, 13))
+
     def trash(self):
         """The Trash itself, with a mover that moves nothing yet."""
         self.sent = []

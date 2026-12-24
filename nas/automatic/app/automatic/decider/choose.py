@@ -1,10 +1,11 @@
 """Sunday's page: what may go, the room, and what the owner keeps for good; and how much of the picks really leaves.
 
 Which title may stand on a list is stays.py's to say. Paths, files and people are in a row for the service, and have no column."""
+import re
 from dataclasses import replace
 
 from .keep import score
-from .page import NEEDED, TITLE, WAITS, age, genres, one_line
+from .page import CELL, NEEDED, TITLE, WAITS, age, cut, genres, one_line
 from .stays import holiday_of, may_ask, sundays, why
 
 GB = 10 ** 9
@@ -94,6 +95,34 @@ def staying(facts, volumes, around, whole, asked, moves=True):
             rules = [r.code for r in why(t, around) if r.gives]
             found.append({**_row(t, around, shelves[t.volume], []), "codes": rules, "stays because": because})
     return found
+
+
+# What only the page calls so, once its own shelf has its volume's name: another shelf, a list, a code, an id, the `keep`.
+_PAGES_WORDS = re.compile(r"\b[Ss]hel(?:f|ves) [A-Z]\b|\bMay[ -]go\b|\b[a-z]+_[a-z_]+|\b(?i:ids? \d|keep score|keep\W+(?:(?:is|of|at) )?\d)")
+_SIZE = re.compile(r"(\d[\d,]*(?:\.\d+)?) ?([GT])B\b")
+_VIEWER = re.compile(r"\b(?:the|this) viewer(?:(['’]s)\b| (has|is|was|does)(n['’]t)?\b)?", re.I)
+_VIEWER_DOES = re.compile(r"\b(?:the|this) viewer (?!(?:has|is|was|does)\b)[a-z]+s\b", re.I)          # "watches": no "you" in front of that
+_YOU = {"has": "have", "is": "are", "was": "were", "does": "do"}
+
+
+def _you(m):
+    said = "your" if m[1] else f"you {_YOU[m[2].lower()]}{m[3] or ''}" if m[2] else "you"
+    return said.capitalize() if m[0][0] == "T" else said
+
+
+def owners_line(why, row):
+    """The AI's line of why as the owner reads it, who never sees the page. A sentence that names what only the page calls so goes, and one
+    with a size that isn't the title's own. row: the title's, as lists() and staying() have it."""
+    own, left = row["folder"].split("/")[2], []
+    for part in re.split(r"(?<=[.!?]) +", why):
+        part = re.sub(rf"\b[Ss]helf {row['shelf']}\b", lambda _: own, part)
+        sizes = [float(n.replace(",", "")) * (1000 if unit == "T" else 1) for n, unit in _SIZE.findall(part)]
+        if not (_PAGES_WORDS.search(part) or _VIEWER_DOES.search(part) or any(size != row["size"] for size in sizes)):
+            left.append(_VIEWER.sub(_you, part))
+    if left:
+        return cut(" ".join(left), CELL)
+    last = row["last played"]
+    return "You haven't played it." if last == "never" else f"You last played it {last}{'' if last == 'today' else ' ago'}."
 
 
 def _some(n, word):

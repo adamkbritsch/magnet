@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
-from automatic.decider.choose import GB, MOST, after, kept, leaves, lists, room, staying
+from automatic.decider.choose import GB, MOST, after, kept, leaves, lists, owners_line, room, staying
 from automatic.decider.facts import Facts, Own, Title, Unit
 from automatic.decider.goal import Volume
 from automatic.decider.page import WAITS, age, columns, numbered, page, table
@@ -88,6 +88,45 @@ class WhatMayGo(unittest.TestCase):
         t = film()
         row, = may_go(t)
         self.assertEqual((row["guid"], row["folder"], row["bytes"]), (t.guid, t.folder, t.bytes))
+
+
+class TheLineOfWhy(unittest.TestCase):
+    """The owner reads it beside the title, and has never seen the page it comes from."""
+
+    def line(self, why, **kw):
+        row, = may_go(film(**{"disk": C, "bytes": 187 * GB, "last": None, **kw}))
+        return owners_line(why, row)
+
+    def test_a_good_line_stays_as_it_is(self):
+        for why in ("Here for 9 weeks and never played.", "You finished it 6 weeks ago. It leaves early to make room for this week's episodes.",
+                    "187 GB, and never played.", "Nobody would keep looking for it.", "It has been on the shelf for 13 months.", "The first of 3 films."):
+            self.assertEqual(self.line(why), why)
+
+    def test_a_shelf_is_the_volume_it_stands_for(self):
+        self.assertEqual(self.line("Here 13 months, never played. 187 GB on shelf C."), "Here 13 months, never played. 187 GB on Disk3.")
+        self.assertEqual(self.line("Shelf C needs the room."), "Disk3 needs the room.")
+
+    def test_what_only_the_page_calls_so_goes(self):
+        for said in ("Shelf A is fuller.", "Shelves A and C need room.", "Low keep score.", "Its keep is 6.", "Keep 6.", "Same as id 3.", "The smallest in May go.",
+                     "It is low_keep.", "All in may_go are alike."):
+            self.assertEqual(self.line(f"Never played. {said}"), "Never played.", said)
+
+    def test_a_size_that_is_not_its_own_goes(self):
+        for said in ("183 GB.", "It frees 1,429 GB.", "0.2 TB.", "183GB of 429 GB."):
+            self.assertEqual(self.line(f"Never played. {said}"), "Never played.", said)
+
+    def test_the_viewer_is_the_owner(self):
+        for said, told in (("A sitcom the viewer hasn't touched.", "A sitcom you haven't touched."), ("The viewer finished it.", "You finished it."),
+                           ("Not the viewer's taste.", "Not your taste."), ("The viewer doesn't play westerns.", "You don't play westerns."),
+                           ("Never played. The viewer watches comedies.", "Never played.")):
+            self.assertEqual(self.line(said), told)
+
+    def test_when_nothing_is_left_it_says_what_is_known(self):
+        self.assertEqual(self.line("Low keep score."), "You haven't played it.")
+        self.assertEqual(self.line("Low keep score.", last=250), "You last played it 8 months ago.")
+
+    def test_it_is_no_longer_than_a_line(self):
+        self.assertLessEqual(len(self.line("On shelf C " * 11)), 120)
 
 
 class TheSecondQuestion(unittest.TestCase):

@@ -30,7 +30,7 @@ hub's test bench, not the service's code.
 - The lines are shuffled for each request.
 - `?` = not known. `-` = doesn't apply. An empty `note` stays empty. Never leave a fact out in silence.
 - Genres: at most three, lower case, in the words of `forms/genres.json`.
-- Sizes in whole GB. Times in days under 2 weeks, then weeks, and "never", "today".
+- Sizes in whole GB, of everything that leaves with a title. Times in days under 2 weeks, then weeks, and "never", "today".
 - Text from the internet (titles, makers) becomes one line: no control characters, `|` turned into `/`, cut at
   120 characters at the end of a word.
 - Dates are worked out by the service, never by the AI.
@@ -179,7 +179,9 @@ holds fewer, the first of `next` move up, without a line of why. Titles that are
 - A pick counts when at least two of the three answers have it, on the same lever. The order: number of answers first,
   then the average place.
 - `weeks`: the middle one of three, the smaller one of two.
-- The line of why comes from the answer where the pick stood highest.
+- The line of why comes from the answer where the pick stood highest. The viewer never sees the page, so on the list "shelf B" is
+  its volume's name, and "the viewer" is "you". A sentence goes that names anything else of the page's own, or a size that isn't the
+  title's. When none is left, the line says when they last played it.
 - `let_go` is then cut to what is needed, from the top: a title leaves when its shelf still lacks some of its `must leave`, and,
   in the first question, when it fits in what is left of the week's 500 GB (one title bigger than that may leave alone). Then,
   from the end, a title is taken out again when its shelf has its room without it: nothing leaves that isn't needed. What is

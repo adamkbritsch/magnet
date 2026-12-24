@@ -308,8 +308,15 @@ def make_fresh(decider, nfo, plex, sessions, tags):
     def followed():
         paths = [nfo.paths.from_sonarr(s["path"]) for s in nfo.sonarr.get("series") or [] if s.get("monitored") and s.get("path")] if nfo.sonarr else []
         return {path.rstrip("/") for path in paths if path}
+
+    def size(folder):
+        """As the week's list counts it: every file but the .nfo."""
+        try:
+            return sum(n for path, (n, _) in _listing(nfo.paths.to_disk(folder) or "").items() if not path.endswith(".nfo"))
+        except OSError:                                 # a file left while it was looked at
+            return 0
     gatherer = Gatherer(store, plex.get, decider.libraries, nfo.paths, nfo.roots, nfo.read, tags, decider.owner, decider.clock, decider.known,
-                        wait=lambda: time.sleep(1 if nfo.streaming() else 0))
+                        wait=lambda: time.sleep(1 if nfo.streaming() else 0), size=size)
     return Surroundings(gatherer, sessions, lambda folder: nfo.lists.get(folder)[0] if nfo.lists else None, followed,
                         Visionary(store, url, os.environ.get("VISIONARY_KEY", ""), log=log) if url else None,
                         lambda folder: changed(_listing(nfo.paths.to_disk(folder) or "")), coming_days())

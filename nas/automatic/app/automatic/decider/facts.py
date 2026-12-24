@@ -130,12 +130,13 @@ def _units(doc):
 
 
 class Gatherer:
-    def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, known, wait=lambda: None):
+    def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, known, wait=lambda: None,
+                 size=lambda folder: 0):
         """get(path): Plex's answer. libraries: plays.Libraries. paths, roots() and read(folder) -> doc: the .nfo files'. tags: tag.Tags.
         owner: Plex's account number. known: known.Known. wait(): called before each show whose episodes are asked for; it takes its time while
-        somebody watches."""
+        somebody watches. size(folder) -> the bytes of all that leaves with a title's folder, 0 when it can't be read."""
         self.store, self.get, self.libraries, self.paths, self.roots, self.read = store, get, libraries, paths, roots, read
-        self.tags, self.owner, self.clock, self.known, self.wait = tags, owner, clock, known, wait
+        self.tags, self.owner, self.clock, self.known, self.wait, self.size = tags, owner, clock, known, wait, size
 
     def gather(self, at=None):
         """The Facts now, or as they were at that moment."""
@@ -248,7 +249,7 @@ class Gatherer:
             except (OSError, ValueError, NfoUnreadable):
                 pass                                    # no units: nothing is known, so it stays
         units = _units(doc)
-        size = sum(u.bytes for u in units.values()) or sum(p.get("size") or 0 for _, p in _parts(item)) or None
+        size = pool and self.size(folders[0]) or sum(u.bytes for u in units.values()) or sum(p.get("size") or 0 for _, p in _parts(item)) or None
         seasons = None
         if item["type"] == "show":
             seasons = sum(name != "S00" for name in units) if units else item.get("childCount")

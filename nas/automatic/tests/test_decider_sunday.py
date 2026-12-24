@@ -29,7 +29,7 @@ class AI:
     """Picks titles by name: wants = {a part of the form: [titles]}, the same for every page, or one such dict for each question."""
 
     def __init__(self, test):
-        self.test, self.asked, self.wants, self.answers = test, [], {}, []
+        self.test, self.asked, self.wants, self.answers, self.why = test, [], {}, [], "About {}."
 
     def send(self, conn, key, system, page, form, timeout):
         lists = {}
@@ -50,7 +50,7 @@ class AI:
         for lever in answer:
             if form["properties"][lever]["type"] == "array":
                 code = form["properties"][lever]["items"]["properties"]["codes"]["items"]["enum"]
-                answer[lever] = [{"title": t, "id": ids[t], **({"weeks": 8} if lever == "keep_longer" else {}), "why": f"About {t}.", "codes": code[:1]}
+                answer[lever] = [{"title": t, "id": ids[t], **({"weeks": 8} if lever == "keep_longer" else {}), "why": self.why.format(t), "codes": code[:1]}
                                  for t in wants.get(lever, ()) if t in ids]
         return Reply(json.dumps(answer), "", 100, 20), 5
 
@@ -259,6 +259,11 @@ class WhatCounts(Night):
         self.turn()
         self.assertEqual(self.listed(), [("Example Film", ""), ("Quiet Bay", "")])
         self.assertEqual(self.week.rows()[0]["why"], "About Example Film.")
+
+    def test_the_owner_never_reads_the_pages_own_words(self):
+        self.ai.wants, self.ai.why = {"let_go": ["Example Film"]}, "Low keep score. {} has 30 GB on shelf A. All of it is 527 GB."
+        self.turn()
+        self.assertEqual(self.week.rows()[0]["why"], "Example Film has 30 GB on Disk1.")
 
     def test_no_more_than_the_week_may_have(self):
         self.volumes = [volume(over=900)]

@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from ..nfo.writer import attention_clear
 from .ask import Session, notice
 from .check import AGREE, picks_check, vote
-from .choose import GB, WEEK, after, kept, leaves, lists, room, staying
+from .choose import GB, WEEK, after, kept, leaves, lists, owners_line, room, staying
 from .clock import US_DAYS, today_line
 from .facts import ASKED, Facts, NotKnown
 from .goal import EXTRA_RUN
@@ -297,4 +297,4 @@ def _left(picks, run):
 def _picked(picks, rows):
     """The picks as rows of the list, with the AI's line of why."""
     by = {r["guid"]: r for r in rows}
-    return [{**by[p["guid"]], "why": p["why"]} for p in picks or ()]
+    return [{**by[p["guid"]], "why": owners_line(p["why"], by[p["guid"]])} for p in picks or ()]
