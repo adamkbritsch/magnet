@@ -274,6 +274,18 @@ class IntoTheTrash(TrashBase):
         self.watching = False
         self.assertEqual(self.go_on(1)["state"], "moved")
 
+    def test_drop_never_takes_back_a_move_of_the_trash(self):
+        """trash.py follows it by its id."""
+        self.watching = True
+        way = self.away(end="queued")
+        self.assertEqual((self.mover.drop(way["id"]), self.mover.view(way["id"])["state"]), (False, "queued"))
+        self.watching = False
+        self.assertEqual(self.go_on(way["id"])["state"], "moved")
+        self.watching = True
+        back = self.back(way, end="queued")
+        self.assertEqual((self.mover.drop(back["id"]), self.mover.view(back["id"])["state"]), (False, "queued"))
+        self.assertIsNone(self.mover.of(self.home), "nor is it a move between the two library folders")
+
     def test_without_a_trash_folder_or_with_its_place_taken_it_stays(self):
         self.put(f"magnet-trash/{SHOW} #1/a.mkv")
         self.assertIn("already", self.away(end="refused")["error"])

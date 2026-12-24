@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from automatic.decider.clock import OwnerClock
 from automatic.decider.tag import ShowFolders, Tags
-from automatic.nfo.doc import Keep, ShowDoc
+from automatic.nfo.doc import Keep, MovieDoc, ShowDoc
 from automatic.nfo.paths import Paths, Roots
 from automatic.store import Store
 
@@ -339,6 +339,71 @@ class NoEnd(Base):
         self.tags.end(SHOW, "keeping")
         self.tags.tick(quiet=True)
         self.assertEqual(len(self.rows), 1, "only the owner ends it")
+
+
+class MovedHere(Base):
+    """One the owner moved to Visiting himself, a film as well as a show: decider/keeping.py says in which folder it lies."""
+    OWN, FILM = "/queue/Disk2/Movies/Example Film (2019)", "/queue/Disk2/movies-automated/Example Film (2019)"
+
+    def setUp(self):
+        super().setUp()
+        self.docs.update({self.OWN: MovieDoc(), self.FILM: MovieDoc()})
+
+    def moved(self, guid, folder, start="2027-04-20", until="2027-05-20"):
+        self.store.tag_put(guid, "moved", start, until, "viewer")
+        self.lies(guid, folder)
+
+    def lies(self, guid, folder):
+        t = next(t for t in self.store.tags() if (t["guid"], t["reason"]) == (guid, "moved"))
+        self.store.tag_seen(guid, "moved", t["state"], [folder], t["told"], 0)
+
+    def test_the_nfo_of_a_film_and_of_a_show_gets_it_and_plex_is_not_asked(self):
+        for guid, folder in (("plex://movie/m1", self.OWN), (SHOW, A)):
+            self.moved(guid, folder)
+        self.tags.tick(quiet=False)
+        self.assertEqual(self.rows, [], "somebody watches")
+        self.tags.tick(quiet=True)
+        for folder in (self.OWN, A):
+            self.assertEqual(self.docs[folder].keeps, [Keep("moved", "2027-04-20", "2027-05-20", "viewer")])
+        self.assertEqual((self.asked, self.docs[B].keeps), ([], []))
+        self.now += 3600
+        self.tags.tick(quiet=True)
+        self.assertEqual(({t["state"] for t in self.store.tags()}, len(self.rows)), ({"in the .nfo"}, 2))
+
+    def test_it_is_taken_out_where_the_title_lies_when_it_is_over(self):
+        self.moved("plex://movie/m1", self.OWN)
+        self.tags.tick(quiet=True)
+        self.docs[self.FILM].keeps, self.docs[self.OWN].keeps = self.docs[self.OWN].keeps, []        # its folder moved, and the .nfo in it
+        self.lies("plex://movie/m1", self.FILM)
+        self.tags.tick(quiet=True)
+        self.assertEqual(len(self.rows), 1, "it is there already")
+        self.now = noon("2027-05-20")
+        self.tags.tick(quiet=True)
+        self.assertEqual(len(self.docs[self.FILM].keeps), 1, "the last day counts")
+        self.now = noon("2027-05-21")
+        self.tags.tick(quiet=True)
+        self.assertEqual((self.docs[self.FILM].keeps, self.rows[-1][0], self.tags.listed()), ([], self.FILM, []))
+
+    def test_moved_back_and_forth_on_one_day(self):
+        for _ in range(3):
+            self.moved("plex://movie/m1", self.OWN)
+            self.tags.tick(quiet=True)
+            self.assertEqual(len(self.docs[self.OWN].keeps), 1)
+            self.now += 60
+            self.tags.end("plex://movie/m1", "moved")
+            self.tags.tick(quiet=True)
+            self.assertEqual(self.docs[self.OWN].keeps, [])
+            self.now += 60
+        self.assertEqual(len({r[2] for r in self.rows}), 6, "the queue drops a row it had before")
+
+    def test_a_show_he_watches_too_has_both(self):
+        self.watch("2027-04-20")
+        self.moved(SHOW, A)
+        self.tags.tick(quiet=True)
+        self.assertEqual({k.reason for k in self.docs[A].keeps}, {"watching", "moved"})
+        self.tags.end(SHOW, "moved")
+        self.tags.tick(quiet=True)
+        self.assertEqual([k.reason for k in self.docs[A].keeps], ["watching"])
 
 
 class Alone(unittest.TestCase):

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from automatic.decider.facts import Title, Unit
 from automatic.decider.page import GIVES
-from automatic.decider.stays import RULES, Around, season_ahead, why
+from automatic.decider.stays import HIS, RULES, Around, may_ask, season_ahead, why
 from automatic.nfo.doc import Link
 from automatic.nfo.types import Check
 
@@ -165,6 +165,22 @@ class Why(unittest.TestCase):
         self.assertEqual((reason.text, reason.asks), ("you said that it stays until 15 June 2027", False), "and isn't asked again until then")
         both = title(tags=(("watching", "2027-07-01"), ("no", "2027-06-15")))
         self.assertFalse(why(both, Around(NOW, date(2027, 4, 20)))[0].asks)
+
+    def test_one_he_moved_here_himself_stays_until_its_last_day(self):
+        moved = lambda until, **kw: title(tags=(("moved", until),), **kw)
+        self.assertEqual((self.codes(moved("2027-04-20")), self.codes(moved("2027-04-19"))), (["moved"], []))
+        reason, = why(moved("2027-05-20"), Around(NOW, date(2027, 4, 20)))
+        self.assertEqual((reason.text, reason.told, reason.asks, reason.gives), (*["you moved it here yourself, so it stays until 20 May 2027"] * 2, False, ""))
+        self.assertEqual([self.codes(moved("2027-05-20"), waits) for waits in ("", *"ABCD")], [["moved"]] * 5, "no pick of the AI's gets past it")
+        self.assertEqual(may_ask(moved("2027-05-20"), Around(NOW, date(2027, 4, 20))), "", "it is no question for the AI")
+
+    def test_only_his_own_yes_gets_past_what_he_moved_here(self):
+        moved = lambda *tags, **kw: title(tags=(("moved", "2027-05-20"), *tags), **kw)
+        self.assertEqual(self.codes(moved(last=3, partway=ago(3), added=9), HIS), [], "it gets past all that gives way to A too")
+        self.assertEqual(self.codes(moved(units={"a.mkv": unit(made=True)}), HIS), ["made_here"])
+        for tag, said in ((("watching", "2027-04-25"), "you are watching it, so it stays until 25 April 2027"), (("no", ""), "you said that it stays")):
+            self.assertEqual([r.text for r in why(moved(tag), Around(NOW, date(2027, 4, 20)), HIS)], [said], "another tag holds it all the same")
+        self.assertEqual(self.codes(moved(("keeping", "")), HIS), ["kept"])
 
     def test_the_same_reason_told_to_the_owner(self):
         told = lambda t: why(t, Around(NOW, date(2027, 4, 20)))[0].told

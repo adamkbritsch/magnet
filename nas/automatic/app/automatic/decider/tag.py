@@ -12,7 +12,7 @@ from ..nfo.doc import Keep, NfoUnreadable
 from ..plays import as_of
 
 TAG_DAYS, LONG_ENOUGH_S = 122, 600
-WATCHING = "watching"
+WATCHING, MOVED = "watching", "moved"       # moved: the owner put it into Visiting himself (keeping.py)
 LOOK_S, SOON_S = 86400, 3600        # a tag's folders are looked at once a day; after an entry was queued, an hour later
 LOOKS = 5                           # a tick: each may wait for Plex, and the play log runs in the same thread
 WAITING, QUEUED, WRITTEN = "waiting", "queued", "in the .nfo"
@@ -100,14 +100,16 @@ class Tags:
         for t in self.store.tags():
             if t["ended"] or t["until"] and t["until"] < today:
                 self._take_out(t, today)
-            elif t["reason"] == WATCHING and looks < LOOKS and now - t["looked"] >= (SOON_S if t["state"] == QUEUED else LOOK_S):
+            elif t["reason"] in (WATCHING, MOVED) and looks < LOOKS and now - t["looked"] >= (SOON_S if t["state"] == QUEUED else LOOK_S):
                 looks += 1
                 _, _, file, when = watched.get(t["guid"], ("", "", "", 0))
+                if t["reason"] == MOVED:            # set twice on one day, it is put in twice
+                    when = 0 if t["looked"] else now
                 self._look(t, file, f"{t['until']}/{int(when)}/{today}", now)
 
     def _look(self, t, file, stamp, now):
-        """Finds the show's folders and puts the entry into every .nfo that lacks it."""
-        folders, sure = self.folders(t["guid"], file)
+        """Finds the title's folders and puts the entry into every .nfo that lacks it. Where one lies that was moved is known."""
+        folders, sure = (t["folders"], True) if t["reason"] == MOVED else self.folders(t["guid"], file)
         keep, states = Keep(t["reason"], t["start"], t["until"], t["by"]), set()
         for folder in folders:
             try:
