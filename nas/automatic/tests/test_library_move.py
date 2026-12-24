@@ -1702,7 +1702,7 @@ class TakenBack(Base):
 
 
 class Remembered(Base):
-    """The last fifty that ended, and every one that hasn't."""
+    """The last KEPT that ended, and every one that hasn't."""
 
     def others(self, n):
         for i in range(n):
@@ -1720,7 +1720,7 @@ class Remembered(Base):
         self.others(KEPT - 1)
         self.assertEqual(self.mover.view(jid)["state"], "moved")
         self.others(1)
-        self.assertIsNone(self.mover.view(jid), "fifty have ended since")
+        self.assertIsNone(self.mover.view(jid), "as many as it remembers have ended since")
 
     def test_those_from_before_are_the_first_to_be_forgotten(self):
         self.others(KEPT)
