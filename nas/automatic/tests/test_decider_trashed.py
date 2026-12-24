@@ -357,6 +357,53 @@ class WithTheWeek(Base):
         self.minute()
         self.assertEqual(([i["from"] for i in self.items()], self.row()["state"], len(self.trash.departed()["titles"])), ([BAY, TWIN], "gone", 1))
 
+    def asked(self):
+        """The AI asks about one that he keeps."""
+        self.store.tag_put("plex://Quiet Bay", "keep", "2026-01-01", "", "viewer")
+        self.kept_by = lambda: [t["reason"] for t in self.store.tags() if not t["ended"]]
+        t = self.titles["plex://Quiet Bay"]
+        self.week.ask({"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "It is long finished.", "codes": []})
+
+    def test_a_yes_that_is_refused_ends_nothing_that_kept_it(self):
+        self.asked()
+        os.rename(self.disk(AUTO2), self.disk(AUTO2) + ".away")
+        with self.assertRaisesRegex(Conflict, "a volume is not there now"):
+            self.agree()
+        self.assertEqual((self.items(), self.kept_by()), ([], ["keep"]))
+        os.rename(self.disk(AUTO2) + ".away", self.disk(AUTO2))
+        self.week.ask({**{k: self.row()[k] for k in ("guid", "folder", "title", "why", "codes")}, "units": 1})
+        self.put(f"{BAY}/b.mkv", "xx")
+        with self.assertRaisesRegex(Conflict, "its files changed"):
+            self.agree()
+        self.assertEqual((self.items(), self.kept_by()), ([], ["keep"]))
+        with mock.patch.object(self.trash, "put_in", side_effect=Refused("somebody watches it")), self.assertRaisesRegex(Conflict, "somebody watches it"):
+            self.agree()
+        self.assertEqual((self.items(), self.kept_by()), ([], ["keep"]))
+
+    def test_a_yes_that_goes_through_ends_what_kept_it(self):
+        self.asked()
+        self.assertEqual((self.agree()["state"], self.kept_by()), ("going", []))
+
+    def test_what_is_in_the_trash_still_fills_its_volume(self):
+        self.assertEqual(self.week.holds(), {})
+        self.listed()
+        self.agree()
+        self.assertEqual((self.week.holds(), self.week.leaving()), ({}, {"plex://Quiet Bay"}), "counted once")
+        self.yes(HARBOUR)                               # his own Move to Trash has no line
+        harbour = lambda: next(i for i in self.items() if i["from"] == HARBOUR)
+        self.assertEqual(self.week.holds(), {"/queue/Disk1": harbour()["bytes"]})
+        self.mover.ends()
+        self.trash.tick()
+        both = sum(i["bytes"] for i in self.items())
+        self.assertEqual(self.week.holds(), {"/queue/Disk1": both}, "the list hasn't looked yet, and Plex doesn't have it any more")
+        self.minute()
+        self.assertEqual((self.week.holds(), self.week.leaving()), ({"/queue/Disk1": both}, set()))
+        self.ask(harbour()["folder"], "back")
+        self.assertLess(self.week.holds()["/queue/Disk1"], both, "one on its way home stays")
+        self.now += DAYS * DAY
+        self.minute()
+        self.assertEqual(self.week.holds(), {})
+
     def test_in_his_own_folder_at_the_due_time(self):
         self.stage = "auto"
         self.listed("Quiet Bay", "Old Harbour")

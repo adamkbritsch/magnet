@@ -59,10 +59,13 @@ class Plans:
     """The offload's plan for a folder; refuses the ones named."""
 
     def __init__(self):
-        self.no, self.sizes = set(), {}
+        self.no, self.sizes, self.trash = set(), {}, {}
 
     def rows(self):
         return []
+
+    def holds(self, listed):
+        return self.trash
 
     def ask(self, body):
         if body.get("confirm"):
@@ -373,6 +376,47 @@ class NearlyFull(Night):
         self.ai.wants = {"let_go": ["Quiet Bay", "Old Harbour", "Example Film"]}
         self.turn()
         self.assertEqual((self.listed(), self.listed("refused")), ([("Old Harbour", "C"), ("Example Film", "C")], [("Quiet Bay", "C")]))
+
+
+class InTheTrash(Night):
+    """What is in the Trash still fills its volume for thirty days: nothing more leaves for the same room."""
+
+    def test_the_next_sunday_picks_nothing_more(self):
+        self.volumes, self.plans.trash = [volume(over=50)], {A: 50 * GB}
+        self.ai.wants = {"let_go": ["Quiet Bay", "Old Harbour"]}
+        self.turn()
+        self.assertEqual((self.ai.asked, self.listed(), self.notice()), ([], [], None))
+        self.assertEqual(self.job.status()["last"]["result"], "every volume has its room")
+
+    def test_only_what_is_still_missing(self):
+        self.volumes, self.plans.trash = [volume(over=50)], {A: 30 * GB, B: 900 * GB}
+        self.ai.wants = {"let_go": ["Quiet Bay", "Old Harbour"]}
+        self.turn()
+        self.assertEqual(self.listed(), [("Quiet Bay", "")])
+
+    def test_on_other_nights(self):
+        self.volumes = [volume(over=0, room=50)]
+        self.turn()
+        self.volumes, self.plans.trash = [volume(over=1060)], {A: 80 * GB}
+        self.turn("2027-03-16")
+        self.assertEqual(self.ai.asked, [])
+
+    def test_by_hand_for_one_volume(self):
+        self.volumes, self.plans.trash = [volume(over=50)], {A: 50 * GB}
+        self.assertEqual(self.job.start(A), "there is room on it")
+
+    def test_a_volume_that_only_the_trash_keeps_full(self):
+        self.volumes, self.plans.trash = [volume(over=1060)], {A: 1100 * GB}
+        self.turn()
+        self.assertEqual((self.ai.asked, self.notice()), ([], "Disk1 is 95% full, and 1,100 GB of that is in the Trash. Delete it there to make room now."))
+
+    def test_the_notice_says_how_full_it_is(self):
+        self.volumes, self.plans.trash = [volume(over=1500)], {A: 100 * GB}
+        self.turn()
+        self.assertEqual(self.notice(), "Disk1 is 98% full, and what may leave there isn't enough.")
+        self.why_not = "no AI is connected"
+        self.turn("2027-03-16")
+        self.assertEqual(self.notice(), "Disk1 is 98% full, and the AI can't be asked what may leave: no AI is connected.")
 
 
 class Notices(Night):

@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from ..nfo.writer import attention_clear
 from .ask import Session, notice
 from .check import AGREE, picks_check, vote
-from .choose import WEEK, after, kept, leaves, lists, room, staying
+from .choose import GB, WEEK, after, kept, leaves, lists, room, staying
 from .clock import US_DAYS, today_line
 from .facts import ASKED, Facts, NotKnown
 from .goal import EXTRA_RUN
@@ -93,7 +93,7 @@ class ChooseJob:
         if self.week.stage() == "off" or not night or self.clock.clock() < state.get("next", 0):
             return
         whole = state.get("week") != self._sunday()
-        if (whole or nearly_full(self.goals.volumes())) and self._busy.acquire(blocking=False):
+        if (whole or nearly_full(self._volumes())) and self._busy.acquire(blocking=False):
             try:
                 self._night(night, whole)
             finally:
@@ -119,7 +119,7 @@ class ChooseJob:
         if self.week.stage() == "off":
             return "choosing what may leave is switched off"
         if path is not None:
-            volume = next((v for v in self.goals.volumes() if v.path == path), None)
+            volume = next(iter(self._volumes(path)), None)
             if not volume:
                 raise ValueError("there is no such volume")
             if not volume.must_leave:
@@ -153,8 +153,14 @@ class ChooseJob:
                 "by_hand": state.get("by_hand"), "next": coming.isoformat()}
 
     # -- the questions ---------------------------------------------------------------------
-    def _volumes(self, path):
-        return [v for v in self.goals.volumes() if path in (None, v.path)]
+    def _volumes(self, path=None):
+        """As they will be once the Trash has deleted what is in it: nothing more leaves for that room."""
+        held = self.week.holds()
+        return [replace(v, free=v.free + held.get(v.path, 0)) for v in self.goals.volumes() if path in (None, v.path)]
+
+    def _full(self, volume):
+        """Percent, as its disk is now, the Trash included."""
+        return next((v.full for v in self.goals.volumes() if v.path == volume.path), volume.full)
 
     def _choose(self, whole, night="", until=None, path=None):
         """What came of it, in words. whole: the week's run, with every part of the form; else for letting go only. night: the date it is
@@ -168,7 +174,7 @@ class ChooseJob:
             self._again(run)
         except Away as e:
             for v in nearly_full(self._volumes(path))[:1]:
-                self._tell(f"{_named(v)} is {v.full:.0f}% full, and the AI can't be asked what may leave: {e}.")
+                self._tell(f"{_named(v)} is {self._full(v):.0f}% full, and the AI can't be asked what may leave: {e}.")
             raise
         self._say(run, disk, may_go, path)
         if run.listed:
@@ -261,9 +267,12 @@ class ChooseJob:
     # -- what the owner hears --------------------------------------------------------------
     def _say(self, run, disk, may_go, path):
         """One notice when a volume stays too full, or over its goal with nothing that may leave."""
-        full = {v.path: v.full for v in disk}
+        held = self.week.holds()
         for v in nearly_full(run.volumes)[:1]:
-            return self._tell(f"{_named(v)} is {full[v.path]:.0f}% full, and what may leave there isn't enough.")
+            return self._tell(f"{_named(v)} is {self._full(v):.0f}% full, and what may leave there isn't enough.")
+        for v in disk:
+            if nearly_full([replace(v, free=v.free - held.get(v.path, 0))]) and not nearly_full([v]):
+                return self._tell(f"{_named(v)} is {self._full(v):.0f}% full, and {held[v.path] / GB:,.0f} GB of that is in the Trash. Delete it there to make room now.")
         going = {r["shelf"] for r in may_go}
         leaving = {t.volume for g in run.taken if (t := run.facts.titles.get(g))}
         for v in run.volumes:
