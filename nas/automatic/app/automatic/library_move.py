@@ -326,6 +326,8 @@ class LibraryMove:
             jobs = sorted((j for j in self._jobs if j["state"] in ("queued", "running")),
                           key=lambda j: j["state"] != "running")
         for job in jobs:
+            if job["state"] not in ("queued", "running"):       # the Trash took it back with the one before
+                continue
             if job["state"] != "running":
                 why = no = None
                 try:

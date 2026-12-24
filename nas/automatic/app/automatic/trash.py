@@ -64,10 +64,10 @@ class Trash:
                  zone=timezone.utc, read=lambda folder: None, on=True):
         """mover: library_move.LibraryMove. remove: removals.Removals. libraries: () -> the folders Plex's libraries read,
         as Plex calls them. zone: the owner's. read(folder) -> its .nfo's document. on: False when it is switched off. Then this
-        only takes back what waits for it, and is of no use after that."""
+        only takes back what waits for it, now and when the mover asks."""
         self.store, self.paths, self.roots, self.mover, self.remove = store, paths, roots, mover, remove
         self.libraries, self.streaming, self.log, self.clock = libraries, streaming, log, clock
-        self.zone, self.read = zone, read
+        self.zone, self.read, self.on = zone, read, on
         self.week = lambda: None                        # the week.Week, which is made after this
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._items = list(store.get(ITEMS_KEY) or [])
@@ -201,8 +201,8 @@ class Trash:
         self._save()
 
     def waits(self, item):
-        """The mover has not begun with this one, or has put it off again."""
-        return item["state"] == "moving" and (item["move"] is None or (self.mover.view(item["move"]) or {}).get("state") == "queued")
+        """The mover has not begun with this one, has put it off again, or won't take it."""
+        return item["state"] == "moving" and (item["move"] is None or (self.mover.view(item["move"]) or {}).get("state") in ("queued", "refused"))
 
     def halves(self, item):
         """For a title of several folders of which some didn't go: what is in the Trash and until when, and what stayed. Else ""."""
@@ -243,8 +243,11 @@ class Trash:
         """The mover's question right before it begins with this folder, while it holds no lock: does the yes still hold? The week looks at its
         line once more, and takes the yes back itself when it doesn't. Then the mover finds the move refused. Why it has to wait, or ""."""
         with self._lock:
-            folders = {i["from"] for i in self._those(folder)}
-        if not folders:                                 # taken back this very moment
+            those = self._those(folder)
+            for item in those if not self.on else ():   # it had begun before the switch, and was put off again
+                self._switched_off(item)
+            folders = {i["from"] for i in those if self.on}
+        if not folders:                                 # taken back this very moment, or just now
             return ""
         if not (week := self.week()):
             return "the week's list isn't there yet"
@@ -254,10 +257,11 @@ class Trash:
     def _switched_off(self, item):
         """The Trash is off: what waits for it stays where it is. What the mover has begun with goes on to its end, and so does each way back."""
         if self.waits(item) and self.mover.call_off({_stay(item): item["move"]}, OFF):
-            item.update(state="not moved", why=OFF, at=self.clock())
+            why = item["move"] is not None and self.mover.view(item["move"])["error"] or OFF     # refused before that: its own reason
+            item.update(state="not moved", why=why, at=self.clock())
             self._save()
-            self._said(f"{item['from']}: taken back before it began: {OFF}")
-            self._told(item, OFF)
+            self._said(f"{item['from']}: it did not begin: {why}")
+            self._told(item, why)
 
     def stop(self, folder, confirm=None):
         """The owner's own word for it, and as good as Put Back. folder: the title's own, as "from" has it."""

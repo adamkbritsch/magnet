@@ -652,6 +652,7 @@ class Startup(unittest.TestCase):
                 self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "TRASH": value, "OWNER_TZ": ""}, ("http://127.0.0.1:9", "token"))
             self.assertEqual((made.call_args.kwargs["on"], [n for n in self.order if n in ("made", "library-move")]), (on, ["made", "library-move"]), value)
             self.assertEqual(self.api.trash is not None, on, "off, its routes answer 404")
+            self.assertIs(self.api.library_move.trash(), made.return_value, "off, it is asked too: one that had begun may wait again")
 
     def test_the_library_move_asks_visionary_and_keeps_the_rename_record(self):
         shared = os.path.join(tempfile.mkdtemp(), "magnet", "renames.jsonl")

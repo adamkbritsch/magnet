@@ -157,9 +157,9 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         trash = Trash(store, paths, roots, api.library_move, Removals("/jobs", log=log) if on else None,
                       libraries=api.library_move.items.folders, streaming=api.streaming, log=log,
                       zone=owner_clock()[0].zone, read=ctx.read, on=on)
+        api.library_move.trash, trash.week = lambda: trash, lambda: api.decider.week if api.decider else None
         if on:
             api.trash = trash
-            api.library_move.trash, trash.week = lambda: trash, lambda: api.decider.week if api.decider else None
         threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
         if api.trash:
             threading.Thread(target=api.trash.run, name="trash", daemon=True).start()

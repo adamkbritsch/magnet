@@ -15,6 +15,7 @@ from automatic.decider.stays import Around
 from automatic.decider.trashed import IntoTheTrash
 from automatic.decider.week import DAY, WEEK_S, Week
 from automatic.library_move import exact_files
+from automatic.nfo.paths import Roots
 from automatic.trash import Trash
 from test_decider_choose_page import show
 from test_library_move import SHOW, Q
@@ -388,6 +389,37 @@ class RightBeforeItBegins(WhileItWaits.__bases__[0]):
         self.trash.ask_again(self.dest)
         self.assertEqual(asked, [{self.home, self.dest}])
 
+    def two_folders(self):
+        """The owner's yes to a title in two automated folders, while somebody watches."""
+        self.roots = lambda: Roots([f"{Q}/Movies", f"{Q}/movies-automated"], [f"{Q}/TV-Shows", f"{Q}/tv-automated", f"{Q}/kids-automated"])
+        self.put(f"kids-automated/{SHOW}/Season 01/other.mkv")
+        self.up()
+        self.listed()
+        self.watching = True
+        self.week.yes(self.row()["id"], self.row()["files"])
+        self.assertEqual(len(self.items()), 2)
+
+    def test_another_file_in_either_of_two_folders(self):
+        """The mover refuses that folder itself, and the other one stays with it."""
+        for changed in ("tv-automated", "kids-automated"):
+            with self.subTest(changed):
+                self.setUp()
+                self.two_folders()
+                self.minute()
+                self.put(f"{changed}/{SHOW}/late.mkv")
+                begun = []
+                with mock.patch.multiple(self.mover, _find=lambda job: None, _work=lambda job: begun.append(job["src"])):
+                    self.begins()
+                self.assertEqual((begun, {j["state"] for j in self.mover._jobs}), ([], {"refused"}))
+                self.assertEqual((self.row()["state"], self.row()["said"]), ("off", "its files are other ones now"))
+
+    def test_a_yes_to_two_folders_taken_back_holds_up_nothing_else(self):
+        self.two_folders()
+        other = self.mover.enqueue(self.film, to="automated")["id"]
+        self.store.tag_put(GUID, "waiting", "2027-01-01", "", "viewer")
+        self.begins()
+        self.assertEqual((self.row()["said"], self.mover.view(other)["state"]), ("it stays now", "moved"))
+
     def test_all_three_busy_at_once(self):
         """The list, the Trash and the mover each have a lock, always taken in this order. The mover asks while another has the first or the
         second of them, and that one then needs the mover's."""
@@ -477,6 +509,30 @@ class SwitchedOff(WhileItWaits.__bases__[0]):
         self.up()
         self.trash.tick()
         self.assertEqual(self.items(), ["in"], "and the Trash knows it when it is on again")
+
+    def test_one_that_had_begun_and_waits_again(self):
+        """Nothing of it has moved yet, and it would go hours after the switch."""
+        self.by_hand()
+        self.watching = False
+        with mock.patch.object(self.mover, "_rename", side_effect=SystemExit):
+            self.assertRaises(SystemExit, self.mover.tick)
+        self.up(on=False)
+        self.watching = True
+        self.mover.tick()
+        self.assertEqual(self.jobs(), [("trash", "queued", None)])
+        self.watching = False
+        self.mover.tick()
+        self.assertEqual((self.jobs(), self.there(self.home)), ([("trash", "refused", "the Trash is off")], True))
+        self.assertEqual(len(self.told()), 2, "its two lines, once")
+
+    def test_one_refused_before_keeps_its_own_reason(self):
+        self.by_hand()
+        self.put(f"tv-automated/{SHOW}/late.mkv")
+        self.watching = False
+        self.mover.tick()
+        why = self.jobs()[0][2]
+        self.off()
+        self.assertEqual((self.trash.items()[0]["state"], self.trash.items()[0]["why"], self.told()), ("not moved", why, []))
 
     def test_a_way_back_goes_on(self):
         self.by_hand()
