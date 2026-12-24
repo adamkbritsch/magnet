@@ -205,17 +205,6 @@ struct DeparturesView: View {
     }
 }
 
-/// A part of the page that this app has nothing for: its line, and a plain field as large as its place.
-private struct PlainPart: View {
-    var body: some View {
-        VStack(spacing: 9) {
-            Rule()
-            Rectangle().fill(Ink.field)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 /// Three parts side by side. The one in the middle is 1.7 times as wide as the others, and the first is as tall as the taller of
 /// the other two.
 struct ThreeParts: Layout {

@@ -20,7 +20,8 @@ struct TitleView: View {
         NasPageFrame {
             BackLink(title: open.back, escape: model.asking == nil && automatic.openShowID == nil) { model.open = nil }.padding(.bottom, 20)
             if let title {
-                head(title)
+                TitleHead(title: title, name: title.title, about: NasWords.about(title),
+                          lead: page.map(NasWords.lead) ?? NasWords.mark(title, line: model.line(of: title), stage: model.stage).text)
                 if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
             }
             if let failed { sorry(failed) }
@@ -56,21 +57,6 @@ struct TitleView: View {
 
     // MARK: Its parts
 
-    private func head(_ t: NasTitle) -> some View {
-        HStack(spacing: 26) {
-            PosterView(t, name: t.title, width: 148)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(t.title).font(.system(size: 34, weight: .bold)).tracking(-0.6).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text(NasWords.about(t)).font(.system(size: 12.5)).foregroundStyle(Ink.dim).padding(.top, 7)
-                Text(page.map(NasWords.lead) ?? NasWords.mark(t, line: model.line(of: t), stage: model.stage).text)
-                    .font(.system(size: 13)).padding(.top, 14)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.bottom, 28)
-    }
-
     private func sorry(_ why: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             // The list may have failed the same way, and then that is said already.
@@ -95,6 +81,8 @@ struct TitleView: View {
             } actions: {
                 ForEach(fact.levers) { lever in PlainAction(lever.title, busy: pressed == lever) { pull(lever, t, show) } }
             }
+            // On every page alike, so that a field says nothing about its title.
+            if fact.key == "Space" || fact.key == "Episodes" { PlainPart(rule: Ink.soft).frame(height: 46).padding(.bottom, 9) }
         }
         if !seasons.isEmpty {
             PageHeading(title: "Seasons", size: 13).padding(.top, 30)
@@ -118,6 +106,50 @@ struct TitleView: View {
             // Until the page has the new state, so that the old lever isn't there again for a moment.
             await read()
             pressed = nil
+        }
+    }
+}
+
+/// A title's picture and name, over its page.
+private struct TitleHead: View {
+    /// nil: it left, so there is no picture.
+    let title: NasTitle?
+    let name: String, about: String, lead: String
+
+    var body: some View {
+        HStack(spacing: 26) {
+            PosterView(title, name: name, width: 148)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).font(.system(size: 34, weight: .bold)).tracking(-0.6).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(about).font(.system(size: 12.5)).foregroundStyle(Ink.dim).padding(.top, 7)
+                Text(lead).font(.system(size: 13)).padding(.top, 14)
+            }
+            Spacer(minLength: 0)
+            PlainPart(rule: nil).frame(width: 84, height: 84)
+        }
+        .padding(.bottom, 28)
+    }
+}
+
+/// The page of a title that left: when and why, and a plain field for the rest.
+struct GoneView: View {
+    @ObservedObject var model: NasModel
+    let open: NasOpen
+    let gone: NasGone
+
+    var body: some View {
+        NasPageFrame(fills: true) {
+            BackLink(title: open.back, escape: model.asking == nil) { model.open = nil }.padding(.bottom, 20)
+            TitleHead(title: nil, name: gone.title, about: NasWords.about(gone), lead: NasWords.offloaded(gone))
+            if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
+            KeyRow(key: "Left because", width: 160, rule: Theme.border) {
+                Text(NasWords.because(gone)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            } actions: {}
+            PlainPart(rule: Ink.soft).frame(minHeight: 160, maxHeight: .infinity)
+        }
+        .onChange(of: model.gone.contains(gone)) { _, there in
+            if !there, model.open == open { model.open = nil }
         }
     }
 }

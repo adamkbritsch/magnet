@@ -18,8 +18,11 @@ struct NasSaid: Equatable {
 
 enum LibraryTab: String, CaseIterable { case all, staying, visiting, offloaded }
 
-/// The title's page that is open, and the page its back link names.
-struct NasOpen: Equatable { let id: String, back: String }
+/// The title's page that is open, and the page its back link names. `gone`: the title left, and this is what the NAS remembers.
+struct NasOpen: Equatable {
+    let id: String, back: String
+    var gone: NasGone?
+}
 
 /// What the pages about the NAS show and ask. The NAS decides: every state here came from an answer of
 /// its service, and every action is one call to it, after which the parts it touches are read again.

@@ -42,4 +42,16 @@ extension NasWords {
     static func left(_ gone: NasGone, now: Date = Date(), calendar: Calendar = .current) -> String {
         "Left " + day(at: gone.at, now: now, calendar: calendar)
     }
+
+    static func offloaded(_ gone: NasGone, now: Date = Date(), calendar: Calendar = .current) -> String {
+        "Offloaded on \(day(at: gone.at, now: now, calendar: calendar))."
+    }
+
+    /// Why it left. The NAS has no words for what the owner moved to the Trash by hand.
+    static func because(_ gone: NasGone) -> String {
+        gone.why.isEmpty ? gone.by == "you" ? "You moved it to the Trash" : "It was on the week\u{2019}s list" : gone.why
+    }
+
+    /// No folder begins like this, so that no title's id is the same.
+    static func id(_ gone: NasGone) -> String { "gone \(gone.kind) \(gone.title) \(gone.year ?? 0) \(gone.at)" }
 }

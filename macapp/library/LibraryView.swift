@@ -140,7 +140,7 @@ private struct LibraryWall: View {
                     }
                     .padding(.top, 18)
                 } else {
-                    LazyVStack(spacing: 0) { ForEach(Array(gone.enumerated()), id: \.element) { GoneRow(gone: $1, first: $0 == 0) } }
+                    LazyVStack(spacing: 0) { ForEach(Array(gone.enumerated()), id: \.element) { GoneRow(model: model, gone: $1, first: $0 == 0) } }
                         .padding(.top, 9)
                 }
             }
@@ -238,24 +238,35 @@ private struct CreepingAction: View {
     }
 }
 
-/// A title that left.
+/// A title that left. Its name opens its page; the field stands for what this app has nothing for.
 private struct GoneRow: View {
+    let model: NasModel
     let gone: NasGone
     let first: Bool
+    @State private var hovering = false
 
     var body: some View {
-        RuledRow(first: first) {
-            HStack(alignment: .firstTextBaseline, spacing: 22) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(gone.title).font(.system(size: 13, weight: .semibold))
-                    if let year = gone.year { Text(String(year)).foregroundStyle(Ink.dim) }
+        RuledRow(first: first, spacing: 22) {
+            Button { model.open = NasOpen(id: NasWords.id(gone), back: AutoPane.library.title, gone: gone) } label: {
+                HStack(spacing: 13) {
+                    PosterView(nil, name: gone.title, width: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(gone.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(hovering ? Theme.orange : Color.primary)
+                            if let year = gone.year { Text(String(year)).foregroundStyle(Ink.dim) }
+                        }
+                        Text("\(NasWords.left(gone)) \u{00B7} \(NasWords.because(gone))").foregroundStyle(Ink.dim)
+                    }
+                    .font(.system(size: 12))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(NasWords.left(gone)).foregroundStyle(Ink.dim).frame(width: 160, alignment: .leading)
-                Text(gone.why).foregroundStyle(Ink.dim).frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .font(.system(size: 12))
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            PlainPart(rule: nil).frame(minWidth: 130, maxWidth: 362).frame(height: 45)
         }
-        .accessibilityElement(children: .combine)
     }
 }

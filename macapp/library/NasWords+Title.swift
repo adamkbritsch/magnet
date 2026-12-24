@@ -14,8 +14,11 @@ struct Fact: Equatable {
 }
 
 extension NasWords {
-    static func about(_ t: NasTitle) -> String {
-        [t.year.map(String.init), t.film ? "Film" : "TV show"].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    static func about(_ t: NasTitle) -> String { about(year: t.year, film: t.film) }
+    static func about(_ gone: NasGone) -> String { about(year: gone.year, film: gone.kind == "movie") }
+
+    private static func about(year: Int?, film: Bool) -> String {
+        [year.map(String.init), film ? "Film" : "TV show"].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     static func lead(_ p: NasPage) -> String {

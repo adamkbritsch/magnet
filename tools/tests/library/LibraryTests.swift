@@ -40,6 +40,9 @@ import Foundation
     let gone = [NasGone(title: "Old Example", year: 1998, kind: "movie", at: epoch("2026-12-13"), by: "you", why: "You offloaded it"),
                 NasGone(title: "Sample Season", year: nil, kind: "show", at: epoch("2025-11-02"), by: "week", why: "You finished it in March")]
     check("when it left", gone.map { NasWords.left($0, now: testNow, calendar: testCalendar) } == ["Left December 13", "Left November 2, 2025"])
+    check("its page says so too", gone.map { NasWords.offloaded($0, now: testNow, calendar: testCalendar) } == ["Offloaded on December 13.", "Offloaded on November 2, 2025."])
+    func why(_ by: String, _ why: String) -> String { NasWords.because(NasGone(title: "Old Example", year: nil, kind: "movie", at: 0, by: by, why: why)) }
+    check("and why, also when the NAS has no words for it", [why("week", "You finished it in March"), why("you", ""), why("week", "")] == ["You finished it in March", "You moved it to the Trash", "It was on the week\u{2019}s list"])
     check("find looks there too", LibraryLists.gone(gone, find: "SEASON") == [gone[1]] && LibraryLists.gone(gone, find: "") == gone)
 
     // The texts.

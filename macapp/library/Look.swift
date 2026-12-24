@@ -21,6 +21,19 @@ struct Rule: View {
     var body: some View { Rectangle().fill(color).frame(height: 1).accessibilityHidden(true) }
 }
 
+/// What this app has nothing for: a plain field as large as its place, without a word. `rule`: the line over it.
+struct PlainPart: View {
+    var rule: Color? = Theme.border
+
+    var body: some View {
+        VStack(spacing: 9) {
+            if let rule { Rule(color: rule) }
+            Rectangle().fill(Ink.field)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Text that does something: blue, orange under the pointer.
 private struct PlainStyle: ButtonStyle {
     var resting: Color = Theme.blue
@@ -263,13 +276,17 @@ struct BackLink: View {
 
 /// A page's frame: it scrolls, with the mockup's room around it.
 struct NasPageFrame<Content: View>: View {
+    /// Whether it is at least as tall as the window's place for it.
+    var fills = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) { content }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.init(top: 26, leading: 24, bottom: 34, trailing: 24))
+        GeometryReader { place in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) { content }
+                    .frame(maxWidth: .infinity, minHeight: fills ? max(0, place.size.height - 60) : nil, alignment: .topLeading)
+                    .padding(.init(top: 26, leading: 24, bottom: 34, trailing: 24))
+            }
         }
         .background(Theme.surface)
     }

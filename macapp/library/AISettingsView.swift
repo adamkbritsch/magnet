@@ -146,6 +146,7 @@ struct AISettingsView: View {
                 }
                 problem(.stage).padding(.init(top: -10, leading: 20, bottom: 0, trailing: 0))
             }
+            PlainPart(rule: nil).frame(height: 29)
             // The NAS has no switch for this one yet.
             HStack(spacing: 8) {
                 Text(AIWords.rows).font(.system(size: 12))

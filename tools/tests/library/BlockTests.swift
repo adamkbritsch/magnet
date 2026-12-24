@@ -1,0 +1,161 @@
+import AppKit
+import SwiftUI
+
+// The plain fields in the place of what this app has nothing for: where they are, and that VoiceOver finds nothing there.
+
+/// A page as it is drawn and as VoiceOver reads it, in a window that is never ordered in.
+@MainActor final class SeenPage {
+    struct Spoken { let words: String, button: Bool, top: CGFloat, press: () -> Bool }
+
+    let spoken: [Spoken]
+    /// The plain fields, from the top.
+    let fields: [CGRect]
+    private let window: NSWindow
+
+    init(_ view: some View, width: CGFloat = 880, height: CGFloat = 820) async {
+        _ = NSApplication.shared
+        // As a screen reader does: SwiftUI builds what it reads only then.
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber, with: "AXEnhancedUserInterface" as NSString)
+        let size = NSRect(x: 0, y: 0, width: width, height: height)
+        window = NSWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: view.frame(width: width, height: height).background(Theme.surface).environment(\.colorScheme, .light))
+        host.frame = size
+        window.contentView = host
+        for _ in 0..<12 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(30)) }
+        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: Int(height), bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        picture.size = size.size
+        host.cacheDisplay(in: size, to: picture)
+        fields = Self.fields(picture)
+        let top = window.frame.maxY
+        spoken = Self.nodes(host).map { node in
+            @MainActor func text(_ key: String) -> String { (Self.ask(node, key) as? String) ?? "" }
+            let role = text("accessibilityRole")
+            return Spoken(words: [text("accessibilityLabel"), text("accessibilityValue"), text("accessibilityPlaceholderValue")].filter { !$0.isEmpty }.joined(separator: ": "), button: role == "AXButton",
+                          top: top - ((node as AnyObject).accessibilityFrame?().maxY ?? 0),
+                          press: { (node as AnyObject).accessibilityPerformPress?() ?? false })
+        }.sorted { $0.top < $1.top }
+    }
+
+    var words: [String] { spoken.map(\.words) }
+    func top(_ words: String) -> CGFloat { spoken.first { $0.words == words }?.top ?? -1 }
+    /// Fields of this size, give or take a point.
+    func fields(_ width: CGFloat, _ height: CGFloat) -> [CGRect] { fields.filter { abs($0.width - width) <= 1 && abs($0.height - height) <= 1 } }
+
+    private static func ask(_ node: NSObject, _ key: String) -> Any? {
+        node.responds(to: NSSelectorFromString(key)) ? node.perform(NSSelectorFromString(key))?.takeUnretainedValue() : nil
+    }
+
+    /// Everything VoiceOver stops at: what holds nothing else.
+    private static func nodes(_ node: NSObject) -> [NSObject] {
+        let inside = (ask(node, "accessibilityChildren") as? [NSObject] ?? []).filter { !($0 is NSScroller) }
+        let itself = ask(node, "accessibilityRole") as? String
+        return inside.isEmpty || itself == "AXButton" ? (node is NSView ? [] : [node]) : inside.flatMap(nodes)
+    }
+
+    private static func fields(_ picture: NSBitmapImageRep) -> [CGRect] {
+        let wide = picture.pixelsWide, high = picture.pixelsHigh, row = picture.bytesPerRow, data = picture.bitmapData!
+        func plain(_ x: Int, _ y: Int) -> Bool { (0..<3).allSatisfy { abs(Int(data[y * row + x * 4 + $0]) - 232) <= 1 } }       // Ink.field, light
+        var seen = [Bool](repeating: false, count: wide * high), found: [CGRect] = []
+        for y in 0..<high {
+            for x in 0..<wide where !seen[y * wide + x] && plain(x, y) {
+                var right = x, bottom = y
+                while right < wide, !seen[y * wide + right], plain(right, y) { right += 1 }
+                while bottom < high, (x..<right).allSatisfy({ plain($0, bottom) }) { bottom += 1 }
+                for j in y..<bottom { for i in x..<right { seen[j * wide + i] = true } }
+                if right - x >= 20, bottom - y >= 20 { found.append(CGRect(x: x, y: y, width: right - x, height: bottom - y)) }
+            }
+        }
+        return found
+    }
+}
+
+@MainActor func blockTests() async {
+    print("blocks")
+    func start(_ titles: [NasTitle], _ change: (Fake) -> Void = { _ in }) async -> (Fake, NasModel) {
+        let fake = Fake()
+        fake.titles = titles
+        for t in titles { fake.pages[t.id] = NasPage(title: t, format: nil, seasons: [], move: NasWay(to: "", why: "")) }
+        change(fake)
+        let model = NasModel { fake }
+        await model.refresh(Set(NasPart.allCases))
+        return (fake, model)
+    }
+    func silent(_ name: String, _ page: SeenPage) { check("VoiceOver finds nothing without words \(name)", !page.words.isEmpty && !page.words.contains(""), "\(page.words)") }
+
+    // A title's page.
+    let film = Made.title("Example Movie", stays: false), show = Made.title("Example Show", film: false), split = Made.title("In Two Places", size: nil, folders: ["/queue/Disk3/Movies/In Two Places (2020)", "/queue/Disk2/Movies/In Two Places (2020)"])
+    var (fake, model) = await start([film, show, split])
+    func page(_ t: NasTitle, following: Bool = false) async -> SeenPage {
+        let automatic = AutomaticModel()
+        if following {
+            automatic.overview = try! JSONDecoder().decode(AutoOverview.self, from: Data(#"""
+            {"version":"1","following":[{"id":7,"title":"\#(t.title)","path":"/tv/\#(NasWords.volume(t.id))"}],"upcoming":[],"seedbox":{"torrents":[]},"blocked":[],"transfers":[],
+             "health":{"seedboxLogin":true,"seedboxBlocked":false,"sonarr":true}}
+            """#.utf8))
+        }
+        return await SeenPage(TitleView(model: model, automatic: automatic, open: NasOpen(id: t.id, back: "Library")))
+    }
+    for (name, t, following) in [("a film's page", film, false), ("the page of a show nobody follows", show, false), ("a followed show's page", show, true), ("the page of a title in two folders", split, false)] {
+        let seen = await page(t, following: following)
+        let ring = seen.fields(84, 84), rows = seen.fields(832, 36)
+        check("\(name) has a field beside its name", ring.count == 1 && abs(ring[0].maxX - 856) <= 1, "\(seen.fields)")
+        check("and one between Space and Files", rows.filter { seen.top("Space") < $0.minY && $0.maxY < seen.top("Files") }.count == 1, "\(rows), \(seen.top("Space")), \(seen.top("Files"))")
+        check(following ? "and one after Episodes" : "and no other", rows.count == (following ? 2 : 1) && (!following || rows[1].minY > seen.top("Episodes") && seen.top("Episodes") > 0), "\(rows)")
+        silent("on \(name)", seen)
+    }
+    fake.pages = [:]
+    let unread = await page(film)
+    check("the one beside the name doesn't wait for the page", unread.fields(84, 84).count == 1)
+
+    // What left.
+    let day = 86_400.0, now = Date().timeIntervalSince1970
+    let old = NasGone(title: "Old Example", year: 1998, kind: "movie", at: now - 5 * day, by: "you", why: ""),
+        season = NasGone(title: "Sample Season", year: nil, kind: "show", at: now - 12 * day, by: "week", why: "You finished it in March")
+    (fake, model) = await start([film]) { $0.goneNow = [old, season] }
+    model.libraryTab = .offloaded
+    for width in [880.0, 740] {
+        let list = await SeenPage(LibraryView(model: model), width: width)
+        let blocks = list.fields.filter { $0.width > 100 && abs($0.height - 45) <= 1 }
+        check("each title that left has its picture's place and one field, \(Int(width)) points wide", list.fields(30, 45).count == 2 && blocks.count == 2
+              && Set(blocks.map(\.minX)).count == 1 && blocks.allSatisfy { abs($0.maxX - (width - 24)) <= 1 }, "\(list.fields)")
+        silent("among what left", list)
+    }
+    let list = await SeenPage(LibraryView(model: model))
+    let row = list.spoken.first { $0.button && $0.words.contains("Old Example") }
+    check("its row opens its page", row?.press() == true && model.open == NasOpen(id: NasWords.id(old), back: "Library", gone: old), "\(list.words), \(String(describing: model.open))")
+
+    func gonePage(_ g: NasGone) async -> SeenPage { await SeenPage(GoneView(model: model, open: NasOpen(id: NasWords.id(g), back: "Library", gone: g), gone: g)) }
+    var seen = await gonePage(season)
+    check("the page says when it left and why, and nothing else", Set(seen.words) == ["Back to Library", "Sample Season", "TV show", NasWords.offloaded(season), "Left because", "You finished it in March"], "\(seen.words)")
+    check("it has a field beside the name like the others", seen.fields(84, 84).count == 1, "\(seen.fields)")
+    check("and one in the place of everything else", seen.fields.filter { abs($0.width - 832) <= 1 && $0.height > 300 && $0.minY > seen.top("Left because") && abs($0.maxY - (820 - 34)) <= 1 }.count == 1, "\(seen.fields)")
+    seen = await gonePage(old)
+    check("without a reason of the NAS's it names the owner", seen.words.contains("You moved it to the Trash") && seen.words.contains("1998 \u{00B7} Film"), "\(seen.words)")
+    seen = await SeenPage(GoneView(model: model, open: NasOpen(id: NasWords.id(old), back: "Library", gone: old), gone: old), height: 460)
+    check("in a low window it goes on below the edge", seen.fields.contains { abs($0.width - 832) <= 1 && $0.maxY == 460 }, "\(seen.fields)")
+    model.open = NasOpen(id: NasWords.id(old), back: "Library", gone: old)
+    fake.goneNow = [season]
+    let closing = Task { await SeenPage(GoneView(model: model, open: model.open!, gone: old)) }
+    try? await Task.sleep(for: .milliseconds(100))
+    await model.refresh([.departed])
+    _ = await closing.value
+    check("once the list doesn't have it any more, its page closes", model.open == nil)
+
+    // Settings > AI.
+    (fake, model) = await start([film])
+    let settings = await SeenPage(AISettingsView(model: model), width: 840, height: 900)
+    let place = settings.fields.filter { $0.width > 700 }
+    check("What it does has one field, over the rows in Plex", place.count == 1 && place[0].minY > settings.top("What it does") && place[0].maxY < settings.top(AIWords.rows), "\(settings.fields), \(settings.words)")
+    silent("in the settings", settings)
+
+    // Arrivals & Departures.
+    let departures = await SeenPage(DeparturesView(model: model), height: 1400)
+    let parts = departures.fields.filter { $0.minX == 24 && $0.height > 100 }
+    check("the first of the three parts is a field, for films and for shows, and shows have one more below", parts.count == 3 && parts[0].width < 250 && parts[1].width == parts[0].width && abs(parts[2].width - 832) <= 1, "\(departures.fields)")
+    silent("in Arrivals & Departures", departures)
+
+    allTexts += [old, season].flatMap { [NasWords.offloaded($0), NasWords.because($0), NasWords.about($0)] }
+}
