@@ -1,0 +1,186 @@
+import Foundation
+
+enum NextLever { case runRows, runChoose, runMessage }
+
+/// Something Magnet will do by itself, and what starts it now.
+struct NextJob: Equatable {
+    let when: String
+    let what: String
+    let lever: NextLever?
+
+    init(_ when: String, _ what: String, lever: NextLever?) { (self.when, self.what, self.lever) = (when, what, lever) }
+}
+
+struct DayLine: Equatable { let time: String, text: String }
+
+/// What happened on one day to one episode or title.
+struct DayStory: Equatable, Identifiable {
+    let id: String
+    let name: String
+    /// The show whose page its name opens, or the title.
+    let seriesId: Int?
+    let titleID: String?
+    let lines: [DayLine]
+}
+
+enum ActivityFilter: String, CaseIterable {
+    case all = "All", library = "In the library", refused = "Refused", problems = "Problems"
+
+    /// `events`: one episode's or one title's, the newest first.
+    func takes(_ events: [AutoActivity]) -> Bool {
+        switch self {
+        case .all: return true
+        case .library: return events[0].seriesId != nil && (events[0].category == .library || events.contains { $0.kind == "transferred" })
+        case .refused: return events.contains { $0.category == .refused }
+        case .problems: return events.contains { $0.category == .problem }
+        }
+    }
+}
+
+enum ActivityDays {
+    // MARK: What happened
+
+    /// `events`: the newest first, as the NAS gives them. So are the days and what is in them, but a story is told from its beginning.
+    static func days(_ events: [AutoActivity], titles: [NasTitle], filter: ActivityFilter = .all, now: Date = Date(),
+                     calendar: Calendar = .current) -> [(day: String, stories: [DayStory])] {
+        var order: [Date] = [], keys: [Date: [String]] = [:], stories: [String: [AutoActivity]] = [:]
+        for e in events {
+            guard let date = e.date else { continue }
+            let day = calendar.startOfDay(for: date), key = "\(day.timeIntervalSince1970) \(about(e, titles))"
+            if keys[day] == nil { order.append(day) }
+            if stories[key] == nil { keys[day, default: []].append(key) }
+            stories[key, default: []].append(e)
+        }
+        return order.compactMap { day in
+            let shown = keys[day]!.filter { filter.takes(stories[$0]!) }.map { story($0, stories[$0]!, titles, calendar) }
+            return shown.isEmpty ? nil : (self.day(day, now: now, calendar: calendar), shown)
+        }
+    }
+
+    /// The episode or the title an event is about.
+    private static func about(_ e: AutoActivity, _ titles: [NasTitle]) -> String {
+        if let show = e.seriesId, let season = e.season { return "s\(show)-\(season)-\(e.episode ?? 0)" }
+        return name(e.message, titles: titles)?.name ?? ""
+    }
+
+    private static func story(_ id: String, _ events: [AutoActivity], _ titles: [NasTitle], _ calendar: Calendar) -> DayStory {
+        let e = events[0], episode = e.seriesId != nil && e.season != nil
+        let name = episode ? [e.series ?? "", e.code ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") : self.name(e.message, titles: titles)?.name
+        return DayStory(id: id, name: name ?? "Automatic", seriesId: episode ? e.seriesId : nil,
+                        titleID: episode ? nil : name.flatMap { known($0, titles) }?.id,
+                        lines: events.reversed().map { DayLine(time: time($0.date!, calendar), text: text($0, episode ? [] : titles)) })
+    }
+
+    private static func text(_ e: AutoActivity, _ titles: [NasTitle]) -> String {
+        if e.kind == "transferred", !e.badges.isEmpty { return ([e.text] + e.badges.map(\.text)).joined(separator: ", ") }
+        // The NAS cuts at the first colon, which may be one in the title. And of a move, e.text has only the reason.
+        guard let (name, rest) = name(e.message, titles: titles), name != e.subject || e.kind == "move" else { return e.text }
+        return rest.prefix(1).uppercased() + rest.dropFirst().replacingOccurrences(of: " -- ", with: ": ")
+    }
+
+    /// Whom a line of the NAS's is about, and the rest of it. A title may have a colon of its own, so the longest one
+    /// that is known counts; without one it is what stands before the first colon.
+    static func name(_ message: String, titles: [NasTitle]) -> (name: String, rest: String)? {
+        var cuts: [Range<String.Index>] = [], from = message.startIndex
+        while let cut = message.range(of: ": ", range: from..<message.endIndex) {
+            cuts.append(cut)
+            from = cut.upperBound
+        }
+        guard let cut = cuts.last(where: { known(String(message[..<$0.lowerBound]), titles) != nil }) ?? cuts.first else { return nil }
+        return (String(message[..<cut.lowerBound]), String(message[cut.upperBound...]))
+    }
+
+    private static func known(_ name: String, _ titles: [NasTitle]) -> NasTitle? {
+        titles.first { t in name == t.title || t.year.map { name == "\(t.title) (\($0))" } == true }
+    }
+
+    // MARK: What runs next
+
+    /// Only what is on and what the NAS would really run. Pause is about downloads and stops none of these.
+    static func next(_ d: NasDecider?, _ w: NasWriting?, _ trash: NasTrash?, now: Date = Date(), calendar: Calendar = .current) -> [NextJob] {
+        func job(_ running: Bool, _ next: String?, _ what: String, _ lever: NextLever) -> NextJob? {
+            running ? NextJob("Now", what, lever: nil) : next.map { NextJob(moment($0, now: now, calendar: calendar), what, lever: lever) }
+        }
+        var jobs: [NextJob?] = []
+        if let rows = d?.rows, rows.on { jobs.append(job(rows.running, rows.next, "Orders your rows in Plex", .runRows)) }
+        // This one names its next day also while it couldn't run.
+        if let d, d.choose.stage != "off", d.connection?.test?.passed == true {
+            jobs.append(job(d.choose.running, d.choose.next, "Chooses what may leave", .runChoose))
+        }
+        if let w, w.write { jobs.append(job(w.running, w.next, "Writes to you when something stands out", .runMessage)) }
+        let coming = trash?.items.compactMap { item in item.state == "in" ? item.until.map { (item.title, $0) } : nil }.min { $0.1 < $1.1 }
+        if let (title, until) = coming {
+            jobs.append(NextJob(day(Date(timeIntervalSince1970: until), now: now, calendar: calendar), "Deletes \(title) from the Trash for good", lever: nil))
+        }
+        return jobs.compactMap { $0 }
+    }
+
+    // MARK: Times
+
+    /// "Tomorrow, 3:30 AM"; for a day without a time only the day.
+    private static func moment(_ iso: String, now: Date, calendar: Calendar) -> String {
+        if let date = AutoDate.parse(iso) { return "\(day(date, now: now, calendar: calendar)), \(time(date, calendar))" }
+        return NasWords.date(iso, calendar: calendar).map { day($0, now: now, calendar: calendar) } ?? iso
+    }
+
+    /// "Today", "Tomorrow", a weekday within six days either way, or "January 22".
+    static func day(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        switch days {
+        case 0: return "Today"
+        case 1: return "Tomorrow"
+        case -6...6: return NasWords.weekday(at: date.timeIntervalSince1970, calendar: calendar)
+        default: return NasWords.day(date, now: now, calendar: calendar)
+        }
+    }
+
+    static func time(_ date: Date, _ calendar: Calendar) -> String {
+        var style = Date.FormatStyle.dateTime.hour().minute()
+        style.timeZone = calendar.timeZone
+        style.locale = calendar.locale ?? .current
+        return date.formatted(style)
+    }
+}
+
+/// The page's texts that depend on nothing.
+enum ActivityWords {
+    static let nothingNext = "Nothing is planned."
+    static let nothingDone = "Nothing has happened yet. What Magnet does shows up here."
+    static let nothingLikeIt = "Nothing like that so far."
+    static let reading = "Reading what happened\u{2026}"
+    static let wrote = "wrote to you"
+    static let writes = "Your AI writes"
+    static let settings = "AI Settings\u{2026}"
+    static let run = "Run Now"
+    static let all = [nothingNext, nothingDone, nothingLikeIt, reading, wrote, writes, settings, run] + ActivityFilter.allCases.map(\.rawValue)
+}
+
+extension NasWords {
+    static func sonarr(_ h: AutoHealth) -> Mark {
+        if h.sonarr { return Mark(text: "Working") }
+        return h.streaming == true ? Mark(text: "Paused while Plex plays") : Mark(text: "Not answering", needsOwner: true)
+    }
+
+    static func seedbox(_ h: AutoHealth) -> Mark {
+        if h.seedboxBlocked { return Mark(text: "It refused the sign-in", needsOwner: true) }
+        guard h.seedboxLogin else { return Mark(text: "It needs your sign-in", needsOwner: true) }
+        guard let free = h.freeBytes else { return Mark(text: "Signed in") }
+        return Mark(text: "Signed in, \(bytes(free))" + (h.quotaBytes.map { " of \(bytes($0))" } ?? "") + " free")
+    }
+
+    static func nas(error: String?, paused: Bool) -> Mark {
+        if let error { return Mark(text: error, needsOwner: true) }
+        return Mark(text: paused ? "Automatic is paused: nothing new is searched for, started or copied" : "Working")
+    }
+
+    static func ai(_ d: NasDecider, now: Date = Date(), calendar: Calendar = .current) -> Mark {
+        guard let c = d.connection else { return Mark(text: "Not connected") }
+        guard let test = c.test, !test.running, let passed = test.passed else {
+            return Mark(text: "\(c.model), " + (c.test?.running == true ? "being tested now" : "not tested yet"))
+        }
+        guard passed else { return Mark(text: "\(c.model), didn\u{2019}t pass its test", needsOwner: true) }
+        guard let at = test.at.map({ Date(timeIntervalSince1970: $0) }) else { return Mark(text: "\(c.model), passed its test") }
+        let day = ActivityDays.day(at, now: now, calendar: calendar)
+        return Mark(text: "\(c.model), answered \(day == "Today" ? "today" : "on \(day)") at \(ActivityDays.time(at, calendar))")
+    }
+}

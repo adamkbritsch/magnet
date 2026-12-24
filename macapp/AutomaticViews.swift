@@ -108,6 +108,10 @@ struct FilesAutoCover: View {
                 if on, presence.visible { releaseKeyboard() }
             }
             .onChange(of: nas.asking != nil) { _, on in if on, presence.visible { releaseKeyboard() } }
+            // This is there behind Browser too, where a message would open unseen. Its own task: by opening, it changes what is watched here.
+            .onChange(of: model.active ? nas.unseen?.id : nil, initial: true) { _, id in
+                if id != nil { Task { await nas.openUnseen() } }
+            }
         }
     }
 
@@ -133,7 +137,7 @@ struct FilesAutoCover: View {
         case .library: LibraryView(model: nas)
         case .departures: DeparturesView(model: nas)
         case .storage: StorageView(model: nas, automatic: model)
-        case .activity: AutoActivityView(model: model)
+        case .activity: ActivityView(model: nas, automatic: model, openAISettings: openAISettings)
         case .following:
             VStack(spacing: 0) {
                 HStack {
@@ -862,186 +866,6 @@ private struct AutoActivityLine: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 3)
-    }
-}
-
-private extension Array where Element == String {
-    var nonEmptyJoined: String? {
-        let s = filter { !$0.isEmpty }.joined(separator: " ")
-        return s.isEmpty ? nil : s
-    }
-}
-
-// MARK: - Activity
-
-/// An episode's history, or one event that belongs to no episode.
-private struct AutoStory: Identifiable {
-    let id: String
-    let seriesId: Int?
-    let title: String
-    let subtitle: String?
-    let events: [AutoActivity]        // newest first
-
-    var latest: AutoActivity { events[0] }
-
-    /// Episode by episode, the most recent first; what belongs to none stands alone.
-    static func group(_ events: [AutoActivity]) -> [AutoStory] {
-        var order: [String] = []
-        var bucket: [String: [AutoActivity]] = [:]
-        for e in events {
-            let key: String
-            if let sid = e.seriesId, let season = e.season {
-                key = "s\(sid)-\(season)-\(e.episode.map(String.init) ?? "pack")"
-            } else {
-                key = "e\(e.id)"
-            }
-            if bucket[key] == nil { order.append(key) }
-            bucket[key, default: []].append(e)
-        }
-        return order.map { key in
-            let evs = bucket[key]!
-            let e = evs[0]
-            let title = [e.series, e.code].compactMap { $0 }.nonEmptyJoined
-                ?? (e.category == .control ? "Automatic" : e.subject ?? "Automatic")
-            return AutoStory(id: key, seriesId: e.seriesId, title: title,
-                             subtitle: evs.lazy.compactMap(\.episodeTitle).first, events: evs)
-        }
-    }
-
-    enum State { case library, upgraded, working, refused, problem, note }
-
-    var state: State {
-        if events.contains(where: { $0.kind == "transferred" && $0.upgrade == true }) { return .upgraded }
-        if events.contains(where: { $0.kind == "transferred" }) { return .library }
-        switch latest.category {
-        case .problem: return .problem
-        case .refused: return events.contains(where: { $0.kind == "approved" }) ? .working : .refused
-        case .downloading: return .working
-        case .library: return .library
-        case .control: return .note
-        }
-    }
-}
-
-private struct AutoActivityView: View {
-    @ObservedObject var model: AutomaticModel
-    @State private var filter: Filter = .all
-    @AppStorage("automatic.activity.filter") private var savedFilter = Filter.all.rawValue
-
-    enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", library = "In the library", refused = "Refused", problems = "Problems"
-        var id: String { rawValue }
-    }
-
-    private var stories: [AutoStory] {
-        let all = AutoStory.group(model.activity?.events ?? [])
-        switch filter {
-        case .all: return all
-        case .library: return all.filter { [.library, .upgraded].contains($0.state) && $0.seriesId != nil }
-        case .refused: return all.filter { $0.events.contains { $0.category == .refused } }
-        case .problems: return all.filter { $0.events.contains { $0.category == .problem } }
-        }
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .bottom, spacing: 16) {
-                    AutoHeader(title: "Activity",
-                               subtitle: "Everything Automatic has done, episode by episode: releases found and refused, downloads, better copies, and what reached the library.")
-                    Picker("Show", selection: $filter) {
-                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                }
-                if model.activity == nil {
-                    if let err = model.activityError {
-                        AutoBanner(symbol: "exclamationmark.triangle", text: err, tint: Tint.bad,
-                                   action: ("Try Again", { Task { await model.loadActivity() } }))
-                    } else {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
-                    }
-                } else if stories.isEmpty {
-                    AutoEmpty(symbol: "list.bullet.rectangle", title: filter == .all ? "Nothing yet" : "Nothing here",
-                              message: filter == .all
-                                ? "Releases found, downloads and arrivals in the library appear here as they happen."
-                                : "Nothing in the history so far matches \u{201C}\(filter.rawValue)\u{201D}.")
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(stories) { story in AutoStoryCard(model: model, story: story) }
-                    }
-                }
-            }
-            .padding(24)
-        }
-        .onAppear { filter = Filter(rawValue: savedFilter) ?? .all }
-        .onChange(of: filter) { _, f in savedFilter = f.rawValue }
-        .task { await model.loadActivity() }
-    }
-}
-
-private struct AutoStoryCard: View {
-    @ObservedObject var model: AutomaticModel
-    let story: AutoStory
-    @State private var expanded = false
-    private let shown = 4
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if let sid = story.seriesId {
-                    Button { model.openShow(sid) } label: { heading }
-                        .buttonStyle(.plain).help("Open the show")
-                } else {
-                    heading
-                }
-                Spacer(minLength: 10)
-                chip
-                if let d = story.latest.date {
-                    Text(AutoFormat.relativeDay(d)).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                }
-            }
-            if story.events.count > 1 || story.seriesId != nil {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(expanded ? story.events : Array(story.events.prefix(shown))) { e in
-                        AutoActivityLine(e: e)
-                    }
-                }
-                if story.events.count > shown {
-                    Button(expanded ? "Show less" : "Show all \(story.events.count)") { expanded.toggle() }
-                        .buttonStyle(.link).font(.system(size: 10.5))
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.hairline))
-    }
-
-    private var heading: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if story.seriesId == nil {
-                Image(systemName: story.latest.symbol).foregroundStyle(story.latest.category.tint)
-            }
-            Text(story.seriesId == nil && story.events.count == 1
-                 ? [story.latest.subject, story.latest.text].compactMap { $0 }.joined(separator: " \u{00B7} ")
-                 : story.title)
-                .font(.system(size: 13, weight: .semibold))
-            if let sub = story.subtitle, !sub.isEmpty {
-                Text(sub).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-    }
-
-    @ViewBuilder private var chip: some View {
-        switch story.state {
-        case .upgraded: AutoChip(text: "Upgraded", tint: Tint.check, symbol: "arrow.up")
-        case .library: AutoChip(text: "In the library", tint: Tint.ok, symbol: "checkmark")
-        case .working: AutoChip(text: "In progress", tint: Tint.busy, symbol: "arrow.down")
-        case .refused: AutoChip(text: "Refused", tint: Tint.bad, symbol: "hand.raised")
-        case .problem: AutoChip(text: "Needs a look", tint: Tint.warn, symbol: "exclamationmark.triangle")
-        case .note: EmptyView()
-        }
     }
 }
 
