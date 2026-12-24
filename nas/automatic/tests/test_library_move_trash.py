@@ -1138,8 +1138,9 @@ class WithTheTrash(TrashBase):
         return got
 
     def test_after_thirty_days_nothing_of_it_is_left(self):
-        self.now += DAYS * DAY - 3600
-        self.trash.tick()
+        for _ in range(DAYS * 24 - 1):                              # only days in which the service runs count
+            self.now += 3600
+            self.trash.tick()
         self.assertTrue(self.there(self.bin))
         self.now += 3600
         self.trash.tick()

@@ -15,7 +15,7 @@ class His(Lever):
         self.now += 60
         self.week.tick()
         self.assertEqual((self.row()["state"], self.row()["by"], self.moved()), ("listed", "you", [MOVED]))
-        self.now += DAY + 60
+        self.runs(DAY + 60)
         self.week.tick()
         self.assertEqual((self.row()["state"], self.moved()), ("listed", [MOVED]), "adding it is no yes")
         self.assertEqual((self.yes()["state"], self.moved()), ("agreed", []))
@@ -36,7 +36,7 @@ class His(Lever):
         self.stage = "auto"
         self.stop()
         self.week.act({"do": "add", "folder": self.folder})
-        self.now += 8 * DAY
+        self.runs(8 * DAY)
         self.week.tick()
         self.assertEqual((self.row()["state"], self.moved()), ("off", [MOVED]))
         self.assertIn("you moved it here yourself", self.row()["said"])

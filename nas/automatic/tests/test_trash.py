@@ -115,6 +115,12 @@ class Base(unittest.TestCase):
     def disk(self, path):
         return self.tmp + path
 
+    def runs(self, seconds):
+        """So long the service runs, with a look every minute."""
+        self.now += seconds
+        for key in ("trash.ticked", "decider.week_ticked"):
+            self.store.put(key, {"at": self.now, "set": True})
+
     def put(self, path, text="x"):
         os.makedirs(os.path.dirname(self.disk(path)), exist_ok=True)
         with open(self.disk(path), "w") as f:
@@ -313,7 +319,7 @@ class PutIn(Base):
         self.assertEqual(self.item()["state"], "moving", "asked again, the old note is gone")
         self.mover.ends("refused", "no")
         self.trash.tick()
-        self.now += 40 * DAY
+        self.runs(40 * DAY)
         self.trash.tick()
         self.assertEqual((self.items(), self.there(SHOW)), ([], True))
         self.assertEqual(self.ask()[0], 200, "he can ask again")
@@ -449,15 +455,119 @@ class CameHome(Base):
         self.yes()
         self.ask(SHOW, "stop")
         self.assertEqual(self.trash.came_home(), [SHOW])
-        self.now += 56 * DAY
+        self.runs(56 * DAY)
         self.trash.tick()
         self.assertEqual(self.trash.came_home(), [])
+
+
+class OnlyWhileItRuns(Base):
+    """The thirty days are days in which the service ran and its clock was set: the time to have a title put back."""
+
+    def left(self):
+        return self.item()["until"] - self.now
+
+    def test_the_service_was_off(self):
+        self.in_the_trash()
+        until = self.item()["until"]
+        self.now += 3600
+        self.trash.tick()
+        self.assertEqual(self.item()["until"], until, "one look an hour is enough")
+        for away in (40 * DAY, 3601):
+            left = self.left()
+            self.now += away
+            self.start()
+            self.trash.tick()
+            self.assertEqual((self.item()["state"], self.left()), ("in", left))
+            self.trash.tick()
+            self.assertEqual(self.left(), left, "once")
+
+    def test_it_is_deleted_all_the_same(self):
+        folder = self.in_the_trash()
+        self.now += 40 * DAY
+        self.trash.tick()
+        for hour in range(DAYS * 24):
+            self.assertTrue(self.there(folder), hour)
+            self.now += 3600
+            self.trash.tick()
+        self.assertEqual((self.there(folder), self.items()), (False, []))
+
+    def test_a_clock_that_jumps_ahead_and_comes_back(self):
+        self.in_the_trash()
+        self.now += 31 * DAY
+        self.trash.tick()
+        until = self.item()["until"]
+        self.assertEqual(until - self.now, DAYS * DAY)
+        for back in (31 * DAY, 400 * DAY):
+            self.now -= back
+            self.trash.tick()
+            self.assertEqual((self.item()["state"], self.item()["until"]), ("in", until), "never earlier")
+
+    def test_a_clock_that_was_not_set(self):
+        """The NAS comes up in 1970, for ten minutes, a second time an hour long."""
+        self.in_the_trash()
+        for minutes in (10, 60):
+            right, left = self.now, self.left()
+            self.now = 60
+            for _ in range(minutes):
+                self.now += 60
+                self.trash.tick()
+            self.now = right + 60 * minutes
+            self.trash.tick()
+            self.assertEqual((self.item()["state"], self.left()), ("in", left))
+        until = self.item()["until"]
+        self.now = 60
+        self.trash.tick()
+        self.now = right - 5 * DAY                      # and is set to an earlier day than it had
+        self.trash.tick()
+        self.assertEqual(self.item()["until"], until)
+
+    def test_it_came_while_the_clock_was_not_set(self):
+        right, self.now = self.now, 60
+        self.start()
+        self.in_the_trash()
+        self.assertEqual(self.trash.view()["items"][0]["until"], None, "nobody knows the day yet")
+        self.assertEqual(self.store.events()[0]["message"], "Quiet Harbor: in the Trash for 30 days")
+        self.now += 40 * DAY
+        self.trash.tick()
+        self.assertEqual(self.item()["state"], "in", "and it is nobody's day")
+        self.now = right
+        self.trash.tick()
+        self.assertEqual((self.item()["at"], self.left(), self.trash.view()["items"][0]["until"]), (right, DAYS * DAY, right + DAYS * DAY))
+
+    def test_a_cut_after_the_dates_and_before_the_look_is_written(self):
+        self.in_the_trash()
+        self.now += 40 * DAY
+        put, cut = self.store.put, lambda key, value: put(key, value) if key != "trash.ticked" else self.fail("cut")
+        with mock.patch.object(self.store, "put", cut), self.assertRaises(AssertionError):
+            self.trash.tick()
+        self.start()
+        self.trash.tick()
+        self.assertGreaterEqual(self.left(), DAYS * DAY, "later still, and never too early")
+
+    def test_what_it_has_from_before_it_wrote_down_its_looks(self):
+        self.in_the_trash()
+        self.in_the_trash(FILM)
+        self.trash._items[1]["until"] = self.now + 50 * DAY
+        self.trash._save()
+        self.store.put("trash.ticked", None)
+        self.now += 40 * DAY
+        self.start()
+        self.trash.tick()
+        self.assertEqual([i["until"] - self.now for i in self.items()], [DAYS * DAY, 10 * DAY], "how long it was off, nobody knows")
+
+    def test_what_came_home_is_remembered_as_long(self):
+        self.yes()
+        self.ask(SHOW, "stop")
+        self.trash.tick()
+        self.now += 60 * DAY
+        self.trash.tick()
+        self.assertEqual(self.trash.came_home(), [SHOW])
 
 
 class Leaves(Base):
     def test_a_volume_that_is_away_is_waited_for(self):
         folder = self.in_the_trash()
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         os.rename(self.disk(BIN), self.disk("/away"))
         self.trash.tick()
         self.assertEqual((self.item()["state"], self.mover.forgotten), ("deleting", []))
@@ -479,7 +589,7 @@ class Leaves(Base):
 
     def test_after_thirty_days_it_is_deleted_for_good(self):
         folder = self.in_the_trash()
-        self.now += DAYS * DAY - 60
+        self.runs(DAYS * DAY - 60)
         self.trash.tick()
         self.assertTrue(self.there(folder))
         self.now += 120
@@ -490,14 +600,14 @@ class Leaves(Base):
 
     def test_the_time_goes_on_over_a_restart(self):
         folder = self.in_the_trash()
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.start()
         self.trash.tick()
         self.assertFalse(self.there(folder))
 
     def test_nothing_is_deleted_while_somebody_watches(self):
         folder = self.in_the_trash()
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.watching = True
         self.trash.tick()
         self.assertTrue(self.there(folder))
@@ -509,7 +619,7 @@ class Leaves(Base):
     def test_nothing_is_deleted_while_plex_does_not_answer(self):
         # Nobody knows then whether somebody is watching, and streaming() says no.
         folder, self.plex = self.in_the_trash(), OSError("away")
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.trash.tick()
         self.assertTrue(self.there(folder))
         self.assertIn("Plex", self.item()["why"])
@@ -530,7 +640,7 @@ class Leaves(Base):
     def test_something_that_changed_there_waits_for_him(self):
         folder = self.in_the_trash()
         self.put(f"{folder}/Season 01/new.mkv")
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         for _ in range(3):
             self.trash.tick()
         item = self.item()
@@ -548,7 +658,7 @@ class Leaves(Base):
         self.put(f"{SHOW}/tvshow.nfo", "written once more")
         self.mover.ends()
         self.trash.tick()
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.trash.tick()
         self.assertEqual(self.items(), [])
 
@@ -559,13 +669,13 @@ class Leaves(Base):
         self.trash.tick()
         self.assertEqual(self.item()["state"], "stopped")
         self.assertIn("S01E03", self.item()["why"])
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.trash.tick()
         self.assertTrue(self.there(f"{BIN}/Quiet Harbor (2019) #1/Season 01/Quiet Harbor - S01E03.mkv"))
 
     def test_without_the_remover_it_waits_and_nothing_else_deletes(self):
         folder = self.in_the_trash()
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.up = False
         self.trash.tick()
         self.assertEqual((self.there(folder), self.item()["state"]), (True, "deleting"))
@@ -577,7 +687,7 @@ class Leaves(Base):
     def test_a_title_somebody_took_out_by_hand_is_let_go(self):
         folder = self.in_the_trash()
         os.rename(self.disk(folder), self.disk(SHOW))
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.trash.tick()
         self.assertEqual((self.items(), self.there(SHOW)), ([], True))
 
@@ -693,7 +803,7 @@ class PutBack(Base):
         self.assertEqual((self.item()["state"], self.mover.asked[-1]), ("going back", (folder, "back", 1)))
         self.assertEqual(self.ask(folder, "back")[0], 409, "once is enough")
         self.assertEqual(self.ask(folder, "now")[0], 409)
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         self.trash.tick()
         self.assertTrue(self.there(folder), "it is on its way back, so its time does not count")
         self.mover.ends()
@@ -704,7 +814,7 @@ class PutBack(Base):
         folder = self.in_the_trash()
         self.ask(folder, "back")
         self.mover.ends("refused", "a folder of that name is there again")
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         for _ in range(2):
             self.trash.tick()
         item = self.item()
@@ -714,7 +824,7 @@ class PutBack(Base):
 
     def test_one_can_go_back_while_another_is_deleted(self):
         show, film = self.in_the_trash(), self.in_the_trash(FILM)
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
         remove = self.trash.remove
 
         def meanwhile(folder, files):
@@ -756,7 +866,7 @@ class Told(Base):
     def test_in_until_a_day_and_then_deleted_for_good(self):
         self.in_the_trash()
         self.assertEqual(self.told(), ["Quiet Harbor: in the Trash until 5 May 2027"], "his day: in UTC it is the 6th")
-        self.now += DAYS * DAY
+        self.runs(DAYS * DAY)
         self.trash.tick()
         self.assertEqual(self.told()[1:], ["Quiet Harbor: deleted for good"])
         for path in (SHOW, f"{BIN}/Quiet Harbor (2019) #1"):
@@ -809,7 +919,7 @@ class Told(Base):
     def test_the_title_is_the_nfos_from_the_start_to_the_end(self):
         self.docs["Quiet Harbor (2019)"] = SimpleNamespace(title="Quiet Harbor: The Second Part", year=2019)
         self.in_the_trash()
-        self.now += DAYS * DAY
+        self.runs(DAYS * DAY)
         self.trash.tick()
         self.assertEqual(self.told(), ["Quiet Harbor: The Second Part: in the Trash until 5 May 2027",
                                        "Quiet Harbor: The Second Part: deleted for good"])
@@ -853,7 +963,7 @@ class Departed(Base):
         self.trash.tick()
         gone = {"titles": [{"title": "Quiet Harbor", "year": 2019, "kind": "show", "at": self.now, "by": "you", "why": ""}]}
         self.assertEqual(self.trash.departed(), gone)
-        self.now += DAYS * DAY
+        self.runs(DAYS * DAY)
         self.trash.tick()
         self.assertEqual((self.items(), self.trash.departed()), ([], gone))
         self.start()
@@ -900,7 +1010,7 @@ class Departed(Base):
         self.yes(folder, "now")
         self.trash.tick()
         self.put(f"{SHOW}/Season 01/a.mkv")             # there again, and he lets it go once more
-        self.now += 9 * DAY
+        self.runs(9 * DAY)
         folder = self.in_the_trash()
         self.assertEqual(self.left(), [("Quiet Harbor", self.now), ("Quiet Harbor", first)])
         self.back(folder)
@@ -911,7 +1021,7 @@ class Departed(Base):
         self.assertEqual(len(self.left()), 1)
         self.back(twin)
         self.assertEqual(self.left(), [], "one of them is home, so it has not left")
-        self.now += DAYS * DAY
+        self.runs(DAYS * DAY)
         self.trash.tick()
         self.assertEqual((self.left(), self.items(), self.there(self.TWIN)), ([], [], True), "and the other one's end changes nothing")
 
@@ -994,7 +1104,7 @@ class Asked(Base):
 
     def test_a_bad_start_does_not_stop_it(self):
         folder = self.in_the_trash()
-        self.now += DAYS * DAY + 60
+        self.runs(DAYS * DAY + 60)
 
         def roots():
             raise OSError("the categories are not known yet")
