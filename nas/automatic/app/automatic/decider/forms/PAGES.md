@@ -46,8 +46,8 @@ hub's test bench, not the service's code.
 days" under 2 weeks, then whole weeks, rounded down. The list is a setting. By default it is the United States':
 Valentine's Day, Easter, Halloween, Thanksgiving, Christmas.
 
-`# Who is watching`: `forms/viewer.md`, with the viewer's own lines and the counted lines filled in. A part without
-lines says "Nothing yet." The counted line "Two weeks ago to now: ..." stands on every page, Rows included.
+`# Who is watching`: `forms/viewer.md`, with the viewer's own lines and the counted lines filled in. Without lines
+the first part says "The viewer hasn't told Magnet anything yet.", the second "Nothing yet." The counted line "Two weeks ago to now: ..." stands on every page, Rows included.
 
 `# Kept for good` (Choose, right after it): what lies in the viewer's own folders, for knowledge only. One
 counted line, "812 films and 131 shows. Genres: drama 210, action 160. Decades: 2010s 220, 2000s 190." (at most 8 genres

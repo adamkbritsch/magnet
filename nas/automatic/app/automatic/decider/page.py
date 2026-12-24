@@ -225,7 +225,8 @@ def _form_words(job, lists, only):
 
 def opening(today, viewer):
     """The first sections of every page."""
-    said = {name: "\n".join(f"- {one_line(line, OWN_LINE)}" for line in lines) or "Nothing yet." for name, lines in zip(("words", "counted"), viewer)}
+    said = {name: "\n".join(f"- {one_line(line, OWN_LINE)}" for line in lines) or none
+            for name, lines, none in zip(("words", "counted"), viewer, ("The viewer hasn't told Magnet anything yet.", "Nothing yet."))}
     return [f"# Today\n\n{today}", re.sub(r"\{(words|counted)\}", lambda m: said[m[1]], _read("forms/viewer.md")).strip()]
 
 
