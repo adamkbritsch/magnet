@@ -408,6 +408,11 @@ class InTheTrash(Night):
         self.volumes, self.plans.trash = [volume(over=50)], {A: 50 * GB}
         self.assertEqual(self.job.start(A), "there is room on it")
 
+    def test_by_hand_for_one_that_only_the_trash_keeps_full(self):
+        self.volumes, self.plans.trash = [volume(over=1060)], {A: 1100 * GB}
+        self.assertEqual(self.job.start(A), "1,100 GB of it is in the Trash: delete it there to make room now")
+        self.assertEqual(self.ai.asked, [])
+
     def test_a_volume_that_only_the_trash_keeps_full(self):
         self.volumes, self.plans.trash = [volume(over=1060)], {A: 1100 * GB}
         self.turn()

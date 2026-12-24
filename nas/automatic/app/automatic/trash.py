@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from .library_move import Refused, exact_files, first_change, trash_of
+from .library_move import NFO_MOVIE, NFO_SHOW, Refused, exact_files, first_change, trash_of
 from .nfo.paths import overlap
 from .nfo.release import is_visionary_master
 from .nfo.subtitles import idx_tracks
@@ -104,7 +104,7 @@ class Trash:
 
     def view(self):
         with self._lock:
-            items = [_seen(i) for i in self._items]
+            items = [{**_seen(i), **({"why": halves} if (halves := self.halves(i)) else {})} for i in self._items]
         try:
             off = without_paths(self._shown_in_plex(sorted({trash_of(r) for r in self._roots()})))
         except Exception as e:
@@ -133,8 +133,16 @@ class Trash:
         files = [(c, f) for c in copies for f in lists[c]]
         tracks = any(f["path"].lower().endswith(".idx") and idx_tracks(self._disk(f"{c}/{f['path']}")) > 1
                      for c, f in files)
-        warnings = [OWN_UPSCALE] * any(is_visionary_master(f["path"]) for _, f in files) + [TWO_TRACKS] * tracks
+        warnings = self._two_titles(copies) + [OWN_UPSCALE] * any(is_visionary_master(f["path"]) for _, f in files) + [TWO_TRACKS] * tracks
         return {**_question("in", name, lists), "warnings": warnings}, lists
+
+    def _two_titles(self, copies):
+        """A warning when the .nfo files of folders of one name are of different titles."""
+        named = {}
+        for c in copies:
+            if doc := self._doc(c):
+                named.setdefault((doc.title, doc.year), f"{doc.title}{f' ({doc.year})' if doc.year else ''} in {_place(c)}")
+        return [f"Two different titles have folders of this name: {', and '.join(named.values())}. A yes is to both."] if len(named) > 1 else []
 
     def _copies(self, folder):
         """This folder and every other one of the title. Refused when it is no title's own."""
@@ -187,6 +195,24 @@ class Trash:
     def waits(self, item):
         """The mover has not begun with this one, or has put it off again."""
         return item["state"] == "moving" and (item["move"] is None or (self.mover.view(item["move"]) or {}).get("state") == "queued")
+
+    def halves(self, item):
+        """For a title of several folders of which some didn't go: what is in the Trash and until when, and what stayed. Else ""."""
+        with self._lock:
+            its = [i for i in self._items if yes_of(i) == yes_of(item)]
+        left, stayed = [i for i in its if i["folder"]], [i for i in its if i["state"] == "not moved"]
+        if not left or not stayed:
+            return ""
+        until = lambda i: f" until {self._day(i['until'])}" if i["state"] == "in" and i["until"] >= SANE else ""
+        return "; ".join([f"what was in {_place(i['from'])} is " + ("on its way back" if i["state"] == "going back" else "in the Trash" + until(i)) for i in left]
+                         + [f"what is in {_place(i['from'])} stayed: {without_paths(i['why'])}" for i in stayed])
+
+    def at_home(self, item):
+        """Whether its old folder is there, as far as the disk says so."""
+        try:
+            return self._lies(item["from"])
+        except OSError:
+            return False
 
     def _those(self, folder):
         """The yes that this folder of a title is on its way with: all of its items."""
@@ -305,7 +331,7 @@ class Trash:
                 with self._alone(item):
                     if item["state"] in ("moving", "going back"):
                         self._follow(item)
-                    elif item["state"] == "not moved" and self.clock() - item["at"] > TOLD_S:
+                    elif item["state"] == "not moved" and self.clock() - item["at"] > TOLD_S and not self.halves(item):
                         self._drop(item)
                     elif item["state"] in ("in", "stopped") and self._is_gone(item):
                         pass
@@ -547,19 +573,24 @@ class Trash:
     def _told(self, item, what):
         """For its owner: the title, and no path."""
         name = item["name"] if "name" in item else self._named(item["from"])["name"]        # one from before had none
+        name += f", {_place(item['from'])}" if self.halves(item) else ""
         self.store.event("trash", "", f"{name}: {without_paths(what)}")
 
     def _named(self, folder):
         """What a title is called: as its .nfo has it, or else as its folder is named."""
+        doc, name = self._doc(folder), os.path.basename(folder)
+        year = re.search(r" \((\d{4})\)", name)
+        if doc:
+            return {"name": doc.title, "year": doc.year}
+        return {"name": name[:year.start()], "year": int(year[1])} if year and year.start() else {"name": name, "year": None}
+
+    def _doc(self, folder):
+        """Its .nfo's document, when that names a title."""
         try:
             doc = self.read(folder)
         except Exception:                               # one odd .nfo must not keep a title here
-            doc = None
-        name = os.path.basename(folder)
-        year = re.search(r" \((\d{4})\)", name)
-        if doc and doc.title:
-            return {"name": doc.title, "year": doc.year}
-        return {"name": name[:year.start()], "year": int(year[1])} if year and year.start() else {"name": name, "year": None}
+            return None
+        return doc if doc and doc.title else None
 
     def _day(self, at):
         """As the rules for what stays write one ("9 May 2027")."""
@@ -579,6 +610,11 @@ def _stay(item):
     return item["title"].encode()[:255 - len(end)].decode(errors="ignore") + end
 
 
+def _place(folder):
+    """Where a title's folder is, in words."""
+    return f"{os.path.basename(os.path.dirname(folder))} on {folder.split('/')[2]}"
+
+
 def without_paths(text):
     """Each path in it by its last name alone: one in quotes, one from the root of the disk, and one that a part of the text begins with."""
     text = re.sub(r"(?<!\S)/(?:[^/:;]+/)+", "", re.sub(r"'(/[^']*)'", r"\1", text))
@@ -590,10 +626,12 @@ def _bytes(files):
 
 
 def _question(do, title, lists):
-    """What he is asked. confirm: what his yes sends back, so that it is a yes to these files and to nothing else."""
+    """What he is asked. confirm: what his yes sends back, so that it is a yes to these files and to nothing else. The folder's .nfo is
+    written to all the time."""
+    yes = [do, {c: [f for f in fs if f["path"] not in (NFO_MOVIE, NFO_SHOW)] for c, fs in lists.items()}]
     return {"state": "ask", "title": title, "days": DAYS, "bytes": sum(map(_bytes, lists.values())), "warnings": [],
             "folders": [{"folder": c, "files": len(fs), "bytes": _bytes(fs)} for c, fs in lists.items()],
-            "confirm": hashlib.sha256(json.dumps([do, lists], sort_keys=True).encode()).hexdigest()[:32]}
+            "confirm": hashlib.sha256(json.dumps(yes, sort_keys=True).encode()).hexdigest()[:32]}
 
 
 def _seen(item):

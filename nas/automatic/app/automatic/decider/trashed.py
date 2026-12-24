@@ -5,6 +5,7 @@ then goes through the Trash's own question and its own yes, so every check of th
 yes no title goes that has more than one folder, or something he should know first. One with a folder of his own goes only when his yes
 names it."""
 import os
+from collections import Counter
 
 from ..library_move import Refused
 from ..sorter import _is_automated_folder
@@ -30,15 +31,18 @@ class IntoTheTrash:
             sent = [i for i in items if i["state"] != "not moved"]
             states = ["waiting"] if sent and all(map(self.trash.waits, sent)) else [STATES.get(i["state"], "offloaded") for i in items]
             state = next((s for s in ("waiting", "running", "refused") if s in states), "offloaded")
-            why = [without_paths(i["why"]) for i in items if i["state"] == "not moved"] if state == "refused" else []
+            why = ([half] if (half := self.trash.halves(items[0])) else [without_paths(i["why"]) for i in items]) if state == "refused" else []
             out += [{"folder": i["from"], "title": i["title"], "state": state, "why": why, "at": i["at"]} for i in items]
         return out
 
     def holds(self, listed):
-        """{volume: bytes} that still fill it and leave by themselves. listed: the folders the week counts as leaving until they are there."""
-        out = {}
-        for i in self.trash.items():
-            if i["state"] not in ("not moved", "going back") and not (i["state"] == "moving" and i["from"] in listed):
+        """{volume: bytes} that still fill it and leave by themselves. listed: the folders of what the week counts as leaving. It counts by
+        what Plex has: a title in one folder, that is still in it. One that waits for the owner leaves nobody knows when."""
+        items, out = self.trash.items(), {}
+        folders = Counter(map(yes_of, items))
+        for i in items:
+            theirs = i["state"] == "moving" and i["from"] in listed and folders[yes_of(i)] == 1 and self.trash.at_home(i)
+            if i["state"] in ("moving", "in", "deleting") and not theirs:
                 volume = "/".join(i["from"].split("/")[:3])
                 out[volume] = out.get(volume, 0) + sum(f["size"] for f in i["list"])
         return out
@@ -66,7 +70,8 @@ class IntoTheTrash:
                 plan, lists = self.trash.question(folder)
             except (Refused, OSError) as e:
                 return {**got, "why": [_words(e)]}
-            files = [{"path": f"{c}/{f['path']}", "size": f["size"]} for c, fs in lists.items() for f in fs if not f["path"].endswith(".nfo")]
+            files = [{"path": f"{c}/{f['path']}", "size": f["size"], "mtime": f["mtime"] // 10 ** 9} for c, fs in lists.items() for f in fs
+                     if not f["path"].endswith(".nfo")]
             if why := self._away() or ("" if files else "there is nothing in it") or (self._no(body, plan, lists, files) if yes else ""):
                 return {**got, "why": [why], "files": files}
             if not yes:
@@ -81,7 +86,7 @@ class IntoTheTrash:
     def _no(self, body, plan, lists, files):
         """Why this yes is none to what is there now, or ""."""
         his = body.get("by") == "you"
-        if body.get("files") != files:
+        if not same_files(body.get("files") or [], files):
             return CHANGED
         if not all(_is_automated_folder(os.path.dirname(c)) for c in lists) and not (his and body.get("title") == plan["title"]):
             return "it is in your own folder, so it leaves only by your own Move to Trash"
@@ -96,6 +101,15 @@ class IntoTheTrash:
             volumes.setdefault("/".join(r.split("/")[:3]), []).append(r)
         there = [any(os.path.isdir(self.trash.paths.to_disk(r) or "") for r in rs) for rs in volumes.values()]
         return "" if all(there) else AWAY
+
+
+def same_files(one, other):
+    """By path and size, and by the second of the last change where both lists have it: a line from before has none, and an app may leave it
+    out."""
+    if not all(isinstance(f, dict) for f in one) or len(one) != len(other):
+        return False
+    return all((a.get("path"), a.get("size"), a.get("mtime", b.get("mtime"))) == (b["path"], b["size"], b.get("mtime", a.get("mtime")))
+               for a, b in zip(one, other))
 
 
 def _words(e):
