@@ -161,6 +161,8 @@ extension PageHeading where Actions == EmptyView {
 struct WordTab: View {
     let title: String
     var count: Int?
+    /// The count is of things that need the owner.
+    var needsOwner = false
     var on = false
     var far = false
     var can = false
@@ -174,7 +176,7 @@ struct WordTab: View {
                 Text(title).font(.system(size: 13, weight: on ? .semibold : .regular))
                     .foregroundStyle(aim ? .white : can ? Theme.blue : hovering ? Theme.orange : on ? Color.primary : Ink.dim)
                 if let count {
-                    Text("\(count)").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(aim ? .white : Ink.faint)
+                    Text("\(count)").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(aim ? .white : needsOwner ? Theme.orange : Ink.faint)
                 }
             }
             .background(Theme.accent.opacity(aim ? 1 : 0).padding(-7))

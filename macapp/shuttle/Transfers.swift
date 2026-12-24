@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The bottom pane: what is transferring now, and what recently finished.
+/// Under the two sides: what is transferring now, and what recently finished.
 struct TransfersPane: View {
     @ObservedObject var store: RelayStore
     /// Transfers onto this Mac, shown in the same three tabs. Merged rather than
@@ -31,33 +31,23 @@ struct TransfersPane: View {
     /// Extracted from the ForEach body on purpose: with all seven closures inline
     /// the expression exceeded the type-checker's budget and the build failed with
     /// "unable to type-check this expression in reasonable time".
-    @ViewBuilder
     private func row(_ job: Job) -> some View {
-        JobRow(job: job,
-               onCancel: {
-                   if job.isLocal { local.cancel(job.id) }
-                   else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, "cancel") } }
-                   else { Task { await store.cancel(job.id) } }
-               },
-               onDismiss: {
-                   if job.isLocal { local.dismiss(job.id) }
-                   else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, "dismiss") } }
-                   else { Task { await store.dismiss(job.id) } }
-               },
-               onRetry: {
-                   if job.isLocal { local.retry(job.id) }
-                   else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, "retry") } }
-                   else { Task { _ = await store.retry(job.id) } }
-               },
-               // Was never passed, so "Try this again now" on a held transfer did
-               // nothing. Held is a relay state; a Mac transfer is never held.
-               onStartNow: {
-                   if job.isRelay { Task { _ = await store.startNow(job.id) } }
-               },
-               isSelected: tab == .queued && selected == job.id,
-               onSelect: { selected = job.id },
-               onLog: { openLog(job) },
-               onVerify: { openVerify(job) })
+        JobRow(job: job, isSelected: tab == .queued && selected == job.id, onSelect: { selected = job.id }, act: { act($0, on: job) })
+    }
+
+    /// Done by whoever does the transfer: this Mac, Automatic for a move between volumes, or else the relay.
+    private func act(_ act: JobAct, on job: Job) {
+        func elsewhere(_ mine: (Int) -> Void, _ move: String, _ relay: @escaping () async -> Void) {
+            if job.isLocal { mine(job.id) } else if job.isNASMove { Task { await store.nasMove(job.nasMoveID, move) } } else { Task { await relay() } }
+        }
+        switch act {
+        case .stop: elsewhere(local.cancel, "cancel") { await store.cancel(job.id) }
+        case .clear: elsewhere(local.dismiss, "dismiss") { await store.dismiss(job.id) }
+        case .tryAgain: elsewhere(local.retry, "retry") { _ = await store.retry(job.id) }
+        case .startNow: Task { _ = await store.startNow(job.id) }
+        case .log: openLog(job)
+        case .verify: openVerify(job)
+        }
     }
 
     private var rows: [Job] { rows(for: tab) }
@@ -84,31 +74,25 @@ struct TransfersPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Group {
-                if rows.isEmpty {
-                    empty
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(rows) { job in
-                                row(job)
-                                Divider().overlay(ShuttleTheme.hairline.opacity(0.6))
-                            }
-                        }
-                    }
+            HStack(alignment: .firstTextBaseline, spacing: 20) {
+                ForEach(Tab.allCases) { t in
+                    let n = count(t)
+                    WordTab(title: t.rawValue, count: n > 0 ? n : nil, needsOwner: t == .failed, on: tab == t) { tab = t }
                 }
             }
-            // The queue's row area is the SAME surface as the two file lists, so all
-            // three read as one material. FileZilla does the same: its queue list is
-            // #0D0D0D like the file lists, and only the panel around it is lighter.
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ShuttleTheme.listFill)
-
-            // FileZilla puts the queue's tabs at the BOTTOM (wxAUI_NB_BOTTOM).
-            Divider().overlay(ShuttleTheme.hairline)
-            tabStrip
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, FilesLayout.edge)
+            .frame(height: FilesLayout.tabs)
+            Rule(color: Ink.soft)
+            if rows.isEmpty {
+                PaneNote(empty.text, empty.more)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) { ForEach(rows) { row($0) } }
+                }
+            }
         }
-        .background(ShuttleTheme.cardFill)
+        .background(Theme.surface)
         .sheet(item: $logJob) { job in
             LogSheet(job: job, text: logText) { logJob = nil }
         }
@@ -117,54 +101,12 @@ struct TransfersPane: View {
         }
     }
 
-    private var tabStrip: some View {
-        HStack(spacing: 2) {
-            ForEach(Tab.allCases) { t in
-                let n = count(t)
-                Button { tab = t } label: {
-                    HStack(spacing: 5) {
-                        Text(t.rawValue).font(.system(size: 11.5, weight: tab == t ? .medium : .regular))
-                        if n > 0 {
-                            Text("\(n)")
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 10).frame(height: 22)
-                }
-                .buttonStyle(QBTabButtonStyle(selected: tab == t))
-            }
-            Spacer()
-            Text(queueSummary).font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 5)
-    }
-
-    /// FileZilla's status area says "Queue: empty" when there is nothing to do.
-    /// Both engines: the relay's transfers and this Mac's own.
-    private var queueSummary: String {
-        let n = store.active.count + local.active.count
-        return n == 0 ? "Queue: empty" : "Queue: \(n) transferring"
-    }
-
-    private var emptyText: String {
+    private var empty: (text: String, more: String) {
         switch tab {
-        case .queued: return "Nothing transferring"
-        case .failed: return "No failed transfers"
-        case .done: return "No completed transfers yet"
+        case .queued: return ("Nothing is transferring.", "What you send shows up here.")
+        case .failed: return ("Nothing failed.", "")
+        case .done: return ("Nothing finished yet.", "")
         }
-    }
-
-    private var empty: some View {
-        VStack(spacing: 6) {
-            Image(systemName: tab == .queued ? "tray" : "clock.arrow.circlepath")
-                .font(.system(size: 20, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text(emptyText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func openLog(_ job: Job) {
@@ -196,115 +138,98 @@ private func copyText(_ s: String) {
     pb.setString(s, forType: .string)
 }
 
-private struct JobRow: View {
+/// What can be done with a transfer.
+enum JobAct: String {
+    case stop = "Stop", tryAgain = "Try Again", startNow = "Start Now", verify = "Verify", log = "Log", clear = "Clear"
+
+    var help: String {
+        switch self {
+        case .stop: return "Stop this transfer"
+        case .tryAgain: return "Queue this transfer again"
+        case .startNow: return "Try this again now instead of waiting"
+        case .verify: return "Count the files on both sides"
+        case .log: return "Open the rclone log"
+        case .clear: return "Clear from this list"
+        }
+    }
+}
+
+struct JobRow: View {
     let job: Job
-    let onCancel: () -> Void
-    let onDismiss: () -> Void
-    var onRetry: () -> Void = { }
-    var onStartNow: () -> Void = { }
-    var isSelected: Bool = false
-    var onSelect: () -> Void = { }
-    let onLog: () -> Void
-    let onVerify: () -> Void
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let act: (JobAct) -> Void
+
+    /// Only what works for it: a log and a check of the files belong to the relay's own transfers, and "Start Now" to one
+    /// that the relay holds back for a while. What takes the row away comes last, so it stands in one line down the list.
+    static func acts(_ job: Job) -> [JobAct] {
+        switch job.kind {
+        case .queued: return job.isHeld ? [.startNow, .stop] : [.stop]
+        case .running: return job.isRelay ? [.log, .stop] : [.stop]
+        case .failed: return job.isRelay ? [.tryAgain, .log, .clear] : [.tryAgain, .clear]
+        case .done: return job.isRelay ? [.verify, .log, .clear] : [.clear]
+        default: return job.isRelay ? [.log, .clear] : [.clear]
+        }
+    }
+
+    /// "Media / Movies": as the path over its side reads.
+    static func place(_ folder: String) -> String {
+        let root = ["/queue", "/seedbox"].first { folder == $0 || folder.hasPrefix($0 + "/") }
+        return FilesWords.place(folder, root: root ?? (NSHomeDirectory() as NSString).deletingLastPathComponent)
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: job.symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(job.tint.color)
-                .frame(width: 16)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(job.destName)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1).truncationMode(.middle)
-                    Text("j\(job.id)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(job.destName).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        .help(job.destName + (job.isRelay ? "\nTransfer j\(job.id)" : ""))
+                    Text(job.progressText).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(job.kind == .failed ? Theme.orange : Ink.dim)
+                        .lineLimit(job.kind == .failed ? 2 : 1).help(job.progressText)
                 }
-                if job.kind == .running || job.kind == .queued {
-                    ProgressView(value: max(0.004, job.percent), total: 100)
-                        .progressViewStyle(.linear)
-                        .frame(height: 3)
-                        // Mirrors the icon's two-stop gradient: the blue stop for a
-                        // transfer actually moving, the indigo one for a transfer
-                        // still waiting its turn.
-                        .tint(job.kind == .running ? ShuttleTheme.accent : ShuttleTheme.accentIndigo)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 16) {
+                    Text("to " + Self.place(job.destDir)).font(.system(size: 11.5)).foregroundStyle(Ink.dim).lineLimit(1).truncationMode(.head)
+                        .help(job.destPath)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(Self.acts(job), id: \.self) { a in PlainAction(a.rawValue) { act(a) }.help(a.help) }
                 }
-                Text(job.progressText)
-                    // The line you actually read while a transfer runs, so it is
-                    // sized to be read at a glance from across the desk rather than
-                    // to match the secondary metadata around it. Still under the
-                    // 12.5 medium filename above, which stays the row's headline.
-                    .font(.system(size: 12))
-                    .foregroundStyle(job.kind == .failed ? Theme.red : .secondary)
-                    .lineLimit(1).truncationMode(.tail)
-                Text(job.destPath)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1).truncationMode(.head)
+                .padding(.leading, FilesLayout.inner)
+                .frame(maxWidth: .infinity)
             }
-
-            Spacer(minLength: 6)
-
-            HStack(spacing: 2) {
-                if job.isActive {
-                    ChromeButton(symbol: "xmark.circle", help: "Stop this transfer", action: onCancel)
+            .padding(.vertical, 10)
+            if job.kind == .running {
+                GeometryReader { room in
+                    Rectangle().fill(Theme.blue).frame(width: room.size.width * min(1, max(0.004, job.percent / 100)))
                 }
-                if job.kind == .done, job.isRelay {
-                    ChromeButton(symbol: "checkmark.seal", help: "Verify file counts", action: onVerify)
-                }
-                // Only on a held job: for anything else "start now" is either
-                // meaningless or already what is happening.
-                if job.isHeld {
-                    ChromeButton(symbol: "play.circle",
-                                 help: "Try this again now instead of waiting",
-                                 action: onStartNow)
-                }
-                if job.kind == .failed {
-                    ChromeButton(symbol: "arrow.clockwise",
-                                 help: "Queue this transfer again", action: onRetry)
-                }
-                if job.isRelay {
-                    ChromeButton(symbol: "doc.text", help: "Open the rclone log", action: onLog)
-                }
-                if !job.isActive {
-                    ChromeButton(symbol: "eye.slash", help: "Clear from this list", action: onDismiss)
-                }
+                .frame(height: 3).background(Ink.field).accessibilityHidden(true)
+                .padding(.bottom, 9)
             }
+            Rule(color: Ink.soft)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, FilesLayout.edge)
         .background(isSelected ? ShuttleTheme.accentSoft : .clear)
         .contentShape(Rectangle())
         .onTapGesture { onSelect() }
         .contextMenu {
-            if job.isHeld {
-                Button("Try Again Now", action: onStartNow)
+            let can = Self.acts(job)
+            if can.contains(.startNow) {
+                Button("Try Again Now") { act(.startNow) }
                 Divider()
             }
-            if job.isActive {
-                Button("Stop Transfer", action: onCancel)
+            if can.contains(.stop) {
+                Button("Stop Transfer") { act(.stop) }
                 Divider()
             }
-            // Both are relay-job concepts: a transfer this app performed itself has
-            // no rclone log, and nothing on the relay to verify against. Hidden
-            // rather than disabled — a button that can never work should not be
-            // there at all.
-            if job.kind == .done, job.isRelay {
-                Button("Verify File Counts", action: onVerify)
-            }
-            if job.isRelay {
-                Button("Open rclone Log", action: onLog)
-            }
+            if can.contains(.verify) { Button("Verify File Counts") { act(.verify) } }
+            if job.isRelay { Button("Open rclone Log") { act(.log) } }
             Divider()
             Button("Copy Source Path") { copyText(job.src) }
             Button("Copy Destination Path") { copyText(job.destPath) }
-            if !job.isActive {
+            if can.contains(.clear) {
                 Divider()
-                if job.kind == .failed { Button("Try Again", action: onRetry) }
-                Button("Remove from List", action: onDismiss)
+                if can.contains(.tryAgain) { Button("Try Again") { act(.tryAgain) } }
+                Button("Remove from List") { act(.clear) }
             }
         }
     }

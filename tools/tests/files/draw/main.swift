@@ -32,6 +32,10 @@ MainActor.assumeIsolated {
         s.stores.dest.replacing = s.stores.dest.entries.first
         s.stores.seedbox.selection = ["/seedbox/downloads/Movies/Placeholder.2023.1080p.WEB-DL.H264.mkv"]
     }
+    draw("files-failed") { s in
+        let transfers = s.stores.splits.split(FilesLayout.keys[0])!.splitViewItems[FilesLayout.queue].viewController.view
+        spoken(transfers).first { $0.button && $0.text.hasPrefix("Failed transfers") }?.press()
+    }
     draw("files-trees") { toggle($0, 2, FilesLayout.tree); toggle($0, 3, FilesLayout.tree); $0.stores.dest.filter = "example" }
     draw("files-search") { s in
         s.stores.sourceFavorites.add(Entry(name: "Example.Movie.2018.2160p.WEB-DL.DV.H265", path: "/seedbox/downloads/Movies/Example.Movie.2018.2160p.WEB-DL.DV.H265", isDir: true, size: nil, mtime: nil))
