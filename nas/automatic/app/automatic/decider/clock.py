@@ -37,7 +37,7 @@ class OwnerClock:
             if day.isoformat() != last and (day.weekday() == 6 or not sundays):
                 at, closed = max(since, min(self._epochs(day, start))), max(self._epochs(day, end))
                 while at < closed:              # its first moment, but for the days when the clocks change
-                    if start <= datetime.fromtimestamp(at, self.zone).strftime("%H:%M") < end:
+                    if f"{day}T{start}" <= datetime.fromtimestamp(at, self.zone).strftime("%Y-%m-%dT%H:%M") < f"{day}T{end}":      # some zones skipped a day
                         return at
                     at += 60 - at % 60
             day += timedelta(days=1)
