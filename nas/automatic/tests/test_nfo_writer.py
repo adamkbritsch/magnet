@@ -1722,16 +1722,19 @@ class DoneOver(WriterFixture):
     def day(self, ago):
         return dt.datetime.fromtimestamp(self.now - ago * 86400, dt.timezone.utc).isoformat(timespec="seconds")
 
-    def film(self):
-        """A master, with a known record's link to what it was made from."""
-        return self.title(f"{MOVIES}/Quiet Bay (2015)", self.MASTER, "", "movie.nfo", streams(res="4k", codec="hevc", width=3840),
-                          {"name": self.SOURCE, "kind": "movie", "covers": "", "found": {"how": "known-record", "at": self.day(20)},
-                           "for_file": self.MASTER, "made_from": {"release": self.SOURCE, "by": "ai"}})
+    def film(self, french=False):
+        """A master, with a known record's link to what it was made from. french: its sound, which only Plex and the link tell."""
+        source = self.SOURCE.replace(".1080p", ".FRENCH.1080p") if french else self.SOURCE
+        return self.title(f"{MOVIES}/Quiet Bay (2015)", self.MASTER, "", "movie.nfo",
+                          streams(res="4k", codec="hevc", width=3840, language="fr" * french),
+                          {"name": source, "kind": "movie", "covers": "", "found": {"how": "known-record", "at": self.day(20)},
+                           "for_file": self.MASTER, "made_from": {"release": source, "by": "ai"}})
 
-    def episode(self):
-        seen = dataclasses.replace(streams(plex_title="One"), show_title="Example Show", show_year=2016, show_guids=("tvdb://100001",))
+    def episode(self, french=False):
+        seen = dataclasses.replace(streams(plex_title="One", language="fr" * french), show_title="Example Show", show_year=2016,
+                                   show_guids=("tvdb://100001",))
         return self.title(f"{TV}/Example Show (2016)", f"Season 01/{self.EPISODE}", "S01E01", "tvshow.nfo", seen,
-                          {"name": "Example.Show.S01E01.1080p.BluRay.x264.DTS.5.1-GRP", "kind": "episode", "covers": "S01E01",
+                          {"name": f"Example.Show.S01E01{'.FRENCH' * french}.1080p.BluRay.x264.DTS.5.1-GRP", "kind": "episode", "covers": "S01E01",
                            "found": {"how": "original-download", "at": self.day(20)}})
 
     def title(self, t, rel, unit, nfo, seen, link):
@@ -1801,24 +1804,75 @@ class DoneOver(WriterFixture):
                 self.assertEqual([(e.quality.audio, e.quality.channels) for e in self.entries(t, nfo)], [("DDP", "7.1")], "it is described again")
                 self.assertEqual(self.links(t, nfo), links)
 
-    def test_what_follows_when_plex_lists_the_file_later_keeps_the_links_too(self):
+    def unlisted(self, t, rel):
+        """Done over while Plex doesn't list the file, though it is on the NAS for long."""
+        self.lib.absent = {_base_name(rel)}
+        os.utime(self.paths.to_host(f"{t}/{rel}"), (1_700_000_000, 1_700_000_000))
+        with mock.patch.object(self.w, "_plex_had_its_chance", return_value=True), mock.patch.object(self.lib, "find", return_value=None):
+            self.do_over(t)
+
+    def test_while_plex_does_not_list_the_file_its_entry_stays_as_it_is(self):
         for title in (self.film, self.episode):
             with self.subTest(title.__name__):
                 self.setUp()
-                t, rel, nfo = title()
-                links, name = self.links(t, nfo), _base_name(rel)
-                for _ in range(2):
-                    self.lib.absent = {name}
-                    os.utime(self.paths.to_host(f"{t}/{rel}"), (1_700_000_000, 1_700_000_000))
-                    with mock.patch.object(self.w, "_plex_had_its_chance", return_value=True), mock.patch.object(self.lib, "find", return_value=None):
-                        self.do_over(t)
-                    self.assertEqual(self.entries(t, nfo)[0].quality.dv, "", "from its name")
-                    self.lib.absent = set()
+                t, rel, nfo = title(french=True)
+                name = _base_name(rel)
+                os.utime(self.paths.to_host(f"{t}/{rel}"), (1_700_000_000, 1_700_000_000))
+                self.do_over(t)
+                links, score = self.links(t, nfo), self.store.nfo_item(t)["redownload"]
+                for fps in ("24", "25"):
+                    was = self.entries(t, nfo)
+                    self.assertEqual(was[0].quality.language, "fr")
+                    self.unlisted(t, rel)
+                    self.assertEqual(self.entries(t, nfo), was, "its name alone says less")
+                    self.assertEqual(self.store.nfo_item(t)["redownload"], score, "a lower one would have it searched for again")
+                    self.assertEqual(self.asked(), ([], []))
+                    self.lib.absent, self.lib.answers[name] = set(), dataclasses.replace(self.lib.answers[name], frame_rate=fps)
                     self.now += 4000
                     self.w.tick()
-                    self.assertEqual(self.entries(t, nfo)[0].quality.dv, "false", "from Plex")
+                    self.assertNotEqual(self.entries(t, nfo), was, "once Plex lists it")
                     self.assertEqual(self.links(t, nfo), links)
                     self.assertEqual(self.asked(), ([], []))
+
+    def test_a_file_plex_never_finishes_reading_is_looked_at_again_once(self):
+        t, rel, nfo = self.film()
+        links = self.links(t, nfo)
+        self.unlisted(t, rel)
+        self.lib.absent, self.lib.answers[_base_name(rel)] = set(), streams(ready=False)
+        self.lib.calls.clear()
+        self.events.clear()
+        for _ in range(24 * 20):
+            self.now += 3700
+            self.w.tick()
+        self.assertEqual(len(self.lib.calls), len(READY_WAITS_MIN))
+        self.assertEqual(self.store.get("nfo.name_only"), {})
+        self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
+        self.assertEqual(self.links(t, nfo), links)
+
+    def test_a_copy_just_landed_gets_its_link_when_the_click_comes_first(self):
+        for title, rel in ((self.film, HD_FILE), (self.episode, "Season 01/Example Show - S01E02 - Two [1080p BluRay x264 DTS 5.1]-GRP.mkv")):
+            with self.subTest(title.__name__):
+                self.setUp()
+                t, old, nfo = title()
+                self.lib.answers[_base_name(rel)] = streams(plex_title="Two") if title == self.episode else streams()
+                self.put(f"{t}/{rel}")
+                self.store.put("nfo.expect", {f"{t}/{old}": {"infohash": H3, "at": self.now}, f"{t}/{rel}": {"infohash": H1, "at": self.now}})
+                self.assertEqual(self.hooks.process(t, "manual"), 2)
+                self.w.tick()
+                st = os.stat(self.paths.to_host(f"{t}/{rel}"))
+                self.store.nfo_enqueue(*queue.process(t, f"{t}/{rel}", "watcher", size=st.st_size, mtime=int(st.st_mtime)))
+                self.w.tick()
+                self.assertEqual({r["state"] for r in self.rows().values()}, {"written"})
+                self.assertEqual([ln.infohash for ln in read_doc(self.nfo(t, nfo)).links], [H2, H1], "the old copy's stay as they are")
+
+    def test_what_a_file_was_made_from_goes_with_the_file(self):
+        t, rel, nfo = self.film()
+        self.assertEqual(self.entries(t, nfo)[0].made_from.release, self.SOURCE)
+        self.do_over(t)
+        self.assertEqual(self.entries(t, nfo)[0].made_from.release, self.SOURCE)
+        self.put(f"{t}/{rel}", b"y" * 20)               # another file under its name
+        self.do_over(t)
+        self.assertNotEqual(getattr(self.entries(t, nfo)[0].made_from, "release", ""), self.SOURCE)
 
     def test_an_arrival_keeps_its_own_second_look_when_the_title_is_done_over(self):
         t = self.arrive(f"{MOVIES}/Quiet Bay (2015)/{HD_FILE}")
