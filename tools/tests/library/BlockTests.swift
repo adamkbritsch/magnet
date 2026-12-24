@@ -204,7 +204,7 @@ import SwiftUI
     // Arrivals & Departures.
     let departures = await SeenPage(DeparturesView(model: model), height: 1400)
     let parts = departures.fields.filter { $0.minX == 24 && $0.height > 100 }
-    check("the first of the three parts is a field, for films and for shows, and shows have one more below", parts.count == 3 && parts[0].width < 250 && parts[1].width == parts[0].width && abs(parts[2].width - 832) <= 1, "\(departures.fields)")
+    check("the first of the three parts is the Incoming column, for films and for shows, and shows have one more field below", parts.count == 1 && abs(parts[0].width - 832) <= 1 && departures.words.filter { $0 == NasWords.incoming }.count == 2 && departures.words.contains("Get a Movie\u{2026}") && departures.words.contains("Get a Show\u{2026}"), "\(departures.fields), \(departures.words)")
     silent("in Arrivals & Departures", departures)
 
     allTexts += [old, season].flatMap { [NasWords.offloaded($0), NasWords.because($0), NasWords.about($0)] }
