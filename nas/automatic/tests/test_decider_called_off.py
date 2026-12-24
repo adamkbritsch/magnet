@@ -1,6 +1,7 @@
 """A title on its way into the Trash while the mover waits for a stream: what the owner does then still counts. The real mover, Trash,
 week and Keep on temporary folders, with the tests' fake Plex (made-up titles)."""
 import os
+import threading
 import unittest
 from datetime import date
 from unittest import mock
@@ -35,6 +36,7 @@ class Base(real.WithTheTrash.__bases__[0]):
         clock = OwnerClock("", lambda: self.now)
         self.trash = Trash(self.store, self.paths, self.roots, self.mover, None, libraries=self.mover.items.folders,
                            streaming=lambda: self.watching, log=self.log.append, clock=lambda: self.now)
+        self.mover.trash, self.trash.week = lambda: self.trash, lambda: self.week
         self.week = Week(self.store, clock, IntoTheTrash(self.trash), self.fresh, lambda: self.stage, self.log.append)
         self.keeping = Keeping(self.store, clock, self.fresh, lambda: self.week, self.mover, self.log.append, self.trash)
 
@@ -124,7 +126,7 @@ class WhileItWaits(Base):
         self.watching = True
         self.trash.put_in(self.home, self.trash.question(self.home)[0]["confirm"], by="you")
         self.minute()
-        self.assertEqual((self.items(), self.there(self.home)), (["moving"], True))
+        self.assertEqual((set(self.items()), self.there(self.home)), ({"moving"}, True))
 
     def test_keep_after_the_owners_own_move_to_trash(self):
         self.by_hand()
@@ -305,6 +307,119 @@ class WhileItWaits(Base):
         self.played()
         self.minute()
         self.stays("it was played")
+
+
+class RightBeforeItBegins(WhileItWaits.__bases__[0]):
+    """Since the last look of the minute something was said against the yes, and the mover is about to begin."""
+    stays, by_hand = WhileItWaits.stays, WhileItWaits.by_hand
+
+    def begins(self):
+        """The stream is over, and the mover is the first to know."""
+        self.watching = False
+        self.mover.tick()
+
+    def job(self):
+        return next(j for j in self.store.get("library.moves") if j["to"] == "trash")
+
+    def test_a_lower_stage(self):
+        self.sent()
+        self.stage = "ask"
+        self.begins()
+        self.assertEqual((self.there(self.home), self.job()["state"], self.row()["state"]), (True, "refused", "off"), "at once")
+        self.stays("nothing leaves by itself any more")
+
+    def test_a_new_tag(self):
+        self.sent()
+        self.store.tag_put(GUID, "waiting", "2027-01-01", "", "viewer")
+        self.begins()
+        self.stays("it stays now")
+
+    def test_a_new_tag_and_the_owners_own_yes(self):
+        self.listed()
+        self.watching = True
+        self.week.yes(self.row()["id"], self.row()["files"])
+        self.stage = "off"
+        self.store.tag_put(GUID, "waiting", "2027-01-01", "", "viewer")
+        self.begins()
+        self.stays("it stays now")
+
+    def test_the_owners_own_yes_minds_no_stage(self):
+        self.listed()
+        self.watching = True
+        self.week.yes(self.row()["id"], self.row()["files"])
+        self.stage = "off"
+        self.begins()
+        self.assertFalse(self.there(self.home))
+
+    def test_the_owners_own_move_to_trash_has_no_line(self):
+        self.by_hand()
+        self.stage = "off"
+        self.begins()
+        self.assertFalse(self.there(self.home))
+
+    def test_the_list_is_not_there_yet(self):
+        """The mover is up before it, and a restart is where a stage goes down."""
+        self.sent()
+        self.up()
+        self.trash.week = lambda: None
+        self.stage = "ask"
+        self.begins()
+        self.trash.tick()
+        self.assertEqual((self.there(self.home), self.items(), self.trash.view()["items"][0]["why"]),
+                         (True, ["moving"], "the week's list isn't there yet"))
+        self.trash.week = lambda: self.week
+        self.begins()
+        self.stays("nothing leaves by itself any more")
+
+    def test_a_list_that_fails_holds_up_nothing_else(self):
+        self.sent()
+        other = self.mover.enqueue(self.film, to="automated")["id"]
+        with mock.patch.object(self.week, "ask_again", side_effect=OSError("the disk is away")):
+            self.begins()
+        self.assertEqual((self.job()["state"], self.job()["note"], self.there(self.home)), ("queued", "not answering: the disk is away", True))
+        self.assertEqual(self.mover.view(other)["state"], "moved")
+
+    def test_every_folder_of_the_yes_is_named(self):
+        """The mover may begin with the one that the line doesn't have."""
+        self.put(f"TV-Shows/{SHOW}/Season 01/other.mkv")
+        self.by_hand()
+        asked = []
+        self.trash.week = lambda: mock.Mock(ask_again=asked.append)
+        self.trash.ask_again(self.dest)
+        self.assertEqual(asked, [{self.home, self.dest}])
+
+    def test_all_three_busy_at_once(self):
+        """The list, the Trash and the mover each have a lock, always taken in this order. The mover asks while another has the first or the
+        second of them, and that one then needs the mover's."""
+        no = {"the owner's no": (lambda: self.week._lock, lambda: self.week.off(self.row()["id"])),
+              "the Trash": (lambda: self.trash._lock, lambda: self.trash.call_off(self.home))}
+        for what, (lock, takes_back) in no.items():
+            with self.subTest(what):
+                self.setUp()
+                self.sent()
+                has_it, asks, ask, failed = threading.Event(), threading.Event(), self.trash.ask_again, []
+
+                def comes(folder):
+                    asks.set()
+                    return ask(folder)
+
+                def other():
+                    try:
+                        with lock():
+                            has_it.set()
+                            self.assertTrue(asks.wait(10), "the mover never asked")
+                            takes_back()
+                    except Exception as e:
+                        failed.append(e)
+                self.trash.ask_again = comes
+                two = [threading.Thread(target=other, daemon=True), threading.Thread(target=self.begins, daemon=True)]
+                two[0].start()
+                self.assertTrue(has_it.wait(10))
+                two[1].start()
+                for t in two:
+                    t.join(20)
+                self.assertEqual(([t.is_alive() for t in two], failed), ([False, False], []), "they wait for each other for ever")
+                self.assertEqual((self.job()["state"], self.job()["error"], self.there(self.home)), ("refused", "it was taken back", True))
 
 
 class TheMover(Base):

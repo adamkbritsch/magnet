@@ -5,7 +5,8 @@ Nothing here picks a title, and no timer here puts one in. The owner does, and s
 with the owner's yes to a line, or without one at its stage "auto" only. A yes covers what the question named, every copy of the
 title with its exact files, so it carries the question's own checksum; when anything has changed since, it is asked again.
 The library mover does the moving (streams first, its journal, its way back), and may wait for hours. As long as it has begun
-with none of a title's folders, that yes can be taken back. What is deleted is the list from that yes.
+with none of a title's folders, that yes can be taken back, and right before it begins it asks whether the yes still holds.
+What is deleted is the list from that yes.
 Whatever isn't as it was stops the thirty days for that title, and it waits for the owner. The thirty days are days in which the
 service ran, for only then could the owner have it put back.
 """
@@ -65,6 +66,7 @@ class Trash:
         self.store, self.paths, self.roots, self.mover, self.remove = store, paths, roots, mover, remove
         self.libraries, self.streaming, self.log, self.clock = libraries, streaming, log, clock
         self.zone, self.read = zone, read
+        self.week = lambda: None                        # the week.Week, which is made after this
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._items = list(store.get(ITEMS_KEY) or [])
         self.removing = None                            # the folder the remover has now
@@ -231,6 +233,18 @@ class Trash:
             self._save()
             self._said(f"{folder}: taken back before it began")
         return True
+
+    def ask_again(self, folder):
+        """The mover's question right before it begins with this folder, while it holds no lock: does the yes still hold? The week looks at its
+        line once more, and takes the yes back itself when it doesn't. Then the mover finds the move refused. Why it has to wait, or ""."""
+        with self._lock:
+            folders = {i["from"] for i in self._those(folder)}
+        if not folders:                                 # taken back this very moment
+            return ""
+        if not (week := self.week()):
+            return "the week's list isn't there yet"
+        week.ask_again(folders)                         # not under the lock: the week has its own first, and then asks for this one
+        return ""
 
     def stop(self, folder, confirm=None):
         """The owner's own word for it, and as good as Put Back. folder: the title's own, as "from" has it."""

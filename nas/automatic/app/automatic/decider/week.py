@@ -5,8 +5,8 @@ its own checks. No title the AI may let go is ever named to it, so one that stay
 Before each yes, the owner's or the week's, why() is asked again with what is known at that moment. Every rule gives way to the owner's
 own yes, but one that wasn't there when the line was listed is shown first.
 
-A yes may wait for hours until its title begins to move. Until then it is looked at every minute, and whatever would have kept the title
-takes it back: a play, a tag, a no, other files, and for the week's own yes a lower stage too.
+A yes may wait for hours until its title begins to move. Until then it is looked at every minute, and once more right before the move
+begins. Whatever would have kept the title takes it back: a play, a tag, a no, other files, and for the week's own yes a lower stage too.
 
 What the owner put on the list themselves needs no AI: their yes to it holds at every stage, also while choosing is off.
 
@@ -457,6 +457,13 @@ class Week:
                 elif dated:
                     return self._due(row, stage, now)
         return None
+
+    def ask_again(self, folders):
+        """The minute's look at the line of one yes, right before the mover begins with its folders: the last minute may have changed it."""
+        with self._lock:
+            for row in self._open():
+                if row["folder"] in folders:
+                    self._step(row, self.stage(), False)
 
     def _against(self, row, stage):
         """What speaks against a yes that waits, or "". The owner's own is minded by no stage."""
