@@ -56,10 +56,10 @@ Agreed with Automatic on 2026-12-23. The hub has read it and said yes to all, S7
 
 | | What | Used by |
 |---|---|---|
-| S1 | The week's yes puts the title into the Trash: something in `OnlyPlans`' place with the same `rows()` and `ask(body)`. It needs `TRASH=true` (R7). It carries the line's exact files and refuses a title in the owner's own folder unless the yes names it. The Trash takes every copy of a title, so the line of one in two folders has the files of both and never leaves without his yes to that line. A line the owner added himself can be agreed to at every stage, also off: `/v1/decider/week` then answers while choosing is off, so whether it is on is read from `choose.stage` and `choose.limit`. | 6 |
+| S1 | The week's yes puts the title into the Trash: something in `OnlyPlans`' place with the same `rows()` and `ask(body)`. It needs `TRASH=true` (R7). It carries the line's exact files and refuses a title in the owner's own folder unless the yes names it. The Trash takes every copy of a title, so the line of one in two folders has the files of both and never leaves without the owner's yes to that line. A line the owner added can be agreed to at every stage, also off: `/v1/decider/week` then answers while choosing is off, so whether it is on is read from `choose.stage` and `choose.limit`. | 6 |
 | S2 | `DECIDER_CHOOSE` takes off, paper, ask and auto. The deployed limit stays off until the hub says otherwise. | 6, 9 |
 | S3 | `GET /v1/departed` → `{"titles":[{"title","year","kind","at","by":"you"\|"week","why"}]}`, newest first; gone from it after Put Back, still in it after the Trash has deleted it. `at`: seconds since 1970. | 4 |
-| S4 | `POST /v1/decider/keep` with `keep: false` from the owner holds the title for 30 days: a tag `moved` with its last day, which `/v1/titles` shows as `keep`. Only his own yes, or Keep, ends it sooner. For a title in his own folder the move is only queued when the answer comes: the tag is there at once and goes again if the move fails. **Asked again, open:** `keep: true` while that move is still queued has to take the move back; on 65d7ba2 `_keep` answers "" for a title in his own folder and the queued move goes on. | 2, 4, 6 |
+| S4 | `POST /v1/decider/keep` with `keep: false` from the owner holds the title for 30 days: a tag `moved` with its last day, which `/v1/titles` shows as `keep`. Only the owner's own yes, or Keep, ends it sooner. For a title in the owner's own folder the move is only queued when the answer comes: the tag is there at once and goes again if the move fails. **Asked again, open:** `keep: true` while that move is still queued has to take the move back; on 65d7ba2 `_keep` answers "" for a title in the owner's own folder and the queued move goes on. | 2, 4, 6 |
 | S5 | `next` (ISO time or null) for the rows and the message, as `choose.next` is now a day. | 8 |
 | S6 | The Trash's events in words, a title first and no paths: `<title>: in the Trash until <date>`, `put back`, `deleted for good`. | 8 |
 | S7 | `PUT /v1/decider/key` `{"address","key"}` → the status. Only for the address it is sent with; never answered, never logged, the file stays 0600. R8. | 9 |
@@ -292,7 +292,7 @@ check("a folder that only begins the same doesn't", model.title(in: movie.id + "
 ```swift
 enum AutoPane: String { case library, departures, storage, activity, following }       // titles "Library", "Arrivals & Departures", "Storage", "Activity", "Following"
 
-struct Mark: Equatable { let text: String, needsHim: Bool }
+struct Mark: Equatable { let text: String, needsOwner: Bool }
 enum NasWords {
     static func mark(_ t: NasTitle, line: NasLine?, stage: String, now: Date, calendar: Calendar) -> Mark
     static func day(_ iso: String, now: Date, calendar: Calendar) -> String            // "January 22", with the year when it isn't this one's or the next three months'
@@ -318,9 +318,9 @@ Values from the mockup, all in points: strip 35 high, entries 23 apart, 12 pt me
 | Title, line, stage | `mark` |
 |---|---|
 | stays, no line | `Stays` |
-| line `asked` | `Can it leave?`, needs him |
-| line `listed`, stage ask | `Ready to leave`, needs him |
-| line `listed`, stage auto, due 2026-12-27 | `Leaves on Sunday`, needs him |
+| line `asked` | `Can it leave?`, needs the owner |
+| line `listed`, stage ask | `Ready to leave`, needs the owner |
+| line `listed`, stage auto, due 2026-12-27 | `Leaves on Sunday`, needs the owner |
 | line `moving`, `agreed` or `going` | `Leaving now` |
 | visits, keep `moved` until 2027-01-22 | `Here until January 22` |
 | visits, keep `watching` until 2027-04-29 | `Stays until April 29, 2027` |
@@ -337,11 +337,11 @@ check("the coming month's episodes count", NasWords.needed(volume(size: 1000, fr
 check("episodes not counted yet are none", NasWords.needed(volume(size: 1000, free: 100, goal: 90, episodes: nil)) == 0)
 check("room left", NasWords.goalLine(volume(size: 1_000_000_000_000, free: 500_000_000_000, goal: 90, episodes: 0)) == ("400 GB left before your goal", false))
 check("one day for all of them", NasWords.leavingHeading([due("2026-12-27"), due("2026-12-27")], stage: "auto", calendar: cal) == "Leaving Sunday")
-check("different days, or he is asked", [NasWords.leavingHeading([due("2026-12-27"), due("2026-12-28")], stage: "auto", calendar: cal), NasWords.leavingHeading([due("2026-12-27")], stage: "ask", calendar: cal)] == ["Leaving", "Leaving"])
+check("different days, or the owner is asked", [NasWords.leavingHeading([due("2026-12-27"), due("2026-12-28")], stage: "auto", calendar: cal), NasWords.leavingHeading([due("2026-12-27")], stage: "ask", calendar: cal)] == ["Leaving", "Leaving"])
 ```
 
 - [ ] **Step 2: Run the suite.** Expected: BUILD FAILED, `cannot find 'NasWords'`.
-- [ ] **Step 3: Implement** the words, then the look and the strip. The strip shows Files; then Library and Storage when `has` holds `.titles`, Arrivals & Departures when it holds `.week`; Activity; Following; and Pause at the right. The orange count on Arrivals & Departures is the lines that need him, the one on Activity what needs a person and an unseen message. The NAS's state moves from the strip to Activity (Task 8). Following shows `WordTabs` over today's three views. The banners keep their words and buttons but lose the tinted boxes: a line in the warning's colour, a plain action, a rule. `Posters` asks for 160, 320 or 640 by the pixels it fills, at most six at once, and keeps pictures in an `NSCache` by key and width.
+- [ ] **Step 3: Implement** the words, then the look and the strip. The strip shows Files; then Library and Storage when `has` holds `.titles`, Arrivals & Departures when it holds `.week`; Activity; Following; and Pause at the right. The orange count on Arrivals & Departures is the lines that need the owner, the one on Activity what needs a person and an unseen message. The NAS's state moves from the strip to Activity (Task 8). Following shows `WordTabs` over today's three views. The banners keep their words and buttons but lose the tinted boxes: a line in the warning's colour, a plain action, a rule. `Posters` asks for 160, 320 or 640 by the pixels it fills, at most six at once, and keeps pictures in an `NSCache` by key and width.
 - [ ] **Step 4: Write `draw.sh`**: it compiles `draw/*.swift` with the library's sources and the `Fake`, puts each page into an `NSHostingView` of 880 x 680 off screen, and writes `<page>-<light|dark>.png` into the folder it is given. No window is ordered in, and no bundle id is used, so no setting of the app is touched. Run `tools/tests/library/draw.sh "$TMPDIR/pages"`. Expected: `strip-light.png` and `strip-dark.png`.
 - [ ] **Step 5: Look at both pictures** beside the mockup's strip. Run the suite and `macapp/build.sh`. Expected: PASS, exit 0.
 - [ ] **Step 6: Commit** `Transfer's strip has the new pages, and Following keeps its three views`
@@ -429,10 +429,10 @@ struct OffloadPlan: Equatable { var titles: [NasTitle], questions: [NasQuestion]
 
 enum NasAsk { case offload(OffloadPlan), trash(OffloadPlan), delete(NasTrashed, NasQuestion), keep(NasTitle), room(NasVolume), choose(film: Bool, leave: Bool), message(NasMessage) }
 enum Lever { case keep, stopKeeping, letGo, keepIt, takeOff, stop, again, episodes, trash }
-struct Fact: Equatable { init(_ key: String, _ text: String, _ note: String, needsHim: Bool = false, levers: [Lever] = []) }
+struct Fact: Equatable { init(_ key: String, _ text: String, _ note: String, needsOwner: Bool = false, levers: [Lever] = []) }
 extension NasWords {
     static func lead(_ p: NasPage) -> String
-    static func facts(_ p: NasPage, line: NasLine?, stage: String, now: Date, calendar: Calendar) -> [Fact]     // Fact(key, text, note, needsHim, levers)
+    static func facts(_ p: NasPage, line: NasLine?, stage: String, now: Date, calendar: Calendar) -> [Fact]     // Fact(key, text, note, needsOwner, levers)
     static func minds(_ t: NasTitle, _ q: NasQuestion) -> [String]
 }
 ```
@@ -445,8 +445,8 @@ check("a whole show", NasWords.lead(show(here: 20, of: 20)) == "All 20 episodes 
 check("a show with gaps", NasWords.lead(show(here: 18, of: 20)) == "18 of 20 episodes are in Plex.")
 check("what stays", facts(staying, line: nil, stage: "ask").first == Fact("Stays", "For good", "Nothing automatic takes it out", levers: [.stopKeeping]))
 check("one made here", facts(made, line: nil, stage: "ask").first == Fact("Stays", "For good", "You made this one, so it always stays", levers: []))
-check("one he moved himself", facts(moved, line: nil, stage: "ask").first == Fact("Visiting", "Until January 22 or longer", "You moved it here yourself", levers: [.keep]))
-check("one that waits for his yes", facts(finished, line: listed, stage: "ask").first == Fact("Leaves", "When you say yes", "You finished it in March", needsHim: true, levers: [.keep]))
+check("one the owner moved", facts(moved, line: nil, stage: "ask").first == Fact("Visiting", "Until January 22 or longer", "You moved it here yourself", levers: [.keep]))
+check("one that waits for the owner's yes", facts(finished, line: listed, stage: "ask").first == Fact("Leaves", "When you say yes", "You finished it in March", needsOwner: true, levers: [.keep]))
 check("no word about coming back", !allWords.contains { $0.range(of: "come back|bring|link", options: [.regularExpression, .caseInsensitive]) != nil })
 
 check("one in two folders", NasWords.minds(inTwoFolders, question).first == "It\u{2019}s in 2 folders, and every copy goes.")
@@ -455,7 +455,7 @@ await model.askTrash([movie])
 fake.trashAnswers = [.ask(confirm: "two", bytes: 9)]
 await model.sayYes()
 check("a second question replaces the first", { if case .trash(let p)? = model.asking { return p.questions[0].confirm == "two" }; return false }())
-check("the yes carried what he saw", fake.calls.last == "trash in Example Movie one")
+check("the yes carried what the dialog showed", fake.calls.last == "trash in Example Movie one")
 ```
 
 `allWords` is every text `NasWords` gives for the fixtures of this suite; each later task adds its own to it.
@@ -484,7 +484,7 @@ check("the yes carried what he saw", fake.calls.last == "trash in Example Movie 
 check("listed by the AI: Keep", NasWords.levers(line("listed", by: "ai")) == [.keep])
 check("put there by hand: off the list", NasWords.levers(line("listed", by: "you")) == [.takeOff])
 check("a question about one that stays", NasWords.levers(line("asked", by: "ai")) == [.letGo, .keepIt])
-check("listed, with a copy that stays: his yes to that line", NasWords.levers(line("listed", by: "ai"), stays: true) == [.letGo, .keepIt])
+check("listed, with a copy that stays: the owner's yes to that line", NasWords.levers(line("listed", by: "ai"), stays: true) == [.letGo, .keepIt])
 check("agreed, not begun", NasWords.levers(line("agreed", by: "ai")) == [.stop])
 check("begun", NasWords.levers(line("going", by: "ai")) == [])
 
@@ -501,7 +501,7 @@ check("nothing to do", NasWords.zone(volumes: [under], lines: []) == ("Every vol
 
 - [ ] **Step 2: Run the suite.** Expected: BUILD FAILED.
 - [ ] **Step 3: Implement.** Two parts, Movies and TV Shows, each with two groups:
-  - "Moved to Visiting" (the wide one, posters in two rows of what the owner moved himself, `keep.why == "moved"`), "Here until January 22", Move to Staying; "Move a Movie…" opens the chooser of what stays. Empty: "Movies you move to Visiting show up here for a month."
+  - "Moved to Visiting" (the wide one, posters in two rows of what the owner moved, `keep.why == "moved"`), "Here until January 22", Move to Staying; "Move a Movie…" opens the chooser of what stays. Empty: "Movies you move to Visiting show up here for a month."
   - `leavingHeading`, "Offload a Movie…" opens the chooser of what visits and puts the title on the list. A row: poster 42, name, size, why, what the service said about it in orange, its levers. "Can it leave?" with Let It Leave (which shows the files' size and asks, like every yes) and Keep It. Empty: "Nothing leaves right now. Movies Magnet wants to offload show up here first.", or with choosing off "Magnet won't offload anything by itself. Movies you choose to offload show up here."
 
   The zone at the bottom: `zone`; the switch "Ask me before offloading" when choosing is on and the limit is `auto`; the solid button "Offload 3 Titles" when lines are listed, else Make Room… when a volume is over (Task 7). The offload dialog lists every title with its size and says "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good. That frees 120 GB once they're deleted." Turning Ask off asks nothing more, but says under the switch "Titles that visit leave by themselves, and the Trash deletes them for good 30 days later, even if you never looked. The ones that stay always need your yes."
@@ -523,7 +523,7 @@ check("nothing to do", NasWords.zone(volumes: [under], lines: []) == ("Every vol
 
 ```swift
 enum MakeRoom {
-    static func visitors(_ all: [NasTitle], on v: NasVolume, lines: [NasLine]) -> [NasTitle]    // what is ready to leave first, what the owner moved himself last
+    static func visitors(_ all: [NasTitle], on v: NasVolume, lines: [NasLine]) -> [NasTitle]    // what is ready to leave first, what the owner moved last
     static func stayers(_ all: [NasTitle], on v: NasVolume) -> [NasTitle]       // longest without a play first, never played before all; never one made here or watched now
     static func ticked(_ visitors: [NasTitle], need: Int64, lines: [NasLine], stage: String) -> Set<String>     // never one that stays, nothing with choosing off
     static func raise(_ v: NasVolume, got: Int64) -> Int?                       // the goal that would do, nil above 95
@@ -536,9 +536,9 @@ enum MakeRoom {
 
 ```swift
 check("never played, then the oldest play", MakeRoom.stayers(all, on: disk2).map(\.title) == ["Never", "Old", "Recent"])
-check("not one made here, not one he watches", !MakeRoom.stayers(all, on: disk2).contains { $0.made || $0.keep?.why == "watching" })
+check("not one made here, not one the owner watches", !MakeRoom.stayers(all, on: disk2).contains { $0.made || $0.keep?.why == "watching" })
 check("only visitors are ticked, until it is enough", MakeRoom.ticked([v30, v20, v10], need: 40, lines: [], stage: "ask") == [v30.id, v20.id])
-check("what he moved himself isn't ticked", !MakeRoom.ticked([moved], need: 40, lines: [], stage: "ask").contains(moved.id))
+check("what the owner moved isn't ticked", !MakeRoom.ticked([moved], need: 40, lines: [], stage: "ask").contains(moved.id))
 check("with choosing off nothing is ticked", MakeRoom.ticked([v30], need: 40, lines: [], stage: "off").isEmpty)
 check("the goal that would do", MakeRoom.raise(volume(size: 1000, free: 60, goal: 90, episodes: 0), got: 0) == 94)
 check("never above 95", MakeRoom.raise(volume(size: 1000, free: 30, goal: 90, episodes: 0), got: 0) == nil)
@@ -614,9 +614,9 @@ check("closing it says so to the NAS", fake.calls.last == "message close 4")
 check("Claude has its own way of asking", AIForm(.claude, model: "m", tokens: 2_000_000).body["style"] as? String == "claude")
 check("your own computer needs no limit", AIForm(.own, address: "http://ai.local:11434", model: "m").missing == nil)
 check("another service does", AIForm(.other, address: "https://ai.example.com/v1", model: "m").missing == "Set a monthly limit first")
-check("a company's AI is only connected after his yes", fake.connects.map { $0["agreed"] as? Bool } == [nil, true])
+check("a company's AI is only connected after the owner's yes", fake.connects.map { $0["agreed"] as? Bool } == [nil, true])
 check("the key is in no answer, line or error", !allTexts.contains("sk-made-up"))
-check("his lines go to a company, and it says so", AIForm.tasteNote(home: false) == "These lines go to the company that runs your AI." && AIForm.tasteNote(home: true) == nil)
+check("the owner's lines go to a company, and it says so", AIForm.tasteNote(home: false) == "These lines go to the company that runs your AI." && AIForm.tasteNote(home: true) == nil)
 check("where choosing is off on the NAS there is no switch", !AIStage.shown(limit: "off") && AIStage.shown(limit: "paper"))
 check("the key goes only over Tailscale or https", AIKey.may(go: URL(string: "https://nas.example.com")!) && AIKey.may(go: URL(string: "http://[fd7a:115c:a1e0::1]:8000")!) && !AIKey.may(go: URL(string: "http://nas.local:8000")!))
 await keyForm.save("sk-made-up", to: plainHTTP)
@@ -691,11 +691,11 @@ check("the page's name", FileTags.pageLabel(film: true) == "Show Movie Page" && 
 | Library with All, Staying, Visiting, and Offloaded as a plain list | Task 4, S3 |
 | Move to Staying, Move to Visiting, Keep, Stop Keeping, Undo | Tasks 2, 4, 5, S4 |
 | Storage, the goal for each volume | Task 7 |
-| Arrivals & Departures with departures and his own moves | Task 6, S1, S4 |
-| What may leave, and his yes to it | Tasks 6, 7, S1 |
+| Arrivals & Departures with departures and the owner's own moves | Task 6, S1, S4 |
+| What may leave, and the owner's yes to it | Tasks 6, 7, S1 |
 | Off, ask, auto, and "Ask me before offloading" | Tasks 6, 9, S2 |
 | The AI's two rows and its message | Tasks 8, 9, S5 |
 | Activity | Task 8, S5, S6 |
 | The Files tab's NAS buttons | Task 10 |
 | The Trash, with Put Back and Delete Now | Tasks 5, 7, S9 |
-| His rules on buttons, hover, drag, wrapping names, the X on every dialog | Global Constraints, Tasks 3, 4 |
+| The owner's rules on buttons, hover, drag, wrapping names, the X on every dialog | Global Constraints, Tasks 3, 4 |

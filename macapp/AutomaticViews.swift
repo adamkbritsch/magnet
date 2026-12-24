@@ -57,7 +57,7 @@ struct FilesAutoStrip: View {
 
     private func needs(_ pane: AutoPane?) -> Int {
         switch pane {
-        case .departures: return nas.needsHim
+        case .departures: return nas.needsOwner
         case .activity: return model.attention.count + (nas.writing?.message.map { $0.seen == nil } == true ? 1 : 0)
         default: return 0
         }

@@ -84,7 +84,7 @@ struct TitleView: View {
         ForEach(facts, id: \.key) { fact in
             KeyRow(key: fact.key, width: 160, rule: fact == facts.first ? Theme.border : Ink.soft) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(fact.text).font(.system(size: 13)).foregroundStyle(fact.needsHim ? Theme.orange : Color.primary)
+                    Text(fact.text).font(.system(size: 13)).foregroundStyle(fact.needsOwner ? Theme.orange : Color.primary)
                     if !fact.note.isEmpty { Text(fact.note).font(.system(size: 11.5)).foregroundStyle(Ink.dim) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +149,7 @@ struct TrashDialog: View {
             }
             .padding(.top, 7)
         }
-        // Still open with another question: something changed since the one he said yes to.
+        // Still open with another question: something changed since the one the owner said yes to.
         .onChange(of: plan.questions) { again = true }
     }
 
@@ -161,7 +161,7 @@ struct TrashDialog: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.title).font(.system(size: 13, weight: .semibold))
                         if !one {
-                            if NasWords.kept(t) { Text(NasWords.keptByHim).font(.system(size: 11.5)).foregroundStyle(Ink.dim) }
+                            if NasWords.kept(t) { Text(NasWords.keptByOwner).font(.system(size: 11.5)).foregroundStyle(Ink.dim) }
                             minds(i)
                         }
                     }

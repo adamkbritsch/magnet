@@ -5,11 +5,11 @@ struct Fact: Equatable {
     let key: String
     let text: String
     let note: String
-    let needsHim: Bool
+    let needsOwner: Bool
     var levers: [Lever]
 
-    init(_ key: String, _ text: String, _ note: String, needsHim: Bool = false, levers: [Lever] = []) {
-        (self.key, self.text, self.note, self.needsHim, self.levers) = (key, text, note, needsHim, levers)
+    init(_ key: String, _ text: String, _ note: String, needsOwner: Bool = false, levers: [Lever] = []) {
+        (self.key, self.text, self.note, self.needsOwner, self.levers) = (key, text, note, needsOwner, levers)
     }
 }
 
@@ -46,7 +46,7 @@ extension NasWords {
             ?? stays(p, stage: stage, now: now, calendar: calendar)
         var facts = [state, space(t), Fact("Files", "Named and described", "", levers: [.again])]
         if followed { facts.append(Fact("Episodes", "New ones come in as they air", "", levers: [.episodes])) }
-        if let trash, state.key != "Leaves" || state.needsHim {
+        if let trash, state.key != "Leaves" || state.needsOwner {
             facts.append(!trash.off.isEmpty ? Fact("Trash", trashShut, sentences(trash.off))
                 : Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days", levers: [.trash]))
         }
@@ -55,16 +55,16 @@ extension NasWords {
 
     /// What its line of the week's list says; nil when that line is over.
     private static func leaves(_ t: NasTitle, _ line: NasLine, stage: String, now: Date, calendar: Calendar) -> Fact? {
-        // What the NAS said since is shown before his yes: a new rule that speaks against it, or other files.
+        // What the NAS said since is shown before the owner's yes: a new rule that speaks against it, or other files.
         let why = sentences(line.why, line.said), levers = levers(line, stays: t.stays)
         switch line.state {
-        case "asked": return Fact("Stays", "Can it leave?", sentences(why, "Without your yes it stays"), needsHim: true, levers: levers)
+        case "asked": return Fact("Stays", "Can it leave?", sentences(why, "Without your yes it stays"), needsOwner: true, levers: levers)
         case "moving", "agreed", "going": return Fact("Leaves", "Now", why, levers: levers)
         case "listed":
-            guard stage == "auto", !t.stays, line.due > 0 else { return Fact("Leaves", "When you say yes", why, needsHim: true, levers: levers) }
+            guard stage == "auto", !t.stays, line.due > 0 else { return Fact("Leaves", "When you say yes", why, needsOwner: true, levers: levers) }
             let due = Date(timeIntervalSince1970: line.due), today = calendar.startOfDay(for: due) <= calendar.startOfDay(for: now)
             return Fact("Leaves", today ? "Today" : weekday(at: line.due, calendar: calendar) + ", " + day(due, now: now, calendar: calendar), why,
-                        needsHim: true, levers: levers)
+                        needsOwner: true, levers: levers)
         default: return nil
         }
     }
@@ -116,7 +116,7 @@ extension NasWords {
 
     // MARK: The Trash's question
 
-    static let keptByHim = "You keep this one."
+    static let keptByOwner = "You keep this one."
     static let trashShut = "Nothing can go into the Trash now"
 
     /// Nothing automatic lets it go, and it isn't on its way to Visiting either.
@@ -129,10 +129,10 @@ extension NasWords {
     static func trashWhat(_ titles: [NasTitle]) -> String {
         let then = "files stay in the Trash for 30 days, then they\u{2019}re deleted for good."
         guard titles.count == 1 else { return "They leave Plex right away. Their " + then }
-        return (kept(titles[0]) ? keptByHim + " " : "") + "It leaves Plex right away. Its " + then
+        return (kept(titles[0]) ? keptByOwner + " " : "") + "It leaves Plex right away. Its " + then
     }
 
-    /// Over a question that took the place of the one he said yes to.
+    /// Over a question that took the place of the one the owner said yes to.
     static func askedAgain(_ titles: [NasTitle]) -> String {
         "\(titles.count == 1 ? "Its" : "Their") files changed just now, so here is the question again."
     }

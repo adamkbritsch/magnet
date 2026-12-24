@@ -39,11 +39,11 @@ import SwiftUI
     let moved = page(visiting(NasKeep(why: "moved", until: "2027-01-22")))
     check("what stays", facts(staying, line: nil, stage: "ask").first == Fact("Stays", "For good", "Nothing automatic takes it out", levers: [.stopKeeping]))
     check("one made here", facts(made, line: nil, stage: "ask").first == Fact("Stays", "For good", "You made this one, so it always stays", levers: []))
-    check("one he moved himself", facts(moved, line: nil, stage: "ask").first == Fact("Visiting", "Until January 22 or longer", "You moved it here yourself", levers: [.keep]))
+    check("one the owner moved", facts(moved, line: nil, stage: "ask").first == Fact("Visiting", "Until January 22 or longer", "You moved it here yourself", levers: [.keep]))
     check("one that visits", facts(page(visiting(since: epoch("2026-12-21"))), line: nil, stage: "auto").first
           == Fact("Visiting", "Since December 21", "It can leave when Magnet needs the room", levers: [.keep]))
     check("while nothing leaves by itself", facts(page(visiting()), line: nil, stage: "ask").first == Fact("Visiting", "For now", "It only leaves when you say yes", levers: [.keep]))
-    check("one he is watching", facts(page(visiting(NasKeep(why: "watching", until: "2027-04-29"))), line: nil, stage: "auto").first
+    check("one the owner is watching", facts(page(visiting(NasKeep(why: "watching", until: "2027-04-29"))), line: nil, stage: "auto").first
           == Fact("Stays", "Until April 29, 2027", "You\u{2019}re still watching it", levers: [.keep]))
     check("one kept with no end", facts(page(visiting(NasKeep(why: "kept", until: ""))), line: nil, stage: "auto").first
           == Fact("Stays", "For good", "Nothing automatic takes it out", levers: [.stopKeeping]))
@@ -54,7 +54,7 @@ import SwiftUI
           == Fact("Stays", "For good", "Nothing automatic takes it out. It can\u{2019}t move to Visiting: it lies in more than one folder", levers: []))
     check("nor one that can't move to Staying", facts(page(visiting(), move: NasWay(to: "library", why: two)), line: nil, stage: "auto").first
           == Fact("Visiting", "For now", "It can leave when Magnet needs the room. It can\u{2019}t move to Staying: it lies in more than one folder", levers: []))
-    check("a NAS that moves nothing offers no move out of his folder", facts(page(movie, move: nil), line: nil, stage: "ask").first
+    check("a NAS that moves nothing offers no move out of the owner's folder", facts(page(movie, move: nil), line: nil, stage: "ask").first
           == Fact("Stays", "For good", "Nothing automatic takes it out", levers: []))
     check("but Keep needs no move", facts(page(visiting(), move: nil), line: nil, stage: "ask").first?.levers == [.keep])
     let queued = Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22"))
@@ -64,14 +64,14 @@ import SwiftUI
 
     // On the week's list.
     let finished = page(visiting()), listed = Made.line(1, of: finished.title)
-    check("one that waits for his yes", facts(finished, line: listed, stage: "ask").first == Fact("Leaves", "When you say yes", "You finished it in March", needsHim: true, levers: [.keep]))
+    check("one that waits for the owner's yes", facts(finished, line: listed, stage: "ask").first == Fact("Leaves", "When you say yes", "You finished it in March", needsOwner: true, levers: [.keep]))
     check("one that leaves by itself", facts(finished, line: Made.line(1, of: finished.title, due: epoch("2026-12-27")), stage: "auto").first
-          == Fact("Leaves", "Sunday, December 27", "You finished it in March", needsHim: true, levers: [.keep]))
+          == Fact("Leaves", "Sunday, December 27", "You finished it in March", needsOwner: true, levers: [.keep]))
     check("on the day itself", facts(finished, line: Made.line(1, of: finished.title, due: epoch("2026-12-23", hour: 20)), stage: "auto").first?.text == "Today")
     check("one that stays never leaves by itself", facts(staying, line: Made.line(1, of: movie, due: epoch("2026-12-27")), stage: "auto").first?.text == "When you say yes")
     check("a question about one that stays", facts(staying, line: Made.line(1, of: movie, state: "asked", side: "ask", why: "Nobody has played it for two years"), stage: "ask").first
-          == Fact("Stays", "Can it leave?", "Nobody has played it for two years. Without your yes it stays", needsHim: true, levers: [.letGo, .keepIt]))
-    check("what the NAS said about it since is there too, before his yes", facts(finished, line: Made.line(1, of: finished.title, said: "its files changed, so look at them again"), stage: "ask").first?.note
+          == Fact("Stays", "Can it leave?", "Nobody has played it for two years. Without your yes it stays", needsOwner: true, levers: [.letGo, .keepIt]))
+    check("what the NAS said about it since is there too, before the owner's yes", facts(finished, line: Made.line(1, of: finished.title, said: "its files changed, so look at them again"), stage: "ask").first?.note
           == "You finished it in March. Its files changed, so look at them again")
     let leaving = facts(finished, line: Made.line(1, of: finished.title, state: "agreed"), stage: "ask", trash: Fake().trashNow)
     check("agreed, not begun", leaving.first == Fact("Leaves", "Now", "You finished it in March", levers: [.stop]) && !leaving.contains { $0.key == "Trash" })
@@ -103,7 +103,7 @@ import SwiftUI
     let question = NasQuestion.ask(confirm: "one", bytes: 43, warnings: ["This is your own upscale. Once it's deleted, it has to be made again."])
     check("one in two folders", minds(inTwoFolders, question).first == "It\u{2019}s in 2 folders, and every copy goes.")
     check("then what the NAS warns of", minds(inTwoFolders, question).last == question.warnings?.last && minds(inTwoFolders, question).count == 2)
-    check("one he is watching, first", minds(visiting(NasKeep(why: "watching", until: "2027-04-29")), question).first == "You\u{2019}re still watching it.")
+    check("one the owner is watching, first", minds(visiting(NasKeep(why: "watching", until: "2027-04-29")), question).first == "You\u{2019}re still watching it.")
     check("an ordinary one", minds(movie, .ask(confirm: "one", bytes: 43)).isEmpty)
     func asks(_ titles: [NasTitle]) -> [String] {
         let texts = [NasWords.trashAsk(titles), NasWords.trashWhat(titles), NasWords.askedAgain(titles)]
@@ -116,7 +116,7 @@ import SwiftUI
     check("one on its way to Visiting isn't kept", asks([queued])[1].hasPrefix("It leaves Plex right away."))
     check("about several", Array(asks([movie, visiting(), series.title]).prefix(2)) == ["Move these 3 titles to the Trash?",
           "They leave Plex right away. Their files stay in the Trash for 30 days, then they\u{2019}re deleted for good."])
-    allTexts += [NasWords.keptByHim, NasWords.trashShut]
+    allTexts += [NasWords.keptByOwner, NasWords.trashShut]
 
     // The show the app follows.
     func followed(_ title: String, _ year: Int?, _ path: String?) -> AutoShow {

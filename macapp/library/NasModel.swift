@@ -70,7 +70,7 @@ final class NasModel: ObservableObject {
     }
 
     /// How many titles wait for the owner's word. Without the Trash nothing can leave, so nothing waits.
-    var needsHim: Int {
+    var needsOwner: Int {
         guard canLeave, let week else { return 0 }
         return week.asked.filter { $0.state == "asked" }.count + week.leaving.filter { line in
             line.state == "listed" && NasWords.holds(line, stage: week.stage) && (week.stage != "auto" || line.by == "you" || title(in: line.folder)?.stays == true)
@@ -248,7 +248,7 @@ final class NasModel: ObservableObject {
         }
     }
 
-    /// Closes the dialog his yes was for, or puts the next question in its place; not another that opened since.
+    /// Closes the dialog the owner's yes was for, or puts the next question in its place; not another that opened since.
     private func finish(_ asked: NasAsk, _ next: NasAsk?) {
         if asking == asked { asking = next }
     }

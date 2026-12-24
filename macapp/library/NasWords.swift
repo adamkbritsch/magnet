@@ -3,9 +3,9 @@ import Foundation
 /// The line under a title, and whether it is one that needs the owner (then it is orange).
 struct Mark: Equatable {
     let text: String
-    let needsHim: Bool
+    let needsOwner: Bool
 
-    init(text: String, needsHim: Bool = false) { (self.text, self.needsHim) = (text, needsHim) }
+    init(text: String, needsOwner: Bool = false) { (self.text, self.needsOwner) = (text, needsOwner) }
 }
 
 /// Every line of text on the pages about the NAS that depends on a state. Nothing here says that a title
@@ -67,14 +67,14 @@ enum NasWords {
     static func mark(_ t: NasTitle, line: NasLine?, stage: String, now: Date = Date(), calendar: Calendar = .current) -> Mark {
         if let line, holds(line, stage: stage) {
             switch line.state {
-            case "asked": return Mark(text: "Can it leave?", needsHim: true)
+            case "asked": return Mark(text: "Can it leave?", needsOwner: true)
             case "moving", "agreed", "going": return Mark(text: "Leaving now")
             case "listed":
-                guard stage == "auto", !t.stays, line.due > 0 else { return Mark(text: "Ready to leave", needsHim: true) }
+                guard stage == "auto", !t.stays, line.due > 0 else { return Mark(text: "Ready to leave", needsOwner: true) }
                 let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
                                                    to: calendar.startOfDay(for: Date(timeIntervalSince1970: line.due))).day ?? 0
                 return Mark(text: days <= 0 ? "Leaves today" : "Leaves on " + (days < 7 ? weekday(at: line.due, calendar: calendar)
-                                                                              : day(at: line.due, now: now, calendar: calendar)), needsHim: true)
+                                                                              : day(at: line.due, now: now, calendar: calendar)), needsOwner: true)
             default: break
             }
         }
