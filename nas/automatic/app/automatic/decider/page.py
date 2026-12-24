@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CELL, OWN_LINE = 120, 500
+CELL, OWN_LINE, OWN_LINES = 120, 500, 40
 OLD_DAYS = 60
 APOSTROPHES = dict.fromkeys(map(ord, "’‘ʼʻ´`′"))         # None: left out
 GENRES = 3
@@ -293,8 +293,45 @@ def versions(files):
     return {name: hashlib.sha256(text.encode()).hexdigest()[:12] for name, text in files.items()}
 
 
+# ---- the owner's own lines ----
+OWN = re.compile(r"^- (.+(?:\n[ \t]+\S.*)*)\n?", re.M)        # one of words.md, with the indented lines under it
+
+
 def own_words(private_dir, day=None):
-    """The owner's own lines: each "- " in words.md, with the indented lines under it. day: only what they had said by that past day;
-    a line that doesn't begin with its date may be newer."""
-    lines = [one_line(line, OWN_LINE) for line in re.findall(r"^- (.+(?:\n[ \t]+\S.*)*)", _private(private_dir, "words.md"), re.M)]
-    return [line for line in lines if day is None or re.match(r"\d{4}-\d\d-\d\d\b", line) and line[:10] <= day.isoformat()]
+    """The owner's own lines: each "- " in words.md, the newest first and those without a date last. day: only what they had said by
+    that past day; a line that doesn't begin with its date may be newer."""
+    lines = [one_line(line, OWN_LINE) for line in OWN.findall(_private(private_dir, "words.md"))]
+    dated = [(line[:10] if re.match(r"\d{4}-\d\d-\d\d\b", line) else "", line) for line in lines]
+    return [line for on, line in sorted(dated, key=lambda one: one[0], reverse=True) if day is None or "" < on <= day.isoformat()]
+
+
+def own_typed(line):
+    """One of these lines as the owner typed it: without its date, and on one line."""
+    return " ".join(part.strip() for part in re.sub(r"^\d{4}-\d\d-\d\d(:\s*|\s+)(?=\S)", "", line).splitlines()).strip()
+
+
+def own_shown(words):
+    """The owner's lines in the text of words.md, as they typed them."""
+    return [line for line in map(own_typed, OWN.findall(words)) if line]
+
+
+def own_changed(words, typed, today):
+    """The text of words.md with the lines of typed in place of the ones it has. A line that is there already stays as it stands, with
+    its date; any other gets today's. What is no line of the owner's stays too: what stood above their first line above them all, the
+    rest below. ValueError for more than the AI's page would take."""
+    there, lines = {}, []
+    for line in OWN.findall(words):
+        there.setdefault(own_typed(line), []).append(line)
+    for n, one in enumerate(map(str.strip, typed.splitlines()), 1):
+        if one_line(one):
+            line = there[one].pop(0) if there.get(one) else f"{today} {one}"
+            if len(one_line(line, len(line))) > OWN_LINE:
+                raise ValueError(f"line {n} is too long: a line has {OWN_LINE - len(f'{today} ')} characters at most")
+            lines.append(line)
+    if len(lines) > OWN_LINES:
+        raise ValueError(f"there are {len(lines)} lines, and {OWN_LINES} is the most")
+    if list(map(own_typed, lines)) == own_shown(words):
+        return words
+    first = OWN.search(words)
+    above, rest = (words[:first.start()], OWN.sub("", words[first.start():])) if first else (words, "")
+    return above + "\n" * (above[-1:] not in ("", "\n")) + "".join(f"- {line}\n" for line in lines) + rest

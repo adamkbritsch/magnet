@@ -579,6 +579,110 @@ class TheKey(Service):
         self.nowhere()
 
 
+class TheWords(Service):
+    """The owner's own lines, typed in the app. The clock says 2027-04-20 in Berlin, and no AI is connected."""
+    HAND = ('# Mine\n\nabout me\n- 2027-04-02: "more ships"\n- 2027-03-01: and no\n  westerns\n\n  an indented note\n# Later\n- comedies  when it rains\n- 2027-02-01\n\nthe end\n')
+
+    def setUp(self):
+        super().setUp()
+        self.api.log = self.lines.append
+        self.path = os.path.join(self.tmp, "words.md")
+
+    def by_hand(self, text):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def file(self):
+        with open(self.path, encoding="utf-8") as f:
+            return f.read()
+
+    def text(self):
+        status, got = self.call("GET", "/v1/decider/words")
+        self.assertEqual((status, list(got)), (200, ["text"]))
+        return got["text"]
+
+    def type(self, text):
+        return self.call("PUT", "/v1/decider/words", {"text": text})
+
+    def test_each_line_gets_its_day_and_keeps_it(self):
+        self.assertEqual(self.text(), "")
+        self.assertEqual(self.type("more ships\n\n  no westerns \r\n"), (200, {"text": "more ships\nno westerns"}))
+        self.assertEqual(self.file(), "- 2027-04-20 more ships\n- 2027-04-20 no westerns\n")
+        self.now = datetime(2027, 4, 21, 22, 30, tzinfo=timezone.utc).timestamp()       # the 22nd there
+        self.assertEqual(self.type("no westerns at all\nmore ships\nmore ships")[1]["text"], "no westerns at all\nmore ships\nmore ships")
+        self.assertEqual(self.file(), "- 2027-04-22 no westerns at all\n- 2027-04-20 more ships\n- 2027-04-22 more ships\n")
+        self.assertEqual(self.decider.viewer()[0], ["2027-04-22 no westerns at all", "2027-04-22 more ships", "2027-04-20 more ships"])
+        self.assertEqual((self.type("")[1]["text"], self.file()), ("", ""))
+
+    def test_a_line_comes_back_as_it_was_typed(self):
+        lines = ["# not a heading", "- a dash", "-", "2027-01-01 a day of its own", "2027-01-01: another", "2027-01-01", ": a colon", "two  spaces | a pipe", "caf\u00e9 \U0001f6a2"]
+        for _ in range(2):
+            self.assertEqual(self.type("\n".join(lines)), (200, {"text": "\n".join(lines)}))
+            self.assertEqual(self.text(), "\n".join(lines))
+        self.assertEqual(self.file(), "".join(f"- 2027-04-20 {line}\n" for line in lines))
+
+    def test_a_file_made_by_hand_is_shown_whole_line_by_line(self):
+        self.by_hand(self.HAND)
+        self.assertEqual(self.text(), '"more ships"\nand no westerns\ncomedies  when it rains\n2027-02-01')
+        self.type(self.text())
+        self.assertEqual(self.file(), self.HAND, "nothing was changed")
+
+    def test_a_change_keeps_whatever_else_is_in_the_file(self):
+        self.by_hand(self.HAND)
+        self.type('and no westerns\nno jokes\ncomedies  when it rains\n"more ships"')
+        self.assertEqual(self.file(), '# Mine\n\nabout me\n- 2027-03-01: and no\n  westerns\n- 2027-04-20 no jokes\n- comedies  when it rains\n- 2027-04-02: "more ships"\n\n'
+                                      '  an indented note\n# Later\n\nthe end\n')
+        self.type("")
+        self.assertEqual((self.file(), self.text()), ("# Mine\n\nabout me\n\n  an indented note\n# Later\n\nthe end\n", ""))
+        self.by_hand("# Mine")
+        self.type("ships")
+        self.assertEqual(self.file(), "# Mine\n- 2027-04-20 ships\n")
+
+    def test_too_much_is_refused_and_never_cut(self):
+        most = "x" * 489
+        self.assertEqual(self.type(most)[0], 200)
+        self.assertEqual(self.decider.viewer()[0], ["2027-04-20 " + most])
+        self.assertEqual(self.type("ships\n\n" + most + "x"), (400, {"error": "line 3 is too long: a line has 489 characters at most"}))
+        self.assertEqual(self.type("\n".join(["ships"] * 41)), (400, {"error": "there are 41 lines, and 40 is the most"}))
+        self.assertEqual(self.text(), most)
+        self.assertEqual(self.type("\n".join(["ships"] * 40))[0], 200)
+        for body in ({}, [], {"text": None}, {"text": ["ships"]}):
+            self.assertEqual(self.call("PUT", "/v1/decider/words", body), (400, {"error": "your lines are sent as text"}), body)
+
+    def test_the_file_is_put_in_place_whole(self):
+        self.decider.private = os.path.join(self.tmp, "decider")
+        self.path = os.path.join(self.decider.private, "words.md")
+        for umask in (0o002, 0o077):
+            old = os.umask(umask)
+            try:
+                self.assertEqual(self.type(f"ships {umask}")[0], 200)
+            finally:
+                os.umask(old)
+            self.assertEqual((stat.S_IMODE(os.stat(self.path).st_mode), os.listdir(self.decider.private)), (0o640, ["words.md"]))
+        before = self.file()
+        with mock.patch("os.replace", side_effect=OSError("no")):
+            self.assertEqual(self.type("jokes"), (409, {"error": "words.md can't be written"}))
+        self.assertEqual((self.file(), os.listdir(self.decider.private)), (before, ["words.md"]))
+
+    def test_a_file_that_cannot_be_read_is_not_an_empty_one(self):
+        for broken in (b"- 2027-04-02: caf\xe9\n", None):
+            if broken:
+                with open(self.path, "wb") as f:
+                    f.write(broken)
+            else:
+                os.remove(self.path)
+                os.mkdir(self.path)
+            for got in (self.call("GET", "/v1/decider/words"), self.type("ships")):
+                self.assertEqual(got, (409, {"error": "words.md can't be read"}))
+
+    def test_what_was_typed_is_in_no_log_and_no_event(self):
+        self.type("a secret taste")
+        self.type("a secret taste\n" + "secret" * 100)
+        self.type("a secret taste")
+        self.assertEqual(self.lines, ["decider: the owner's own lines were changed"])
+        self.assertNotIn("secret", json.dumps(self.store.events(500)))
+
+
 class RowsNow(Service):
     def test_the_owner_can_start_it(self):
         started = []

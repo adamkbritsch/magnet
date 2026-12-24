@@ -223,6 +223,11 @@ class TheGuides(unittest.TestCase):
                          "a line without a date may be newer")
         self.assertEqual(len(page.own_words(self.private)), 4)
 
+    def test_their_newest_line_comes_first_wherever_it_stands(self):
+        """viewer.md says so to the AI, and in the app a new line is typed below the others."""
+        self.write("words.md", "- 2027-09-01: no westerns\n- comedies\n- 2027-10-02 more westerns\n- 2027-09-01: ships\n")
+        self.assertEqual(page.own_words(self.private), ["2027-10-02 more westerns", "2027-09-01: no westerns", "2027-09-01: ships", "comedies"])
+
     def test_each_guide_is_one_page(self):
         names = sorted(os.listdir(GUIDES))
         self.assertGreaterEqual(len(names), 5)

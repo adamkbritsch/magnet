@@ -1401,6 +1401,8 @@ def make_handler(api):
                         if not over_tailnet(self.headers.get("Host"), self.headers.get("X-Forwarded-Proto")):
                             return self._json(409, {"error": "The key can only be sent over Tailscale."})
                         return self._json(200, d.set_key(body))
+                    if path == "/v1/decider/words" and method in ("GET", "PUT"):
+                        return self._json(200, d.words() if method == "GET" else d.set_words(body))
                     if path == "/v1/decider/disconnect" and method == "POST":
                         return self._json(200, d.disconnect())
                     if path == "/v1/decider/test" and method == "POST":
