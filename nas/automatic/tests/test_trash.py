@@ -432,6 +432,42 @@ class CalledOff(Base):
         self.assertEqual(self.item()["state"], "moving")
 
 
+class TwoOfOneName(Base):
+    """Folders of one name are one title, unless their .nfo files say that they are two."""
+
+    def warnings(self, *docs):
+        twin = f"{AUTO}/Quiet Harbor (2019)"
+        self.put(f"{twin}/b.mkv")
+        with mock.patch.object(self.trash, "read", dict(zip((SHOW, twin), docs)).get):
+            return self.ask()[1]["warnings"]
+
+    def test_two_different_ones_are_told(self):
+        self.assertEqual(self.warnings(SimpleNamespace(title="Quiet Harbor", year=2019), SimpleNamespace(title="Quiet Harbor", year=1996)),
+                         ["Two different titles have folders of this name: Quiet Harbor (2019) in TV-Shows on Disk2, and Quiet Harbor (1996) in tv-automated on Disk2. A yes is to both."])
+        self.assertEqual(self.warnings(SimpleNamespace(title="Quiet Harbor", year=None), SimpleNamespace(title="Old Harbour", year=None)),
+                         ["Two different titles have folders of this name: Quiet Harbor in TV-Shows on Disk2, and Old Harbour in tv-automated on Disk2. A yes is to both."])
+
+    def test_the_same_one_or_one_that_nobody_knows(self):
+        one = SimpleNamespace(title="Quiet Harbor", year=2019)
+        for docs in ((one, one), (one, None), (None, None), (one, SimpleNamespace(title="", year=None))):
+            self.assertEqual(self.warnings(*docs), [])
+
+
+class ItsNfo(Base):
+    def test_it_may_be_written_to_between_the_question_and_the_yes(self):
+        plan = self.ask()[1]
+        self.put(f"{SHOW}/tvshow.nfo", "a new line")
+        self.assertEqual(self.ask(confirm=plan["confirm"])[0], 202)
+        plan = self.ask(FILM)[1]
+        self.put(f"{FILM}/more.nfo", "no title's own")
+        self.assertEqual(self.ask(FILM, confirm=plan["confirm"])[1]["state"], "ask")
+
+    def test_another_file_of_the_same_size_is_another_file(self):
+        plan = self.ask(FILM)[1]
+        os.utime(self.disk(f"{FILM}/Quiet Bay (2015).mkv"), (5, 5))
+        self.assertEqual(self.ask(FILM, confirm=plan["confirm"])[1]["state"], "ask")
+
+
 class OnTheDisk(Base):
     """When the mover no longer knows a move, or a folder is gone, the disk says what became of it."""
     PLACE = f"{BIN}/Quiet Harbor (2019) #1"

@@ -25,6 +25,7 @@ from .choose import AGAIN, WEEK
 from .facts import NotKnown
 from .service import Conflict
 from .stays import DAY, HIS, LONGER, MOVED, NO, sundays, why
+from .trashed import same_files
 
 WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
 LOOK_KEY, STAGE_KEY = "decider.week_ticked", "decider.week_stage"
@@ -105,7 +106,7 @@ class Week:
 
     def holds(self):
         """{volume: bytes} in the Trash, which fill it until they are deleted there. What leaving() names isn't among them."""
-        return self.offload.holds({r["folder"] for r in self._open()})
+        return self.offload.holds({r["folder"] for r in self._open() if r["state"] != "asked"})
 
     def planned(self):
         """Bytes of the AI's own ideas on the list since a week ago: the next ones have what is left of the week's limit."""
@@ -262,7 +263,7 @@ class Week:
             raise Conflict("nothing leaves while the AI is off or only tries things out")
         if row["state"] != _begins(row["side"]):
             raise Conflict(_not_now(row))
-        if files != json.loads(row["files"]):
+        if not same_files(files, json.loads(row["files"])):
             raise Conflict("this yes is to other files than the list has")
         known = self._known()
         with self._lock:
@@ -341,7 +342,7 @@ class Week:
         if got["state"] == "refused":
             return self._end(row, "refused", "; ".join(got["why"]))
         moved = t.folder != row["folder"] and row["state"] != "moving"
-        if moved or _inside(got["files"], t.folder) != _inside(json.loads(row["files"]), row["folder"]):
+        if moved or not same_files(_inside(got["files"], t.folder), _inside(json.loads(row["files"]), row["folder"])):
             said = "it moved, so look at its files again" if moved else "its files changed, so look at them again"
             return self._anew(row, "; ".join([said, *got["why"]]), got, folder=t.folder, units=len(t.units))
         # Saved first: after a restart tick() asks once more.
@@ -538,7 +539,7 @@ def _begins(side):
 
 
 def _inside(files, folder):
-    return [(f["path"].removeprefix(folder), f["size"]) for f in files]
+    return [{**f, "path": f["path"].removeprefix(folder)} for f in files]
 
 
 def _not_now(row):

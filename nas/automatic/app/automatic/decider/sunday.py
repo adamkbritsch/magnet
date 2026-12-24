@@ -123,7 +123,8 @@ class ChooseJob:
             if not volume:
                 raise ValueError("there is no such volume")
             if not volume.must_leave:
-                return "there is room on it"
+                now = nearly_full([v for v in self.goals.volumes() if v.path == path])
+                return f"{(volume.free - now[0].free) / GB:,.0f} GB of it is in the Trash: delete it there to make room now" if now else "there is room on it"
         if why := self.ready():
             return why
         if not self._busy.acquire(blocking=False):

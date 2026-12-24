@@ -1,4 +1,5 @@
 """The week's yes on its way into the Trash, with real folders, the real Trash and the real remover (made-up titles)."""
+import json
 import os
 import shutil
 import unittest
@@ -87,11 +88,15 @@ class Base(TrashBase):
 
 
 class APlan(Base):
+    def changed(self, relay):
+        return int(os.stat(self.disk(relay)).st_mtime)
+
     def test_exactly_the_files_that_would_go(self):
         self.put(f"{BAY}/@eaDir/a.jpg")
         self.put(f"{BAY}/.DS_Store")
         self.assertEqual(self.door.ask({"folder": BAY}), {"folder": BAY, "title": "Quiet Bay (2019)", "state": "plan", "why": [], "files": [
-            {"path": f"{BAY}/Subs/a.en.srt", "size": 1}, {"path": f"{BAY}/a.mkv", "size": 9}]})
+            {"path": f"{BAY}/Subs/a.en.srt", "size": 1, "mtime": self.changed(f"{BAY}/Subs/a.en.srt")},
+            {"path": f"{BAY}/a.mkv", "size": 9, "mtime": self.changed(f"{BAY}/a.mkv")}]})
         self.nothing_moved()
 
     def test_the_files_of_every_folder_it_has(self):
@@ -271,7 +276,8 @@ class Rows(Base):
         self.assertEqual(self.rows(), [(BAY, "running", []), (TWIN, "running", [])])
         self.mover.jobs[2].update(state="refused", error="there is no room")
         self.minute()
-        self.assertEqual(self.rows(), [(BAY, "refused", ["there is no room"]), (TWIN, "refused", ["there is no room"])])
+        words = "what was in movies-automated on Disk1 is in the Trash until 13 April 2027; what is in movies-automated on Disk2 stayed: there is no room"
+        self.assertEqual(self.rows(), [(BAY, "refused", [words]), (TWIN, "refused", [words])])
 
     def test_items_from_before(self):
         self.send()
@@ -522,6 +528,142 @@ class WithTheWeek(Base):
         self.assertEqual(self.agree()["state"], "agreed")
         self.minute()
         self.assertEqual((self.row()["state"], self.item()["by"], self.item()["reason"]), ("gone", "you", ""))
+
+
+class Room(Base):
+    """Each title that leaves makes room once: in the list's own count, or as a part of the Trash."""
+
+    def held(self):
+        return self.week.holds()
+
+    def test_one_that_has_left_its_folder_before_its_move_is_over(self):
+        self.listed()
+        self.agree()
+        self.assertEqual(self.held(), {}, "Plex has it, and the list counts it")
+        os.makedirs(self.disk("/queue/Disk1/magnet-trash"))
+        os.rename(self.disk(BAY), self.disk("/queue/Disk1/magnet-trash/Quiet Bay (2019) #1"))
+        self.assertEqual(self.held(), {"/queue/Disk1": 11}, "Plex may not have it any more")
+
+    def test_one_he_sends_while_a_question_about_it_waits(self):
+        t = self.titles["plex://Quiet Bay"]
+        self.week.ask({"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []})
+        self.yes(BAY)
+        self.assertEqual((self.row()["state"], self.week.leaving(), self.held()), ("asked", set(), {"/queue/Disk1": 11}))
+
+    def test_one_in_two_folders(self):
+        """Plex's list has no folder for it then, so its size is counted nowhere else."""
+        self.listed()
+        self.put(f"{TWIN}/a.mkv", "xxx")
+        with self.assertRaises(Conflict):
+            self.agree()
+        self.agree()
+        self.assertEqual(self.held(), {"/queue/Disk1": 11, "/queue/Disk2": 3})
+
+    def test_only_what_leaves_by_itself(self):
+        self.put(f"{TWIN}/a.mkv", "xxx")
+        self.send()
+        self.mover.jobs[2].update(state="refused", error="a file is open")
+        self.minute()
+        self.assertEqual(([i["state"] for i in self.items()], self.held()), (["in", "not moved"], {"/queue/Disk1": 11}), "that one is not in the Trash")
+        item = self.trash._items[0]
+        item["state"] = "deleting"
+        self.assertEqual(self.held(), {"/queue/Disk1": 11})
+        self.trash._stop(item, "a.mkv is not as it was")
+        self.assertEqual(self.held(), {}, "nobody knows when that one goes")
+
+    def test_a_disk_that_gives_no_answer(self):
+        self.listed()
+        self.agree()
+        with mock.patch("os.lstat", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.held(), {"/queue/Disk1": 11}, "rather one title too few on the list")
+
+
+class AnotherFile(Base):
+    """A file of the same size is not the same file."""
+
+    def swap(self, relay=f"{BAY}/a.mkv"):
+        st = os.stat(self.disk(relay))
+        self.put(relay, "y" * st.st_size)
+        os.utime(self.disk(relay), (st.st_atime, st.st_mtime + 5))
+
+    def test_between_the_list_and_his_yes(self):
+        self.listed()
+        self.swap()
+        with self.assertRaisesRegex(Conflict, "its files changed"):
+            self.agree()
+        self.nothing_moved()
+        self.assertEqual(self.agree()["state"], "agreed", "now he has seen it")
+
+    def test_between_the_list_and_the_week(self):
+        self.stage = "auto"
+        self.listed()
+        self.swap()
+        self.minute(WEEK_S + 60)
+        self.nothing_moved()
+        self.assertEqual(self.said_of()[0], "listed")
+
+    def test_while_the_yes_waits(self):
+        self.listed()
+        self.agree()
+        self.swap()
+        self.week.tick()
+        self.assertEqual((self.said_of(), self.items()), (("off", "its files are other ones now"), []))
+
+    def test_his_nfo_may_change_all_the_while(self):
+        self.listed()
+        self.swap(f"{BAY}/movie.nfo")
+        self.assertEqual(self.agree()["state"], "agreed")
+
+    def test_a_line_or_an_app_that_does_not_know_the_time(self):
+        self.listed()
+        plain = [{"path": f["path"], "size": f["size"]} for f in self.row()["files"]]
+        for wrong in ([1], [{**plain[0], "size": 5}, *plain[1:]], plain[1:], [{**f, "mtime": 5} for f in plain]):
+            with self.assertRaisesRegex(Conflict, "other files than the list has"):
+                self.week.yes(self.row()["id"], wrong)
+        self.store.decider_week_set(self.row()["id"], files=json.dumps(plain))
+        self.assertEqual(self.week.yes(self.row()["id"], plain)["state"], "agreed")
+
+
+class Halves(Base):
+    """Two folders, of which one didn't go."""
+
+    def half(self):
+        self.put(f"{TWIN}/a.mkv", "xxx")
+        self.listed()
+        self.agree()
+        self.mover.jobs[2].update(state="refused", error=f"'{self.disk(TWIN)}/a.mkv' is open")
+        self.minute()
+
+    def test_the_line_and_the_trash_say_which(self):
+        self.half()
+        words = ("what was in movies-automated on Disk1 is in the Trash until 13 April 2027; what is in movies-automated on Disk2 stayed: a.mkv is open")
+        self.assertEqual(self.said_of(), ("refused", words))
+        self.assertEqual([(i["from"], i["state"], i["why"]) for i in self.trash.view()["items"]], [(BAY, "in", words), (TWIN, "not moved", words)])
+        self.assertTrue(self.there(TWIN))
+
+    def test_as_long_as_the_one_is_in_the_trash(self):
+        self.half()
+        self.minute(20 * DAY)
+        self.assertEqual([i["state"] for i in self.trash.view()["items"]], ["in", "not moved"])
+        self.minute(11 * DAY)
+        self.minute()
+        self.assertEqual((self.items(), self.there(TWIN)), ([], True))
+        self.assertEqual([e["message"] for e in self.store.events() if e["kind"] == "trash"][0], "Quiet Bay, movies-automated on Disk1: deleted for good")
+
+    def test_the_one_on_its_way_home(self):
+        self.half()
+        self.ask(self.items()[0]["folder"], "back")
+        self.assertRegex(self.trash.view()["items"][0]["why"], "^what was in movies-automated on Disk1 is on its way back; ")
+
+    def test_both_went_or_none(self):
+        self.put(f"{TWIN}/a.mkv", "xxx")
+        self.send()
+        self.minute()
+        self.assertEqual([i["why"] for i in self.trash.view()["items"]], ["", ""])
+        self.send(HARBOUR)
+        self.mover.ends("refused", "a file is open")
+        self.trash.tick()
+        self.assertEqual(self.trash.view()["items"][-1]["why"], "a file is open")
 
 
 class ComesHome(Base):
