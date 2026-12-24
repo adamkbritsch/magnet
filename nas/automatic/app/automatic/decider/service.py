@@ -15,7 +15,7 @@ from .check import fits, rows_check
 from .connect import CONNECTION, Connection, at_home, load, normal_address, save
 from .known import Known
 from .message import answers, merged
-from .page import columns, form_for, own_words, rows_page, system_text
+from .page import columns, form_for, own_changed, own_shown, own_words, rows_page, system_text
 from .styles import Fault
 from .taste import by_genre, counted, lately, mine
 
@@ -137,6 +137,48 @@ class Decider:
         now, day = (self.clock.clock(), None) if at is None else (at, datetime.fromtimestamp(at, self.clock.zone).date())
         plays, titles = self.played(at)
         return merged(own_words(self.private, day), answers(self.store, self.clock.zone, day)), counted(plays, titles, now), lately(plays, titles, now), by_genre(plays, titles)
+
+    def _words_file(self):
+        """Its text. One that can't be read is an error: taken for an empty one, the next change would throw it away."""
+        try:
+            with open(os.path.join(self.private, "words.md"), encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+        except (OSError, UnicodeDecodeError) as e:
+            raise Conflict("words.md can't be read") from e
+
+    def words(self):
+        """The owner's own lines about their taste, as they typed them."""
+        return {"text": "\n".join(own_shown(self._words_file()))}
+
+    def set_words(self, body):
+        """{"text"}: their lines from now on. Only that they changed is logged, never what they say."""
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str):
+            raise ValueError("your lines are sent as text")
+        with self._lock:
+            was = self._words_file()
+            words = own_changed(was, text, self.clock.now().date().isoformat())
+            if words != was:
+                self._write_words(words.encode())
+                self.log("decider: the owner's own lines were changed")
+        return self.words()
+
+    def _write_words(self, data):
+        """Whole or not at all."""
+        path = os.path.join(self.private, "words.md")
+        tmp = f"{path}.{secrets.token_hex(4)}"
+        try:
+            os.makedirs(self.private, 0o750, exist_ok=True)
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640), "wb") as f:
+                os.fchmod(f.fileno(), 0o640)        # whatever the umask is
+                f.write(data)
+            os.replace(tmp, path)
+        except OSError as e:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise Conflict("words.md can't be written") from e
 
     def order_now(self):
         """The two rows by the owner's hand. The night's own run comes all the same."""
