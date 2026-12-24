@@ -173,7 +173,7 @@ class Titles:
         plex = self.posters and (first["kind"], [i for _, x in group for i in x.ids], s.edition)
         poster, since = self.posters.of(*plex) if plex else ("", None)
         return {"id": folders[0], "folders": folders, "kind": first["kind"], "title": s.title, "year": s.year, "edition": s.edition,
-                "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None,
+                "home": _home(folders[0]), "volume": _volume(folders[0]), "size": sum(sizes) if sizes else None, "sizes": [x.size for _, x in group],
                 "made": any(x.made for _, x in group), "keep": keep and {"why": keep.reason, "until": keep.until},
                 "poster": poster, "since": since, "last": ((plex and self.posters.played(*plex)) or {}).get("last")}
 

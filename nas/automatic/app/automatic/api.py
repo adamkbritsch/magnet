@@ -20,6 +20,7 @@ import http.server
 import json
 import os
 import re
+import sys
 import threading
 import time
 import traceback
@@ -602,6 +603,7 @@ class API:
             name, sep, rest = message.partition(": ")
             out.append({"id": r["id"], "at": _iso(r["at"]), "kind": r["kind"], "hash": r["hash"] or None,
                         "message": message, "detail": rest if sep else message, "subject": name if sep else None,
+                        "folder": r["folder"] or None,
                         "seriesId": first.get("seriesId") if first else None,
                         "series": titles.get(first.get("seriesId")) if first else None,
                         "season": first.get("seasonNumber") if first else None,
@@ -1251,6 +1253,18 @@ class API:
         return {"ok": True}
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """An app that quits, or a Mac that falls asleep, leaves its connection in the middle. That is one line in the log."""
+    def __init__(self, address, handler, log=print):
+        self.log = log
+        super().__init__(address, handler)
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exception(), ConnectionError):
+            return self.log("api: an app hung up in the middle")
+        return super().handle_error(request, client_address)
+
+
 def make_handler(api):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1272,6 +1286,9 @@ def make_handler(api):
             if self.headers.get_all("Content-Length", ["0"] if self.command == "GET" else []) != ["0"] or "Transfer-Encoding" in self.headers:
                 self.close_connection = True
             return True
+
+        def _key_may_come(self):
+            return over_tailnet(self.headers.get("Host"), self.headers.get("X-Forwarded-Proto"))
 
         def _json(self, status, obj):
             body = json.dumps(obj, default=str).encode()
@@ -1411,11 +1428,11 @@ def make_handler(api):
                     if d is None:
                         return self._json(404, {"error": "no such endpoint"})
                     if path == "/v1/decider" and method == "GET":
-                        return self._json(200, d.status())
+                        return self._json(200, {**d.status(), "keys": self._key_may_come()})
                     if path == "/v1/decider/connection" and method == "PUT":
                         return self._json(200, d.connect(body))
                     if path == "/v1/decider/key" and method == "PUT":
-                        if not over_tailnet(self.headers.get("Host"), self.headers.get("X-Forwarded-Proto")):
+                        if not self._key_may_come():
                             return self._json(409, {"error": "The key can only be sent over Tailscale."})
                         return self._json(200, d.set_key(body))
                     if path == "/v1/decider/words" and method in ("GET", "PUT"):

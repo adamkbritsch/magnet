@@ -104,6 +104,16 @@ class Rows(Library):
         visits, own = self.add(f"{SHOWS}/{SHOW}", a_show(seasons=(2,))), self.add(f"/queue/Disk3/TV-Shows/{SHOW}", a_show(seasons=(1,)))
         self.assertEqual(self.got("id", "folders", "home", "volume", "size"), (own, [own, visits], "staying", "/queue/Disk3", 8 * GB))
 
+    def test_it_says_how_much_lies_in_each_folder(self):
+        two, one = self.add(f"{SHOWS}/{SHOW}", a_show(seasons=(1, 2))), self.add(f"/queue/Disk3/TV-Shows/{SHOW}", a_show(seasons=(3,)))
+        self.assertEqual(self.got("folders", "sizes"), ([one, two], [4 * GB, 8 * GB]))
+
+    def test_a_folder_whose_size_is_not_known_says_so_in_its_place(self):
+        folder = self.add(f"{FILMS}/{BAY}", a_film())
+        with open(self.paths.to_disk(f"{folder}/movie.nfo"), "w") as f:
+            f.write("<movie")
+        self.assertEqual(self.got("sizes", "size"), ([None], None))
+
     def test_a_folder_that_shares_an_id_with_two_others_makes_one_title_of_them(self):
         a, b, both = a_show(seasons=(1,)), a_show(seasons=(2,)), a_show(seasons=(3,))
         b.ids, both.ids = [UniqueId("imdb", "tt0000019")], [UniqueId("tvdb", "111"), UniqueId("imdb", "tt0000019")]
