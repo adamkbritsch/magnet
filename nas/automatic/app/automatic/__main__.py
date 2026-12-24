@@ -156,7 +156,8 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
             from .removals import Removals
             from .trash import Trash
             api.trash = Trash(store, paths, roots, api.library_move, Removals("/jobs", log=log),
-                              libraries=api.library_move.items.folders, streaming=api.streaming, log=log)
+                              libraries=api.library_move.items.folders, streaming=api.streaming, log=log,
+                              zone=owner_clock()[0].zone, read=ctx.read)
             threading.Thread(target=api.trash.run, name="trash", daemon=True).start()
     if trash_enabled() and not api.trash:
         log("trash: off: it needs LIBRARY_MOVE=true and Plex")
