@@ -54,11 +54,11 @@ class Keeping:
             job = self._of_it(folder)
             at, own = (job["at"], _own(job)) if job and job["at"] else lies
             going = _going(job)
-            if self.mover:
-                ends = [going["src"], going["dest"]] if going else []
-                if body["keep"] and self.mover.trashed([folder, at], ends):
+            if self.mover:                                  # the folder of an old page counts only while a move of it goes on
+                asked = [lies[0], at], [folder, *((going["src"], going["dest"]) if going else ())]
+                if body["keep"] and self.mover.trashed(*asked):
                     self._call_off(guid, at)
-                if said := self.mover.trashed([folder, at], ends):
+                if said := self.mover.trashed(*asked):
                     raise Conflict(said)
             try:
                 waits = (self._keep if body["keep"] else self._stop)(guid, title, at, own, going)
