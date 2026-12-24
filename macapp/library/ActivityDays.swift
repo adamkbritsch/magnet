@@ -38,60 +38,72 @@ enum ActivityFilter: String, CaseIterable {
 }
 
 enum ActivityDays {
+    /// The titles by how the NAS's lines name them, so that not every line is compared with every title.
+    private struct Names {
+        private var named: [String: NasTitle] = [:]
+
+        init(_ titles: [NasTitle]) {
+            for t in titles {
+                for name in [t.title, t.year.map { "\(t.title) (\($0))" }].compactMap({ $0 }) where named[name] == nil { named[name] = t }
+            }
+        }
+
+        subscript(_ name: String) -> NasTitle? { named[name] }
+    }
+
     // MARK: What happened
 
     /// `events`: the newest first, as the NAS gives them. So are the days and what is in them, but a story is told from its beginning.
     static func days(_ events: [AutoActivity], titles: [NasTitle], filter: ActivityFilter = .all, now: Date = Date(),
                      calendar: Calendar = .current) -> [(day: String, stories: [DayStory])] {
+        let names = Names(titles)
         var order: [Date] = [], keys: [Date: [String]] = [:], stories: [String: [AutoActivity]] = [:]
         for e in events {
             guard let date = e.date else { continue }
-            let day = calendar.startOfDay(for: date), key = "\(day.timeIntervalSince1970) \(about(e, titles))"
+            let day = calendar.startOfDay(for: date), key = "\(day.timeIntervalSince1970) \(about(e, names))"
             if keys[day] == nil { order.append(day) }
             if stories[key] == nil { keys[day, default: []].append(key) }
             stories[key, default: []].append(e)
         }
         return order.compactMap { day in
-            let shown = keys[day]!.filter { filter.takes(stories[$0]!) }.map { story($0, stories[$0]!, titles, calendar) }
+            let shown = keys[day]!.filter { filter.takes(stories[$0]!) }.map { story($0, stories[$0]!, names, calendar) }
             return shown.isEmpty ? nil : (self.day(day, now: now, calendar: calendar), shown)
         }
     }
 
     /// The episode or the title an event is about.
-    private static func about(_ e: AutoActivity, _ titles: [NasTitle]) -> String {
+    private static func about(_ e: AutoActivity, _ names: Names) -> String {
         if let show = e.seriesId, let season = e.season { return "s\(show)-\(season)-\(e.episode ?? 0)" }
-        return name(e.message, titles: titles)?.name ?? ""
+        return name(e.message, names)?.name ?? ""
     }
 
-    private static func story(_ id: String, _ events: [AutoActivity], _ titles: [NasTitle], _ calendar: Calendar) -> DayStory {
+    private static func story(_ id: String, _ events: [AutoActivity], _ names: Names, _ calendar: Calendar) -> DayStory {
         let e = events[0], episode = e.seriesId != nil && e.season != nil
-        let name = episode ? [e.series ?? "", e.code ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") : self.name(e.message, titles: titles)?.name
+        let name = episode ? [e.series ?? "", e.code ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") : self.name(e.message, names)?.name
         return DayStory(id: id, name: name ?? "Automatic", seriesId: episode ? e.seriesId : nil,
-                        titleID: episode ? nil : name.flatMap { known($0, titles) }?.id,
-                        lines: events.reversed().map { DayLine(time: time($0.date!, calendar), text: text($0, episode ? [] : titles)) })
+                        titleID: episode ? nil : name.flatMap { names[$0] }?.id,
+                        lines: events.reversed().map { DayLine(time: time($0.date!, calendar), text: text($0, episode ? Names([]) : names)) })
     }
 
-    private static func text(_ e: AutoActivity, _ titles: [NasTitle]) -> String {
+    private static func text(_ e: AutoActivity, _ names: Names) -> String {
         if e.kind == "transferred", !e.badges.isEmpty { return ([e.text] + e.badges.map(\.text)).joined(separator: ", ") }
         // The NAS cuts at the first colon, which may be one in the title. And of a move, e.text has only the reason.
-        guard let (name, rest) = name(e.message, titles: titles), name != e.subject || e.kind == "move" else { return e.text }
+        guard let (name, rest) = name(e.message, names), name != e.subject || e.kind == "move" else { return e.text }
         return rest.prefix(1).uppercased() + rest.dropFirst().replacingOccurrences(of: " -- ", with: ": ")
     }
 
     /// Whom a line of the NAS's is about, and the rest of it. A title may have a colon of its own, so the longest one
     /// that is known counts; without one it is what stands before the first colon.
-    static func name(_ message: String, titles: [NasTitle]) -> (name: String, rest: String)? {
+    static func name(_ message: String, titles: [NasTitle]) -> (name: String, rest: String)? { name(message, Names(titles)) }
+
+    private static func name(_ message: String, _ names: Names) -> (name: String, rest: String)? {
         var cuts: [Range<String.Index>] = [], from = message.startIndex
         while let cut = message.range(of: ": ", range: from..<message.endIndex) {
             cuts.append(cut)
             from = cut.upperBound
         }
-        guard let cut = cuts.last(where: { known(String(message[..<$0.lowerBound]), titles) != nil }) ?? cuts.first else { return nil }
+        guard let cut = cuts.last(where: { names[String(message[..<$0.lowerBound])] != nil }) ?? cuts.first else { return nil }
         return (String(message[..<cut.lowerBound]), String(message[cut.upperBound...]))
-    }
-
-    private static func known(_ name: String, _ titles: [NasTitle]) -> NasTitle? {
-        titles.first { t in name == t.title || t.year.map { name == "\(t.title) (\($0))" } == true }
     }
 
     // MARK: What runs next
