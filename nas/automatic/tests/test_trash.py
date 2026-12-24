@@ -468,6 +468,79 @@ class ItsNfo(Base):
         self.assertEqual(self.ask(FILM, confirm=plan["confirm"])[1]["state"], "ask")
 
 
+class DeleteNow(Base):
+    """It is for good, so he sees each file first, and his yes is to these files."""
+
+    def test_the_question_names_each_file(self):
+        folder = self.in_the_trash()
+        one, = self.ask(folder, "now")[1]["folders"]
+        self.assertEqual(one, {"folder": folder, "files": 3, "bytes": 301, "list": [
+            {"path": f"{folder}/Season 01/Quiet Harbor - S01E01.mkv", "size": 100}, {"path": f"{folder}/Season 01/Quiet Harbor - S01E02.mkv", "size": 200},
+            {"path": f"{folder}/tvshow.nfo", "size": 1}]})
+        self.assertIs(self.trash.view()["lists"], True, "by which the app knows that it does")
+        self.assertNotIn("list", self.ask(FILM)[1]["folders"][0], "only a delete's question has it")
+
+    def test_a_changed_file_gives_a_new_question(self):
+        folder = self.in_the_trash()
+        seen = {self.ask(folder, "now")[1]["confirm"]}
+        self.assertEqual({self.ask(folder, "now")[1]["confirm"]}, seen, "the same as long as nothing changes")
+        for n, change in enumerate((lambda: self.put(f"{folder}/a.srt"), lambda: self.put(f"{folder}/a.srt", "xx"), lambda: self.put(f"{folder}/tvshow.nfo", "more"),
+                                    lambda: os.rename(self.disk(f"{folder}/a.srt"), self.disk(f"{folder}/b.srt")), lambda: os.remove(self.disk(f"{folder}/b.srt"))), 2):
+            change()
+            seen.add(self.ask(folder, "now")[1]["confirm"])
+            self.assertEqual(len(seen), n)
+
+    def test_the_old_yes_deletes_nothing(self):
+        folder = self.in_the_trash()
+        plan = self.ask(folder, "now")[1]
+        self.put(f"{folder}/Season 01/new.mkv")
+        code, again = self.ask(folder, "now", confirm=plan["confirm"])
+        self.assertEqual((code, again["state"], [f["path"] for f in again["folders"][0]["list"]][2]), (200, "ask", f"{folder}/Season 01/new.mkv"))
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.item()["state"]), (True, "in"))
+        self.assertEqual(self.ask(folder, "now", confirm=again["confirm"])[0], 202)
+
+
+class OneAtATime(Base):
+    def test_nothing_happens_between_two_questions(self):
+        other = threading.Thread(target=self.trash.items)
+        with self.trash.asking():
+            other.start()
+            other.join(0.2)
+            self.assertTrue(other.is_alive(), "it waits for its turn")
+        other.join(5)
+        self.assertFalse(other.is_alive())
+
+    def test_put_back_in_the_moment_it_is_deleted(self):
+        """Whoever comes first: never both a way back and a delete."""
+        folder, got = self.in_the_trash(), []
+        self.yes(folder, "now")
+        back = threading.Thread(target=lambda: got.append(self.ask(folder, "back")[0]))
+
+        def looks():                                    # the last look before the delete takes its time
+            back.start()
+            back.join(0.2)
+            return False
+        with mock.patch.object(self.trash, "streaming", looks):
+            self.trash.tick()
+        back.join(5)
+        self.assertEqual((got, [to for _, to, _ in self.mover.asked]), ([409], ["trash"]))
+
+    def test_one_that_is_on_its_way_is_not_sent_twice(self):
+        plan = self.ask()[1]
+        self.ask(confirm=plan["confirm"])
+        self.assertEqual(self.ask(confirm=plan["confirm"]), (409, {"error": "it is on its way already"}))
+        self.assertEqual((len(self.items()), len(self.mover.asked)), (1, 1))
+
+    def test_one_that_did_not_go_and_is_sent_again_is_there_once(self):
+        self.yes()
+        self.mover.ends("refused", "a file is open")
+        self.trash.tick()
+        self.assertEqual(self.item()["state"], "not moved")
+        self.yes()
+        self.assertEqual(self.item()["state"], "moving")
+
+
 class OnTheDisk(Base):
     """When the mover no longer knows a move, or a folder is gone, the disk says what became of it."""
     PLACE = f"{BIN}/Quiet Harbor (2019) #1"
@@ -1414,7 +1487,7 @@ class Asked(Base):
                     return e.code, json.loads(e.read())
         self.assertEqual((call("GET")[0], call("GET", path="/v1/departed")[0]), (404, 404), "off")
         api.trash = self.trash
-        self.assertEqual(call("GET"), (200, {"days": 30, "off": "", "items": []}))
+        self.assertEqual(call("GET"), (200, {"days": 30, "off": "", "lists": True, "items": []}))
         self.assertEqual(call("POST", {"folder": SHOW, "do": "in"})[1]["title"], "Quiet Harbor (2019)")
         self.assertEqual(call("POST", {"folder": SHOW, "do": "back"})[0], 409)
         self.assertEqual(call("GET", path="/v1/departed"), (200, {"titles": []}))

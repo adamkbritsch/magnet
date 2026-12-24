@@ -427,6 +427,29 @@ class Yes(Base):
         self.week.tick()
         self.assertEqual((self.row()["state"], self.offload.jobs[self.row()["folder"]]["state"]), ("off", "cancelled"))
 
+    def test_a_line_that_changes_while_plex_is_read(self):
+        """His no comes from another window while his yes waits for Plex."""
+        self.put("Quiet Bay")
+        fresh, line = self.fresh, self.row()["id"]
+        self.week.fresh = lambda: (fresh(), self.week.off(line))[0]
+        with self.assertRaisesRegex(Conflict, "it changed just now"):
+            self.yes()
+        self.assertEqual((self.row()["state"], self.offload.asked), ("off", []))
+
+    def test_his_own_line_that_the_week_agreed_to_needs_auto(self):
+        """The offload never heard of that yes, and it was none of his."""
+        for stage, said in (("paper", "the AI was turned off"), ("off", "the AI was turned off"), ("ask", "nothing leaves by itself any more")):
+            with self.subTest(stage):
+                self.setUp()
+                self.stage = "auto"
+                self.week.add(self.titles["plex://Quiet Bay"].folder)
+                self.runs(WEEK_S + 60)
+                self.week.tick()
+                self.unheard()
+                self.offload.asked, self.stage = [], stage
+                self.week.tick()
+                self.assertEqual((self.row()["state"], self.row()["said"], self.offload.asked), ("off", said, []))
+
     def test_one_that_begins_this_very_moment(self):
         self.put("Quiet Bay")
         self.yes()
