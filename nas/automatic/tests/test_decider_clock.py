@@ -46,6 +46,39 @@ class Clock(unittest.TestCase):
             self.assertEqual(ran, sorted(set(ran)), "no date twice")
             self.assertLessEqual(set(ran), {before, day, after})
 
+    def coming(self, zone, at, start, end, last="", **kw):
+        self.at(at)
+        c = OwnerClock(zone, self.clock)
+        return c.iso(c.coming(start, end, last, **kw))
+
+    def test_when_a_window_comes_next(self):
+        night = ("03:30", "03:57")
+        for at, last, comes in (("2027-01-15T10:00:00Z", "2027-01-14", "2027-01-15T03:30:00-07:00"), ("2027-01-15T10:45:20Z", "2027-01-14", "2027-01-15T03:45:20-07:00"),
+                                ("2027-01-15T10:45:20Z", "2027-01-15", "2027-01-16T03:30:00-07:00"), ("2027-01-15T10:57:00Z", "2027-01-14", "2027-01-16T03:30:00-07:00"),
+                                ("2027-01-15T10:00:00Z", "", "2027-01-15T03:30:00-07:00")):
+            self.assertEqual(self.coming("America/Denver", at, *night, last), comes, (at, last))
+
+    def test_it_comes_no_sooner_than_the_rest_is_over(self):
+        self.at("2027-01-15T10:40:00Z")
+        rest = self.now
+        self.assertEqual(self.coming("America/Denver", "2027-01-15T10:31:00Z", "03:30", "03:57", rest=rest), "2027-01-15T03:40:00-07:00")
+        self.assertEqual(self.coming("America/Denver", "2027-01-15T10:31:00Z", "03:30", "03:35", rest=rest), "2027-01-16T03:30:00-07:00")
+
+    def test_on_a_sunday_only(self):
+        for at, last, comes in (("2027-01-15T10:00:00Z", "", "2027-01-17"), ("2027-01-17T18:00:00Z", "", "2027-01-24"), ("2027-01-17T12:00:00Z", "2027-01-17", "2027-01-24"),
+                                ("2027-03-10T12:00:00Z", "", "2027-03-14")):       # that one is an hour shorter
+            self.assertEqual(self.coming("America/Denver", at, "04:05", "10:00", last, sundays=True)[:16], comes + "T04:05", at)
+
+    def test_the_offset_is_the_one_of_that_day_when_the_clocks_change(self):
+        for zone, at, start, end, comes in (
+                ("America/Denver", "2027-03-13T19:00:00Z", "03:30", "03:57", "2027-03-14T03:30:00-06:00"),
+                ("America/Denver", "2027-11-06T19:00:00Z", "03:30", "03:57", "2027-11-07T03:30:00-07:00"),
+                ("Europe/Helsinki", "2027-03-27T19:00:00Z", "03:30", "03:57", "2027-03-29T03:30:00+03:00"),       # the 28th has no such time
+                ("Europe/Berlin", "2027-03-27T19:00:00Z", "02:30", "04:00", "2027-03-28T03:00:00+02:00"),         # its first half is skipped
+                ("Europe/Berlin", "2027-10-30T19:00:00Z", "02:30", "02:50", "2027-10-31T02:30:00+02:00"),
+                ("Europe/Berlin", "2027-10-31T00:55:00Z", "02:30", "02:50", "2027-10-31T02:30:00+01:00")):        # it comes twice
+            self.assertEqual(self.coming(zone, at, start, end), comes)
+
     def test_an_unknown_zone_is_an_error(self):
         for bad in ("Nowhere/Town", "../etc/passwd"):
             with self.assertRaises(ValueError, msg=bad):

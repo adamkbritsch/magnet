@@ -168,7 +168,7 @@ class Connecting(Service):
         self.assertEqual(self.call("GET", "/v1/tags")[0], 404, "as without a play log")
         self.assertEqual(self.call("GET", "/v1/events")[0], 200)
         self.assertEqual(self.call("GET", "/v1/decider"), (200, {
-            "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False}, "connection": None, "before": None,
+            "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False, "next": None}, "connection": None, "before": None,
             "choose": {"stage": "off", "limit": "off", "why_not": "no AI is connected", "running": False, "last": None, "by_hand": None, "next": None},
             "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin"}))
         self.api.decider = None
@@ -346,7 +346,24 @@ class Ready(Service):
         self.store.put("decider.rows", {"last": "2027-04-19", "result": {"films": "ordered"}, "fronts": {"2027-04-19": {}}})
         self.assertEqual(self.call("GET", "/v1/decider")[1]["rows"],
                          {"on": False, "why_not": "no AI is connected", "last": {"night": "2027-04-19", "result": {"films": "ordered"}},
-                          "by_hand": None, "running": False})
+                          "by_hand": None, "running": False, "next": None})
+
+    def test_when_the_rows_are_ordered_next(self):
+        def shown():
+            return self.call("GET", "/v1/decider")[1]["rows"]["next"]
+        night = datetime(2027, 4, 21, 1, 30, tzinfo=timezone.utc).timestamp()
+        self.decider.job = types.SimpleNamespace(next_run=lambda: night, running=False)
+        self.assertIsNone(shown(), "no AI is connected")
+        self.connect()
+        self.assertIsNone(shown(), "its test hasn't passed")
+        self.run_test()
+        self.assertEqual(shown(), "2027-04-21T03:30:00+02:00")
+        self.plex = None
+        self.assertEqual(shown(), "2027-04-21T03:30:00+02:00", "Plex may answer again by then")
+        self.plex = {"Films": "2"}
+        self.assertIsNone(shown(), "it has no library called Shows")
+        self.plex, self.decider.job = {"Films": "2", "Shows": "4"}, None
+        self.assertIsNone(shown(), "switched off")
 
 
 class TheViewer(Service):

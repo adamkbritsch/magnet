@@ -13,7 +13,8 @@ from .facts import ASKED
 from .message import form, front_rows, key, kinds, message_check, message_page, record, standing, stands_out, system_text, with_ids
 from .page import age, one_line
 from .rows import KEPT, STOOD
-from .service import Conflict
+from .service import NO_ANSWER, Conflict
+from .sunday import START as CHOOSING
 from .taste import last_two_weeks, lately_row
 
 STATE, WRITES = "decider.message", "decider.write"      # the second: "Write to me", on until the owner switches it off
@@ -73,14 +74,31 @@ class Writing:
             return "you closed its last two, so it writes every fourth week only"
         return ""
 
+    def _coming(self, last, rest):
+        """The epoch of the first Sunday's run from then on. What may leave is asked about first, when that is on."""
+        start = CHOOSING if self.choose and self.choose.week.stage() != "off" else START
+        return self.clock.coming(start, LAST, last, sundays=True, rest=rest)
+
+    def next_run(self):
+        """The epoch of the week's next run: now, while it is due. tick goes by it too."""
+        state = self._state()
+        return self._coming(state.get("night", ""), state.get("next", 0))
+
+    def _next(self):
+        """When it may write next by itself, or None: as things are now, the AI wouldn't be asked."""
+        if not self.writes() or self.ready() not in ("", NO_ANSWER) or self._waits():
+            return None
+        at = self.next_run()
+        while self._pause(self.clock.iso(at)[:10]):
+            at = self._coming("", at + 86400)
+        return self.clock.iso(at)
+
     def tick(self):
-        state, sunday = self._state(), self.clock.now().weekday() == 6
-        night = self.clock.due(START, LAST, state.get("night", ""))
-        if not (sunday and night and self.writes()) or self.clock.clock() < state.get("next", 0) or self.choose and not self.choose.settled():
+        if not self.writes() or self.next_run() > self.clock.clock() or self.choose and not self.choose.settled():
             return
         if self._busy.acquire(blocking=False):
             try:
-                self._night(night)
+                self._night(self.clock.now().date().isoformat())
             finally:
                 self._busy.release()
 
@@ -159,7 +177,7 @@ class Writing:
             one["answered"] += bool(m["answer"])
             one["closed"] += m["done"] is not None and not m["answer"]
         return {"write": self.writes(), "running": self.running, "last": {"at": state["at"], "result": state["result"]} if "at" in state else None,
-                "by_hand": state.get("by_hand"), "models": list(models.values()),
+                "by_hand": state.get("by_hand"), "next": self._next(), "models": list(models.values()),
                 "message": {k: waits[k] for k in ("id", "at", "title", "text", "titles", "answers", "seen")} if waits and self.writes() else None}
 
     def allow(self, body):

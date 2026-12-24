@@ -660,6 +660,35 @@ class Stopping(Night):
         self.assertEqual((naps, self.lines), ([30, 30], ["decider: the rows' job failed (ValueError)"] * 2))
 
 
+class Next(Night):
+    """The status asks the job itself."""
+
+    def next(self):
+        return self.job.clock.iso(self.job.next_run())
+
+    def test_the_job_goes_by_the_time_it_names(self):
+        for day in ("2027-04-20", "2027-04-21"):
+            self.assertEqual(self.next(), f"{day}T03:30:00-06:00")
+            self.now = self.job.next_run() - 1
+            self.candidates()
+            asked = len(self.ai.asked)
+            self.job.tick()
+            self.assertEqual(len(self.ai.asked), asked)
+            self.now += 1
+            self.job.tick()
+            self.assertEqual((len(self.ai.asked) > asked, self.result()["films"]), (True, "ordered"))
+
+    def test_it_is_now_while_tonights_file_is_waited_for(self):
+        self.at("2027-04-20", "03:34")
+        self.job.tick()
+        self.assertEqual(self.next(), "2027-04-20T03:34:00-06:00")
+
+    def test_a_night_without_an_order_is_over_too(self):
+        self.at("2027-04-20", "03:40")
+        self.job.tick()
+        self.assertEqual((self.result()["films"], self.next()), ("no candidates.json", "2027-04-21T03:30:00-06:00"))
+
+
 class TheScriptsSide(Night):
     def test_an_answer_after_the_script_is_not_used_tomorrow(self):
         self.candidates()

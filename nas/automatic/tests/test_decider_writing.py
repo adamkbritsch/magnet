@@ -60,8 +60,8 @@ class Case(unittest.TestCase):
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
         save(self.store, Connection("c1", "openai", "http://127.0.0.1:9", "made-up-1", True))
         self.ai, self.lines, self.why_not, self.words, self.plex = AI(self), [], "", [], True
-        self.settled, self.question = True, False
-        self.choose = types.SimpleNamespace(settled=lambda: self.settled, week=types.SimpleNamespace(asks=lambda: self.question))
+        self.settled, self.question, self.stage = True, False, "off"
+        self.choose = types.SimpleNamespace(settled=lambda: self.settled, week=types.SimpleNamespace(asks=lambda: self.question, stage=lambda: self.stage))
         self.plays, self.titles = [], {}
         self.stood({"films": [(100 + n, f"Drama {n}") for n in range(40)] + [(200 + n, f"Crime {n}") for n in range(40)]})
         self.at(SUNDAY, "04:05")
@@ -226,6 +226,66 @@ class When(Case):
         self.job.viewer = lambda: ([], [], [], {})
         self.turn(SUNDAY, "05:00")
         self.assertEqual(self.ai.asked, [])
+
+
+class Next(Case):
+    def next(self):
+        return self.job.view()["next"]
+
+    def test_it_is_the_sunday_the_job_goes_by(self):
+        self.at("2027-03-10", "12:00")
+        self.assertEqual(self.next(), "2027-03-14T04:05:00+00:00")
+        self.turn(SUNDAY, "04:04")
+        self.assertEqual((self.ai.asked, self.next()), ([], "2027-03-14T04:05:00+00:00"))
+        self.ai.answers = [NOTHING]
+        self.turn(SUNDAY, "04:05")
+        self.assertEqual((len(self.ai.asked), self.next()), (1, "2027-03-21T04:05:00+00:00"))
+
+    def test_after_choosing_when_that_is_on(self):
+        self.at("2027-03-10", "12:00")
+        self.stage = "paper"
+        self.assertEqual(self.next(), "2027-03-14T04:30:00+00:00")
+        self.turn(SUNDAY, "04:29")
+        self.assertEqual(self.ai.asked, [])
+        self.turn(SUNDAY, "04:30")
+        self.assertEqual(len(self.ai.asked), 1)
+
+    def test_after_a_fault_it_is_the_next_try(self):
+        self.ai.answers = [Fault("later", "it is busy")] * 2
+        self.turn(SUNDAY, "04:05")
+        self.assertEqual(self.next(), "2027-03-14T04:35:05+00:00", "half an hour after its answer, which took 5 seconds")
+        self.turn(SUNDAY, "09:45")
+        self.assertEqual(self.next(), "2027-03-21T04:05:00+00:00", "after ten it is over for this week")
+
+    def test_there_is_none_when_it_would_ask_nothing(self):
+        self.at("2027-03-10", "12:00")
+        self.job.allow({"write": False})
+        self.assertIsNone(self.next())
+        self.job.allow({"write": True})
+        self.why_not = "its test hasn't passed"
+        self.assertIsNone(self.next())
+        self.why_not, self.question = "", True
+        self.assertIsNone(self.next())
+        self.question = False
+        self.assertIsNotNone(self.next())
+        self.turn(SUNDAY)
+        self.assertIsNone(self.next(), "its message waits")
+        self.job.act({"do": "close", "id": self.message()["id"]})
+        self.assertEqual(self.next(), "2027-03-21T04:05:00+00:00")
+
+    def test_plex_may_answer_again_by_then(self):
+        self.at("2027-03-10", "12:00")
+        self.why_not = "Plex doesn't answer"
+        self.assertEqual(self.next(), "2027-03-14T04:05:00+00:00")
+
+    def test_after_two_closed_ones_it_is_the_fourth_sunday(self):
+        for night in ("2027-03-14", "2027-03-21"):
+            self.store.decider_message_add(at=self.now, night=night, model="made-up-1", title="T", text="[]", titles="[]", answers='["A", "B"]')
+            self.job.act({"do": "close", "id": self.message()["id"]})
+        self.at("2027-03-22", "12:00")
+        self.assertEqual(self.next(), "2027-04-18T04:05:00+00:00")
+        self.turn("2027-04-11")
+        self.assertEqual((self.ai.asked, self.next()), ([], "2027-04-18T04:05:00+00:00"))
 
 
 class Asked(Case):
