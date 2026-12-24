@@ -374,7 +374,7 @@ class Trash:
             item["why"] = job["note"] or ""
             return
         place, moved = item["folder"] or f"{trash_of(item['from'])}/{_stay(item)}", bool(job and job["state"] == "moved")
-        why, home = (job or {}).get("error") or "nobody knows what became of its move", None
+        why, home, there = (job or {}).get("error") or "nobody knows what became of its move", None, None
         if not moved:
             if not (self._mounted(place) if back else os.path.isdir(self._disk(os.path.dirname(item["from"])))):
                 item["why"] = AWAY
