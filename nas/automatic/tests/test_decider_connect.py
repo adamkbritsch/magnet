@@ -22,6 +22,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.addCleanup(self.store.close)
         self.keys, self.path = KeyFile(self.tmp), os.path.join(self.tmp, "decider-key.json")
 
 

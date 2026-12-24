@@ -58,6 +58,7 @@ class WholeNight(unittest.TestCase):
             self.addCleanup(p.stop)
         self.at("2027-04-19", "20:00")
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.addCleanup(self.store.close)
         plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}, {"title": "Shows", "key": "4"}]}
                                      if path == "/library/sections" else {"Metadata": [SHOW]})
         with open(os.path.join(self.tmp, FILE), "w") as f:

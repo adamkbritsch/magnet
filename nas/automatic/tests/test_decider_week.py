@@ -58,6 +58,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.now, self.stage, self.said, self.looks = NOW, "ask", [], 0
         self.titles = {t.guid: t for t in (film("Quiet Bay"), film("Old Harbour"), film("Example Film"))}
         self.offload, self.around = Offload(self), {}

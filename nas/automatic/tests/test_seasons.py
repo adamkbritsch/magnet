@@ -81,6 +81,7 @@ class SeasonFolders(unittest.TestCase):
         self.show = os.path.join(self.lib, "Show (2020)")
         os.makedirs(self.show)
         self.store = Store(os.path.join(self.tmp, "c.db"))
+        self.addCleanup(self.store.close)
         self.sonarr = StubSonarr(self.show)
         self.plex = StubPlex()
         self.now = [1_800_000_000.0]

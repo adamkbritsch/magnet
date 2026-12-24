@@ -63,6 +63,7 @@ class Offers(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store, self.mover = Store(os.path.join(self.tmp, "s.db")), FakeMover()
+        self.addCleanup(self.store.close)
         self.store.put(RENAME_KEY, True)
         self.r = Renamer(self.store, Paths({"/queue/Disk2": self.tmp}, {}), self.mover, log=lambda m: None)
         os.makedirs(os.path.join(self.tmp, "Movies", "Quiet Bay (2015)"))

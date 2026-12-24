@@ -31,6 +31,7 @@ class Relay:
 class SpaceTest(unittest.TestCase):
     def setUp(self):
         self.store = Store(os.path.join(tempfile.mkdtemp(), "s.db"))
+        self.addCleanup(self.store.close)
         self.qb = QB()
         self.now = [1000.0]
         self.space = SeedboxSpace(self.qb, self.store, Relay(57 * GB), log=lambda m: None,

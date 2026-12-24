@@ -24,6 +24,7 @@ class Log(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.now = [1_800_000_000.0]
         self.answer = {"MediaContainer": {"Metadata": []}}
         self.logged = []

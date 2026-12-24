@@ -44,6 +44,7 @@ class Copy(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.addCleanup(self.store.close)
         self.store.put("plays.detail_since", 50_000.0)
         self.plex, self.previewed, self.named = FakePlex(SHOW), [], ["Films", "Shows"]
 

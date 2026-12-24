@@ -60,6 +60,7 @@ class Numbers(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
 
     def rate(self, doc, *read, **files):
         for h in read:
@@ -211,6 +212,7 @@ class Numbers(unittest.TestCase):
         self.assertEqual(doc.seasons[0].redownload, read)
         self.assertGreater(read, 0)
         self.store = Store(os.path.join(self.tmp, "unread.db"))
+        self.addCleanup(self.store.close)
         self.rate(doc)
         self.assertLess(doc.summary.redownload, read)
 
@@ -258,6 +260,7 @@ class Wired(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.paths = Paths({"/queue/Disk2": os.path.join(self.tmp, "Disk2")}, {}, None)
         self.now = 1_800_000_000.0
         self.w = NfoWriter(self.store, lambda: Roots([MOVIES], [TV]), FakeLibrary({FILM: streams()}), None,

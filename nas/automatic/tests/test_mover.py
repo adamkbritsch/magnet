@@ -17,6 +17,7 @@ class MoverTest(unittest.TestCase):
         for d in (self.a, self.b, os.path.join(self.a, "Movies"), os.path.join(self.b, "Movies")):
             os.makedirs(d, exist_ok=True)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.logged = []
         self.mover = Mover([self.a, self.b], self.store, log=self.logged.append, floor=0)
 

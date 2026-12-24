@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         self.now, self.watching, self.up, self.said = AT, False, True, []
         self.plex, self.docs, self.roots = [TV, AUTO, FILMS], {}, Roots([FILMS], [TV, AUTO])
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.mover = Mover(self.disk)
         self.remover = rm.Remover(*(os.path.join(self.tmp, d) for d in ("jobs", "state", "queue")),
                                   clock=lambda: self.now, log=self.said.append)

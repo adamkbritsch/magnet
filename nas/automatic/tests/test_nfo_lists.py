@@ -91,6 +91,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         disks = {d: os.path.join(self.tmp, d) for d in ("Disk2", "Disk3")}
         for r in (TV, AUTO, TV3, AWAY):
             os.makedirs(r.replace("/queue", self.tmp))

@@ -194,6 +194,7 @@ class Sorting(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.qb = FakeQB()
         self.relay = FakeRelay({"/queue/Media": 500 * GB, "/queue/Disk2": 900 * GB, "/queue/Disk3": 60 * GB})
         for v in ("Media", "Disk2", "Disk3"):

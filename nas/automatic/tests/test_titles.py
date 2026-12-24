@@ -44,6 +44,7 @@ class Library(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store, self.read = Store(os.path.join(self.tmp, "s.db")), []
+        self.addCleanup(self.store.close)
         self.addCleanup(self.store._db.close)
         self.paths = Paths({f"/queue/{v}": os.path.join(self.tmp, v) for v in ("Disk2", "Disk3")}, {}, LibraryMap(""))
         self.ctx = NfoContext(store=self.store, relay=None, qbit=None, paths=self.paths, roots=lambda: Roots([OWN_FILMS, FILMS], [OWN_SHOWS, SHOWS]),

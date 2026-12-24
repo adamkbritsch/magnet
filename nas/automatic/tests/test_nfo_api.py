@@ -43,6 +43,7 @@ class Context(unittest.TestCase):
         with open(os.path.join(disk, "Movies", "Quiet Bay (2015)", FILM), "wb") as f:
             f.write(b"x" * 10)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         paths = Paths({"/queue/Disk2": disk}, {}, LibraryMap(""))
         roots = lambda: Roots([MOVIES], [TV])
         self.ctx = NfoContext(store=self.store, relay=None, qbit=None, paths=paths, roots=roots, plex=None,
@@ -84,6 +85,7 @@ class Endpoints(unittest.TestCase):
         os.makedirs(os.path.join(self.disk, "Movies"))
         os.makedirs(os.path.join(self.disk, "TV-Shows"))
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.paths = Paths({"/queue/Disk2": self.disk}, {}, LibraryMap(""))
         self.roots = lambda: Roots([MOVIES], [TV])
         self.ctx = NfoContext(store=self.store, relay=None, qbit=None, paths=self.paths, roots=self.roots,

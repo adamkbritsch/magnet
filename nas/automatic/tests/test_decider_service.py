@@ -59,6 +59,7 @@ class Service(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store, self.keys = Store(os.path.join(self.tmp, "automatic.db")), KeyFile(self.tmp)
+        self.addCleanup(self.store.close)
         self.now = datetime(2027, 4, 20, 10, 30, tzinfo=timezone.utc).timestamp()
         self.ai = FakeAI("openai", good=GOOD)
         self.addCleanup(self.ai.close)
@@ -1160,6 +1161,7 @@ class TheChooseJob(unittest.TestCase):
         with open(self.disk + "/movies-automated/Example Film (2019)/Example Film.mkv", "wb") as f:
             f.write(b"x" * 9)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.addCleanup(self.store.close)
         self.store.nfo_ids_set(self.folder, ["imdb://tt11"])
         self.plex = types.SimpleNamespace(get=self.get)
         doc = MovieDoc(versions=[Version(file="Example Film.mkv", size=9, redownload=97, covered_by="L1")],

@@ -92,6 +92,7 @@ class WriterFixture(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.disk = os.path.join(self.tmp, "Disk2")
         os.makedirs(os.path.join(self.disk, "Movies"))
         os.makedirs(os.path.join(self.disk, "TV-Shows"))

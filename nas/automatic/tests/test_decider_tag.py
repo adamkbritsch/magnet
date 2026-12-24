@@ -27,6 +27,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.now = noon("2027-04-20")
         self.places = {SHOW: ([A], True)}           # guid -> (folders, every one found out)
         self.docs, self.rows, self.asked, self.said = {A: ShowDoc(), B: ShowDoc()}, [], [], []

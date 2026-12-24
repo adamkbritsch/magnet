@@ -363,6 +363,7 @@ class EachWeek(LoadCase):
     def setUp(self):
         super().setUp()
         self.store = Store(os.path.join(self.folder, "automatic.db"))
+        self.addCleanup(self.store.close)
         self.streams, self.log = False, []
         self.now = datetime(2027, 3, 1, 3, 30, tzinfo=ZoneInfo("Asia/Tokyo")).timestamp()     # the evening before in UTC
         self.keep = [self.one, self.two]

@@ -398,6 +398,7 @@ class ShowIdentityTest(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         self.store = Store(os.path.join(tmp, "t.db"))
+        self.addCleanup(self.store.close)
 
     def doc(self, year=2016):
         from automatic.nfo.doc import Season

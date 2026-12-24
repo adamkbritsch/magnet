@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         self.store, self.plex, self.docs, self.genres = Store(os.path.join(tmp, "s.db")), Plex(), {}, {}
+        self.addCleanup(self.store.close)
         self.at, self.waited = NOW, []
         self.clock = OwnerClock("", lambda: self.at)
         self.libraries = Libraries(("Movies", "TV Shows"), lambda: self.plex.sections)
