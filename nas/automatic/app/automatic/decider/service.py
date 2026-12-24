@@ -26,6 +26,7 @@ TEST, BEFORE = "decider.test", "decider.before"         # the second: what was c
 ON_SCREEN = "in Plex within about 5 minutes after it is ordered, or after the stream ends"      # the script's own pace
 JOBS = ("rows", "choose", "message")    # each has its own switch
 STAGE, STAGES = "decider.stage", ("off", "paper", "ask", "auto")        # how far the week's list may go; on paper no title leaves
+PRACTICE = "practice-only"               # a file in the private folder: while it is there, the list goes no further than paper
 REST_S = {"later": 30 * 60, "stop": 86400}      # after a fault of that kind a job asks nothing for so long
 STEPS = ("key", "form", "long")
 MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that thinks before it answers
@@ -200,17 +201,33 @@ class Decider:
             raise Conflict(why)
         return {"running": True, "shows": ON_SCREEN}
 
+    def reach(self):
+        """How far the owner may switch it now: the setting, but only paper while the practice file is there. It is looked for each
+        time, so taking it away needs no restart. When nobody can tell, it is there."""
+        if STAGES.index(self.limit) > STAGES.index("paper"):
+            try:
+                os.lstat(os.path.join(self.private, PRACTICE))
+            except FileNotFoundError:
+                return self.limit
+            except OSError:
+                pass
+            return "paper"
+        return self.limit
+
     def stage(self):
-        return min(self.limit, self.store.get(STAGE) or "off", key=STAGES.index)
+        return min(self.reach(), self.store.get(STAGE) or "off", key=STAGES.index)
 
     def set_stage(self, body):
         stage = body.get("stage") if isinstance(body, dict) else None
         if not isinstance(stage, str) or stage not in STAGES:
             raise ValueError("the stage is one of " + ", ".join(STAGES))
-        if STAGES.index(stage) > STAGES.index(self.limit):
-            raise Conflict(f"it can't go further than {self.limit} here")
+        reach = self.reach()
+        if STAGES.index(stage) > STAGES.index(reach):
+            raise Conflict(f"it can't go further than {reach} here")
+        if stage == "paper" and reach != self.limit:        # on, as far as it goes now; once the file is away, each title waits for a yes
+            stage = "ask"
         self.store.put(STAGE, stage)
-        self.log(f"decider: choosing what may leave: {stage}")
+        self.log(f"decider: choosing what may leave: {stage}{', but it only practises for now' * (reach != self.limit and stage != 'off')}")
         return self.status()
 
     def choose_now(self, path=None):
@@ -237,7 +254,7 @@ class Decider:
         return {"rows": {"on": self.switches["rows"], "why_not": why, "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
                          "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running),
                          "next": self.clock.iso(self.job.next_run()) if self.job and why in ("", NO_ANSWER) else None},
-                "choose": {"stage": self.stage(), "limit": self.limit, "why_not": why,
+                "choose": {"stage": self.stage(), "limit": self.reach(), "why_not": why,
                            **(self.choose.status() if self.choose else {"running": False, "last": None, "by_hand": None, "next": None})},
                 "connection": shown, "before": None if conn else self.store.get(BEFORE),
                 "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},
