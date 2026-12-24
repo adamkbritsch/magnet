@@ -33,6 +33,15 @@ class IntoTheTrash:
             out += [{"folder": i["from"], "title": i["title"], "state": state, "why": why, "at": i["at"]} for i in items]
         return out
 
+    def holds(self, listed):
+        """{volume: bytes} that still fill it and leave by themselves. listed: the folders the week counts as leaving until they are there."""
+        out = {}
+        for i in self.trash.items():
+            if i["state"] not in ("not moved", "going back") and not (i["state"] == "moving" and i["from"] in listed):
+                volume = "/".join(i["from"].split("/")[:3])
+                out[volume] = out.get(volume, 0) + sum(f["size"] for f in i["list"])
+        return out
+
     def ask(self, body):
         """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why" and "title" -> it is "running". Either can be
         "refused", with why, and then nothing moves."""

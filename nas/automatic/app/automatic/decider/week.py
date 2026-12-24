@@ -38,6 +38,9 @@ class OnlyPlans:
     def rows(self):
         return []
 
+    def holds(self, listed):
+        return {}
+
     def ask(self, body):
         folder, no = body["folder"], NO_OFFLOAD if body.get("confirm") or body.get("stop") else ""
         found = {} if no else _listing(self.disk(folder) or "")
@@ -86,6 +89,10 @@ class Week:
     def leaving(self):
         """The guids of what is on its way out, whoever put it there."""
         return {r["guid"] for r in self._open() if r["state"] != "asked"}
+
+    def holds(self):
+        """{volume: bytes} in the Trash, which fill it until they are deleted there. What leaving() names isn't among them."""
+        return self.offload.holds({r["folder"] for r in self._open()})
 
     def planned(self):
         """Bytes of the AI's own ideas on the list since a week ago: the next ones have what is left of the week's limit."""
@@ -249,10 +256,11 @@ class Week:
             return "it can't be moved out of your own folder now"
         if said := self._news(row, t, around):
             return said
-        for tag in self._tags(row):
-            self.store.tag_end(tag["guid"], tag["reason"], self.clock.clock())
         if t.pool:
             return self._agree(row, known)
+        if (got := self.offload.ask({"folder": t.folder}))["state"] == "refused":
+            return self._end(row, "refused", "; ".join(got["why"]))
+        self._free(row)
         self._save(row, state="moving", yes="you", folder=t.folder, move=self.move.enqueue(t.folder, by="decider", to="automated")["id"])
         return ""
 
@@ -279,14 +287,19 @@ class Week:
         # Saved first: after a restart tick() asks once more.
         by = row["yes"] or "week"
         self._save(row, state="agreed", said="", folder=t.folder, files=json.dumps(got["files"]), agreed=self.clock.clock(), yes=by)
-        if his:                                         # what he moved to Visiting himself stays until this yes
-            self.store.tag_end(row["guid"], MOVED, self.clock.clock())
         named = {"title": got["title"]} if ask else {}
         got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"], "by": by, "why": row["why"], **named})
         if got["state"] == "refused":
             return self._end(row, "refused", "; ".join(got["why"]))
+        if his:                                         # not before: a yes that is refused ends nothing
+            self._free(row)
         self._save(row, state=STATES[got["state"]])     # what has begun is never asked for again
         return ""
+
+    def _free(self, row):
+        """His yes ends what kept it: what he moved to Visiting himself, and for one that stays every other tag too."""
+        for reason in {MOVED, *(t["reason"] for t in self._tags(row) if row["side"] == "ask")}:
+            self.store.tag_end(row["guid"], reason, self.clock.clock())
 
     def _job(self, row):
         """What the offload has of this yes, or None."""
