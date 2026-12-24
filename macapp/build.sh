@@ -195,6 +195,11 @@ ${ICON_KEYS}
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>UTExportedTypeDeclarations</key><array><dict>
+    <key>UTTypeIdentifier</key><string>magnet.nas-title</string>
+    <key>UTTypeDescription</key><string>A title in Magnet's Library</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  </dict></array>
 ${ATS_KEYS}
 ${FILES_KEYS}</dict></plist>
 PLIST

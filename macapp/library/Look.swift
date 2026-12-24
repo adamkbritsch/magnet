@@ -396,18 +396,26 @@ struct NasDialog<Content: View>: View {
     }
 }
 
-/// A list in a dialog: as tall as it is, up to `max` or what the window has room for, and then it scrolls.
+/// A list in a dialog: as tall as it is, up to `max` or what the window has room for, and then it scrolls. `long`: it is taller than
+/// that for certain, so only the rows in sight are made; to see whether a list fits, all of them have to be.
 struct DialogList<Content: View>: View {
     let max: CGFloat
+    var long = false
     @ViewBuilder let content: Content
 
     var body: some View {
         AtMost(height: max) {
-            ViewThatFits(in: .vertical) {
-                content
-                ScrollView { content.padding(.horizontal, 24) }.padding(.horizontal, -24)
+            if long { scrolling } else {
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading, spacing: 0) { content }
+                    scrolling
+                }
             }
         }
+    }
+
+    private var scrolling: some View {
+        ScrollView { LazyVStack(alignment: .leading, spacing: 0) { content }.padding(.horizontal, 24) }.padding(.horizontal, -24)
     }
 }
 

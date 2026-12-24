@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 private extension UTType {
     /// What a dragged title is. Nothing else in the window or on the Mac takes it, and the words take nothing else.
-    static let nasTitle = UTType(importedAs: "magnet.nas-title")
+    static let nasTitle = UTType(exportedAs: "magnet.nas-title")
 }
 
 /// Library: what stays, what visits and what left. The words stay above the wall while it scrolls: they are where a

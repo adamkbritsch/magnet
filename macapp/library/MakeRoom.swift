@@ -5,10 +5,9 @@ enum MakeRoom {
     /// What visits a volume: what is ready to leave first, then what nobody has touched for longest, and last what the owner moved
     /// there. Without what stays for a while, and without what was made here. `lines`: the week's list.
     static func visitors(_ all: [NasTitle], on v: NasVolume, lines: [NasLine]) -> [NasTitle] {
-        func order(_ t: NasTitle) -> (Int, Double, String) {
-            (ready(t, lines) ? 0 : t.moved ? 2 : 1, t.last ?? t.since ?? .infinity, t.title)
-        }
-        return all.filter { $0.lies(on: v.path) && !$0.stays && !$0.made && ($0.keep == nil || $0.moved) }.sorted { order($0) < order($1) }
+        let ready = ready(lines)
+        return all.filter { $0.lies(on: v.path) && !$0.stays && !$0.made && ($0.keep == nil || $0.moved) }
+            .map { t in (t, (ready(t) ? 0 : t.moved ? 2 : 1, t.last ?? t.since ?? .infinity, t.title)) }.sorted { $0.1 < $1.1 }.map(\.0)
     }
 
     /// What stays, longest without a play first. Not what was made here, not what is watched now, and not what is on its way to Visiting.
@@ -22,7 +21,8 @@ enum MakeRoom {
     static func ticked(_ visitors: [NasTitle], on v: NasVolume, need: Int64, lines: [NasLine], stage: String) -> Set<String> {
         guard ["ask", "auto"].contains(stage) else { return [] }
         var on: Set<String> = [], got: Int64 = 0
-        for t in visitors where got < need && !t.stays && !t.made && (!t.moved || ready(t, lines)) {
+        let ready = ready(lines)
+        for t in visitors where got < need && !t.stays && !t.made && (!t.moved || ready(t)) {
             guard let size = t.size(on: v.path), size > 0 else { continue }
             on.insert(t.id)
             got += size
@@ -60,8 +60,9 @@ enum MakeRoom {
     /// What they take there, as far as it is known.
     static func bytes(_ titles: [NasTitle], on v: NasVolume) -> Int64 { titles.reduce(0) { $0 + ($1.size(on: v.path) ?? 0) } }
 
-    private static func ready(_ t: NasTitle, _ lines: [NasLine]) -> Bool {
-        lines.contains { $0.state == "listed" && t.folders.contains($0.folder) }
+    private static func ready(_ lines: [NasLine]) -> (NasTitle) -> Bool {
+        let folders = Set(lines.filter { $0.state == "listed" }.map(\.folder))
+        return { t in t.folders.contains(where: folders.contains) }
     }
 }
 

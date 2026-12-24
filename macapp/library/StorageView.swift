@@ -230,7 +230,7 @@ struct DeleteDialog: View {
             if again { mind(NasWords.deletedAgain).padding(.bottom, 8) }
             DialogText(NasWords.deleteText(question))
             ForEach(question.warnings ?? [], id: \.self) { mind($0).padding(.top, 8) }
-            DialogList(max: 270) { files }.padding(.top, 14)
+            DialogList(max: 270, long: (question.folders ?? []).reduce(0) { $0 + ($1.list?.count ?? 0) } > 12) { files }.padding(.top, 14)
             End {
                 PlainAction(StorageButton.cancel.rawValue, action: onClose)
                 SolidButton(StorageButton.delete.rawValue, busy: busy, ready: !model.justAsked) {
@@ -247,18 +247,16 @@ struct DeleteDialog: View {
 
     /// Every file the yes is for, under the folder it lies in.
     private var files: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(question.folders ?? [], id: \.folder) { folder in
-                HStack(alignment: .firstTextBaseline, spacing: 16) {
-                    Text(NasWords.place(folder.folder)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(NasWords.count(folder.list?.count ?? 0, "file")).monospacedDigit()
-                }
-                .font(.system(size: 11.5)).foregroundStyle(Ink.dim).padding(.bottom, 7)
-                ForEach(Array(NasWords.deleted(folder).enumerated()), id: \.offset) { _, file in
-                    RuledRow(pad: 7) {
-                        Text(file.name).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                        TitleSize(file.size)
-                    }
+        ForEach(question.folders ?? [], id: \.folder) { folder in
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(NasWords.place(folder.folder)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                Text(NasWords.count(folder.list?.count ?? 0, "file")).monospacedDigit()
+            }
+            .font(.system(size: 11.5)).foregroundStyle(Ink.dim).padding(.bottom, 7)
+            ForEach(Array(NasWords.deleted(folder).enumerated()), id: \.offset) { _, file in
+                RuledRow(pad: 7) {
+                    Text(file.name).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    TitleSize(file.size)
                 }
             }
         }
@@ -296,7 +294,7 @@ struct KeepDialog: View {
             End {
                 PlainAction(StorageButton.cancel.rawValue, action: onClose)
                 if let volume, !busy, model.canMakeRoom(volume) {
-                    PlainAction(StorageButton.keepAndMakeRoom.rawValue) { Task { await model.keepAndMakeRoom(title) } }
+                    PlainAction(StorageButton.keepAndMakeRoom.rawValue) { Task { await model.keepAndMakeRoom(title) } }.disabled(model.justAsked)
                 }
                 SolidButton(StorageButton.keep.rawValue, busy: busy, ready: !model.justAsked) {
                     Task {
@@ -328,7 +326,7 @@ struct RoomDialog: View {
     let volume: NasVolume
     let onClose: () -> Void
     /// Only the owner changes it once the dialog is open.
-    @State private var on: Set<String>
+    @StateObject private var ticks: Ticks
     @State private var all = false
     @State private var busy: StorageStep?
     /// Why the NAS said no to what was pressed here.
@@ -336,9 +334,15 @@ struct RoomDialog: View {
 
     private enum StorageStep { case offload, raise }
 
+    /// What is ticked ahead is only worked out when the dialog opens.
+    @MainActor private final class Ticks: ObservableObject {
+        @Published var on: Set<String>
+        init(_ on: Set<String>) { self.on = on }
+    }
+
     init(model: NasModel, volume: NasVolume, onClose: @escaping () -> Void) {
         (self.model, self.volume, self.onClose) = (model, volume, onClose)
-        _on = State(initialValue: model.ticks(on: volume))
+        _ticks = StateObject(wrappedValue: Ticks(model.ticks(on: volume)))
     }
 
     var body: some View {
@@ -346,12 +350,12 @@ struct RoomDialog: View {
         let v = (model.volumes?.first { $0.path == volume.path } ?? volume).with(goal: volume.goal)
         let need = model.need(v), leaving = model.leaving(v), name = NasWords.volume(v.path)
         let (guests, stayers) = model.offers(on: v)
-        let chosen = model.chosen(on, on: v), got = MakeRoom.bytes(chosen, on: v), visiting = MakeRoom.bytes(guests, on: v)
+        let chosen = model.chosen(ticks.on, on: v), got = MakeRoom.bytes(chosen, on: v), visiting = MakeRoom.bytes(guests, on: v)
         let total = NasWords.roomTotal(got: got, need: need)
 
         NasDialog(NasWords.roomHeading(name, enough: visiting >= need), width: 540, onClose: onClose) {
             DialogText(NasWords.roomText(v, need: need, leaving: leaving, visiting: visiting, days: model.trash?.days ?? 30)).padding(.bottom, 14)
-            DialogList(max: 352) { list(guests, stayers) }
+            DialogList(max: 352, long: guests.count + stayers.count > 12) { list(guests, stayers) }
             Rule()
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(total.text).font(.system(size: 13.5, weight: .bold)).foregroundStyle(total.needsOwner ? Theme.orange : Color.primary)
@@ -363,7 +367,7 @@ struct RoomDialog: View {
             }
             End {
                 if let goal = MakeRoom.raise(v, got: leaving) {
-                    PlainAction(NasWords.raiseTitle(goal), busy: busy == .raise) { run(.raise) { await model.raise(v, to: goal) } }
+                    PlainAction(NasWords.raiseTitle(goal), busy: busy == .raise) { run(.raise) { await model.raise(v, to: goal) } }.disabled(model.justAsked)
                 }
                 PlainAction(StorageButton.notNow.rawValue, action: onClose)
                 if !chosen.isEmpty, model.canLeave {
@@ -384,18 +388,17 @@ struct RoomDialog: View {
         }
     }
 
-    private func list(_ guests: [NasTitle], _ stayers: [NasTitle]) -> some View {
-        let shown = all ? stayers : stayers.enumerated().filter { $0.offset < 5 || on.contains($0.element.id) }.map(\.element)
-        return VStack(alignment: .leading, spacing: 0) {
-            if !guests.isEmpty {
-                heading("Visiting")
-                ForEach(guests) { t in row(t, says(t), first: t.id == guests.first?.id) }
-            }
-            if !stayers.isEmpty {
-                heading("Staying", NasWords.longest).padding(.top, guests.isEmpty ? 0 : 20)
-                ForEach(shown) { t in row(t, NasWords.played(t), first: t.id == shown.first?.id) }
-                if shown.count < stayers.count { PlainAction(NasWords.showAll(stayers.count)) { all = true }.padding(.vertical, 10) }
-            }
+    @ViewBuilder private func list(_ guests: [NasTitle], _ stayers: [NasTitle]) -> some View {
+        let lines = Dictionary(model.roomLines.map { ($0.folder, $0) }) { first, _ in first }
+        let shown = all ? stayers : stayers.enumerated().filter { $0.offset < 5 || ticks.on.contains($0.element.id) }.map(\.element)
+        if !guests.isEmpty {
+            heading("Visiting")
+            ForEach(guests) { t in row(t, says(t, line: t.folders.lazy.compactMap { lines[$0] }.first), first: t.id == guests.first?.id) }
+        }
+        if !stayers.isEmpty {
+            heading("Staying", NasWords.longest).padding(.top, guests.isEmpty ? 0 : 20)
+            ForEach(shown) { t in row(t, NasWords.played(t), first: t.id == shown.first?.id) }
+            if shown.count < stayers.count { PlainAction(NasWords.showAll(stayers.count)) { all = true }.padding(.vertical, 10) }
         }
     }
 
@@ -407,13 +410,12 @@ struct RoomDialog: View {
     }
 
     /// Why it may leave, or since when it visits.
-    private func says(_ t: NasTitle) -> String {
-        let line = model.roomLines.first { t.folders.contains($0.folder) }
-        return line.map(\.why).flatMap { $0.isEmpty ? nil : $0 } ?? NasWords.mark(t, line: line, stage: model.stage).text
+    private func says(_ t: NasTitle, line: NasLine?) -> String {
+        line.map(\.why).flatMap { $0.isEmpty ? nil : $0 } ?? NasWords.mark(t, line: line, stage: model.stage).text
     }
 
     private func row(_ t: NasTitle, _ says: String, first: Bool) -> some View {
-        TickRow(on: Binding(get: { on.contains(t.id) }, set: { if $0 { on.insert(t.id) } else { on.remove(t.id) } }),
+        TickRow(on: Binding(get: { ticks.on.contains(t.id) }, set: { if $0 { ticks.on.insert(t.id) } else { ticks.on.remove(t.id) } }),
                 title: t, size: t.size(on: volume.path), says: says, first: first)
     }
 }
