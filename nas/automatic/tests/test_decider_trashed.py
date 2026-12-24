@@ -114,6 +114,20 @@ class APlan(Base):
         with mock.patch.object(self.trash, "question", side_effect=FileNotFoundError(2, "No such file", self.disk(BAY))):
             self.refused(self.door.ask({"folder": BAY}), "^its folder can't be read now$")
 
+    def test_no_path_of_the_disk(self):
+        """In what is refused, and in what became of a move."""
+        self.put(f"{BAY}/Subs/more/b.srt")
+        os.symlink("b.srt", self.disk(f"{BAY}/Subs/more/c.srt"))
+        self.refused(self.door.ask({"folder": BAY}), "^c.srt is a link or no plain file$")
+        os.remove(self.disk(f"{BAY}/Subs/more/c.srt"))
+        files = self.files()
+        with mock.patch.object(self.trash, "put_in", side_effect=FileNotFoundError(2, "No such file", self.disk(BAY))):
+            self.refused(self.door.ask({"folder": BAY, "confirm": True, "files": files, "by": "you"}), "^its folder can't be read now$")
+        self.send()
+        self.mover.ends("failed", f"OSError: [Errno 13] Permission denied: '{self.disk(BAY)}/a.mkv'")
+        self.trash.tick()
+        self.assertEqual(self.door.rows()[0]["why"], ["OSError: [Errno 13] Permission denied: a.mkv"])
+
     def test_one_with_nothing_but_its_nfo(self):
         self.put(f"{AUTO}/Third Show/movie.nfo")
         self.refused(self.door.ask({"folder": f"{AUTO}/Third Show"}), "^there is nothing in it$")
