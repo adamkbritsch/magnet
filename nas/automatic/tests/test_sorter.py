@@ -863,6 +863,28 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         self.assertEqual(asked, [(["/queue/Media/Movies/Old Film (2011)"], 20 * GB, "Old Film (2011)")])
 
+    def test_a_second_copy_needs_room_only_beside_the_first(self):
+        """Another cut of the film has its folder on a full volume: this copy doesn't go there."""
+        loose = self.entry("/queue/Media/Movies", "Old.Film.2011.1080p.BluRay.mkv", False, 8 * GB)
+        self.entry("/queue/Disk3/Movies", "Old Film (2011)", True)
+        self.relay._free["/queue/Disk3"] = 55 * GB
+        self.s.make_room = lambda *a: self.fail("there is room for it")
+        h = "a" * 40
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)])
+        self.s.replace_when_done(h, loose, "beside")
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Media/Movies/Old Film (2011)"])
+
+    def test_a_second_copy_of_an_episode_goes_where_tv_goes(self):
+        """Also with the category's file check off, when the torrent is copied as it is."""
+        self.s.change({"action": "update", "name": "TV", "check_files": False})
+        old = self.entry("/queue/Media/TV-Shows/Quiet Harbor (2015)/Season 01", "Quiet.Harbor.S01E01.720p.mkv", False, GB)
+        h = "a" * 40
+        self.torrent(h, "Quiet.Harbor.S01E01.2160p.WEB-GRP", [("Quiet.Harbor.S01E01.2160p.mkv", 20 * GB)], category="TV")
+        self.s.replace_when_done(h, old, "beside")
+        self.s.tick()
+        self.assertEqual([dest for _, _, dest in self.relay.jobs], ["/queue/Disk2/TV-Shows"])
+
     def test_only_a_copy_that_begins_now_asks_for_room(self):
         """Not Files' question of where something would go."""
         self.s.make_room = lambda *a: self.fail("nothing may be deleted for a question")

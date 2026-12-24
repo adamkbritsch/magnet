@@ -871,17 +871,17 @@ class Sorter:
         time (so cancelling the torrent before then leaves the library as it was)."""
         if cat is None:
             return "refused: it has no category"
-        plan = self.plan(t, cat, make=False)
-        if cat["kind"] == TV or isinstance(plan, str) and not isinstance(plan, NoRoom):
-            return plan                 # TV: its own placement is the lookalike's season folder
+        if cat["kind"] == TV:
+            return self.plan(t, cat)    # its own placement is the lookalike's season folder
+        plan = self.plan(t, cat, into=together)
+        if isinstance(plan, str):
+            return plan
         if cat["kind"] == MOVIES and not self._may_hold(together, t, cat):
             return f"refused: {self._another_film(together)}"
         size = sum(int(f.get("size") or 0) for f in self.qbit.files(t["hash"]) if f.get("priority", 1) != 0)
         if self._free(together) - size < self.floor:
             return NoRoom(f"{together} would drop below {self.floor // 1000 ** 3} GB free "
                           f"({size / 1024 ** 3:.1f} GB to copy)", [together], size)
-        if isinstance(plan, str):
-            return str(plan)            # no room where it would go without the other one: what goes there doesn't help this one
         if together != target and self.relay.stat(target) is not None:
             parent, name = os.path.split(target)
             taken = {e["name"] for e in self._browse(together)}
@@ -904,8 +904,7 @@ class Sorter:
             self.store.event("category", t["hash"].lower(),
                              f"{name} moved into {os.path.basename(together)} to sit with {t.get('name')}")
             self._tell_plex([parent])       # so Plex sees it moved rather than missing
-        # A third item is the name it lands under (a film renamed so Plex matches it).
-        return [(src, together, *named) for src, _, *named in plan]
+        return plan
 
     def will_replace(self, paths):
         """Why these folders stay where they are for now, or "": a torrent's place on the NAS is chosen
@@ -1828,10 +1827,10 @@ class Sorter:
         return self.unmatched_items()
 
     # -- where things go ---------------------------------------------------------------
-    def plan(self, t, cat, make=True):
+    def plan(self, t, cat, into=None):
         """[(relay source, relay destination folder)], or a string saying why not now
-        ("refused: ..." when never). A film's own folder is made unless `make` is False
-        (Keep Both puts it in the folder it shares instead)."""
+        ("refused: ..." when never). A third item is the name it lands under (a film renamed so
+        Plex matches it). `into`: the folder Keep Both puts it in, whose room it looks at itself."""
         # Only the files set to download: one episode taken from a season pack is copied
         # alone, never the episodes that were left on the seedbox's list unwanted.
         files = [(f["name"], int(f.get("size") or 0)) for f in self.qbit.files(t["hash"])
@@ -1868,7 +1867,7 @@ class Sorter:
             # As it is: the torrent's folder and everything in it (with the check off,
             # TV and Movies too -- nothing is picked out or left behind).
             size = sum(s for _, s in files)
-            dest = self._roomiest(cat["folders"], size)
+            dest = into or self._roomiest(cat["folders"], size)
             if not dest:
                 return self._no_room(cat, size)
             return [(src(n), dest) for n, _ in files] if loose else [(root, dest)]
@@ -1886,8 +1885,7 @@ class Sorter:
             size = sum(s for _, s in keep + subs + nfos)
             # Every film has a folder of its own: the one the library has for it already
             # (another version of it), on whichever volume, else a new one.
-            name = self._film_name(t, cat, files)
-            got = self._movie_dest(cat, name, size, make=make)
+            got = (into,) if into else self._movie_dest(cat, self._film_name(t, cat, files), size)
             if isinstance(got, str):
                 return got
             dest = got[0]
