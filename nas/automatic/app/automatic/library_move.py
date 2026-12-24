@@ -277,7 +277,7 @@ class LibraryMove:
                 self._save()
         return bool(job)
 
-    def call_off(self, stays):
+    def call_off(self, stays, why="it was taken back"):
         """Takes back moves to the Trash, all of them or none. stays: {the folder's name there: the move's id, or None when it was never
         told}. True: none of them runs any more, and each folder is where it was. False: one has begun, or isn't known any more."""
         with self._lock:
@@ -288,7 +288,7 @@ class LibraryMove:
                 if job["state"] == "queued":
                     self.forget(job["id"])          # the journal, when it had begun before
                     job["warnings"] = []
-                    self._end(job, "refused", "it was taken back")
+                    self._end(job, "refused", why)
             self._save()
         return True
 

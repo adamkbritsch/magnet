@@ -38,6 +38,7 @@ NO_STOP = "it can't be stopped any more: once it is in the Trash, use Put Back t
 NOT_WAITING = "nothing of it waits for the Trash"
 AWAY, GONE = "its volume is not there now", "its folder is not there any more"
 UNREAD = "its folder can't be read now"
+OFF = "the Trash is off"
 
 
 @contextmanager
@@ -60,9 +61,10 @@ def later(store, key, now):
 
 class Trash:
     def __init__(self, store, paths, roots, mover, remove, *, libraries, streaming, log=print, clock=time.time,
-                 zone=timezone.utc, read=lambda folder: None):
+                 zone=timezone.utc, read=lambda folder: None, on=True):
         """mover: library_move.LibraryMove. remove: removals.Removals. libraries: () -> the folders Plex's libraries read,
-        as Plex calls them. zone: the owner's. read(folder) -> its .nfo's document."""
+        as Plex calls them. zone: the owner's. read(folder) -> its .nfo's document. on: False when it is switched off. Then this
+        only takes back what waits for it, and is of no use after that."""
         self.store, self.paths, self.roots, self.mover, self.remove = store, paths, roots, mover, remove
         self.libraries, self.streaming, self.log, self.clock = libraries, streaming, log, clock
         self.zone, self.read = zone, read
@@ -70,7 +72,10 @@ class Trash:
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._items = list(store.get(ITEMS_KEY) or [])
         self.removing = None                            # the folder the remover has now
-        for item in self._items:                        # a restart came before the mover heard of these
+        for item in self._items if not on else ():
+            with self._alone(item):
+                self._switched_off(item)
+        for item in self._items if on else ():          # a restart came before the mover heard of these
             if item["state"] == "moving" and item["move"] is None:
                 try:
                     self._go(item)
@@ -245,6 +250,14 @@ class Trash:
             return "the week's list isn't there yet"
         week.ask_again(folders)                         # not under the lock: the week has its own first, and then asks for this one
         return ""
+
+    def _switched_off(self, item):
+        """The Trash is off: what waits for it stays where it is. What the mover has begun with goes on to its end, and so does each way back."""
+        if self.waits(item) and self.mover.call_off({_stay(item): item["move"]}, OFF):
+            item.update(state="not moved", why=OFF, at=self.clock())
+            self._save()
+            self._said(f"{item['from']}: taken back before it began: {OFF}")
+            self._told(item, OFF)
 
     def stop(self, folder, confirm=None):
         """The owner's own word for it, and as good as Put Back. folder: the title's own, as "from" has it."""

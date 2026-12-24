@@ -590,7 +590,9 @@ class Startup(unittest.TestCase):
             def start(self):
                 started.append((self.name, self.target, self.args))
                 with_trash[self.name] = api.trash is not None
+                order.append(self.name)
         with_trash = self.with_trash = {}
+        order = self.__dict__.setdefault("order", [])
         relay = types.SimpleNamespace(call=lambda *a, **k: {"active": self.jobs})
         sorter = types.SimpleNamespace(relay_map={}, plex_map={}, relay=relay, nfo=None, torrent_for=lambda s: None,
                                        will_replace=lambda paths: "a replace" if paths == [MOVIES + "/Quiet Bay (2015)"] else "",
@@ -640,6 +642,16 @@ class Startup(unittest.TestCase):
         self.assertEqual(trash.week(), "the list")
         self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "TRASH": "true", "OWNER_TZ": "Pacific/Honolulu"}, px)
         self.assertEqual(str(self.api.trash.zone), "Pacific/Honolulu", "its days are the owner's")
+
+    def test_switched_off_the_trash_takes_back_what_waits_before_the_mover_goes_on(self):
+        from unittest import mock
+        for value, on in (("", False), ("true", True)):
+            with mock.patch("automatic.trash.Trash") as made:
+                made.side_effect = lambda *a, **k: self.order.append("made") or mock.DEFAULT
+                self.order = []
+                self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "TRASH": value, "OWNER_TZ": ""}, ("http://127.0.0.1:9", "token"))
+            self.assertEqual((made.call_args.kwargs["on"], [n for n in self.order if n in ("made", "library-move")]), (on, ["made", "library-move"]), value)
+            self.assertEqual(self.api.trash is not None, on, "off, its routes answer 404")
 
     def test_the_library_move_asks_visionary_and_keeps_the_rename_record(self):
         shared = os.path.join(tempfile.mkdtemp(), "magnet", "renames.jsonl")

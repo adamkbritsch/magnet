@@ -30,12 +30,12 @@ class Base(real.WithTheTrash.__bases__[0]):
         self.title = t.__class__(**{**t.__dict__, "guid": GUID})
         self.up()
 
-    def up(self):
-        """The service as it comes up."""
+    def up(self, **trash):
+        """The service as it comes up. trash: on=False, for one whose Trash is off."""
         self.make()
         clock = OwnerClock("", lambda: self.now)
         self.trash = Trash(self.store, self.paths, self.roots, self.mover, None, libraries=self.mover.items.folders,
-                           streaming=lambda: self.watching, log=self.log.append, clock=lambda: self.now)
+                           streaming=lambda: self.watching, log=self.log.append, clock=lambda: self.now, **trash)
         self.mover.trash, self.trash.week = lambda: self.trash, lambda: self.week
         self.week = Week(self.store, clock, IntoTheTrash(self.trash), self.fresh, lambda: self.stage, self.log.append)
         self.keeping = Keeping(self.store, clock, self.fresh, lambda: self.week, self.mover, self.log.append, self.trash)
@@ -420,6 +420,90 @@ class RightBeforeItBegins(WhileItWaits.__bases__[0]):
                     t.join(20)
                 self.assertEqual(([t.is_alive() for t in two], failed), ([False, False], []), "they wait for each other for ever")
                 self.assertEqual((self.job()["state"], self.job()["error"], self.there(self.home)), ("refused", "it was taken back", True))
+
+
+class SwitchedOff(WhileItWaits.__bases__[0]):
+    """The service comes up with the Trash off."""
+    by_hand = WhileItWaits.by_hand
+
+    def off(self):
+        self.up(on=False)
+        self.watching = False
+        self.mover.tick()
+
+    def told(self):
+        return [(e["kind"], e["message"], e["folder"]) for e in reversed(self.store.events()) if "Trash is off" in e["message"]]
+
+    def jobs(self):
+        return [(j["to"], j["state"], j["error"]) for j in self.store.get("library.moves")]
+
+    def test_what_waits_stays(self):
+        for by, sends in (("you", self.by_hand), ("week", self.sent)):
+            with self.subTest(by):
+                self.setUp()
+                sends()
+                self.off()
+                self.assertEqual((self.jobs(), self.there(self.home)), ([("trash", "refused", "the Trash is off")], True))
+                self.assertEqual(self.told(), [("move", f"{SHOW}: move to the Trash refused -- the Trash is off", self.home),
+                                               ("trash", "Example Show: the Trash is off", self.home)])
+                self.off()
+                self.assertEqual(len(self.told()), 2, "once")
+                self.up()
+                self.stream_ends()
+                self.assertTrue(self.there(self.home), "nor does it go when the Trash is on again")
+
+    def test_a_yes_the_mover_has_not_heard_of(self):
+        self.watching = True
+        with mock.patch.object(self.mover, "enqueue", side_effect=OSError("no answer")):
+            self.trash.put_in(self.home, self.trash.question(self.home)[0]["confirm"], by="you")
+        self.assertIsNone(self.trash.items()[0]["move"])
+        self.off()
+        self.assertEqual((self.jobs(), self.told()), ([], [("trash", "Example Show: the Trash is off", self.home)]))
+        self.up()
+        self.stream_ends()
+        self.assertTrue(self.there(self.home))
+
+    def test_what_has_begun_goes_on(self):
+        self.by_hand()
+        self.watching = False
+
+        def cut(job):
+            raise SystemExit
+        self.mover._rename = cut
+        self.assertRaises(SystemExit, self.mover.tick)
+        self.assertEqual(self.jobs(), [("trash", "running", None)])
+        self.off()
+        self.assertEqual((self.jobs(), self.there(self.home), self.told()), ([("trash", "moved", None)], False, []))
+        self.up()
+        self.trash.tick()
+        self.assertEqual(self.items(), ["in"], "and the Trash knows it when it is on again")
+
+    def test_a_way_back_goes_on(self):
+        self.by_hand()
+        self.stream_ends()
+        self.assertFalse(self.there(self.home))
+        self.watching = True
+        self.trash.put_back(self.trash.items()[0]["folder"])
+        self.off()
+        self.assertEqual((self.jobs()[-1], self.there(self.home), self.told()), (("back", "moved", None), True, []))
+
+    def test_what_is_in_it_stays_there(self):
+        self.by_hand()
+        self.stream_ends()
+        before = self.trash.items()
+        self.now += 400 * DAY
+        self.off()
+        self.assertEqual((self.trash.items(), self.told()), (before, []))
+
+    def test_a_title_of_which_one_folder_has_begun(self):
+        self.put(f"TV-Shows/{SHOW}/Season 01/other.mkv")
+        self.by_hand()
+        self.mover._jobs[0]["state"] = "running"
+        self.mover._save()
+        self.up(on=False)
+        self.assertEqual([j["state"] for j in self.store.get("library.moves")], ["running", "refused"])
+        self.assertEqual([i["state"] for i in self.trash.items()], ["moving", "not moved"])
+        self.assertEqual(self.trash.items()[1]["why"], "the Trash is off")
 
 
 class TheMover(Base):

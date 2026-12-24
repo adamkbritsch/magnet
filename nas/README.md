@@ -63,7 +63,8 @@ The same AI can say once a week which titles in the automated folders would be m
 leaves. With `ask` a title leaves when you say yes to it. With `auto` one on the list leaves by itself after a week, or after
 a day when something waits for its room, unless you say no; one that stays still needs your yes. That week begins when the
 title is listed, or when you switch to `auto` if that is later. What leaves goes to the Trash and is deleted for good 30 days
-later, so both need `TRASH=true`; without it they go as far as `paper`.
+later, so both need `TRASH=true`; without it they go as far as `paper`. Setting `TRASH` back to false takes back what still
+waits to go there. What has begun to move ends up there, and nothing is deleted until you set it to true again.
 
 The move waits while somebody watches, for hours if need be. Until it begins, your no, Keep or taking your yes back still
 stops it. So does a play, a tag, or a change of its files, and for one that leaves by itself also a stage lower than `auto`.
