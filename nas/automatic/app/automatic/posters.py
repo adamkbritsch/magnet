@@ -1,5 +1,6 @@
 """The titles' pictures, from Plex through the service: Plex's token never leaves the NAS. A picture is kept on disk under a key that changes
 with it, so the Mac may keep one for good. Plex's list is read in the background, and nobody waits for it."""
+import contextlib
 import http.client
 import os
 import re
@@ -26,6 +27,7 @@ class Posters:
         self._of = {}                   # {(kind, id, edition): (key, when Plex added it, what was played)}
         self._keys = {}                 # {key: Plex's path of the picture}
         self._silent, self._few = False, threading.BoundedSemaphore(AT_ONCE)
+        self._scaling, self._turn = set(), threading.Condition()        # the pictures Plex is being asked for
 
     # -- which title has which -------------------------------------------------------------
     def look(self):
@@ -99,9 +101,22 @@ class Posters:
         path = os.path.join(self.folder, f"{key}-{width}.jpg")
         data = self._kept(path)
         if data is None:
-            with self._few:
+            with self._alone(path), self._few:
                 data = self._kept(path) or self._scaled(path, thumb, width)         # another may have asked for the same one
         return data
+
+    @contextlib.contextmanager
+    def _alone(self, path):
+        """One at a time for each picture. Who waits here takes none of the few places at Plex."""
+        with self._turn:
+            self._turn.wait_for(lambda: path not in self._scaling)
+            self._scaling.add(path)
+        try:
+            yield
+        finally:
+            with self._turn:
+                self._scaling.discard(path)
+                self._turn.notify_all()
 
     @staticmethod
     def _kept(path):
