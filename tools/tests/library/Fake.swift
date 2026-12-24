@@ -141,6 +141,7 @@ final class Fake: NasService {
     func messageDo(_ body: [String: Any]) async throws {
         try change((["message", body["do"] as? String ?? "?"] + [(body["id"] as? Int).map(String.init), body["answer"] as? String].compactMap { $0 })
             .joined(separator: " "))
+        try lose("message \(body["do"] as? String ?? "?")")
     }
 
     func setWrite(_ on: Bool) async throws { try change("write \(on)") }
@@ -163,7 +164,11 @@ final class Fake: NasService {
     func setKey(_ key: String, for address: String) async throws -> NasDecider { try change("key for \(address)"); return deciderNow }
     func words() async throws -> String { try read("words"); return taste }
     func setWords(_ text: String) async throws -> String { try change("words"); taste = text; return taste }
-    func runRows() async throws { try change("run rows") }
+    func runRows() async throws {
+        try change("run rows")
+        try lose("run rows")
+    }
+
     func runChoose() async throws { try change("run choose") }
 }
 

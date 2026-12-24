@@ -13,11 +13,11 @@ import SwiftUI
                             episode: episode, episodeTitle: nil, formats: formats, upgrade: nil)
     }
     let events = [
-        event(20, "trash", "Old Example (1998): in the Trash until 22 January 2027"),
+        event(20, "trash", "Old Example: in the Trash until 22 January 2027"),
         event(26, "transferred", "Example.Show.S01E05: on the NAS", series: "Example Show", episode: 5, formats: ["DV Boost", "2160p"]),
         event(27, "transfer", "Example.Show.S01E05: copying to the NAS", series: "Example Show", episode: 5),
         event(28, "approved", "Example.Show.S01E05: approved", series: "Example Show", episode: 5),
-        event(50, "move", "Sample Night (2012): moved to your own folder -- you keep it"),
+        event(50, "move", "Sample Night (2012): moved to Disk2"),
         event(52, "sort_failed", "A.Sample.With.A.Rather.Long.Name.2160p.WEB-DL.DV.HDR.H.265-EXAMPLE: the copy did not finish -- there is no room on Disk2 for it, "
               + "so it waits until something else has left"),
         event(300, "login", "seedbox login saved")]

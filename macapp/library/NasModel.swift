@@ -13,6 +13,7 @@ struct NasSaid: Equatable {
     let bad: Bool
 
     static func no(_ text: String) -> NasSaid { NasSaid(text: text, undo: nil, stays: false, bad: true) }
+    static func good(_ text: String) -> NasSaid { NasSaid(text: text, undo: nil, stays: false, bad: false) }
 }
 
 enum LibraryTab: String, CaseIterable { case all, staying, visiting, offloaded }
@@ -198,7 +199,7 @@ final class NasModel: ObservableObject {
             if without.contains(part) { without.remove(part) }
             (told[part], unread[part]) = (nil, nil)
             clearUp()
-            endRoom()
+            endDialog()
         } catch is CancellationError {
         } catch let error as AutoClientError where error.status == 404 {
             guard newest(part, look) else { return }
@@ -206,7 +207,7 @@ final class NasModel: ObservableObject {
             without.insert(part)
             if part == .trash { trash = nil }
             (told[part], unread[part]) = (nil, nil)
-            endRoom()
+            endDialog()
         } catch {
             guard newest(part, look), told[part] != error.localizedDescription else { return }
             told[part] = error.localizedDescription
@@ -248,6 +249,19 @@ final class NasModel: ObservableObject {
         }
         if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
         trash = new
+    }
+
+    /// Closes a dialog there is nothing to do in any more: Make Room… once nothing can or has to leave there, though not while the NAS
+    /// is being asked about what was ticked, and a message the NAS waits for no word about.
+    private func endDialog() {
+        switch asking {
+        case .room(let v)?:
+            guard wondering == 0, let now = volumes?.first(where: { $0.path == v.path }) else { return }
+            if !canMakeRoom(now.with(goal: v.goal)) { asking = nil }
+        case .message(let message)?:
+            if writing != nil, !waits(message) { asking = nil }
+        default: break
+        }
     }
 
     /// Whether the action whose answer got lost has happened after all. Nothing any more once something else was said.
@@ -418,7 +432,7 @@ final class NasModel: ObservableObject {
                 finish(asked, nil)
                 said = leaveOpen("\(item.title) was deleted") {
                     self.trash?.items.contains { $0.id == item.id && $0.state == "in" } == false
-                        ? NasSaid(text: "\(item.title) is deleted.", undo: nil, stays: false, bad: false) : nil
+                        ? .good("\(item.title) is deleted.") : nil
                 }
             } catch {
                 finish(asked, nil)
@@ -446,7 +460,7 @@ final class NasModel: ObservableObject {
         titles.count == 1 ? "\(titles[0]) is on its way to the Trash" : "\(titles.count) titles are on their way to the Trash"
     }
 
-    private func left(_ titles: [String]) -> NasSaid { NasSaid(text: onTheWay(titles) + ".", undo: nil, stays: false, bad: false) }
+    private func left(_ titles: [String]) -> NasSaid { .good(onTheWay(titles) + ".") }
 }
 
 extension AutoPane {

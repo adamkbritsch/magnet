@@ -82,6 +82,8 @@ struct AutoActivity: Codable, Hashable, Identifiable {
     let episodeTitle: String?
     let formats: [String]?
     let upgrade: Bool?
+    /// The folder of the title it is about; nil when there is none, and from a NAS that doesn't say.
+    var folder: String? = nil
 
     var date: Date? { at.flatMap(AutoDate.parse) }
     var badges: [AutoBadge] { AutoBadge.from(formats ?? []) }

@@ -167,7 +167,8 @@ struct MessageDialog: View {
     @ObservedObject var model: NasModel
     let message: NasMessage
     let onClose: () -> Void
-    @State private var answering = false
+    /// The words of the button that was pressed, while the NAS hasn't answered.
+    @State private var answering: String?
     @State private var failed = false
 
     var body: some View {
@@ -186,20 +187,19 @@ struct MessageDialog: View {
             if failed { SaidLine(model: model).padding(.top, 14) }
             Rule().padding(.top, 18)
             HStack(spacing: 22) {
-                ForEach(message.answers, id: \.self) { words in
-                    PlainAction(words) { answer(words) }.disabled(answering || model.justAsked)
+                ForEach(answering.map { [$0] } ?? message.answers, id: \.self) { words in
+                    PlainAction(words, busy: answering != nil) { answer(words) }.disabled(model.justAsked)
                 }
-                if answering { ProgressView().controlSize(.mini) }
             }
             .padding(.top, 14)
         }
     }
 
     private func answer(_ words: String) {
-        answering = true
+        answering = words
         Task {
             await model.answer(message, words)
-            (answering, failed) = (false, true)
+            (answering, failed) = (nil, true)
         }
     }
 

@@ -10,11 +10,11 @@ import Foundation
     let now = at("2026-12-23T18:00:00Z")
 
     func event(_ id: Int, _ at: String, kind: String = "trash", _ message: String = "Example Movie: put back", series: String? = nil, season: Int? = nil,
-               episode: Int? = nil, formats: [String]? = nil) -> AutoActivity {
+               episode: Int? = nil, formats: [String]? = nil, folder: String? = nil) -> AutoActivity {
         let cut = message.range(of: ": ")
         return AutoActivity(id: id, at: at, kind: kind, hash: nil, message: message, detail: cut.map { String(message[$0.upperBound...]) } ?? message,
                             subject: cut.map { String(message[..<$0.lowerBound]) }, seriesId: series == nil ? nil : 7, series: series, season: season,
-                            episode: episode, episodeTitle: nil, formats: formats, upgrade: nil)
+                            episode: episode, episodeTitle: nil, formats: formats, upgrade: nil, folder: folder)
     }
     func days(_ events: [AutoActivity], _ titles: [NasTitle] = [], _ filter: ActivityFilter = .all) -> [(day: String, stories: [DayStory])] {
         ActivityDays.days(events, titles: titles, filter: filter, now: now, calendar: newYork)
@@ -50,6 +50,21 @@ import Foundation
                       event(1, "2026-12-22T20:00:00Z", kind: "move", "Example Movie: library move done -- you keep it")])[0].stories[0]
     check("a move says what became of it, not only why", moved.lines.map(\.text) == ["Library move done: you keep it", "Not moved to Disk2: there is no room"],
           "\(moved.lines)")
+    // Two titles of one name.
+    let twins = [Made.title("Twice Told", year: 1990), Made.title("Twice Told", year: 2020)]
+    let unsure = days([event(3, "2026-12-22T21:00:00Z", "Twice Told: put back"), event(2, "2026-12-22T20:00:00Z", "Twice Told: in the Trash until 22 January 2027"),
+                       event(1, "2026-12-22T19:00:00Z", kind: "move", "Twice Told (1990): moved to Disk2")], twins)[0].stories
+    check("a name that fits two titles opens neither and isn't one story", unsure.map(\.name) == ["Twice Told", "Twice Told", "Twice Told (1990)"]
+          && unsure.map(\.titleID) == [nil, nil, twins[0].id] && unsure[0].lines.map(\.text) == ["Put back"], "\(unsure)")
+    let sure = days([event(4, "2026-12-22T22:00:00Z", "Twice Told: put back", folder: twins[1].id), event(3, "2026-12-22T21:00:00Z", "Twice Told: put back", folder: twins[0].id),
+                     event(2, "2026-12-22T20:00:00Z", "Twice Told: in the Trash until 22 January 2027", folder: twins[1].id)], twins)[0].stories
+    check("the title's folder says which", sure.map(\.titleID) == [twins[1].id, twins[0].id] && sure[0].lines.count == 2, "\(sure)")
+    let left = days([event(2, "2026-12-22T21:00:00Z", "Example Show: The Second Part: deleted for good", folder: "/queue/Disk2/Movies/Example Show The Second Part (1999)"),
+                     event(1, "2026-12-22T20:00:00Z", "Example Show: The Second Part: put back")], both)[0].stories
+    check("one in a folder that is gone isn't another of its name", left.map(\.titleID) == [nil, both[1].id], "\(left)")
+    let old = days([event(2, "2026-12-22T21:00:00Z", "Example Show: The Second Part: put back", folder: both[1].id),
+                    event(1, "2026-12-22T20:00:00Z", "Example Show: The Second Part (2021): moved to Disk2")], both)[0].stories
+    check("a line from before the folders belongs to the same story", old.count == 1 && old[0].titleID == both[1].id && old[0].lines.count == 2, "\(old)")
     check("days come newest first", trashed.map(\.day) == ["Tuesday", "Monday"])
     check("what is about no title is Automatic's", trashed[1].stories[0].name == "Automatic" && trashed[1].stories[0].lines[0].text == "Seedbox login saved")
 
@@ -78,6 +93,8 @@ import Foundation
     check("what the NAS won't run isn't there", next(ai(rows: nil, stage: "off")).isEmpty && next(ai(rows: nil, passed: nil)).isEmpty && next(ai(rows: nil, passed: false)).isEmpty)
     check("what runs now can't be started again", next(ai(rows: nil, running: true, stage: "off")) == [NextJob("Now", "Orders your rows in Plex", lever: nil)])
     check("the next to be deleted", next(nil, nil, trash(until: "2027-01-22")) == [NextJob("January 22", "Deletes Example Movie from the Trash for good", lever: nil)])
+    let sorted = next(ai(), NasWriting(write: true, running: true, next: nil, message: nil), trash(until: "2026-12-25"))
+    check("the soonest comes first", sorted.map { plain($0.when) } == ["Now", "Tomorrow, 3:30 AM", "Friday", "Sunday"], "\(sorted)")
     check("one that only moves there isn't deleted yet", next(nil, nil, trash(until: nil, state: "moving")).isEmpty)
 
     // What Magnet is connected to.
@@ -128,6 +145,51 @@ import Foundation
     fake.refuses = [:]
     await model.answer(message, "Keep Them")
     check("an answer is the button's words", model.asking == nil && fake.calls.last == "message answer 4 Keep Them")
+
+    // Answers that get lost, and those that came too late.
+    func start(_ call: String) async {
+        fake.writingNow = written(seen: 1)
+        await model.refresh([.message])
+        (model.said, model.asking, fake.loses) = (nil, .message(message), [call])
+    }
+    func unclear(_ what: String) -> NasSaid { .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether \(what).") }
+    await start("message answer")
+    await model.answer(message, "Keep Them")
+    check("an answer whose own answer got lost isn't clear yet", model.asking == .message(message) && model.said == unclear("your answer arrived"), model.said?.text ?? "nothing")
+    fake.writingNow = NasWriting(write: true, running: false, next: nil, message: nil)
+    await model.refresh([.message])
+    check("once the NAS doesn't wait for one any more, the message closes", model.asking == nil && model.said == .good("Your answer arrived."), model.said?.text ?? "nothing")
+    await start("message close")
+    await model.close(message)
+    check("nor is a Close", model.asking == nil && model.said == unclear("your AI\u{2019}s message is closed"), model.said?.text ?? "nothing")
+    fake.writingNow = NasWriting(write: true, running: false, next: nil, message: nil)
+    await model.refresh([.message])
+    check("until it is gone", model.said == .good("Your AI\u{2019}s message is closed."), model.said?.text ?? "nothing")
+    await start("")
+    fake.refuses["message answer"] = "it is answered already"
+    await model.answer(message, "Keep Them")
+    check("one that is answered already is no failure", model.asking == nil && model.said == nil, model.said?.text ?? "nothing")
+    for why in ["it is answered already", "it is closed already"] {
+        await start("")
+        fake.refuses["message close"] = why
+        await model.close(message)
+        check("nor one that needs no Close any more: \(why)", model.asking == nil && model.said == nil, model.said?.text ?? "nothing")
+    }
+    await start("")
+    fake.writingNow = NasWriting(write: true, running: false, next: nil, message: nil)
+    await model.refresh([.message])
+    check("a message that was answered on another Mac closes here too", model.asking == nil)
+    fake.refuses = [:]
+    fake.deciderNow = ai()
+    await model.refresh([.decider])
+    fake.loses = ["run rows"]
+    await model.run(.runRows)
+    check("a Run Now without an answer isn't clear yet", model.said == unclear("your rows are being ordered"), model.said?.text ?? "nothing")
+    fake.deciderNow = ai(running: true)
+    await model.refresh([.decider])
+    check("until it runs", model.said == .good("Your rows are being ordered."), model.said?.text ?? "nothing")
+    (fake.loses, fake.writingNow, model.said) = ([], written(seen: 1), nil)
+    await model.refresh([.message])
 
     fake.forgetCalls()
     for lever in [NextLever.runRows, .runChoose, .runMessage] { await model.run(lever) }

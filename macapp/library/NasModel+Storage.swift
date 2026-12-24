@@ -38,12 +38,6 @@ extension NasModel {
     /// Whether Make Room… has something to do there, wherever it is shown.
     func canMakeRoom(_ v: NasVolume) -> Bool { canLeave && need(v) > 0 }
 
-    /// Closes Make Room… once nothing can or has to leave there any more, but not while the NAS is being asked about what was ticked.
-    func endRoom() {
-        guard wondering == 0, case .room(let v)? = asking, let now = volumes?.first(where: { $0.path == v.path }) else { return }
-        if !canMakeRoom(now.with(goal: v.goal)) { asking = nil }
-    }
-
     /// What can be ticked in Make Room…, as it is now.
     func offers(on v: NasVolume) -> (guests: [NasTitle], stayers: [NasTitle]) {
         MakeRoom.offers(notLeaving, on: v, need: need(v), lines: roomLines)
@@ -68,7 +62,7 @@ extension NasModel {
 
     func setGoal(_ path: String, _ goal: Int) async -> Bool {
         await change([.room], no: "The goal didn\u{2019}t change", open: ("the goal changed", {
-            self.volumes?.first { $0.path == path }?.goal == goal ? NasSaid(text: "The goal is \(goal)% now.", undo: nil, stays: false, bad: false) : nil
+            self.volumes?.first { $0.path == path }?.goal == goal ? .good("The goal is \(goal)% now.") : nil
         })) { try await $0.setGoal(path, goal) }
     }
 
@@ -99,9 +93,8 @@ extension NasModel {
         guard let folder = item.folder, busy.insert(item.id).inserted else { return }
         defer { busy.remove(item.id) }
         await change(has.intersection([.titles, .room, .trash, .departed]), no: "\(item.title) can\u{2019}t be put back", open: ("\(item.title) is being put back", {
-            func yes(_ text: String) -> NasSaid { NasSaid(text: text, undo: nil, stays: false, bad: false) }
-            guard let now = self.trash?.items.first(where: { $0.id == item.id }) else { return self.title(in: item.from) == nil ? nil : yes("\(item.title) is back.") }
-            return now.state == "going back" ? yes("\(item.title) is being put back.") : nil
+            guard let now = self.trash?.items.first(where: { $0.id == item.id }) else { return self.title(in: item.from) == nil ? nil : .good("\(item.title) is back.") }
+            return now.state == "going back" ? .good("\(item.title) is being put back.") : nil
         })) {
             _ = try await $0.trashDo("back", folder, confirm: nil)
         }

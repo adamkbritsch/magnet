@@ -20,14 +20,28 @@ extension NasModel {
 
     func close(_ message: NasMessage) async {
         if asking == .message(message) { asking = nil }
-        await change([.message], no: "Your AI\u{2019}s message is still there") { try await $0.messageDo(["do": "close", "id": message.id]) }
+        await change([.message], no: "Your AI\u{2019}s message is still there", open: ("your AI\u{2019}s message is closed", {
+            self.waits(message) ? nil : .good("Your AI\u{2019}s message is closed.")
+        })) { nas in
+            try await self.unless(["it is answered already", "it is closed already"]) { try await nas.messageDo(["do": "close", "id": message.id]) }
+        }
     }
 
     func answer(_ message: NasMessage, _ words: String) async {
-        let arrived = await change([.message], no: "Your answer didn\u{2019}t arrive") {
-            try await $0.messageDo(["do": "answer", "id": message.id, "answer": words])
+        let arrived = await change([.message], no: "Your answer didn\u{2019}t arrive", open: ("your answer arrived", {
+            self.waits(message) ? nil : .good("Your answer arrived.")
+        })) { nas in
+            try await self.unless(["it is answered already"]) { try await nas.messageDo(["do": "answer", "id": message.id, "answer": words]) }
         }
         if arrived, asking == .message(message) { asking = nil }
+    }
+
+    /// Whether the NAS still waits for a word about it.
+    func waits(_ message: NasMessage) -> Bool { writing?.message?.id == message.id }
+
+    /// A no that says that it is done already is none.
+    private func unless(_ done: [String], _ call: () async throws -> Void) async throws {
+        do { try await call() } catch where done.contains(error.localizedDescription) {}
     }
 
     func title(for about: NasMessage.About) -> NasTitle? {
@@ -38,9 +52,21 @@ extension NasModel {
 
     func run(_ lever: NextLever) async {
         switch lever {
-        case .runRows: await change([.decider], no: "The rows weren\u{2019}t ordered") { try await $0.runRows() }
-        case .runChoose: await change([.decider], no: "Nothing was chosen") { try await $0.runChoose() }
-        case .runMessage: await change([.message], no: "Your AI wasn\u{2019}t asked") { try await $0.messageDo(["do": "now"]) }
+        case .runRows:
+            let next = decider?.rows.next
+            await change([.decider], no: "The rows weren\u{2019}t ordered", open: ("your rows are being ordered", {
+                self.decider.map { $0.rows.running || $0.rows.next != next } == true ? .good("Your rows are being ordered.") : nil
+            })) { try await $0.runRows() }
+        case .runChoose:
+            let next = decider?.choose.next
+            await change([.decider], no: "Nothing was chosen", open: ("your AI is choosing", {
+                self.decider.map { $0.choose.running || $0.choose.next != next } == true ? .good("Your AI is choosing.") : nil
+            })) { try await $0.runChoose() }
+        case .runMessage:
+            let last = writing?.message?.id
+            await change([.message], no: "Your AI wasn\u{2019}t asked", open: ("your AI was asked", {
+                self.writing.map { $0.running || $0.message.map { $0.id != last } == true } == true ? .good("Your AI was asked.") : nil
+            })) { try await $0.messageDo(["do": "now"]) }
         }
     }
 }

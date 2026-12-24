@@ -38,17 +38,29 @@ enum ActivityFilter: String, CaseIterable {
 }
 
 enum ActivityDays {
-    /// The titles by how the NAS's lines name them, so that not every line is compared with every title.
+    /// The titles by how the NAS's lines name them and by their folders, so that not every line is compared with every title.
     private struct Names {
-        private var named: [String: NasTitle] = [:]
+        private var named: [String: NasTitle] = [:], folders: [String: NasTitle] = [:]
+        /// The names that fit more than one title.
+        private var unsure: Set<String> = []
 
         init(_ titles: [NasTitle]) {
             for t in titles {
-                for name in [t.title, t.year.map { "\(t.title) (\($0))" }].compactMap({ $0 }) where named[name] == nil { named[name] = t }
+                for folder in t.folders { folders[folder] = t }
+                for name in [t.title, t.year.map { "\(t.title) (\($0))" }].compactMap({ $0 }) {
+                    if named.updateValue(t, forKey: name) != nil { unsure.insert(name) }
+                }
             }
         }
 
-        subscript(_ name: String) -> NasTitle? { named[name] }
+        func knows(_ name: String) -> Bool { named[name] != nil }
+        func fitsSeveral(_ name: String) -> Bool { unsure.contains(name) }
+
+        /// The title a line is about. Its folder says which, and then no other of that name is meant.
+        func title(_ e: AutoActivity, named name: String) -> NasTitle? {
+            if let folder = e.folder { return folders[folder] }
+            return fitsSeveral(name) ? nil : named[name]
+        }
     }
 
     // MARK: What happened
@@ -71,17 +83,18 @@ enum ActivityDays {
         }
     }
 
-    /// The episode or the title an event is about.
+    /// The episode or the title an event is about. While nobody can say which title it is, it belongs to no other event.
     private static func about(_ e: AutoActivity, _ names: Names) -> String {
         if let show = e.seriesId, let season = e.season { return "s\(show)-\(season)-\(e.episode ?? 0)" }
-        return name(e.message, names)?.name ?? ""
+        guard let name = name(e.message, names)?.name else { return e.folder ?? "" }
+        return names.title(e, named: name)?.id ?? e.folder ?? (names.fitsSeveral(name) ? "\(name) \(e.id)" : name)
     }
 
     private static func story(_ id: String, _ events: [AutoActivity], _ names: Names, _ calendar: Calendar) -> DayStory {
         let e = events[0], episode = e.seriesId != nil && e.season != nil
         let name = episode ? [e.series ?? "", e.code ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") : self.name(e.message, names)?.name
         return DayStory(id: id, name: name ?? "Automatic", seriesId: episode ? e.seriesId : nil,
-                        titleID: episode ? nil : name.flatMap { names[$0] }?.id,
+                        titleID: episode ? nil : name.flatMap { names.title(e, named: $0) }?.id,
                         lines: events.reversed().map { DayLine(time: time($0.date!, calendar), text: text($0, episode ? Names([]) : names)) })
     }
 
@@ -102,32 +115,42 @@ enum ActivityDays {
             cuts.append(cut)
             from = cut.upperBound
         }
-        guard let cut = cuts.last(where: { names[String(message[..<$0.lowerBound])] != nil }) ?? cuts.first else { return nil }
+        guard let cut = cuts.last(where: { names.knows(String(message[..<$0.lowerBound])) }) ?? cuts.first else { return nil }
         return (String(message[..<cut.lowerBound]), String(message[cut.upperBound...]))
     }
 
     // MARK: What runs next
 
-    /// Only what is on and what the NAS would really run. Pause is about downloads and stops none of these.
+    /// Only what is on and what the NAS would really run, the soonest first. Pause is about downloads and stops none of these.
     static func next(_ d: NasDecider?, _ w: NasWriting?, _ trash: NasTrash?, now: Date = Date(), calendar: Calendar = .current) -> [NextJob] {
-        func job(_ running: Bool, _ next: String?, _ what: String, _ lever: NextLever) -> NextJob? {
-            running ? NextJob("Now", what, lever: nil) : next.map { NextJob(moment($0, now: now, calendar: calendar), what, lever: lever) }
+        var jobs: [(at: Date, job: NextJob)] = []
+        func add(_ running: Bool, _ next: String?, _ what: String, _ lever: NextLever) {
+            if running {
+                jobs.append((.distantPast, NextJob("Now", what, lever: nil)))
+            } else if let next {
+                jobs.append((date(next, calendar) ?? .distantFuture, NextJob(moment(next, now: now, calendar: calendar), what, lever: lever)))
+            }
         }
-        var jobs: [NextJob?] = []
-        if let rows = d?.rows, rows.on { jobs.append(job(rows.running, rows.next, "Orders your rows in Plex", .runRows)) }
+        if let rows = d?.rows, rows.on { add(rows.running, rows.next, "Orders your rows in Plex", .runRows) }
         // This one names its next day also while it couldn't run.
         if let d, d.choose.stage != "off", d.connection?.test?.passed == true {
-            jobs.append(job(d.choose.running, d.choose.next, "Chooses what may leave", .runChoose))
+            add(d.choose.running, d.choose.next, "Chooses what may leave", .runChoose)
         }
-        if let w, w.write { jobs.append(job(w.running, w.next, "Writes to you when something stands out", .runMessage)) }
+        if let w, w.write { add(w.running, w.next, "Writes to you when something stands out", .runMessage) }
         let coming = trash?.items.compactMap { item in item.state == "in" ? item.until.map { (item.title, $0) } : nil }.min { $0.1 < $1.1 }
         if let (title, until) = coming {
-            jobs.append(NextJob(day(Date(timeIntervalSince1970: until), now: now, calendar: calendar), "Deletes \(title) from the Trash for good", lever: nil))
+            let date = Date(timeIntervalSince1970: until)
+            jobs.append((date, NextJob(day(date, now: now, calendar: calendar), "Deletes \(title) from the Trash for good", lever: nil)))
         }
-        return jobs.compactMap { $0 }
+        return jobs.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element.job)
     }
 
     // MARK: Times
+
+    /// A day without a time is its beginning.
+    private static func date(_ iso: String, _ calendar: Calendar) -> Date? {
+        AutoDate.parse(iso) ?? NasWords.date(iso, calendar: calendar).map(calendar.startOfDay)
+    }
 
     /// "Tomorrow, 3:30 AM"; for a day without a time only the day.
     private static func moment(_ iso: String, now: Date, calendar: Calendar) -> String {
