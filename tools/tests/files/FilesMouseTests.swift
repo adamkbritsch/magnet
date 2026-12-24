@@ -21,39 +21,10 @@ import SwiftUI
     s.settle()
 }
 
-/// Rows on their way over a window, with what the list itself gave for them.
-private final class Dragged: NSObject, NSDraggingInfo {
-    let draggingPasteboard = NSPasteboard(name: .init("files-tests-\(ProcessInfo.processInfo.processIdentifier)")), draggingLocation: NSPoint
-    weak var draggingDestinationWindow: NSWindow?
-    let draggingSourceOperationMask: NSDragOperation = [.copy, .generic], draggingSource: Any? = nil, draggingSequenceNumber = 1, draggedImage: NSImage? = nil
-    var draggedImageLocation: NSPoint { draggingLocation }
-    var draggingFormation = NSDraggingFormation.default, animatesToDestination = false, numberOfValidItemsForDrop = 1
-    let springLoadingHighlight = NSSpringLoadingHighlight.none
-
-    init(_ rows: [NSPasteboardWriting], at point: NSPoint, in window: NSWindow) {
-        (draggingLocation, draggingDestinationWindow) = (point, window)
-        super.init()
-        draggingPasteboard.clearContents()
-        draggingPasteboard.writeObjects(rows)
-    }
-    func slideDraggedImage(to screenPoint: NSPoint) {}
-    func resetSpringLoading() {}
-    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
-                                using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
-        var stop = ObjCBool(false)
-        for (i, item) in (draggingPasteboard.pasteboardItems ?? []).enumerated() where !stop.boolValue { block(NSDraggingItem(pasteboardWriter: item), i, &stop) }
-    }
-}
-
 @MainActor
 func testFilesMouse() {
     // A window that takes itself for the one with the keyboard, as the app's own is while it is used.
     let s = Stage(width: 1100, key: true)
-    func list(_ side: Int, _ s: Stage) -> NSOutlineView? {
-        let part = s.stores.splits.split(FilesLayout.keys[2 + side])?.splitViewItems[2].viewController.view
-        func find(_ v: NSView) -> NSOutlineView? { v as? NSOutlineView ?? v.subviews.lazy.compactMap(find).first }
-        return part.flatMap(find)
-    }
     func middle(_ r: NSRect) -> NSPoint { NSPoint(x: r.midX, y: r.midY) }
 
     // MARK: The magnifier
@@ -125,39 +96,104 @@ func testFilesMouse() {
     check("and in a dialog's field, there from the start or not", without.isEmpty, "\(without)")
 
     // MARK: A column's edge
-    guard let table = list(1, s), let head = table.headerView, let col = table.tableColumns.firstIndex(where: { $0.title == "Size" }) else { return check("the right list has a Size column", false) }
+    guard let table = s.list(1), let head = table.headerView, let col = table.tableColumns.firstIndex(where: { $0.title == "Size" }) else { return check("the right list has a Size column", false) }
     let was = table.tableColumns[col].width, cell = s.place(head).origin, r = head.headerRect(ofColumn: col)
     let edge = NSPoint(x: cell.x + r.maxX, y: cell.y + r.midY)
     mouse([edge, NSPoint(x: edge.x + 10, y: edge.y), NSPoint(x: edge.x + 24, y: edge.y)], s)
     check("a column's edge can be dragged", abs(table.tableColumns[col].width - was) > 8, "\(was) \(table.tableColumns[col].width)")
 
     // MARK: From one side to the other
-    func row(_ list: NSOutlineView, _ n: Int) -> NSPasteboardWriting? { list.item(atRow: n).flatMap { list.dataSource?.outlineView?(list, pasteboardWriterForItem: $0) ?? nil } }
-    func drag(_ rows: [Int], from: Int, _ s: Stage) -> Bool {
-        guard let a = list(from, s), let b = list(1 - from, s) else { return false }
-        let given = rows.compactMap { row(a, $0) }
-        guard given.count == rows.count else { print("        no writer: \(given.count) of \(rows.count)"); return false }
-        let place = s.place(b.enclosingScrollView ?? b), point = NSPoint(x: place.midX, y: s.window.frame.height - place.midY)
-        let info = Dragged(given, at: point, in: s.window)
-        func takers(_ v: NSView) -> [NSView] { (v.registeredDraggedTypes.isEmpty ? [] : [v]) + v.subviews.flatMap(takers) }
-        for v in takers(s.host).reversed() where v.bounds.contains(v.convert(point, from: nil)) && v.draggingEntered(info) != [] {
-            _ = v.draggingUpdated(info)
-            let taken = v.prepareForDragOperation(info) && v.performDragOperation(info)
-            v.concludeDragOperation(info)
-            s.settle(1)
-            if taken { return true }
-        }
-        return false
-    }
     func names(_ job: [String: String]) -> String { (job["src"] ?? "") + " > " + (job["dest_dir"] ?? "") }
-    check("rows dragged to the right are taken there", drag([1, 3], from: 0, s))
+    check("rows dragged to the right are taken there", s.drag([1, 3], from: 0))
     check("and sent into its folder", s.relay.sent.count == 2 && s.relay.sent.allSatisfy { $0["dest_dir"] == "/queue/Media/Movies" && $0["src"]?.hasPrefix("/seedbox/downloads/Movies/") == true }, "\(s.relay.sent.map(names))")
     let before = s.relay.sent.count
-    check("rows dragged to the left are taken there too", drag([1], from: 1, s))
+    check("rows dragged to the left are taken there too", s.drag([1], from: 1))
     check("and sent the other way", s.relay.sent.count == before + 1 && s.relay.sent.last?["dest_dir"] == "/seedbox/downloads/Movies" && s.relay.sent.last?["src"]?.hasPrefix("/queue/Media/Movies/") == true,
           "\(s.relay.sent.map(names))")
+
+    // MARK: Onto a row
+    func at(_ name: String, _ pane: BrowseStore) -> Int {
+        let sorted = pane.visibleEntries.sorted { $0.sortName < $1.sortName }
+        return 1 + ((sorted.filter(\.isDir) + sorted.filter { !$0.isDir }).firstIndex { $0.name == name } ?? -1)
+    }
+    wait { await s.stores.dest.go(to: "/queue/Media") }
+    s.settle(1)
+    let into = s.stores.dest.visibleEntries.first { $0.isDir }, file = s.stores.dest.visibleEntries.first { !$0.isDir }
+    if let into, let file {
+        check("dragged onto a folder", s.drag([1], from: 0, onto: at(into.name, s.stores.dest)))
+        check("they go in there", s.relay.sent.last?["dest_dir"] == into.path, "\(s.relay.sent.last.map(names) ?? "nothing") \(into.path)")
+        check("dragged onto a file", s.drag([1], from: 0, onto: at(file.name, s.stores.dest)))
+        check("they go beside it", s.relay.sent.last?["dest_dir"] == "/queue/Media", "\(s.relay.sent.last.map(names) ?? "nothing")")
+        let sofar = s.relay.sent.count
+        check("and onto the way up too", s.drag([1], from: 0, onto: 0) && s.relay.sent.count == sofar + 1 && s.relay.sent.last?["dest_dir"] == "/queue/Media", "\(s.relay.sent.last.map(names) ?? "nothing")")
+        _ = s.drag([at(file.name, s.stores.dest)], from: 1, to: 1, onto: at(into.name, s.stores.dest))
+        check("a drag within one side sends nothing", s.relay.sent.count == sofar + 1, "\(s.relay.sent.last.map(names) ?? "nothing")")
+
+        // The frame, at the left edge of a row and of the list: only around what would get it.
+        let folder = at(into.name, s.stores.dest)
+        func framed(_ rows: [Int], from: Int, onto: Int?) -> [String] {
+            guard let list = s.list(1), let (info, over) = s.hold(rows, from: from, to: 1, onto: onto) else { return ["nothing held"] }
+            let side = s.parts(FilesLayout.keys[3])[2].minX, one = list.convert(list.rect(ofRow: folder), to: nil)
+            let places = [("folder", NSPoint(x: side + 5, y: s.window.frame.height - one.midY)), ("list", NSPoint(x: side + 1, y: s.place(list.enclosingScrollView ?? list).maxY - 30))]
+            func colours() -> [NSColor?] { let p = s.picture(); return places.map { p.colorAt(x: Int($0.1.x * 2), y: Int($0.1.y * 2)) } }
+            let before = colours()
+            let takers = over.filter { $0.draggingEntered(info) != [] }
+            // What is dragged is only known a moment later.
+            s.settle(0.3)
+            for v in takers { _ = v.draggingUpdated(info) }
+            s.settle(0.3)
+            let now = colours()
+            for v in takers { v.draggingExited(info) }
+            s.settle(0.3)
+            let after = colours()
+            return places.indices.filter { now[$0] != before[$0] }.map { places[$0].0 } + places.indices.filter { after[$0] != before[$0] }.map { places[$0].0 + " still" }
+        }
+        let frames = [framed([1], from: 0, onto: folder), framed([1], from: 0, onto: at(file.name, s.stores.dest)), framed([at(file.name, s.stores.dest)], from: 1, onto: folder)]
+        check("the frame is around the folder under the pointer, else around the list, and nowhere on the side it came from", frames == [["folder"], ["list"], []], "\(frames)")
+
+        // An automated folder says no to an upscale on its row too, though it isn't the one that is open.
+        let upscale = "Placeholder (2023) HDR10 DV upscaled.mkv", was = s.relay.sent.count, library = FileTags.shared.library
+        s.relay.folders["/seedbox/downloads/TV"] = [.init(name: upscale, size: 9, mtime: 0)]
+        FileTags.shared.setLibrary(.init(categories: [.init(name: "movies-automated", kind: "movies", folders: [into.path], removeAfter: false, automated: true)], shows: [], automatic: "TV", free: [:], copies: [:]))
+        wait { await s.stores.seedbox.go(to: "/seedbox/downloads/TV") }
+        s.settle()
+        _ = s.drag([1], from: 0, onto: folder)
+        check("an upscale isn't sent into an automated folder by its row", s.relay.sent.count == was && s.stores.store.toast?.text == "\(upscale) \(FileTags.masterRefused)", "\(s.stores.store.toast?.text ?? "nothing said")")
+        _ = s.drag([1], from: 0)
+        check("but beside it", s.relay.sent.count == was + 1 && s.relay.sent.last?["dest_dir"] == "/queue/Media", "\(s.relay.sent.last.map(names) ?? "nothing")")
+        if let library { FileTags.shared.setLibrary(library) }
+        wait { await s.stores.seedbox.go(to: "/seedbox/downloads/Movies") }
+
+        // Scrolled, there are rows behind the heads.
+        s.relay.folders["/queue/Media/Odd"] = (10...49).map { .init(name: "Folder \($0)", size: nil, mtime: 0) }
+        wait { await s.stores.dest.go(to: "/queue/Media/Odd") }
+        s.settle(1)
+        if let list = s.list(1), let clip = list.enclosingScrollView?.contentView {
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: list.rect(ofRow: 20).minY))
+            list.enclosingScrollView?.reflectScrolledClipView(clip)
+            s.settle()
+            let top = s.window.frame.height - s.place(list.enclosingScrollView ?? list).minY - 14
+            let behind = list.row(at: list.convert(NSPoint(x: s.place(list).midX, y: top), from: nil))
+            check("a scrolled list has a folder behind its heads", behind > 0, "\(behind)")
+            check("let go over the heads", s.drag([1], from: 0, heads: true))
+            check("they go into the folder shown, not into the one behind", s.relay.sent.last?["dest_dir"] == "/queue/Media/Odd", "\(s.relay.sent.last.map(names) ?? "nothing")")
+            check("the rows under the heads still take them", s.drag([1], from: 0, onto: behind + 3) && s.relay.sent.last?["dest_dir"] == "/queue/Media/Odd/Folder \(behind + 3 + 9)", "\(s.relay.sent.last.map(names) ?? "nothing") \(behind)")
+        }
+    } else { check("the right side has a folder and a file", false, "\(s.stores.dest.visibleEntries.map(\.name))") }
+    wait { await s.stores.dest.go(to: "/queue/Media/Movies") }
+    s.settle(1)
+    func target(_ row: Entry?, _ dragged: [String], shown: String = "/queue/Media/Movies") -> String? { FilesDrop.target(row: row, dragged: dragged, shown: shown) }
+    func thing(_ path: String, dir: Bool = true) -> Entry { Entry(name: (path as NSString).lastPathComponent, path: path, isDir: dir, size: nil, mtime: nil) }
+    let sent = ["/seedbox/downloads/Movies/A", "/seedbox/downloads/Movies/B"], up = Entry(name: "..", path: "/queue/Media", isDir: true, size: nil, mtime: nil)
+    check("a folder's row takes what is dropped on it", target(thing("/queue/Media/Movies/Box Set"), sent) == "/queue/Media/Movies/Box Set")
+    check("a file, the empty part and the way up leave it to the folder shown", [thing("/queue/Media/Movies/a.mkv", dir: false), nil, up].allSatisfy { target($0, sent) == "/queue/Media/Movies" })
+    check("a volume takes it while all of them are shown", target(thing("/queue/Media"), sent, shown: "/queue") == "/queue/Media")
+    check("nothing goes anywhere on the side it came from", target(thing("/queue/Media/Movies/Box Set"), ["/queue/Media/Movies/A"]) == nil && target(nil, ["/queue/Media/Movies/A"]) == nil)
+    check("nor into itself, or where it is already", target(nil, ["/queue/Media/Movies"]) == nil && target(nil, ["/queue/Media"]) == nil
+          && target(thing("/queue/Media/Movies"), ["/queue/Media/Movies/A"], shown: "/queue/Media") == nil)
+    check("a name that only begins the same isn't the same folder", target(nil, ["/queue/Media/Mov"]) == "/queue/Media/Movies")
     let same = s.relay.sent.count
-    check("the way up can\u{2019}t be dragged", list(0, s).map { row($0, 0) == nil } ?? false)
+    check("the way up can\u{2019}t be dragged", s.list(0).map { l in l.item(atRow: 0).map { l.dataSource?.outlineView?(l, pasteboardWriterForItem: $0) == nil } ?? false } ?? false)
     check("nothing else was sent", s.relay.sent.count == same)
 
     // MARK: The seedbox on the right
@@ -169,7 +205,7 @@ func testFilesMouse() {
         await other.stores.dest.go(to: "/seedbox/downloads/Movies")
     }
     other.settle(1)
-    if let right = list(1, other) {
+    if let right = other.list(1) {
         let row = (0..<right.numberOfRows).last ?? 0, at = right.convert(right.rect(ofRow: row), to: nil)
         mouse([NSPoint(x: at.minX + 80, y: other.window.frame.height - at.midY)], other)
         mouse([NSPoint(x: at.minX + 80, y: other.window.frame.height - at.midY)], other, clicks: 2)

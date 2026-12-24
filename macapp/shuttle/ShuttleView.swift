@@ -564,7 +564,7 @@ struct ShuttleView: View {
                              searchActive: search.active,
                              onPickResult: { pickResult($0, in: browse, tree: tree) },
                              reveal: revealPath,
-                             onDropPaths: { drop($0, onto: browse) }))
+                             onDropPaths: { drop($0, into: $1, on: browse) }))
     }
 
     /// A destination must be a real folder inside a drop target. `/queue` itself is
@@ -778,14 +778,14 @@ struct ShuttleView: View {
     /// rclone writes straight to the final name either way, so the end state is
     /// identical.
     /// `reversed`: from the right pane to the left one -- a drag the other way round.
-    private func enqueue(_ sources: [Entry], as destName: String? = nil, reversed: Bool = false) {
+    private func enqueue(_ sources: [Entry], as destName: String? = nil, into folder: String? = nil, reversed: Bool = false) {
         guard !sources.isEmpty else { return }
         let to = reversed ? seedbox : dest
-        guard to.backend.isInsideRoot(to.path) else {
+        let destPath = folder ?? to.path
+        guard to.backend.isInsideRoot(destPath) else {
             store.show(to.backend.pickAFolderHint, isError: true)
             return
         }
-        let destPath = to.path
         // One action that adds MORE than one item queues them in name order, so
         // Episode 2 transfers before Episode 10 whatever order the pane happened to
         // hand them over in — the pane's own order is the relay's listing order, which
@@ -834,11 +834,11 @@ struct ShuttleView: View {
         }
     }
 
-    /// Rows dragged from the other pane and dropped on `pane`: sent into the folder it
-    /// shows, the way Send sends -- left to right, or right to left when dropped on the
+    /// Rows dragged from the other pane and dropped on `pane`: sent into the folder they were
+    /// let go over, or the one it shows, the way Send sends -- left to right, or right to left when dropped on the
     /// left. Paths that are not the other pane's rows (a drag inside this pane, or from
     /// another app) are ignored.
-    private func drop(_ paths: [String], onto pane: BrowseStore) {
+    private func drop(_ paths: [String], into folder: String, on pane: BrowseStore) {
         let other = pane === dest ? seedbox : dest
         let rows = Dictionary(other.entries.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         let items = paths.compactMap { rows[$0] }
@@ -847,7 +847,7 @@ struct ShuttleView: View {
             store.show("A replace is armed: finish or cancel it before dragging files across", isError: true)
             return
         }
-        enqueue(items, reversed: pane === seedbox)
+        enqueue(items, into: folder, reversed: pane === seedbox)
     }
 
     /// NAS items straight to this Mac: into the folder the Mac pane shows when the

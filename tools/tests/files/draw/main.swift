@@ -49,6 +49,10 @@ MainActor.assumeIsolated {
         (s.stores.search.active, s.stores.search.query) = (true, "example")
         wait { await s.stores.search.run() }
     }
+    draw("files-dropping", right: "/queue/Media") { s in
+        guard let (info, over) = s.hold([3], from: 0, onto: 2) else { return }
+        for v in over where v.draggingEntered(info) != [] { _ = v.draggingUpdated(info) }
+    }
     draw("files-away") { s in
         s.relay.away = true
         wait { await s.stores.store.refreshStatus() }

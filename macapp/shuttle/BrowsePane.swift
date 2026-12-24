@@ -40,7 +40,7 @@ struct BrowsePane: View {
     /// Set after picking a search result, so the table can scroll to it.
     var reveal: String? = nil
     /// Rows dragged here from the other pane.
-    var onDropPaths: (([String]) -> Void)? = nil
+    var onDropPaths: (([String], _ into: String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

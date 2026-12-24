@@ -27,6 +27,18 @@ extension Entry {
     var sortKind: NaturalName { NaturalName(kindLabel) }
 }
 
+/// What is dragged to a side goes into the folder under the pointer, or into the one the side shows.
+enum FilesDrop {
+    /// Nil where letting go does nothing: on the side it came from, in the folder it is in already, and in itself.
+    static func target(row: Entry?, dragged: [String], shown: String) -> String? {
+        let into = row.flatMap { $0.isDir && $0.name != ".." ? $0.path : nil } ?? shown
+        let nowhere = dragged.contains { path in
+            [shown, into].contains((path as NSString).deletingLastPathComponent) || into == path || into.hasPrefix(path + "/")
+        }
+        return nowhere ? nil : into
+    }
+}
+
 /// A name that sorts the way Finder sorts, wrapped so it can still be reached
 /// through a KeyPathComparator and keep the table's comparator array homogeneous.
 ///
@@ -94,13 +106,14 @@ struct FileTable: View {
     /// A row to scroll into view once it exists — how a picked search result is
     /// actually shown rather than merely selected.
     var reveal: String? = nil
-    /// Rows dropped here from the other pane, by path: sent into the folder this pane
-    /// shows. The owner decides what the paths are; a drag from this same pane, or from
-    /// another app, matches nothing there and is ignored.
-    var onDropPaths: (([String]) -> Void)? = nil
+    /// Rows dropped here from the other pane, by path, and the folder they go into: the one
+    /// under the pointer, or the one this pane shows. The owner decides what the paths are; a
+    /// drag from another app matches nothing there and is ignored.
+    var onDropPaths: (([String], _ into: String) -> Void)? = nil
 
     @State private var sortOrder = [KeyPathComparator(\Entry.sortName)]
-    @State private var dropTargeted = false
+    @State private var over: ListDrop.Over?
+    @State private var ground = ListDrop.Ground()
     @State private var customization = TableColumnCustomization<Entry>()
     @State private var loadedCustomization = false
     @State private var narrow = false
@@ -243,24 +256,15 @@ struct FileTable: View {
             .onChange(of: customization) { _, new in save(new) }
             // Right-clicking empty space below the rows, like FileZilla.
             .contextMenu { backgroundMenu }
-            .onDrop(of: [.utf8PlainText], isTargeted: $dropTargeted) { providers in
-                guard let onDropPaths else { return false }
-                var paths = [String](repeating: "", count: providers.count)
-                let group = DispatchGroup()
-                for (i, p) in providers.enumerated() {
-                    group.enter()
-                    _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-                        if let s = obj as? String { DispatchQueue.main.async { paths[i] = s } }
-                        DispatchQueue.main.async { group.leave() }
-                    }
-                }
-                group.notify(queue: .main) { onDropPaths(paths.filter { !$0.isEmpty }) }
-                return true
-            }
-            .overlay {
-                if dropTargeted && onDropPaths != nil {
+            .background(ListDrop.GroundView(ground: ground))
+            .onDrop(of: [.utf8PlainText], delegate: ListDrop(rows: rows, shown: browse.path, ground: ground, over: $over, send: onDropPaths))
+            // Around the folder under the pointer, or around the whole list.
+            .overlay(alignment: .topLeading) {
+                if let over, over.into != nil {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .frame(width: over.row?.width, height: over.row?.height)
+                        .offset(x: over.row?.minX ?? 0, y: over.row?.minY ?? 0)
                         .allowsHitTesting(false)
                 }
             }
@@ -688,6 +692,85 @@ struct ListStatusLine: View {
     }
 }
 
+
+/// Rows dragged over the list. The list as a whole takes them and looks which row is under the pointer: with targets of the rows'
+/// own, the system's table would keep every drag for itself, also the ones that belong to none of them.
+private struct ListDrop: DropDelegate {
+    /// Where the pointer is: the folder that would get it, and that folder's row, or no row when it is the one the list shows.
+    struct Over: Equatable { var into: String?, row: CGRect? }
+
+    /// What the list lies on, to find its rows from, and what is being dragged over it.
+    final class Ground { weak var view: NSView?; var dragged: [String] = [] }
+
+    struct GroundView: NSViewRepresentable {
+        let ground: Ground
+        func makeNSView(context: Context) -> NSView { let v = NSView(); ground.view = v; return v }
+        func updateNSView(_ view: NSView, context: Context) { ground.view = view }
+    }
+
+    let rows: [Entry], shown: String, ground: Ground
+    @Binding var over: Over?
+    let send: (([String], _ into: String) -> Void)?
+
+    func validateDrop(info: DropInfo) -> Bool { send != nil && info.hasItemsConforming(to: [.utf8PlainText]) }
+
+    func dropEntered(info: DropInfo) {
+        ground.dragged = []
+        over = under(info.location)
+        paths(info) { ground.dragged = $0 }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let now = under(info.location)
+        if now != over { over = now }
+        return DropProposal(operation: now.into == nil ? .forbidden : .copy)
+    }
+
+    func dropExited(info: DropInfo) { over = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let row = self.row(at: info.location)?.entry
+        over = nil
+        guard let send else { return false }
+        paths(info) { dragged in
+            if let into = FilesDrop.target(row: row, dragged: dragged, shown: shown) { send(dragged, into) }
+        }
+        return true
+    }
+
+    private func under(_ p: CGPoint) -> Over {
+        let there = row(at: p), into = FilesDrop.target(row: there?.entry, dragged: ground.dragged, shown: shown)
+        return Over(into: into, row: into == nil || into == shown ? nil : there?.place)
+    }
+
+    private func row(at p: CGPoint) -> (entry: Entry, place: CGRect)? {
+        guard let view = ground.view, let table = NSTableView.near(view) else { return nil }
+        func turned(_ y: CGFloat) -> CGFloat { view.isFlipped ? y : view.bounds.height - y }
+        let there = table.convert(NSPoint(x: p.x, y: turned(p.y)), from: view)
+        // What is behind the heads counts as visible for the table, but nobody sees it.
+        var seen = table.visibleRect
+        if let clip = table.enclosingScrollView?.contentView {
+            seen = seen.intersection(NSRect(x: seen.minX, y: clip.bounds.minY + clip.contentInsets.top, width: seen.width, height: clip.bounds.height))
+        }
+        let n = seen.contains(there) ? table.row(at: there) : -1
+        guard rows.indices.contains(n) else { return nil }
+        let r = view.convert(table.rect(ofRow: n).intersection(seen), from: table)
+        return (rows[n], CGRect(x: 4, y: view.isFlipped ? r.minY : view.bounds.height - r.maxY, width: view.bounds.width - 8, height: r.height))
+    }
+
+    private func paths(_ info: DropInfo, then: @escaping ([String]) -> Void) {
+        let providers = info.itemProviders(for: [.utf8PlainText]), group = DispatchGroup()
+        var paths = [String](repeating: "", count: providers.count)
+        for (i, p) in providers.enumerated() {
+            group.enter()
+            _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+                if let s = obj as? String { DispatchQueue.main.async { paths[i] = s } }
+                DispatchQueue.main.async { group.leave() }
+            }
+        }
+        group.notify(queue: .main) { then(paths.filter { !$0.isEmpty }) }
+    }
+}
 
 /// Scrolls the enclosing table to a row.
 ///

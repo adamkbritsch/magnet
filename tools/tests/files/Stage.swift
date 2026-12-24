@@ -71,9 +71,68 @@ final class KeyWindow: NSWindow {
 
     func picture() -> NSBitmapImageRep { drawn(host) }
 
+    // MARK: Dragging
+
+    /// The list of the left side (0) or the right one.
+    func list(_ side: Int) -> NSOutlineView? {
+        let part = stores.splits.split(FilesLayout.keys[2 + side])?.splitViewItems[2].viewController.view
+        func find(_ v: NSView) -> NSOutlineView? { v as? NSOutlineView ?? v.subviews.lazy.compactMap(find).first }
+        return part.flatMap(find)
+    }
+
+    /// Takes rows of one list over the other: onto one of its rows, over its heads, or into the empty part under the rows.
+    func hold(_ rows: [Int], from: Int, to: Int? = nil, onto: Int? = nil, heads: Bool = false) -> (info: Dragged, over: [NSView])? {
+        guard let a = list(from), let b = list(to ?? 1 - from) else { return nil }
+        let given = rows.compactMap { n in a.item(atRow: n).flatMap { a.dataSource?.outlineView?(a, pasteboardWriterForItem: $0) ?? nil } }
+        guard given.count == rows.count else { print("        no writer: \(given.count) of \(rows.count)"); return nil }
+        let all = place(b.enclosingScrollView ?? b)
+        var point = NSPoint(x: all.midX, y: window.frame.height - all.maxY + 12)
+        if let onto { let r = b.convert(b.rect(ofRow: onto), to: nil); point = NSPoint(x: r.midX, y: r.midY) }
+        if heads { point.y = window.frame.height - all.minY - 14 }
+        func takers(_ v: NSView) -> [NSView] { (v.registeredDraggedTypes.isEmpty ? [] : [v]) + v.subviews.flatMap(takers) }
+        return (Dragged(given, at: point, in: window), takers(host).reversed().filter { $0.bounds.contains($0.convert(point, from: nil)) })
+    }
+
+    /// Lets them go there; whether something took them.
+    func drag(_ rows: [Int], from: Int, to: Int? = nil, onto: Int? = nil, heads: Bool = false) -> Bool {
+        guard let (info, over) = hold(rows, from: from, to: to, onto: onto, heads: heads) else { return false }
+        for v in over where v.draggingEntered(info) != [] {
+            _ = v.draggingUpdated(info)
+            let taken = v.prepareForDragOperation(info) && v.performDragOperation(info)
+            v.concludeDragOperation(info)
+            settle(1)
+            if taken { return true }
+        }
+        return false
+    }
+
     /// Nothing of an earlier one, and nothing kept.
     static func forget() {
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("shuttle.") { UserDefaults.standard.removeObject(forKey: k) }
+    }
+}
+
+/// Rows on their way over a window, with what the list itself gave for them.
+final class Dragged: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard(name: .init("files-tests-\(ProcessInfo.processInfo.processIdentifier)")), draggingLocation: NSPoint
+    weak var draggingDestinationWindow: NSWindow?
+    let draggingSourceOperationMask: NSDragOperation = [.copy, .generic], draggingSource: Any? = nil, draggingSequenceNumber = 1, draggedImage: NSImage? = nil
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggingFormation = NSDraggingFormation.default, animatesToDestination = false, numberOfValidItemsForDrop = 1
+    let springLoadingHighlight = NSSpringLoadingHighlight.none
+
+    init(_ rows: [NSPasteboardWriting], at point: NSPoint, in window: NSWindow) {
+        (draggingLocation, draggingDestinationWindow) = (point, window)
+        super.init()
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects(rows)
+    }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        var stop = ObjCBool(false)
+        for (i, item) in (draggingPasteboard.pasteboardItems ?? []).enumerated() where !stop.boolValue { block(NSDraggingItem(pasteboardWriter: item), i, &stop) }
     }
 }
 
