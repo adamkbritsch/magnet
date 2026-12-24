@@ -1223,7 +1223,7 @@ class TheChooseJob(unittest.TestCase):
     def test_with_choosing_off_only_the_owners_own_lines_go(self):
         self.decider.limit = "off"
         self.store.put("decider.stage", "auto")
-        for trash, state in ((None, "refused"), (self.trash(), "going")):
+        for trash, state in ((None, "refused"), (self.trash(), "agreed")):
             self.assertIsNone(make_choose(self.decider, self.nfo, self.fresh(), trash))
             week = self.decider.week
             self.assertEqual((week.view()["stage"], week.view()["leaving"]), ("off", week.rows()))

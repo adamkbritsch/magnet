@@ -46,6 +46,14 @@ class Mover:
     def forget(self, n):
         self.forgotten.append(n)
 
+    def call_off(self, stays):
+        jobs = [j for j in self.jobs.values() if os.path.basename(j["dest"]) in stays]
+        if len(jobs) < sum(n is not None for n in stays.values()) or any(j["state"] not in ("queued", "refused") for j in jobs):
+            return False
+        for j in jobs:
+            j.update(state="refused", error="it was taken back")
+        return True
+
     def ends(self, state="moved", error=None):
         for j in self.jobs.values():
             if j["state"] == "queued":
@@ -330,6 +338,93 @@ class PutIn(Base):
         self.assertEqual(self.yes()[0], 202)
         self.assertEqual([(i["from"], i["state"], i["why"]) for i in self.items()],
                          [(SHOW, "moving", ""), (twin, "not moved", "not this one")])
+
+
+class CalledOff(Base):
+    """What waits for the mover can be stopped, whole or not at all."""
+    TWIN = f"{AUTO}/Quiet Harbor (2019)"
+
+    def both(self):
+        self.put(f"{self.TWIN}/Season 02/Quiet Harbor - S02E01.mkv")
+        self.assertEqual(self.yes()[0], 202)
+
+    def test_one_that_waits_stays_where_it_is(self):
+        self.yes()
+        self.assertEqual(self.ask(SHOW, "stop"), (200, {"state": "called off", "title": "Quiet Harbor (2019)"}))
+        self.mover.ends()
+        self.trash.tick()
+        self.start()
+        self.trash.tick()
+        self.assertEqual((self.items(), self.there(SHOW), len(self.mover.asked)), ([], True, 1))
+        self.assertEqual(self.yes()[0], 202, "and he can send it again")
+
+    def test_every_folder_of_that_yes(self):
+        for folder in (SHOW, self.TWIN):
+            with self.subTest(folder):
+                self.both()
+                self.assertTrue(self.trash.call_off(folder))
+                self.assertEqual((self.items(), [j["state"] for j in self.mover.jobs.values()]), ([], ["refused"] * len(self.mover.jobs)))
+
+    def test_when_one_of_them_has_begun_nothing_is_stopped(self):
+        for state in ("running", "moved"):
+            with self.subTest(state):
+                self.setUp()
+                self.both()
+                self.mover.jobs[2]["state"] = state
+                self.assertFalse(self.trash.call_off(SHOW))
+                code, got = self.ask(SHOW, "stop")
+                self.assertEqual((code, got["error"]), (409, "it can't be stopped any more: once it is in the Trash, use Put Back there"))
+                self.assertEqual(([i["state"] for i in self.items()], self.mover.jobs[1]["state"]), (["moving", "moving"], "queued"))
+
+    def test_one_that_did_not_go_does_not_hold_up_the_other(self):
+        for state in ("refused", "failed"):
+            with self.subTest(state):
+                self.setUp()
+                self.both()
+                self.mover.jobs[2].update(state=state, error="a file is open")
+                self.trash.tick()
+                self.assertTrue(self.trash.call_off(SHOW))
+                self.assertEqual((self.items(), self.mover.jobs[1]["state"]), ([], "refused"))
+
+    def test_nothing_waits(self):
+        code, got = self.ask(SHOW, "stop")
+        self.assertEqual((code, got["error"]), (409, "nothing of it waits for the Trash"))
+        self.assertFalse(self.trash.call_off(SHOW))
+        self.assertFalse(self.trash.call_off(""))
+        folder = self.in_the_trash()
+        self.assertEqual([self.ask(f, "stop")[0] for f in (SHOW, folder)], [409, 409])
+        self.assertFalse(self.trash.call_off(SHOW))
+        self.assertEqual(self.item()["state"], "in")
+
+    def test_another_title_that_waits_goes_on(self):
+        self.yes()
+        self.yes(FILM)
+        self.assertTrue(self.trash.call_off(SHOW))
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual([(i["from"], i["state"]) for i in self.items()], [(FILM, "in")])
+
+    def test_one_the_mover_has_not_heard_of(self):
+        """It may have heard of it all the same: the answer was lost, or a restart came in between."""
+        for heard in (False, True):
+            with self.subTest(heard):
+                self.setUp()
+                enqueue = self.mover.enqueue
+
+                def lost(*a, **k):
+                    if heard:
+                        enqueue(*a, **k)
+                    raise KeyboardInterrupt
+                with mock.patch.object(self.mover, "enqueue", lost), self.assertRaises(KeyboardInterrupt):
+                    self.yes()
+                self.assertTrue(self.trash.call_off(SHOW))
+                self.assertEqual((self.items(), [j["state"] for j in self.mover.jobs.values()]), ([], ["refused"] * heard))
+
+    def test_one_the_mover_no_longer_knows_may_have_gone(self):
+        self.yes()
+        self.mover.jobs.clear()
+        self.assertFalse(self.trash.call_off(SHOW))
+        self.assertEqual(self.item()["state"], "moving")
 
 
 class Leaves(Base):

@@ -1154,7 +1154,7 @@ class WithTheTrash(TrashBase):
         plan = door.ask({"folder": self.home})
         self.watching = True
         got = door.ask({"folder": self.home, "confirm": True, "files": plan["files"], "title": plan["title"], "by": "you", "why": ""})
-        self.assertEqual(got["state"], "running", got["why"])
+        self.assertEqual(got["state"], "waiting", got["why"])
         self.minute()
         return lambda: (self.there(self.home), [(r["state"], r["why"]) for r in door.rows()])
 
@@ -1165,7 +1165,7 @@ class WithTheTrash(TrashBase):
 
     def test_the_weeks_yes_waits_for_the_end_of_a_stream(self):
         heard = self.week_says_yes()
-        self.assertEqual(heard(), (True, [("running", [])]))
+        self.assertEqual(heard(), (True, [("waiting", [])]))
         self.assertIn("watching", self.trash.view()["items"][0]["why"])
         self.watching = False
         self.minute()

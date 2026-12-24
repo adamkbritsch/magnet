@@ -276,6 +276,21 @@ class LibraryMove:
                 self._save()
         return bool(job)
 
+    def call_off(self, stays):
+        """Takes back moves to the Trash, all of them or none. stays: {the folder's name there: the move's id, or None when it was never
+        told}. True: none of them runs any more, and each folder is where it was. False: one has begun, or isn't known any more."""
+        with self._lock:
+            jobs = {j["name"]: j for j in self._jobs if j["to"] == "trash" and j["name"] in stays}
+            if any(jobs[name]["state"] not in ("queued", "refused") if name in jobs else jid is not None for name, jid in stays.items()):
+                return False
+            for job in jobs.values():
+                if job["state"] == "queued":
+                    self.forget(job["id"])          # the journal, when it had begun before
+                    job["warnings"] = []
+                    self._end(job, "refused", "it was taken back")
+            self._save()
+        return True
+
     def forget(self, jid):
         """The title a move took to the Trash is home or deleted: its journal and picture copies go. They stay when it came
         home without something that is in them."""

@@ -8,11 +8,11 @@ import os
 
 from ..library_move import Refused
 from ..sorter import _is_automated_folder
+from ..trash import NO_STOP, yes_of
 
 STATES = {"moving": "running", "not moved": "refused"}      # the Trash's -> what the week knows; any other: it has left
 CHANGED = "its files are other ones now"
 AWAY = "a volume is not there now, and a folder of this title could be on it"
-NO_STOP = "it can't be stopped any more: once it is in the Trash, use Put Back there"
 
 
 class IntoTheTrash:
@@ -20,15 +20,16 @@ class IntoTheTrash:
         self.trash = trash
 
     def rows(self):
-        """One for each folder that was sent. The folders of one yes have one state: on its way while one of them is, and refused when
-        one didn't go."""
+        """One for each folder that was sent. The folders of one yes have one state: waiting while the mover has begun with none of them,
+        on its way while one of them is, and refused when one didn't go."""
         yeses = {}
         for i in self.trash.items():
-            yeses.setdefault(i.get("with", i["id"]), []).append(i)
+            yeses.setdefault(yes_of(i), []).append(i)
         out = []
         for items in yeses.values():
-            states = [STATES.get(i["state"], "offloaded") for i in items]
-            state = next((s for s in ("running", "refused") if s in states), "offloaded")
+            sent = [i for i in items if i["state"] != "not moved"]
+            states = ["waiting"] if sent and all(map(self.trash.waits, sent)) else [STATES.get(i["state"], "offloaded") for i in items]
+            state = next((s for s in ("waiting", "running", "refused") if s in states), "offloaded")
             why = [i["why"] for i in items if i["state"] == "not moved"] if state == "refused" else []
             out += [{"folder": i["from"], "title": i["title"], "state": state, "why": why, "at": i["at"]} for i in items]
         return out
@@ -43,12 +44,17 @@ class IntoTheTrash:
         return out
 
     def ask(self, body):
-        """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why" and "title" -> it is "running". Either can be
-        "refused", with why, and then nothing moves."""
+        """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why" and "title" -> it is "waiting". Either can be
+        "refused", with why, and then nothing moves. For one that is waiting: with "stop" it is "cancelled", or a ValueError once it has
+        begun, and with "again" it is "refused" when the yes was to something else."""
         folder, yes = body["folder"], body.get("confirm") is True
-        if body.get("stop"):
-            raise ValueError(NO_STOP)
         got = {"folder": folder, "title": os.path.basename(folder), "state": "refused", "why": [], "files": []}
+        if body.get("stop"):
+            if not self.trash.call_off(folder):
+                raise ValueError(NO_STOP)
+            return {**got, "state": "cancelled"}
+        if body.get("again"):
+            return {**got, "why": [CHANGED]} if self.trash.changed(folder) else {**got, "state": "waiting"}
         with self.trash.asking():
             try:
                 plan, lists = self.trash.question(folder)
@@ -66,7 +72,7 @@ class IntoTheTrash:
             except Refused as e:
                 return {**got, "why": [str(e)], "files": files}
         # Asked again instead of sent: something changed since the look above.
-        return {**got, "files": files, **({"state": "running"} if sent["state"] == "moving" else {"why": [CHANGED]})}
+        return {**got, "files": files, **({"state": "waiting"} if sent["state"] == "moving" else {"why": [CHANGED]})}
 
     def _no(self, body, plan, lists, files):
         """Why this yes is none to what is there now, or ""."""

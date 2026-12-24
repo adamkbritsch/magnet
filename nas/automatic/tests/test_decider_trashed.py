@@ -1,5 +1,6 @@
 """The week's yes on its way into the Trash, with real folders, the real Trash and the real remover (made-up titles)."""
 import os
+import shutil
 import unittest
 from datetime import date
 from unittest import mock
@@ -128,13 +129,13 @@ class APlan(Base):
         self.put(f"{BAY}/Quiet Bay (2019) [2160p] HDR10 DV upscaled.mkv")
         self.assertRegex("; ".join(self.door.ask({"folder": BAY})["why"]), "upscale")
         self.refused(self.send(by="week"), "^it needs your yes: ")
-        self.assertEqual(self.send()["state"], "running")
+        self.assertEqual(self.send()["state"], "waiting")
 
 
 class AYes(Base):
     def test_it_goes_into_the_trash_with_who_and_why(self):
         got = self.send()
-        self.assertEqual((got["state"], got["why"], got["folder"]), ("running", [], BAY))
+        self.assertEqual((got["state"], got["why"], got["folder"]), ("waiting", [], BAY))
         item = self.item()
         self.assertEqual((item["state"], item["from"], item["by"], item["reason"], item["why"]), ("moving", BAY, "you", "It is long finished.", ""))
         self.minute()
@@ -160,7 +161,7 @@ class AYes(Base):
     def test_the_nfo_is_written_to_until_the_end(self):
         files = self.files()
         self.put(f"{BAY}/movie.nfo", "a new line")
-        self.assertEqual(self.door.ask({"folder": BAY, "confirm": True, "files": files, "by": "you"})["state"], "running")
+        self.assertEqual(self.door.ask({"folder": BAY, "confirm": True, "files": files, "by": "you"})["state"], "waiting")
 
     def test_a_file_that_comes_between_the_look_and_the_move(self):
         put_in = self.trash.put_in
@@ -175,7 +176,7 @@ class AYes(Base):
         self.put(f"{TWIN}/a.mkv")
         self.refused(self.send(by="week"), "more than one folder")
         self.refused(self.door.ask({"folder": BAY, "confirm": True, "files": self.files()}), "more than one folder")
-        self.assertEqual(self.send()["state"], "running")
+        self.assertEqual(self.send()["state"], "waiting")
 
     def test_his_own_folder_only_when_his_yes_names_the_title(self):
         self.put(f"{OWN}/a.mkv")
@@ -183,7 +184,7 @@ class AYes(Base):
         self.refused(self.send(OWN, title="Old Harbour (2019)"), "your own folder")
         self.refused(self.send(OWN, by="week", title="Quiet Bay (2019)"), "your own folder")
         self.refused(self.send(BAY), "your own folder")
-        self.assertEqual(self.send(OWN, title="Quiet Bay (2019)")["state"], "running")
+        self.assertEqual(self.send(OWN, title="Quiet Bay (2019)")["state"], "waiting")
 
     def test_a_second_yes_to_the_same(self):
         files = self.files()
@@ -191,12 +192,34 @@ class AYes(Base):
         got = self.door.ask({"folder": BAY, "confirm": True, "files": files, "by": "you"})
         self.assertEqual((got["state"], got["why"], len(self.items())), ("refused", ["it is on its way already"], 1))
 
-    def test_it_cannot_be_stopped_here(self):
+    def test_it_can_be_stopped_until_it_begins(self):
         self.send()
+        self.assertEqual(self.door.ask({"folder": BAY, "stop": True})["state"], "cancelled")
+        self.assertEqual((self.items(), self.door.rows(), self.there(BAY)), ([], [], True))
+        self.send()
+        self.mover.jobs[2]["state"] = "running"
         with self.assertRaisesRegex(ValueError, "can't be stopped") as e:
             self.door.ask({"folder": BAY, "stop": True})
         self.assertIn("Put Back", str(e.exception))
         self.assertEqual(self.item()["state"], "moving")
+
+    def test_whether_it_is_still_what_the_yes_was_to(self):
+        still = lambda: self.door.ask({"folder": BAY, "again": True})["why"]
+        self.put(f"{BAY}/movie.nfo", "one line")
+        self.send()
+        self.put(f"{BAY}/movie.nfo", "a new line")
+        self.assertEqual(still(), [])
+        with mock.patch.object(self.trash, "_list", side_effect=OSError("no answer")):
+            self.assertEqual(still(), [], "nobody knows, and the mover looks once more")
+        self.put(f"{TWIN}/a.mkv")
+        self.assertEqual(still(), ["its files are other ones now"], "one more folder of it")
+        shutil.rmtree(self.disk(TWIN))
+        for change in (lambda: self.put(f"{BAY}/b.mkv"), lambda: os.rename(self.disk(BAY), self.disk(BAY) + ".x")):
+            self.assertEqual(still(), [])
+            change()
+            self.assertEqual(still(), ["its files are other ones now"])
+            if self.there(BAY):
+                os.remove(self.disk(f"{BAY}/b.mkv"))
 
 
 class Rows(Base):
@@ -206,7 +229,11 @@ class Rows(Base):
     def test_from_the_yes_to_the_end(self):
         self.assertEqual(self.rows(), [])
         self.send()
-        self.assertEqual((self.rows(), self.door.rows()[0]["at"]), ([(BAY, "running", [])], self.now))
+        self.assertEqual((self.rows(), self.door.rows()[0]["at"]), ([(BAY, "waiting", [])], self.now))
+        self.mover.jobs[1]["state"] = "running"
+        self.assertEqual(self.rows(), [(BAY, "running", [])])
+        self.mover.jobs[1]["state"] = "queued"
+        self.assertEqual(self.rows(), [(BAY, "waiting", [])], "somebody watches again")
         self.minute()
         self.assertEqual(self.rows(), [(BAY, "offloaded", [])])
         self.ask(self.item()["folder"], "back")
@@ -223,6 +250,7 @@ class Rows(Base):
     def test_two_folders_are_one_yes(self):
         self.put(f"{TWIN}/a.mkv")
         self.send()
+        self.assertEqual(self.rows(), [(BAY, "waiting", []), (TWIN, "waiting", [])])
         self.mover.jobs[2]["state"] = "running"
         self.minute()
         self.assertEqual([i["state"] for i in self.items()], ["in", "moving"])
@@ -252,7 +280,7 @@ class Rows(Base):
 class WithTheWeek(Base):
     def test_his_yes_and_what_becomes_of_it(self):
         self.listed()
-        self.assertEqual(self.agree()["state"], "going")
+        self.assertEqual(self.agree()["state"], "agreed")
         self.minute()
         self.assertEqual((self.said_of(), self.item()["state"], self.item()["by"]), (("gone", ""), "in", "you"))
         self.now += DAYS * DAY
@@ -265,7 +293,7 @@ class WithTheWeek(Base):
         self.minute(WEEK_S - 60)
         self.nothing_moved()
         self.minute(120)
-        self.assertEqual((self.row()["state"], self.item()["by"], self.item()["reason"]), ("going", "week", "It is long finished."))
+        self.assertEqual((self.row()["state"], self.item()["by"], self.item()["reason"]), ("agreed", "week", "It is long finished."))
 
     def test_put_back_is_not_sent_again(self):
         self.stage = "auto"
@@ -301,7 +329,7 @@ class WithTheWeek(Base):
         self.up_again()
         self.week.tick()
         self.week.tick()
-        self.assertEqual((self.row()["state"], self.item()["by"], len(self.mover.asked)), ("going", "you", 1))
+        self.assertEqual((self.row()["state"], self.item()["by"], len(self.mover.asked)), ("agreed", "you", 1))
 
     def test_a_restart_between_the_trash_and_the_weeks_next_word(self):
         self.listed()
@@ -314,10 +342,21 @@ class WithTheWeek(Base):
             self.agree()
         self.assertEqual(self.row()["state"], "agreed")
         self.up_again()
+        self.week.tick()
+        self.assertEqual((self.row()["state"], len(self.items()), len(self.mover.asked)), ("agreed", 1, 1))
+        self.mover.jobs[1]["state"] = "running"
         with self.assertRaisesRegex(Conflict, "can't be stopped"):
             self.week.off(self.row()["id"])
+
+    def test_a_restart_before_his_yes_ended_what_kept_it(self):
+        """The Trash has it, and the tag still speaks: his yes was to that."""
+        self.asked()
+        with mock.patch.object(self.week, "_free", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.agree()
+        self.assertEqual((self.kept_by(), len(self.items())), (["keep"], 1))
+        self.up_again()
         self.week.tick()
-        self.assertEqual((self.row()["state"], len(self.items()), len(self.mover.asked)), ("going", 1, 1))
+        self.assertEqual((self.row()["state"], self.kept_by(), len(self.items())), ("agreed", [], 1))
 
     def test_what_changed_since_the_list(self):
         for change in (lambda: self.put(f"{BAY}/b.mkv"), lambda: self.put(f"{BAY}/a.mkv", "x" * 8), lambda: os.remove(self.disk(f"{BAY}/b.mkv"))):
@@ -327,7 +366,7 @@ class WithTheWeek(Base):
                 self.agree()
             self.nothing_moved()
             self.assertEqual(self.row()["files"], self.files(), "now it shows these")
-        self.assertEqual(self.agree()["state"], "going")
+        self.assertEqual(self.agree()["state"], "agreed")
 
     def test_one_that_did_not_go_ends_its_line_once(self):
         self.stage = "auto"
@@ -384,7 +423,7 @@ class WithTheWeek(Base):
         self.store.tag_put("plex://Quiet Bay", "moved", "2026-01-01", "2099-01-01", "viewer")
         self.lies_in("Quiet Bay", BAY, tags=(("moved", "2099-01-01"),))
         self.asked()
-        self.assertEqual((self.agree()["state"], self.kept_by()), ("going", []))
+        self.assertEqual((self.agree()["state"], self.kept_by()), ("agreed", []))
 
     def test_what_he_does_while_plex_is_read_holds(self):
         """At the due time: the list has its facts already when he moves the title to Visiting himself, or plays it."""
@@ -466,7 +505,7 @@ class WithTheWeek(Base):
         self.week.add(BAY)
         self.minute()
         self.nothing_moved()
-        self.assertEqual(self.agree()["state"], "going")
+        self.assertEqual(self.agree()["state"], "agreed")
         self.minute()
         self.assertEqual((self.row()["state"], self.item()["by"], self.item()["reason"]), ("gone", "you", ""))
 
