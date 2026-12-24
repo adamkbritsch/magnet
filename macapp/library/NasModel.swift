@@ -222,6 +222,9 @@ final class NasModel: ObservableObject {
 
     private func isLost(_ error: Error) -> Bool { (error as? AutoClientError)?.status == nil }
 
+    /// "The goal didn't change: ...". Without an answer that isn't certain.
+    func why(_ no: String, _ error: Error) -> String { "\(no)\(isLost(error) ? ", as far as Magnet knows" : ""): \(error.localizedDescription)" }
+
     private func leaveOpen(_ what: String, _ happened: @escaping () -> NasSaid?) -> NasSaid {
         let said = NasSaid.no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether \(what).")
         unclear = (said, happened)
@@ -264,7 +267,7 @@ final class NasModel: ObservableObject {
     func change(_ parts: Set<NasPart>, no: String, _ call: (NasService) async throws -> Void) async -> Bool {
         guard let service = service() else { return false }
         do { try await call(service) } catch {
-            said = .no("\(no)\(isLost(error) ? ", as far as Magnet knows" : ""): \(error.localizedDescription)")
+            said = .no(why(no, error))
             if isLost(error) { await refresh(parts) }
             return false
         }
@@ -369,6 +372,12 @@ final class NasModel: ObservableObject {
             do {
                 let got = try await service.trashDo("now", item.folder ?? "", confirm: question.confirm)
                 finish(asked, got.state == "ask" ? .delete(item, got) : nil)
+            } catch where isLost(error) {
+                finish(asked, nil)
+                said = leaveOpen("\(item.title) was deleted") {
+                    self.trash?.items.contains { $0.id == item.id && $0.state == "in" } == false
+                        ? NasSaid(text: "\(item.title) is deleted.", undo: nil, stays: false, bad: false) : nil
+                }
             } catch {
                 finish(asked, nil)
                 said = .no("\(item.title) can\u{2019}t be deleted now: \(error.localizedDescription)")

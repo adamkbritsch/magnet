@@ -227,7 +227,7 @@ struct DeleteDialog: View {
             ForEach(question.warnings ?? [], id: \.self) { Text($0).font(.system(size: 12.5)).foregroundStyle(Theme.orange).padding(.top, 8) }
             End {
                 PlainAction(StorageButton.cancel.rawValue, action: onClose)
-                SolidButton(StorageButton.delete.rawValue, busy: busy) {
+                SolidButton(StorageButton.delete.rawValue, busy: busy || model.justAsked) {
                     busy = true
                     Task { await model.sayYes(); busy = false }
                 }

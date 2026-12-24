@@ -99,6 +99,7 @@ final class Fake: NasService {
             files[call] = list.map { NasFile(path: $0["path"] as? String ?? "", size: ($0["size"] as? NSNumber)?.int64Value ?? -1) }
         }
         try change(call)
+        try lose(call)
     }
 
     func keep(_ t: NasTitle, _ keep: Bool) async throws -> String {

@@ -218,8 +218,23 @@ import Foundation
     fake.trashAnswers = [.ask(confirm: "two", bytes: 9_000_000_000)]
     await model.sayYes()
     check("files that changed are asked about again", model.asking == .delete(item, .ask(confirm: "two", bytes: 9_000_000_000)) && fake.calls.last == "trash now Example Movie (2020) #1 one")
+    let asked = fake.calls.count
+    await model.sayYes()
+    check("a second click right after the question changed agrees to nothing", fake.calls.count == asked && model.asking != nil)
+    while model.justAsked { try? await Task.sleep(for: .milliseconds(50)) }
     await model.sayYes()
     check("the yes is to what the dialog showed", model.asking == nil && fake.calls.last == "trash now Example Movie (2020) #1 two")
+    fake.loses = ["trash now Example Movie (2020) #1 one"]
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item])
+    await model.askDelete(item)
+    await model.sayYes()
+    check("a yes whose answer got lost is neither done nor refused", model.asking == nil
+          && model.said == .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie (2020) was deleted."), model.said?.text ?? "nothing")
+    fake.loses = []
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    await model.refresh([.trash])
+    check("until the Trash shows it", model.said == NasSaid(text: "Example Movie (2020) is deleted.", undo: nil, stays: false, bad: false), model.said?.text ?? "nothing")
+    model.said = nil
     fake.refuses["trash now"] = "it is on its way back already"
     await model.askDelete(item)
     check("one that can't be deleted says why", model.asking == nil && model.said == .no("Example Movie (2020) can\u{2019}t be deleted now: it is on its way back already"))

@@ -127,6 +127,11 @@ import Foundation
     check("every one that didn't leave is named", model.said?.text == "Example Movie didn\u{2019}t leave: its files changed, so look at them again\nExample Show didn\u{2019}t leave: it is playing now")
     allTexts.append(model.said?.text ?? "")
     fake.refuses = [:]
+    fake.loses = ["yes 1"]
+    model.offloadAll()
+    await model.sayYes()
+    check("one whose answer got lost may have left", model.said?.text == "Example Movie didn\u{2019}t leave, as far as Magnet knows: The NAS did not answer in time.", model.said?.text ?? "nothing")
+    fake.loses = []
 
     // The levers beside a line.
     fake.weekNow = NasWeek(stage: "ask", leaving: lines, asked: [Made.line(9, of: kept, state: "asked", side: "ask")])
@@ -181,6 +186,18 @@ import Foundation
     // Moving several to Visiting.
     model.said = nil
     fake.forgetCalls()
+    fake.loses = ["keep"]
+    await model.moveToVisiting([kept])
+    let open = model.said
+    check("one move whose answer got lost is open", open?.text.hasPrefix("The NAS didn\u{2019}t answer") == true)
+    let list = fake.titles
+    fake.loses = []
+    fake.titles = list.map { $0.id == kept.id ? Made.title(kept.title, year: kept.year, film: kept.film, keep: NasKeep(why: "moved", until: "2027-01-22")) : $0 }
+    await model.refresh([.titles])
+    check("until the list shows it", model.said?.undo == kept.id, model.said?.text ?? "nothing")
+    fake.titles = list
+    await model.refresh([.titles])
+    model.said = nil
     await model.moveToVisiting([kept])
     check("one alone is said as everywhere", model.said?.text == "Second Sample moved to Visiting. It stays there for at least a month." && model.said?.undo == kept.id)
     await model.moveToVisiting([kept, both])

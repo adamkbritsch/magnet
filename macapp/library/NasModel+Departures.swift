@@ -89,7 +89,7 @@ extension NasModel {
         defer { busy.subtract(ids) }
         var not: [String] = []
         for change in changes {
-            do { try await service.weekDo(change.body) } catch { not.append("\(change.no): \(error.localizedDescription)") }
+            do { try await service.weekDo(change.body) } catch { not.append(why(change.no, error)) }
         }
         said = not.isEmpty ? nil : .no(not.joined(separator: "\n"))
         await refresh(has.intersection([.week, .titles, .room]))
@@ -101,11 +101,9 @@ extension NasModel {
         for t in titles {
             said = nil
             await move(t, stays: false)
-            if let said, said.undo == t.id { (last, moved) = (said, moved + [t]) } else {
-                text.append(said?.text ?? "\(t.title) can\u{2019}t move: it is busy now")
-            }
+            if let said, said.undo == t.id { (last, moved) = (said, moved + [t]) } else if let said { text.append(said.text) }
         }
-        guard titles.count > 1 || last == nil else { return }
+        guard titles.count > 1 else { return }
         if moved.count > 1, let name = moved.last?.title {
             text.append("\(moved.count) titles go to Visiting for at least a month. Undo is only for the last one, \(name).")
         } else if let last { text.append(last.text) }
