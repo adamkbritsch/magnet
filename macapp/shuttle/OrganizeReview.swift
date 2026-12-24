@@ -1,3 +1,5 @@
+import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -133,11 +135,14 @@ final class OrganizeReview: ObservableObject {
     /// The others that can still be undone, while none is going.
     @Published private(set) var earlier: [OrganizeRun] = []
     @Published private(set) var libraries: [OrganizeOverview.Library] = []
+    /// The NAS answers for the organizer. One that has it switched off, or is away, does not.
+    @Published private(set) var offered = false
     /// By library, since a newer plan has the same films under the same ids.
     @Published private var unticked: [String: Set<String>] = [:]
     @Published private var poller: Task<Void, Never>?
 
     private let every: TimeInterval
+    private var menu: AnyCancellable?
 
     init(every: TimeInterval = 5) { self.every = every }
 
@@ -157,6 +162,19 @@ final class OrganizeReview: ObservableObject {
         poller?.cancel()
         poller = nil
         showing = false
+    }
+
+    // MARK: The menu
+
+    /// Asks the NAS whether it has an organizer.
+    func look() async {
+        let answered = (try? await Self.service?.overview()) != nil
+        if !Task.isCancelled, answered != offered { offered = answered }
+    }
+
+    /// Hides `items` for as long as it has none.
+    func showOnceOffered(_ items: [NSMenuItem]) {
+        menu = $offered.sink { on in items.forEach { $0.isHidden = !on } }
     }
 
     // MARK: Ticks

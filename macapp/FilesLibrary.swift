@@ -73,6 +73,7 @@ final class FileTagsFeed {
             undo: { try await Self.client().organizeUndo($0) },
             stop: { try Wire.decoder.decode(OrganizeRun.self, from: await Self.client().organizeStop($0)) },
             keep: { try await Self.client().organizeKeep($0) })
+        Task { await OrganizeReview.shared.look() }
     }
 
     /// Looks at the NAS every 20 seconds while Files is on screen.
@@ -82,6 +83,7 @@ final class FileTagsFeed {
             poller = Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.load()
+                    await OrganizeReview.shared.look()
                     try? await Task.sleep(for: .seconds(20))
                 }
             }

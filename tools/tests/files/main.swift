@@ -1078,6 +1078,25 @@ MainActor.assumeIsolated {
         await none.open()
         check("no service: open does nothing", !none.showing && none.plans.isEmpty)
 
+        let menu = Stub(), asked = OrganizeReview(every: 0.02)
+        let items = [NSMenuItem.separator(), NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")]
+        func hidden() -> [Bool] { items.map(\.isHidden) }
+        asked.showOnceOffered(items)
+        check("the menu has no organizer before the NAS has answered", hidden() == [true, true])
+        await asked.look()
+        check("nor without Automatic", hidden() == [true, true])
+        menu.overviews = [over([])]
+        use(menu)
+        await asked.look()
+        check("it has one once the NAS answers, and the line above it", hidden() == [false, false])
+        let left = Task { await asked.look() }
+        menu.down = true
+        left.cancel()
+        await left.value
+        check("a question that was called off changes nothing", hidden() == [false, false])
+        await asked.look()
+        check("it is gone again when the NAS no longer answers", hidden() == [true, true])
+
         let a = Stub()
         a.overviews = [over([plan, second]), over([second], last: run("done", moved: 1))]
         a.plans = ["p1": plan, "p2": second]

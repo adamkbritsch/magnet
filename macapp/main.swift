@@ -234,8 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           keyEquivalent: "").target = self
         filesMenu.addItem(withTitle: "Transfer Queue", action: #selector(filesQueue), keyEquivalent: "").target = self
         filesMenu.addItem(withTitle: "Reset Layout", action: #selector(filesResetLayout), keyEquivalent: "").target = self
-        filesMenu.addItem(.separator())
-        filesMenu.addItem(withTitle: "Organize Films\u{2026}", action: #selector(filesOrganize), keyEquivalent: "").target = self
+        let organizeLine = NSMenuItem.separator()
+        filesMenu.addItem(organizeLine)
+        let organize = filesMenu.addItem(withTitle: "Organize Films\u{2026}", action: #selector(filesOrganize), keyEquivalent: "")
+        organize.target = self
+        MainActor.assumeIsolated { OrganizeReview.shared.showOnceOffered([organizeLine, organize]) }
         filesItem.submenu = filesMenu
         mainMenu.addItem(filesItem)
 
@@ -310,7 +313,7 @@ extension AppDelegate: NSMenuItemValidation {
              #selector(filesResetLayout):
             return AppSettings.shared.shuttleShown
         case #selector(filesOrganize):
-            return OrganizeReview.service != nil && (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil
+            return (NSApp.mainWindow ?? NSApp.keyWindow)?.attachedSheet == nil
         default:
             return true
         }
