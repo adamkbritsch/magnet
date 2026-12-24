@@ -14,6 +14,7 @@ import urllib.parse
 
 from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, in_flight
 from automatic.nfo.paths import Paths, Roots
+from automatic.nfo.rename import Renamer
 from automatic.nfo.visionary import Visionary
 from automatic.nfo.watch import NfoHooks
 from automatic.nfo.writer import SKIP_KEY
@@ -1667,6 +1668,14 @@ class Names(Base):
                                                        for n in (".mkv", ".en.srt", ".nfo", "-poster.jpg")))
         self.assertClean()
         self.assertEqual(self.attention(), [])
+
+    def test_a_name_can_be_taken_back_after_a_whole_library_was_renamed(self):
+        self.rename()
+        for i in range(150):
+            self.mover.enqueue_names(f"{Q}/Movies/Another Film ({i})", {"a.mkv": "b.mkv"}, "the owner")
+        Renamer(self.store, self.mover.paths, self.mover).undo(self.src)
+        self.mover.tick()
+        self.assertEqual(self.files(), self.named(self.OLD))
 
     def test_only_its_folder_is_scanned(self):
         self.rename()

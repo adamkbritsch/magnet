@@ -43,7 +43,7 @@ from .sorter import RelayError, _is_automated_folder
 
 HOLDER = "automatic-mover"
 JOBS_KEY, ID_KEY = "library.moves", "library.move_id"
-KEPT = 50                       # finished moves remembered
+KEPT = 200                      # finished moves remembered: a name can be taken back for as long
 STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "pictures", "sonarr",
          "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
