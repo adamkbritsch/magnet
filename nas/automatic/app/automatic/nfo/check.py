@@ -26,7 +26,7 @@ from .match import _SAMPLE, CUT_ATTRS, RUNTIME_SPREAD, SAME_FILE_MIN, our_file
 from .nfotext import GATE_ATTRS, TEXT_MAX, read_text, text_file
 from .probe import HEAD_BYTES
 from .types import Check
-from .units import his
+from .units import owners
 
 WORKER_LOG = f"{WORKER_ROOT}/worker.log"
 WORKER_LOG_LIMIT = 1 << 20          # the worker keeps its last 256 KiB
@@ -1297,7 +1297,7 @@ def in_order(doc, unit, kind, file, live, listed=None):
     fits = {ln.infohash.lower() for ln in order}
     if kind != "movie":
         order += [ln for ln in live if ln not in order and search._covers(ln, unit)]
-    mine = his(doc, unit, file or "")
+    mine = owners(doc, unit, file or "")
     return mine + [ln for ln in order if all(ln is not m for m in mine)], fits, judged
 
 

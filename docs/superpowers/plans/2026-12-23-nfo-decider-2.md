@@ -26,13 +26,13 @@
 - New files in the data folder are 0640; a file with a key is 0600.
 - Python standard library only. The service has 128 MB, the remover 32 MB.
 - Made-up titles, names and addresses in tests, examples and commit messages.
-- The words a person reads: a title on the NAS is "Staying" (it never leaves without his yes) or "Visiting" (it may leave when room is needed). Off the NAS it is "Offloaded". Folder names, fields and tables keep theirs.
+- The words a person reads: a title on the NAS is "Staying" (it never leaves without the owner's yes) or "Visiting" (it may leave when room is needed). Off the NAS it is "Offloaded". Folder names, fields and tables keep theirs.
 - With the AI disconnected every job here ends with "no AI is connected", also one that is waiting for an answer (part 1).
 - Nothing asks Plex for a whole library, and nothing walks a folder, while somebody is watching.
 
 ## Review Focus
 
-1. The owner plays, keeps or says no to a title between his yes and the delete: it stays (Tasks 5, 9 and 13).
+1. The owner plays, keeps or says no to a title between their yes and the delete: it stays (Tasks 5, 9 and 13).
 2. The service restarts on a Sunday between "listed" and "gone": nothing is offloaded twice, no yes is lost, no list is made twice (Tasks 9 and 11).
 3. A title changes while it is listed (a new file, another size, a rename, a move to another volume): the yes was for the old files, so it is refused and shown again (Task 9).
 4. A page with an empty list, or with none: the lever isn't on the form, and an answer that uses it anyway is dropped (Tasks 7 and 8).
@@ -44,12 +44,12 @@
 - **R2. A volume's size is read, not set.** The service sees the volumes at their relay paths, and `statvfs` gives size and free space of each. So the remover isn't needed for that, and the goal works before it exists.
 - **R3. The yes is to files, not to names.** Each line of the list holds the exact files with their sizes, as `Offloads.ask` gave them. The owner's yes carries that list back. If anything differs, the offload refuses and the title is listed again with what is there now.
 - **R4. In `auto` no title is ever named.** `Offloads.ask` lets a title that stays go only when the yes names it. The service passes the title only when the owner's own yes named it, so in `auto` the gate refuses such a title even if the list were wrong.
-- **R5. A title in a manual folder is moved first.** His yes to "Can it leave?" calls the mover with `to` = `automated`. Only when that is done, and has passed the mover's checks, does the title join the leaving list. The offload refuses every path in a manual folder.
+- **R5. A title in a manual folder is moved first.** The owner's yes to "Can it leave?" calls the mover with `to` = `automated`. Only when that is done, and has passed the mover's checks, does the title join the leaving list. The offload refuses every path in a manual folder.
 - **R6. The remover comes before `auto`, not before `ask`.** In `ask` every delete has the owner's yes to exact files, through W9's gate. In `auto` nobody looks, so the second pair of eyes has to be there.
-- **R7. The weekly 500 GB and 50 units bind what goes without his yes to the title.** What he agrees to by hand is counted too, but isn't refused for it.
-- **R8. Keep and the hold by hand are one lever.** Keep moves a title to the owner's own folder. From his press until the move is done, a tag with the reason `keeping` and no end date protects it. With the mover off or waiting, the tag simply stays.
+- **R7. The weekly 500 GB and 50 units bind what goes without the owner's yes to the title.** What they agree to by hand is counted too, but isn't refused for it.
+- **R8. Keep and the hold by hand are one lever.** Keep moves a title to the owner's own folder. From their press until the move is done, a tag with the reason `keeping` and no end date protects it. With the mover off or waiting, the tag simply stays.
 - **R9. Collections count only when the owner gave them a role.** `protected`, `leaning`, `friendly` or `set` (parts that belong together). Until then they are neutral, and the page says nothing about parts of a set.
-- **R10. The Plex watchlist is left out for now.** It isn't on the owner's server but at plex.tv, so reading it would send his token there every week. The hub decides.
+- **R10. The Plex watchlist is left out for now.** It isn't on the owner's server but at plex.tv, so reading it would send their token there every week. The hub decides.
 - **R11. No data of the film database reaches an AI page.** Its terms don't allow that, and Plex's own genres, scores, makers and series are mixed with it. They come from a catalogue of the library's own titles instead, by IMDb id: IMDb's non-commercial lists and Wikidata (CC0). A title it doesn't know shows "?". The credit "Information courtesy of IMDb (https://www.imdb.com). Used with permission." stands where its data is shown. Loading the lists is off until the owner has said yes.
 
 - **R13. Stopping in the middle protects for 6 months.** L3 names "a resume point" without an end, and Plex keeps resume points for years, while the hub's page has a show that was stopped at 25% six months ago under "May go". After 6 months it counts as given up, and the score says so.
@@ -65,7 +65,7 @@ What differs from the tasks below. Where the two disagree, this section and the 
 
 **Sunday (Task 11, `sunday.py`)**
 - It runs from 04:30 to 10:00 in the owner's zone. A Sunday without a run is made up for on the next night.
-- A volume over 95% is asked about on any night, for letting go only, and only until it is under 95% again. Those picks wait one day for his no and don't count toward the week's 500 GB.
+- A volume over 95% is asked about on any night, for letting go only, and only until it is under 95% again. Those picks wait one day for the owner's no and don't count toward the week's 500 GB.
 - What the page says may still leave this week is 500 GB less what the AI has listed in the last seven days.
 - When the second question frees too little, it is asked again about the rest, up to three times and only while the last one brought something.
 - Each question is three requests with the rows in another order. What two answers have counts. With fewer than two usable answers nothing is picked, and the next night tries again. No Plex or a fault: every 30 minutes until 10:00.
@@ -75,13 +75,13 @@ What differs from the tasks below. Where the two disagree, this section and the 
 - Going back to paper after a new connection isn't built. It belongs to `ask` and `auto`.
 
 **The week (Task 9)**
-- His no is a tag that holds 8 weeks. Any play or new tag takes a line off within a minute, also after his yes, until deleting has begun.
-- Rows he puts there by hand don't count toward the 500 GB. There is no lever that skips the wait.
-- A rule that wasn't there when the line was listed is shown to him before his yes counts, for questions too.
+- The owner's no is a tag that holds 8 weeks. Any play or new tag takes a line off within a minute, also after their yes, until deleting has begun.
+- Rows the owner puts there by hand don't count toward the 500 GB. There is no lever that skips the wait.
+- A rule that wasn't there when the line was listed is shown to the owner before their yes counts, for questions too.
 
 **Keep (Task 12, `keeping.py`)**
 - Keep takes a title off the list first, and is refused once deleting has begun. The tag then holds until the library move is done. A move that was refused is tried again once a day.
-- Stop Keeping ends the tag and his own no. It leaves what he is watching alone. A title in his own folder goes through the mover's checks, and those refuse an upscale.
+- Stop Keeping ends the tag and the owner's own no. It leaves what they are watching alone. A title in their own folder goes through the mover's checks, and those refuse an upscale.
 - Neither needs an AI or the list.
 
 **Rows**
@@ -282,7 +282,7 @@ One function. The page's lists, the weekly list, "Ask about" and the last look b
 
 **Interfaces:**
 - Produces: `Reason(code, text, asks)`; `why(title: Title, around: Around) -> list[Reason]`; `Around(at, today, playing, arrivals, back, visionary, roles, airing, coming, zone)`: what is known beside the title. `asks`: may the owner be asked about it (`tag`, `kept`), or is it a plain no.
-- Codes: `kept` (his own folder, or the tag `keeping`), `not_known`, `tag`, `playing`, `partway`, `played_90`, `added_90`, `own_arrival_28`, `brought_back_180`, `made_here` (a Visionary master), `unchecked`, `no_link` (a file no link describes), `unverified` (only links nobody could verify), `fading` (its links together lost more than half of their seeders over the last 8 checks), `visionary` (queued or being worked on, or its list was never read), `protected` (a collection), `airing`, `season_of_year`. Task 3 adds `held`.
+- Codes: `kept` (the owner's own folder, or the tag `keeping`), `not_known`, `tag`, `playing`, `partway`, `played_90`, `added_90`, `own_arrival_28`, `brought_back_180`, `made_here` (a Visionary master), `unchecked`, `no_link` (a file no link describes), `unverified` (only links nobody could verify), `fading` (its links together lost more than half of their seeders over the last 8 checks), `visionary` (queued or being worked on, or its list was never read), `protected` (a collection), `airing`, `season_of_year`. Task 3 adds `held`.
 
 - [ ] **Step 1: Write the failing tests**, one for each code, with the day before and the day after its limit:
 
@@ -325,8 +325,8 @@ def test_only_a_tag_or_a_keep_may_be_asked_about(self):
 | collections | 15 | `leaning` 1.0, neutral 0, `friendly` -0.5 |
 | a show's life | 10 | an episode played twice 1.0; finished, all seen and a year untouched -0.5 |
 | the definitive copy | 5 | a 2160p remux with HDR or Dolby Vision 1.0 |
-| his stars | 5 | 4 to 5 stars 1.0, 3 or none 0.3, 1 to 2 stars -0.5 |
-| brought back before | 10 | because he asked: 1.0, halving every 2 years |
+| the owner's stars | 5 | 4 to 5 stars 1.0, 3 or none 0.3, 1 to 2 stars -0.5 |
+| brought back before | 10 | because the owner asked: 1.0, halving every 2 years |
 
 - [ ] **Step 1: Write the failing tests**, with the spec's own numbers:
 
@@ -361,7 +361,7 @@ def test_it_stays_between_0_and_100_and_names_three_reasons(self): ...
 ```python
 def test_each_page_is_the_benchs_text(self): ...             # all of the hub's Choose pages, byte for byte
 def test_no_path_file_person_or_volume_is_on_a_page(self): ...    # facts full of them; the page holds none
-def test_a_title_of_a_manual_folder_has_no_id(self): ...     # it is in the lines about his own folders, nowhere else
+def test_a_title_of_a_manual_folder_has_no_id(self): ...     # it is in the lines about the owner's own folders, nowhere else
 def test_a_lever_without_a_list_is_not_on_the_form(self): ...     # no "New", no "Offloaded" -> no bring_in anywhere
 def test_may_go_holds_only_shelves_that_need_room(self): ...
 def test_a_note_says_only_what_is_known(self): ...           # no collection has a role -> no "part 2 of 3"
@@ -420,7 +420,7 @@ def test_naming_every_title_moves_nothing_beyond_the_limits(self): ...
 
 ```python
 def test_nothing_leaves_in_paper(self): ...                  # listed with state "listed"; offload is never called
-def test_his_yes_offloads_right_away_with_those_files(self):
+def test_the_owners_yes_offloads_right_away_with_those_files(self):
     week.yes(1, FILES)
     self.assertEqual(offload.calls, [{"folder": F, "confirm": True, "files": FILES, "title": "Quiet Bay"}])
 def test_a_yes_to_other_files_is_refused_and_listed_again(self): ...
@@ -433,7 +433,7 @@ def test_a_no_is_remembered(self): ...                       # off(forever): not
 def test_a_yes_can_be_taken_back_until_it_begins(self): ...  # Offloads' own "stop"
 def test_links_that_went_bad_take_it_off_the_list(self): ...
 def test_a_restart_between_agreed_and_going_asks_once(self): ...      # a new Week on the same store: one offload
-def test_the_weeks_limit_binds_what_he_did_not_agree_to(self): ...    # 500 GB, 50 units; what he agreed to counts
+def test_the_weeks_limit_binds_what_the_owner_did_not_agree_to(self): ...    # 500 GB, 50 units; what they agreed to counts
 def test_a_title_that_moved_keeps_its_line(self): ...        # found by guid, its folder and files looked up again
 ```
 
@@ -524,7 +524,7 @@ def test_one_episode_tried_for_a_minute_brings_nothing(self): ...     # only a p
 def test_a_season_that_is_coming_is_not_asked_for_twice(self): ...
 ```
 
-- [ ] **Step 2: Run**, see them fail, implement, run. Route: `POST /v1/decider/keep` with `{"folder", "title", "keep": true | false}`. **Commit** `decider: keep a title, and complete a show he started`
+- [ ] **Step 2: Run**, see them fail, implement, run. Route: `POST /v1/decider/keep` with `{"folder", "title", "keep": true | false}`. **Commit** `decider: keep a title, and complete a show the owner started`
 
 ---
 
@@ -564,7 +564,7 @@ def test_half_a_job_file_is_left_alone(self): ...
 
 ---
 
-### Task 14: A title he names comes in
+### Task 14: A title the owner names comes in
 
 **Files:**
 - Create: `app/automatic/decider/arrivals.py`, `tests/test_decider_arrivals.py`
@@ -613,7 +613,7 @@ def test_arrivals_nobody_played_stay_under_a_terabyte(self): ...      # those th
 
 **Interfaces:**
 - Produces: `Found(source_id, kind, title, year, genres, minutes, seasons, language, score, votes, makers, about, imdb)`; `Source.search(search) -> list[Found]` for the form's four ways (like, makers, genre with decade or holiday, title); `Source.NAME`, shown wherever its data is.
-- `LookJob`: Friday 04:30, one request, then the filter: what he has, what he turned down, what left in the last 6 months (12 for an arrival nobody played), adult titles, too few votes. What is left goes to Torrents' search, and a title stays on "New" only with links at its bar, a show only with every season.
+- `LookJob`: Friday 04:30, one request, then the filter: what the owner has, what they turned down, what left in the last 6 months (12 for an arrival nobody played), adult titles, too few votes. What is left goes to Torrents' search, and a title stays on "New" only with links at its bar, a show only with every season.
 
 - [ ] **Step 1: Write the failing tests** for the page (the hub's Look pages, byte for byte), the check (`PAGES.md`'s rules for searches, each one a test) and the filter (each reason one test).
 - [ ] **Step 2: The key**, if the source needs one: the service reads it from its own 0600 file. `test_the_key_is_in_no_log_error_page_or_record`, `test_a_failed_request_never_shows_its_address`, `test_a_redirect_is_not_followed`.
@@ -636,7 +636,7 @@ The way in, each step reported to the hub:
 
 1. Deploy with `DECIDER=off`. The goals, the held titles and the levers that need no AI can be read. Nothing acts.
 2. The replays (Task 15) on the real library, on the owner's connected AI. The hub reads the report.
-3. The hub has read the code and says go: `DECIDER=ask`. The first list goes to the owner through the hub. Nothing leaves without his yes to exact files.
+3. The hub has read the code and says go: `DECIDER=ask`. The first list goes to the owner through the hub. Nothing leaves without their yes to exact files.
 4. The remover is live and has done its first jobs for `ask`.
 5. `auto` can be chosen, by the owner alone.
 
@@ -650,7 +650,7 @@ Back out at any step: the stage to `off`. What is listed is dropped, what has be
 | L4 4, what a page may hold | Tasks 4 and 7 |
 | L4 6, the goal | Tasks 2 and 11 |
 | L4 7, the week, its limits and the order of what may go | Tasks 9, 11, 14, 16 |
-| L4 9, what he keeps, completing a show | Task 12 |
+| L4 9, what the owner keeps, completing a show | Task 12 |
 | L4 10, the stages | Tasks 9 and 11 |
 | L4 11, the AI is away | Tasks 1, 11, 17 |
 | L4 12, what a plain rule would have picked | Tasks 11 and 15 |
@@ -677,7 +677,7 @@ It waits for the hub's answer on Sonarr, and for W6's lists on main. It doesn't 
 
 **Interfaces:**
 - `Following(store, api, shows, lists, plays, streaming)` with `wanted() -> [(folder, tvdb)]`, `tick()` once a day, and `skip(folder, on)`; the skip is kept in the database and moves with the folder.
-- A show is wanted when it is on the NAS, runs, isn't skipped, and isn't one Magnet brought in that he hasn't started.
+- A show is wanted when it is on the NAS, runs, isn't skipped, and isn't one Magnet brought in that the owner hasn't started.
 
 - [ ] **Step 1: Write the failing tests**
 

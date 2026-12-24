@@ -1,4 +1,4 @@
-"""The owner's own order of a title's links, and the one lever that takes his whole edited list (made-up titles only)."""
+"""The owner's own order of a title's links, and the one lever that takes their whole edited list (made-up titles only)."""
 import os
 import unittest
 from unittest import mock
@@ -25,8 +25,8 @@ def off(lid, n, **kw):
 
 
 class Order(unittest.TestCase):
-    """What his order means, in the .nfo and for whoever asks which link comes first."""
-    def test_a_file_without_his_order_has_no_trace_of_it_and_one_with_it_reads_back(self):
+    """What the owner's order means, in the .nfo and for whoever asks which link comes first."""
+    def test_a_file_without_the_owners_order_has_no_trace_of_it_and_one_with_it_reads_back(self):
         plain = film(film_link("L1", 1, HD_FILE), film_link("L2", 2, HD_FILE))
         self.assertNotIn(b"place", render(plain))
         plain.links[1].place = 2
@@ -43,16 +43,16 @@ class Order(unittest.TestCase):
             self.assertEqual(units.list_of(doc, W.link("L1", 1, covers, kind)), home, (covers, kind))
         self.assertEqual(units.list_of(film(), film_link("L1", 1, HD_FILE)), "")
 
-    def test_the_first_working_link_of_his_order_counts_as_his_choice(self):
+    def test_the_first_working_link_of_the_owners_order_counts_as_their_choice(self):
         doc = film(film_link("L1", 1, HD_FILE), film_link("L2", 2, HD_FILE, place=2), film_link("L3", 3, HD_FILE, place=1),
                    film_link("L4", 4, HD_FILE, place=3))
-        self.assertEqual([ln.id for ln in units.his(doc, "", HD_FILE)], ["L3", "L2", "L4"])
+        self.assertEqual([ln.id for ln in units.owners(doc, "", HD_FILE)], ["L3", "L2", "L4"])
         doc.links[2].status = "no-seeders"
         self.assertEqual(units.chosen_for(doc, "", HD_FILE).id, "L2", "the next one takes over, the dead one keeps its place")
         doc.links[3].chosen = "movie"
-        self.assertEqual([ln.id for ln in units.his(doc, "", HD_FILE)], ["L4", "L2"], "what he picked by itself wins")
+        self.assertEqual([ln.id for ln in units.owners(doc, "", HD_FILE)], ["L4", "L2"], "what the owner picked by itself wins")
         doc.versions[0].chosen = hx(1)
-        self.assertEqual([ln.id for ln in units.his(doc, "", HD_FILE)], ["L1", "L4", "L2"])
+        self.assertEqual([ln.id for ln in units.owners(doc, "", HD_FILE)], ["L1", "L4", "L2"])
         for ln in doc.links:
             ln.status = "no-seeders"
         self.assertIsNone(units.chosen_for(doc, "", HD_FILE), "with none working Magnet's own order follows")
@@ -62,14 +62,14 @@ class Order(unittest.TestCase):
                              W.link("L3", 3, "S01E01", "episode", place=1), W.link("L4", 4, "S02E01, S02E02", "season-pack", place=1)])
         for unit, ids in (("S01E01", ["L3", "L2", "L1"]), ("S01E02", ["L2", "L1"]), ("S01", ["L2", "L1"]), ("S03", ["L1"]), ("all", ["L1"]),
                           ("S02E02", ["L4", "L1"])):
-            self.assertEqual([ln.id for ln in units.his(doc, unit)], ids, unit)
+            self.assertEqual([ln.id for ln in units.owners(doc, unit)], ids, unit)
 
-    def test_links_found_later_come_after_his(self):
+    def test_links_found_later_come_after_the_owners(self):
         order = [("L1", 1, 5, 2), ("L2", 2, 90, 0), ("L3", 3, 1, 1), ("L4", 4, 50, 0)]
         doc = film(*(film_link(i, n, BLURAY.format(i), seeders=s, place=p) for i, n, s, p in order))
         self.assertEqual([ln.id for ln in check.in_order(doc, "", "movie", HD_FILE, doc.links)[0]], ["L3", "L1", "L2", "L4"])
 
-    def test_a_fake_he_put_first_counts_for_nothing(self):
+    def test_a_fake_the_owner_put_first_counts_for_nothing(self):
         doc = film(film_link("L1", 1, HD_FILE, place=1))
         store = L.check.SimpleNamespace(get=lambda key, default=None: {check.META_FILES_PREFIX + hx(1): {"files": files}}.get(key, default))
         for files, weight in (([["a.mkv", 9 * GB]], {"L1": 1.0}), ([["a.mkv", 9 * GB], ["a.exe", 5]], {})):
@@ -85,17 +85,17 @@ class Writer(M.Marks):
     def edit(self, t, at=AT, **body):
         self.send(queue.links(t, at, body))
 
-    def test_his_order_is_saved_changed_and_taken_away(self):
+    def test_the_owners_order_is_saved_changed_and_taken_away(self):
         t = self.film(H2, H3)
         self.edit(t, order={"": [H3, H1, H2]})
         self.assertEqual(self.places(), {H3: 1, H1: 2, H2: 3})
         self.edit(t, LATER, order={"": [H2, H3]})
-        self.assertEqual(self.places(), {H2: 1, H3: 2}, "one that isn't in it comes after his")
+        self.assertEqual(self.places(), {H2: 1, H3: 2}, "one that isn't in it comes after the owner's")
         self.edit(t, LATER + "x", sort=[""])
         self.assertEqual(self.places(), {})
         self.assertNotIn(b"place", open(self.nfo(t, "movie.nfo"), "rb").read())
 
-    def test_his_new_order_replaces_what_he_picked_before(self):
+    def test_the_owners_new_order_replaces_what_they_picked_before(self):
         for what in ({"order": {"": [H3, H2]}}, {"sort": [""]}):
             t = self.film(H2, H3)
             self.send(queue.choose(t, "", H2, AT), queue.choose(t, "", H2, AT, file=HD_FILE))
@@ -103,7 +103,7 @@ class Writer(M.Marks):
             doc = self.doc()
             self.assertEqual(([ln.chosen for ln in doc.links], [v.chosen for v in doc.versions]), (["", "", ""], [""]), what)
 
-    def test_a_copy_of_several_keeps_the_link_he_picked_for_it(self):
+    def test_a_copy_of_several_keeps_the_link_the_owner_picked_for_it(self):
         t = self.film(H2, H3)
         self.lib.answers[UHD_FILE] = M.UHD
         self.arrive(f"{FILM}/{UHD_FILE}")
@@ -158,7 +158,7 @@ class Writer(M.Marks):
         self.edit(FILM, order={"": [H2]})
         self.assertEqual([r["state"] for r in self.store._rows("SELECT state FROM nfo_queue WHERE kind='links'")], ["waiting"])
 
-    def test_the_store_says_whether_his_word_still_waits(self):
+    def test_the_store_says_whether_the_owners_word_still_waits(self):
         t = self.film(H2)
         self.assertFalse(self.store.nfo_waiting(t, queue.OWNER_KINDS))
         self.store.nfo_enqueue(*queue.links(t, AT, {"order": {"": [H2]}}))
@@ -207,13 +207,13 @@ class Edit(L.Looking):
         self.assertEqual([(x["list"], x["by"], x["order"]) for x in levers.links(self.ctx, SHOW)["lists"]],
                          [("all", "magnet", ["L1"]), ("S01", "magnet", ["L3", "L2"]), ("S02E01", "magnet", ["L4"])])
 
-    def test_it_says_when_none_of_his_works_and_magnets_order_is_used(self):
+    def test_it_says_when_none_of_the_owners_links_works_and_magnets_order_is_used(self):
         def says():
             [got] = levers.links(self.ctx, MOVIE)["lists"]
             return got["by"], got["works"]
         self.assertEqual(says(), ("magnet", True))
         self.ctx.docs[MOVIE].links[2].place = 1
-        self.assertEqual(says(), ("you", False), "his only one is dead")
+        self.assertEqual(says(), ("you", False), "the owner's only one is dead")
         self.ctx.docs[MOVIE].links[0].place = 2
         self.assertEqual(says(), ("you", True))
         self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"files": [["a.exe", 5]]})
@@ -224,7 +224,7 @@ class Edit(L.Looking):
         self.ctx.store.put(check.META_FILES_PREFIX + hx(1), {"files": [["a.mkv", 9 * GB], ["a.exe", 5]]})
         self.assertEqual(["program" in r["fake"] for r in levers.links(self.ctx, MOVIE)["links"]], [True, False, False, False])
 
-    def test_one_that_died_a_month_ago_stays_in_his_order(self):
+    def test_one_that_died_a_month_ago_stays_in_the_owners_order(self):
         self.ctx.docs[MOVIE].history.append(film_link("L5", 5, HD_FILE, status="abandoned", reason="dead-a-month", place=1))
         got = levers.links(self.ctx, MOVIE)
         self.assertEqual((got["lists"][0]["order"][0], [r["id"] for r in got["links"]]), ("L5", ["L1", "L2", "L3", "L4", "L5"]))
@@ -242,7 +242,7 @@ class Edit(L.Looking):
         self.assertEqual(self.edit(sort=[""])["order"], {"": [hx(2), hx(1), hx(3)]})
         self.assertEqual((self.sent()["sort"], self.sent()["order"]), ([""], {}))
 
-    def test_one_put_back_goes_to_the_end_of_his_order_or_where_he_put_it(self):
+    def test_one_put_back_goes_to_the_end_of_the_owners_order_or_where_they_put_it(self):
         self.assertEqual(self.edit(put_back=[hx(4)], **{"try": True})["order"], {"": [hx(2), hx(4), hx(1), hx(3)]}, "Magnet's order: by who shares it")
         self.ctx.docs[MOVIE].links[0].place = 1
         self.edit(put_back=[hx(4)])
@@ -262,11 +262,11 @@ class Edit(L.Looking):
                     self.edit(**{"remove": [hx(2)], **body}, **more)
         self.assertEqual((self.ctx.rows, self.ctx.store.get(redo.REDO_KEY)), ([], None))
 
-    def test_a_list_that_changed_since_he_opened_it_is_refused(self):
+    def test_a_list_that_changed_since_the_owner_opened_it_is_refused(self):
         old = self.seen()
         self.ctx.docs[MOVIE].links[0].checks.clear()
         self.ctx.docs[MOVIE].links.append(film_link("L6", 6, HD_FILE))
-        self.assertEqual(self.seen(), old, "a check, or a link Magnet found, is no change of his")
+        self.assertEqual(self.seen(), old, "a check, or a link Magnet found, is no change of the owner's")
         self.ctx.docs[MOVIE].links[0].place = 1
         with self.assertRaisesRegex(levers.Refused, "changed"):
             self.edit(seen=old, remove=[hx(1)])
@@ -285,9 +285,9 @@ class Edit(L.Looking):
         self.assertEqual(self.sent()["add"][0]["found"]["how"], "by-hand")
         self.ctx.rows.clear()
         self.edit(add=[hx(7)], order={"": [hx(1), hx(7)]})
-        self.assertEqual(self.sent()["order"], {"": [hx(1), hx(7)]}, "where he dragged it afterwards")
+        self.assertEqual(self.sent()["order"], {"": [hx(1), hx(7)]}, "where the owner dragged it afterwards")
 
-    def test_he_is_never_asked_what_a_pasted_link_is_for(self):
+    def test_the_owner_is_never_asked_what_a_pasted_link_is_for(self):
         got = self.look(SHOW, "", **self.pack(1, 2))
         self.assertEqual((got["unit"], got["list"], got["also"], got["missing"], got["doubts"]), ("", "S01", [], [], []))
         got = self.look(SHOW, "", n=8, **self.pack(1, name=W.name("S01E01")))
@@ -306,13 +306,13 @@ class Edit(L.Looking):
         with self.assertRaisesRegex(levers.Refused, "which episodes"):
             self.edit(SHOW, add=[hx(7)])
 
-    def test_a_pasted_fake_is_refused_with_everything_else_he_did(self):
+    def test_a_pasted_fake_is_refused_with_everything_else_the_owner_did(self):
         self.look(files=(("a.mkv", 9 * GB), ("Setup.exe", 5)))
         with self.assertRaisesRegex(levers.Refused, "program"):
             self.edit(add=[hx(7)], remove=[hx(1)])
         self.assertEqual(self.ctx.rows, [])
 
-    def test_pasting_one_he_removed_or_has_brings_it_back_on_top(self):
+    def test_pasting_one_the_owner_removed_or_has_brings_it_back_on_top(self):
         self.edit(add=[hx(4), hx(1)])
         self.assertEqual({k: self.sent()[k] for k in ("order", "put_back", "add")}, {"order": {"": [hx(4), hx(1)]}, "put_back": [hx(4)], "add": []})
 
@@ -325,12 +325,12 @@ class Edit(L.Looking):
 
 
 class Replace(R.Redo):
-    """The link in use is gone at Done, or another one is on top and he wants what is on the NAS replaced too."""
+    """The link in use is gone at Done, or another one is on top and the owner wants what is on the NAS replaced too."""
     def edit(self, target=MOVIE, checks=True, **body):
         return levers.edit(self.ctx, target, dict({"seen": levers.links(self.ctx, target)["seen"]}, **body), checks=checks)
 
     def order(self, *ns):
-        """The writer saved his order."""
+        """The writer saved the owner's order."""
         for ln in self.ctx.docs[MOVIE].links:
             ln.place = ns.index(int(ln.id[1:])) + 1 if int(ln.id[1:]) in ns else 0
 
@@ -352,13 +352,13 @@ class Replace(R.Redo):
         got = self.edit(remove=[hx(1)], **{"try": True})
         self.assertEqual((got["downloads"], got["empty"]), ([{"unit": "", "file": HD_FILE, "infohash": ""}], [""]))
 
-    def test_a_file_that_was_made_here_stays_and_he_reads_why(self):
+    def test_a_file_that_was_made_here_stays_and_the_owner_reads_why(self):
         self.nfo(self.first, film_link("L2", 2, R.NEW[:-4]), files=("Quiet Bay (2015) [2160p BluRay HEVC DTS 5.1]-GRP upscaled.mkv",))
         for body in ({"remove": [hx(1)]}, {"order": {"": [hx(2), hx(1)]}, "replace": True}):
             got = self.edit(**body, **{"try": True})
             self.assertEqual((got["downloads"], ["here, and no link has that version, so it stays." in s["why"] for s in got["stays"]]), ([], [True]), body)
 
-    def test_another_on_top_replaces_the_file_only_when_he_says_so(self):
+    def test_another_on_top_replaces_the_file_only_when_the_owner_says_so(self):
         order = {"": [hx(2), hx(1)]}
         self.assertEqual(self.edit(order=order, **{"try": True})["downloads"], [])
         self.assertEqual(self.edit(order={"": [hx(1), hx(2)]}, replace=True, **{"try": True})["downloads"], [], "it is in use already")
@@ -366,14 +366,14 @@ class Replace(R.Redo):
         self.read(2)
         self.ctx.store.waiting.add(MOVIE)
         self.tick(2)
-        self.assertEqual((self.job()["state"], self.done), ("looking", []), "not before his order is saved")
+        self.assertEqual((self.job()["state"], self.done), ("looking", []), "not before the owner's order is saved")
         self.ctx.store.waiting.clear()
         self.order(2, 1)
         self.tick(2)
         self.assertEqual((self.job()["state"], self.job()["infohash"]), ("downloading", hx(2)))
         self.assertEqual(self.ctx.sorter.calls, [(hx(2), f"{MOVIE}/{HD_FILE}")])
 
-    def test_only_what_he_put_above_the_one_in_use_takes_its_place(self):
+    def test_only_what_the_owner_put_above_the_one_in_use_takes_its_place(self):
         self.nfo(self.first, *(film_link(f"L{n}", n, f"Quiet.Bay.2015.1080p.BluRay.x264.DTS-N{n}") for n in (2, 3, 4)))
         self.edit(order={"": [hx(2), hx(3), hx(1), hx(4)]}, replace=True)
         self.order(2, 3, 1, 4)
@@ -381,7 +381,7 @@ class Replace(R.Redo):
         self.read(3, ("New.mkv", 9 * GB))
         self.read(4)
         self.tick()
-        self.assertEqual((self.job()["state"], self.job()["infohash"]), ("adding", hx(3)), "the next one of his")
+        self.assertEqual((self.job()["state"], self.job()["infohash"]), ("adding", hx(3)), "the next one of the owner's")
         self.edit(order={"": [hx(2), hx(3), hx(1), hx(4)]})
         self.assertEqual(self.job()["state"], "adding", "one that is under way goes on")
 
@@ -392,7 +392,7 @@ class Replace(R.Redo):
         self.tick()
         self.assertEqual((self.job()["state"], self.job()["infohash"], self.done), ("stopped", "", []))
         self.assertEqual(self.job()["why"], "None of the links above the one in use works, so the file stays.")
-        self.assertEqual(self.ctx.store.get(levers.ASK_KEYS["find"]), None, "he asked for these, not for a search")
+        self.assertEqual(self.ctx.store.get(levers.ASK_KEYS["find"]), None, "the owner asked for these, not for a search")
 
     def test_a_later_edit_without_it_calls_it_off(self):
         self.edit(order={"": [hx(2), hx(1)]}, replace=True)
@@ -413,7 +413,7 @@ class Replace(R.Redo):
             self.edit(remove=[hx(1)])
         self.assertEqual(redo.of(self.ctx, MOVIE), [])
 
-    def test_several_copies_or_a_whole_season_stay_and_he_reads_why(self):
+    def test_several_copies_or_a_whole_season_stay_and_the_owner_reads_why(self):
         self.nfo(self.first, film_link("L2", 2, R.NEW[:-4]), files=(HD_FILE, UHD_FILE))
         got = self.edit(order={"": [hx(2), hx(1)]}, replace=True, **{"try": True})
         self.assertEqual((got["downloads"], got["stays"][0]["why"]), ([], "There are several copies here, so they all stay."))
@@ -421,7 +421,7 @@ class Replace(R.Redo):
         got = self.edit(SHOW, order={"S01": [hx(2), hx(1)]}, replace=True, **{"try": True})
         self.assertEqual((got["downloads"], got["stays"][0]["why"]), ([], "It holds more than one episode, so the files here stay."))
 
-    def test_the_next_working_link_of_his_order_needs_no_proof_either(self):
+    def test_the_next_working_link_of_the_owners_order_needs_no_proof_either(self):
         self.nfo(self.first, film_link("L2", 2, "Quiet.Bay.2015.720p.WEB-DL.x264-AA", place=2), film_link("L3", 3, "Quiet.Bay.2015.720p.WEB-DL.x264-BB", place=3))
         self.read(2, ("a.exe", 5))
         self.read(3, ("New.mkv", 9 * GB))

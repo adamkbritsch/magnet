@@ -459,7 +459,7 @@ class LibraryMove:
             other = first_change(job["files"], exact_files(self._disk(job["src"])))
             if other:
                 raise Refused(f"{other} is not as it was when it was put in the Trash")
-        if job["to"] in WAYS:                       # two tracks in one file were a warning in his question
+        if job["to"] in WAYS:                       # two tracks in one file were a warning in the owner's question
             return
         for p in _listing(self._disk(job["src"])):
             name = os.path.basename(p)
@@ -832,7 +832,7 @@ class LibraryMove:
             self._warn(job, [left[0] + (f" (and {len(left) - 1} more)" if left[1:] else "")])
 
     def _playlists(self, job):
-        """What left his playlists with it is in them again."""
+        """What left the owner's playlists with it is in them again."""
         plex = self._journal(job)["plex"]
         left = into_playlists(self.items, plex["playlists"], plex["items"], job.get("now") or {}, self.paths.to_plex(job["dest"]))
         if left:
@@ -1056,10 +1056,10 @@ def exact_files(disk):
     return sorted(out, key=lambda f: f["path"])
 
 
-def first_change(his, now):
+def first_change(agreed, now):
     """The first file that is not the same in both of these lists, or "". The folder's .nfo is written to until it leaves."""
-    his, now = ([f for f in files if f["path"] not in (NFO_MOVIE, NFO_SHOW)] for files in (his, now))
-    return next(iter(sorted({f["path"] for f in now if f not in his} | {f["path"] for f in his if f not in now})), "")
+    agreed, now = ([f for f in files if f["path"] not in (NFO_MOVIE, NFO_SHOW)] for files in (agreed, now))
+    return next(iter(sorted({f["path"] for f in now if f not in agreed} | {f["path"] for f in agreed if f not in now})), "")
 
 
 def _listing(folder):

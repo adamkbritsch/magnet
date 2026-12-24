@@ -100,24 +100,24 @@ class WhileItWaits(Base):
         self.minute(2400)
         self.stays("it was played")
 
-    def test_his_no(self):
+    def test_the_owners_no(self):
         self.sent()
         self.assertEqual(self.week.off(self.row()["id"])["state"], "off")
         self.assertEqual([t["reason"] for t in self.store.tags()], ["no"])
         self.stays("you said no")
 
-    def test_his_take_back(self):
+    def test_the_owners_take_back(self):
         self.sent()
         self.assertEqual(self.week.take_back(self.row()["id"])["state"], "listed")
         self.stream_ends()
         self.assertEqual((self.row()["state"], self.row()["due"] - self.row()["at"], self.items(), self.there(self.home)), ("listed", WEEK_S, [], True))
 
-    def test_his_keep(self):
+    def test_the_owners_keep(self):
         self.sent()
         self.assertTrue(self.keeping.act({"folder": self.home, "keep": True})["kept"])
         self.stream_ends()
         self.assertEqual((self.row()["state"], self.row()["said"], self.items()), ("off", "you are keeping it", []))
-        self.assertTrue(self.there(self.dest), "it went to his own folder instead")
+        self.assertTrue(self.there(self.dest), "it went to the owner's own folder instead")
 
     def by_hand(self):
         """The owner's own Move to Trash, while somebody watches: no line of the week's list has it."""
@@ -288,7 +288,7 @@ class WhileItWaits(Base):
         self.assertEqual(self.week.off(self.row()["id"])["state"], "off")
         self.stays("you said no")
 
-    def test_his_own_yes_minds_no_stage(self):
+    def test_the_owners_own_yes_minds_no_stage(self):
         self.stage = "ask"
         self.listed()
         self.watching = True
@@ -298,7 +298,7 @@ class WhileItWaits(Base):
         self.stream_ends()
         self.assertEqual((self.row()["state"], self.there(self.home)), ("gone", False))
 
-    def test_his_own_yes_and_a_play(self):
+    def test_the_owners_own_yes_and_a_play(self):
         self.listed()
         self.watching = True
         self.week.yes(self.row()["id"], self.row()["files"])

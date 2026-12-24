@@ -5,7 +5,7 @@ Both only ask the library move, which has its own checks and waits for a quiet m
 what happens: a move the other way that hasn't begun is taken back, and one that has, or that somebody else asked for too, is followed by
 the move that undoes it.
 
-What he asked for is written down first, as "new", and stays so until its tags are as it says: a restart in between is made good by the
+What the owner asked for is written down first, as "new", and stays so until its tags are as it says: a restart in between is made good by the
 next tick()."""
 import threading
 import time
@@ -18,7 +18,7 @@ from .stays import DAY, KEEPING, MOVED, NO
 
 WAITING, TICK_S = "decider.keep", 60
 VISIT = timedelta(days=30)
-OURS = ("viewer", "decider")        # who asks the mover for him: these levers, and the week's list, which has let go of it by then
+OURS = ("viewer", "decider")        # who asks the mover for the owner: these levers, and the week's list, which has let go of it by then
 TWO = "Plex lists two titles in that folder: ask again once it lists one"
 MOVER_OFF = "moving titles to your own folder is switched off; it stays all the same"
 QUEUED = {"library": "its move to your own folder is queued", "automated": "its move to the automated folder is queued"}
@@ -74,7 +74,7 @@ class Keeping:
     # -- which title it is -----------------------------------------------------------------
     def _title(self, folder):
         """(guid, name, its folder, whether that is the owner's own). While a move that was asked for here goes on, Plex can show the title in
-        both folders, and just after it in the old one, as the page he presses it on can: either folder of the move will do."""
+        both folders, and just after it in the old one, as the page the owner presses it on can: either folder of the move will do."""
         for guid, row in self._rows().items():
             job = self._job(row["move"])
             if job and job["at"] and self._means(job, folder):
@@ -150,12 +150,12 @@ class Keeping:
             self.trash.call_off(folder)
 
     def _follows(self, guid, going):
-        """Whether the way back can follow his own way home, which somebody else asked for too: while it waits, or when he said so before."""
+        """Whether the way back can follow the owner's own way home, which somebody else asked for too: while it waits, or when they said so before."""
         row = self._rows().get(guid) or {}
         return row.get("move") == going["id"] and (not row.get("keep", True) or (self._job(going["id"]) or going)["state"] == "queued")
 
     def _leave(self, guid, row, folder):
-        """Out of his own folder. Why not, or ""; then it stays there, and needs no tag."""
+        """Out of the owner's own folder. Why not, or ""; then it stays there, and needs no tag."""
         job = self.mover.view(self.mover.enqueue(folder, by="viewer", to="automated")["id"])
         if job["state"] == "refused":
             self._home(guid, folder)
@@ -213,7 +213,7 @@ class Keeping:
         for guid in self._rows():
             try:
                 with self._lock:
-                    row, today = self._rows().get(guid), self.clock.now().date().isoformat()    # he may have pressed the other one meanwhile
+                    row, today = self._rows().get(guid), self.clock.now().date().isoformat()    # the owner may have pressed the other one meanwhile
                     held = {t["reason"] for t in self.store.tags() if t["guid"] == guid and not t["ended"] and not "" < t["until"] < today}
                     if row:
                         self._look(guid, row) if row.get("new") or (KEEPING if row.get("keep", True) else MOVED) in held else self._save(guid, None)

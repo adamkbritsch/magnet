@@ -58,7 +58,7 @@ def match_again(items, other, now):
 
 def forgotten(before, now):
     """The records of what is a new item now. What stayed in Plex, for its files in another folder, lost nothing: what is
-    different about it now is his."""
+    different about it now is the owner's."""
     return [b for b in before if now.get(b["rk"], b["rk"]) != b["rk"]]
 
 
@@ -144,7 +144,7 @@ def not_as_before(items, before, now, folder):
 
 def into_playlists(items, playlists, before, now, folder):
     """Each entry that left a playlist with the title is in it again, right after the nearest one before it that is still
-    there. The rest of it stays as it is, and one that he deleted stays deleted. playlists: [{"id", "title", "items"}] from
+    there. The rest of it stays as it is, and one that the owner deleted stays deleted. playlists: [{"id", "title", "items"}] from
     when the title left. Returns what is not as it was, in sentences. Done again, it finds what it had put in."""
     gone = {b["rk"] for b in before if _here(b, folder) and now.get(b["rk"]) != b["rk"]}
     there = {key for key, _ in items.playlists()} if playlists else ()

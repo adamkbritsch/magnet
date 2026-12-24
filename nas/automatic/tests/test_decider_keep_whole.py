@@ -25,7 +25,7 @@ def named(guid, folder, pool):
 
 
 class OneName(Whole):
-    """Two films with one folder name: A in Visiting, B in his own folder. The folder he presses it on says which one he means."""
+    """Two films with one folder name: A in Visiting, B in the owner's own folder. The folder the owner presses it on says which one the owner means."""
     PLEX = ForgetfulPlex
 
     def setUp(self):
@@ -152,7 +152,7 @@ class OneName(Whole):
         self.assertEqual((self.held(), self.rows()), ({(A, KEEPING), (B, MOVED)}, {A: True}))
 
     def test_when_plex_lists_two_titles_in_one_folder(self):
-        """One of them is in the Trash, and Plex keeps it as missing. Neither he nor the daily try is told that it is the other one."""
+        """One of them is in the Trash, and Plex keeps it as missing. Neither the owner nor the daily try is told that it is the other one."""
         for later in (False, True):
             with self.subTest(later=later):
                 self.in_the_place_of_the_first()
@@ -286,7 +286,7 @@ class ToTheTrash(Whole):
         self.assertRefused("on its way to the Trash")
 
     def test_another_ones_place_in_the_trash_is_no_reason(self):
-        """What lay in his own folder under this name is in the Trash. This one is on its way there, and he presses it twice."""
+        """What lay in the owner's own folder under this name is in the Trash. This one is on its way there, and the owner presses it twice."""
         self.begin("own")
         self.trash()
         self.mover.tick()
@@ -298,12 +298,12 @@ class ToTheTrash(Whole):
         self.begin()
         self.watching = True
         self.trash()
-        self.put(f"movies-automated/{FILM}/new.mkv")        # not what he said yes to
+        self.put(f"movies-automated/{FILM}/new.mkv")        # not what the owner said yes to
         self.watching = False
         self.minute()
         self.assertEqual((self.lies(), self.ask_at(True)), (self.auto, "its move to your own folder is queued"))
 
-    def test_a_move_between_his_two_folders_is_no_reason(self):
+    def test_a_move_between_the_owners_two_folders_is_no_reason(self):
         self.begin()
         self.watching = True
         self.assertEqual([self.ask_at(keep) for keep in (True, True, False, True)], ["its move to your own folder is queued"] * 2 + ["", "its move to your own folder is queued"])
@@ -410,7 +410,7 @@ class AnyMoment(Whole):
         self.assertGreater(cuts, 200)
 
     def test_a_stop_keeping_that_was_cut_before_its_move_was_asked_for_is_none(self):
-        """He got no answer. That it once came home by a move is no yes to the way back."""
+        """The owner got no answer. That it once came home by a move is no yes to the way back."""
         for state in (AnyMoment.own_at_rest, AnyMoment.just_home):
             with self.subTest(state.__name__):
                 self.begin()
@@ -467,7 +467,7 @@ class Slow(Whole):
         self.assertEqual((self.lies(), self.reasons()), (self.own, set()), "the way home was not taken back")
 
     def test_pressed_again_once_it_had_moved_and_then_it_is_put_back(self):
-        """The .nfo that lies in his own folder again says nothing of a visit."""
+        """The .nfo that lies in the owner's own folder again says nothing of a visit."""
         self.begin()
         self.watching = True
         self.ask(False)
@@ -520,7 +520,7 @@ class Slow(Whole):
                 self.keeping.fresh = real
                 self.assertHome()
 
-    def test_its_folder_cannot_be_read_when_he_presses_it(self):
+    def test_its_folder_cannot_be_read_when_the_owner_presses_it(self):
         """A file goes while the mover lists it, as the .nfo writer's own do. The next minute asks again."""
         for keep in (True, False):
             with self.subTest(keep=keep):

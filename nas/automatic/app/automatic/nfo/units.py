@@ -60,10 +60,10 @@ def list_of(doc, link):
     return "all" if link.kind in WHOLE_KINDS or len(seasons) != 1 or None in seasons else f"S{min(seasons):02d}"
 
 
-def his(doc, unit, file=""):
+def owners(doc, unit, file=""):
     """The usable links the owner wants for a unit, the first one first; no rule judges them, and Magnet's own order comes
     after them. The narrowest comes first: one copy (file) before the film, an episode before its season before the whole
-    show, those only where the link holds it; in each, what he picked by itself before the order he gave that list. unit:
+    show, those only where the link holds it; in each, what the owner picked by itself before the order they gave that list. unit:
     the .nfo's episode key, S01, all, or "" for a film."""
     links = [ln for ln in doc.links if usable(ln)]
     placed = sorted((ln for ln in links if ln.place), key=lambda ln: ln.place)
@@ -78,12 +78,12 @@ def his(doc, unit, file=""):
 
 
 def chosen_for(doc, unit, file=""):
-    """The link that counts as his choice for a unit, or None."""
-    return next(iter(his(doc, unit, file)), None)
+    """The link that counts as the owner's choice for a unit, or None."""
+    return next(iter(owners(doc, unit, file)), None)
 
 
 def is_chosen(doc, link):
-    """Is it the owner's choice for anything, or in his order, dead or alive?"""
+    """Is it the owner's choice for anything, or in their order, dead or alive?"""
     return bool(link.chosen or link.place) or any(v.chosen and v.chosen == link.infohash for v in getattr(doc, "versions", []))
 
 

@@ -206,7 +206,7 @@ class IntoTheTrash(TrashBase):
         self.assertEqual((self.held(), self.plex.auto, self.store.get(SKIP_KEY), self.attention()), ([], True, [], []))
         self.assertEqual(self.kept(), ["library-move-1-pictures", "library-move-1.json"])
         self.assertEqual(self.recorded, [], "Visionary's own records stay right for the way back")
-        self.assertNotIn("files", self.store.get("library.moves")[0], "his list is the Trash's to keep")
+        self.assertNotIn("files", self.store.get("library.moves")[0], "the owner's list is the Trash's to keep")
 
     def test_a_film_goes_and_sonarr_is_never_asked(self):
         self.away(self.film)
@@ -214,7 +214,7 @@ class IntoTheTrash(TrashBase):
         self.assertIsNone(self.item("Example Film"))
         self.assertEqual(self.sonarr.calls, [])
 
-    def test_only_with_his_list_and_a_name(self):
+    def test_only_with_the_owners_list_and_a_name(self):
         files = exact_files(self.paths.to_disk(self.home))
         for more in ({}, {"files": files}, {"name": "x"}, {"name": "x", "files": []}):
             self.assertRaises(ValueError, self.mover.enqueue, self.home, "", to="trash", **more)
@@ -230,18 +230,18 @@ class IntoTheTrash(TrashBase):
             self.assertEqual(self.move(self.home, to="trash", name=name, files=files)["state"], "refused", name)
         self.assertUntouched()
 
-    def test_what_is_not_on_his_list_stays_where_it_is(self):
+    def test_what_is_not_on_the_owners_list_stays_where_it_is(self):
         files, video = exact_files(self.paths.to_disk(self.home)), f"Season 1/{SHOW} - S01E01.mkv"
         for change in ("size", "mtime", "path", "one more", "one less"):
             with self.subTest(change):
-                his = json.loads(json.dumps(files))
+                agreed = json.loads(json.dumps(files))
                 if change == "one more":
-                    his.append({"path": "gone.srt", "size": 1, "mtime": 1})
+                    agreed.append({"path": "gone.srt", "size": 1, "mtime": 1})
                 elif change == "one less":
-                    his.pop()
+                    agreed.pop()
                 else:
-                    his[0][change] = {"size": 11, "mtime": his[0]["mtime"] + 1, "path": "x.mkv"}[change]
-                self.assertIn("not as it was", self.away(files=his, end="refused")["error"])
+                    agreed[0][change] = {"size": 11, "mtime": agreed[0]["mtime"] + 1, "path": "x.mkv"}[change]
+                self.assertIn("not as it was", self.away(files=agreed, end="refused")["error"])
                 self.assertUntouched()
         self.assertEqual(files[0]["path"], video)
 
@@ -384,7 +384,7 @@ class IntoTheTrash(TrashBase):
         self.plex.items["10"].update(labels=["Later"], images={"posters": "upload://posters/later", "arts": ""})
         self.assertIsNone(self.back(got)["note"])
         self.assertEqual((self.plex.items["10"]["labels"], self.plex.items["10"]["images"]["posters"]),
-                         (["Later"], "upload://posters/later"), "Plex never forgot it: what it has now is his")
+                         (["Later"], "upload://posters/later"), "Plex never forgot it: what it has now is the owner's")
         self.assertEqual({i["title"] for i in self.plex.items.values() if i["show"] == "10"}, {"Nine", "Season 1", "One", "Two"})
 
 
@@ -549,7 +549,7 @@ class BackHome(TrashBase):
         del self.plex.items["15"], self.plex.items["16"]
         self.assertIsNone(self.back(got)["note"])
 
-    def test_labels_he_locked_stay_locked(self):
+    def test_labels_the_owner_locked_stay_locked(self):
         self.plex.items["20"].update(labels=[], locks=["label"])
         self.assertIsNone(self.back(self.away(self.film))["note"])
         self.assertEqual((self.item("Example Film")["labels"], self.item("Example Film")["locks"]), ([], ["addedAt", "label"]))
@@ -762,14 +762,14 @@ class BackHome(TrashBase):
         film = self.item("Example Film")
         self.assertEqual((film["labels"], film["tags"], "director" in film["locks"]), (["Kept"], {"genre": ["Action"], "director": ["Ann Example"]}, True))
 
-    def test_a_picture_he_locked_stays_locked_when_plex_shows_the_same_by_itself(self):
+    def test_a_picture_the_owner_locked_stays_locked_when_plex_shows_the_same_by_itself(self):
         logo = {"clearLogos": "metadata://clearLogos/20"}
         self.plex.items["20"].update(locks=["clearLogo", "thumb"], images={**self.plex.items["20"]["images"], **logo})
         self.assertIsNone(self.back(self.away(self.film))["note"])
         film = self.item("Example Film")
         self.assertNotEqual(film["rk"], "20")
         self.assertEqual(film["images"], {"posters": "metadata://posters/20", "arts": "metadata://art/20", **logo})
-        self.assertEqual(film["locks"], ["addedAt", "clearLogo", "label", "thumb"], "and nothing he had not locked")
+        self.assertEqual(film["locks"], ["addedAt", "clearLogo", "label", "thumb"], "and nothing the owner had not locked")
 
     def test_pictures_locked_in_a_show_a_season_and_an_episode_stay_locked(self):
         for rk, field in (("10", "art"), ("11", "thumb"), ("12", "thumb")):
@@ -818,7 +818,7 @@ class BackHome(TrashBase):
                 self.assertEqual(self.back(got)["note"], note)
                 self.assertEqual("clearLogo" in self.item("Example Film")["locks"], locked)
 
-    def test_the_date_he_locked_stays_locked_when_plex_gives_it_the_same(self):
+    def test_the_date_the_owner_locked_stays_locked_when_plex_gives_it_the_same(self):
         self.plex.items["20"].update(labels=[], locks=["addedAt"], added=2000)
         self.assertIsNone(self.back(self.away(self.film))["note"])
         self.assertEqual(self.item("Example Film")["locks"], ["addedAt"])
@@ -868,7 +868,7 @@ class BackHome(TrashBase):
         self.assertEqual(self.go_on(back["id"])["state"], "moved")
         self.assertTrue(self.sonarr.series["monitored"])
 
-    def test_one_he_follows_again_meanwhile_stays_followed_when_it_has_to_wait(self):
+    def test_one_the_owner_follows_again_meanwhile_stays_followed_when_it_has_to_wait(self):
         got = self.away()
         self.sonarr.series["monitored"] = True
 
@@ -878,7 +878,7 @@ class BackHome(TrashBase):
         self.back(got, end="queued")
         self.assertTrue(self.sonarr.series["monitored"])
 
-    def test_a_show_he_did_not_follow_is_not_followed_now(self):
+    def test_a_show_the_owner_did_not_follow_is_not_followed_now(self):
         self.sonarr.series["monitored"] = False
         self.back(self.away())
         self.assertFalse(self.sonarr.series["monitored"])
@@ -944,17 +944,17 @@ class HisPlaylists(TrashBase):
         self.assertEqual(self.plex.listed(), ["Two", "Before", "One", "Two", "After", "One"])
         self.assertEqual(self.plex.listed("71"), ["Before", "Two"])
 
-    def test_what_he_changed_meanwhile_stays(self):
+    def test_what_the_owner_changed_meanwhile_stays(self):
         self.plex.playlist("70", "Evening", "30", "31", "20")
         self.plex.playlist("71", "Late", "20", "30")
         got = self.away(self.film)
-        self.plex.playlists["70"]["items"] = [[300, "13"], [100, "30"], [301, "12"]]    # he took After out
+        self.plex.playlists["70"]["items"] = [[300, "13"], [100, "30"], [301, "12"]]    # the owner took After out
         del self.plex.playlists["71"]
         self.assertIsNone(self.back(got)["note"])
         self.assertEqual(self.plex.listed(), ["Two", "Before", "Example Film", "One"])
-        self.assertEqual(sorted(self.plex.playlists), ["70"], "one he deleted stays deleted")
+        self.assertEqual(sorted(self.plex.playlists), ["70"], "one the owner deleted stays deleted")
 
-    def test_one_he_took_out_that_never_left_plex_stays_out(self):
+    def test_one_the_owner_took_out_that_never_left_plex_stays_out(self):
         self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E01.720p.mkv")
         self.plex.items["12"]["files"].append(f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E01.720p.mkv")
         self.plex.playlist("70", "Evening", "12", "30", "13")
@@ -964,7 +964,7 @@ class HisPlaylists(TrashBase):
         self.back(got)
         self.assertEqual(self.plex.listed(), ["Before", "Two"])
 
-    def test_one_he_took_out_that_is_in_the_other_folder_stays_out(self):
+    def test_one_the_owner_took_out_that_is_in_the_other_folder_stays_out(self):
         self.put(f"TV-Shows/{SHOW}/Season 1/{SHOW} - S01E09.mkv")
         self.plex.add(19, "episode", "Nine", [f"/media/tv/{SHOW}/Season 1/{SHOW} - S01E09.mkv"], show="10", index=9, parent=1)
         self.plex.playlist("70", "Evening", "19", "30", "13")
@@ -1182,7 +1182,7 @@ class WithTheTrash(TrashBase):
         self.assertEqual((there, state), (True, "refused"))
         self.assertIn("late.mkv", why[0])
 
-    def test_a_restart_just_after_the_mover_heard_of_his_yes(self):
+    def test_a_restart_just_after_the_mover_heard_of_the_owners_yes(self):
         self.ask("back", self.bin)
         self.mover.tick()
         self.trash.tick()

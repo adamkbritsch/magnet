@@ -70,7 +70,7 @@ class Redo(SearchFixture):
         self.ctx.store.put(check.META_FILES_PREFIX + hx(n), {"at": AT, "verdict": "ok", "files": [list(f) for f in files or ((NEW, 9 * GB),)], **kw})
 
     def take_off(self, n=1, target=MOVIE):
-        """He takes it off, and the writer has done so."""
+        """The owner takes it off, and the writer has done so."""
         got = levers.remove(self.ctx, target, hx(n), again=True)
         doc = self.ctx.docs[target]
         for ln in [ln for ln in doc.links if ln.infohash == hx(n)]:
@@ -120,7 +120,7 @@ class Film(Redo):
         self.tick()
         self.assertEqual(levers.links(self.ctx, MOVIE)["again"], [])
 
-    def test_without_his_word_or_for_another_link_nothing_is_replaced(self):
+    def test_without_the_owners_word_or_for_another_link_nothing_is_replaced(self):
         self.read(2)
         levers.remove(self.ctx, MOVIE, hx(1))
         self.assertEqual(levers.links(self.ctx, MOVIE)["again"], [])
@@ -174,7 +174,7 @@ class Film(Redo):
         self.tick(days=3)
         self.assertEqual(self.done, [("add", hx(2), "Movies", "stopped")])
 
-    def test_what_nobody_can_confirm_waits_for_him_and_his_choice_settles_it(self):
+    def test_what_nobody_can_confirm_waits_for_the_owner_and_their_choice_settles_it(self):
         self.read(2)
         self.unknown[hx(2)] = ["language"]
         self.take_off()
@@ -255,7 +255,7 @@ class Film(Redo):
         self.tick(3)
         self.assertEqual(len(self.done), 2)
 
-    def test_a_copy_that_failed_says_so_and_a_torrent_he_deletes_ends_it(self):
+    def test_a_copy_that_failed_says_so_and_a_torrent_the_owner_deletes_ends_it(self):
         self.read(2)
         self.take_off()
         self.tick(2)
@@ -302,7 +302,7 @@ class Film(Redo):
         self.tick()
         self.assertEqual(self.done, [("add", hx(2), "Movies", "stopped")], self.job())
 
-    def test_a_torrent_he_deletes_ends_it_whatever_the_sorter_still_remembers(self):
+    def test_a_torrent_the_owner_deletes_ends_it_whatever_the_sorter_still_remembers(self):
         for status in ("new", "waiting", "held", "failed"):
             with self.subTest(status):
                 self.ctx.store.kv.clear()
@@ -419,7 +419,7 @@ class Show(Redo):
     def test_an_episode_is_replaced_by_a_link_with_just_that_episode(self):
         doc = self.episode(W.link("L2", 2, "S01", "season-pack", group="BBB", seeders=99), W.link("L3", 3, "S01E01", "episode", group="CCC"))
         f = doc.seasons[0].episodes[0].file
-        self.read(2, *[(W.name(f"S01E{n:02d}", "BBB") + ".mkv", 2 * GB) for n in (1, 2)])       # and one of them would be his own file again
+        self.read(2, *[(W.name(f"S01E{n:02d}", "BBB") + ".mkv", 2 * GB) for n in (1, 2)])       # and one of them would be the owner's own file again
         self.read(3, (W.name("S01E01", "CCC") + ".mkv", 3 * GB))
         self.assertEqual(self.take_off(target=SHOW)["again"], [f])
         self.tick(2)

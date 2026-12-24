@@ -166,7 +166,7 @@ class PutIn(Base):
         self.assertEqual(plan["folders"], [{"folder": SHOW, "files": 3, "bytes": 301}])
         self.assertEqual((plan["bytes"], plan["warnings"], self.mover.asked, self.items()), (301, [], [], []))
 
-    def test_his_yes_moves_it_and_the_list_is_from_that_moment(self):
+    def test_the_owners_yes_moves_it_and_the_list_is_from_that_moment(self):
         self.put(f"{SHOW}/.plexmatch")
         self.put(f"{SHOW}/Season 01/@eaDir/thumb.jpg")
         self.put(f"{SHOW}/Season 01/.DS_Store")
@@ -181,7 +181,7 @@ class PutIn(Base):
         self.assertEqual((item["until"] - item["at"], item["at"]), (DAYS * DAY, self.now))
         self.assertEqual((item["files"], item["bytes"]), (4, 302))
 
-    def test_a_restart_before_the_mover_heard_of_his_yes(self):
+    def test_a_restart_before_the_mover_heard_of_the_owners_yes(self):
         self.put(f"{AUTO}/Quiet Harbor (2019)/Season 02/a.mkv")
         with mock.patch.object(self.mover, "enqueue", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.yes()
@@ -216,7 +216,7 @@ class PutIn(Base):
             self.assertEqual(self.ask(confirm=wrong)[1]["state"], "ask", wrong)
         self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E03.mkv")
         code, again = self.ask(confirm=plan["confirm"])
-        self.assertEqual((code, again["state"], again["folders"][0]["files"]), (200, "ask", 4), "he has not seen this one")
+        self.assertEqual((code, again["state"], again["folders"][0]["files"]), (200, "ask", 4), "the owner has not seen this one")
         self.assertEqual(self.mover.asked, [])
 
     def test_a_yes_to_one_thing_is_no_yes_to_another(self):
@@ -256,7 +256,7 @@ class PutIn(Base):
         os.symlink(self.disk(FILM), self.disk(f"{TV}/Linked (2001)"))
         self.assertEqual(self.ask(f"{TV}/Linked (2001)")[0], 409)
 
-    def test_his_own_upscale_is_said(self):
+    def test_the_owners_own_upscale_is_said(self):
         self.assertEqual(self.ask(FILM)[1]["warnings"], [])
         self.put(f"{FILM}/Quiet Bay (2015) [2160p Upscaled].mkv")       # somebody else's
         self.assertEqual(self.ask(FILM)[1]["warnings"], [])
@@ -277,7 +277,7 @@ class PutIn(Base):
         self.plex = [TV, AUTO, FILMS]
         _, plan = self.ask()
         self.plex = ["/queue/Disk2"]
-        self.assertEqual(self.ask(confirm=plan["confirm"])[0], 409, "looked at again with his yes")
+        self.assertEqual(self.ask(confirm=plan["confirm"])[0], 409, "looked at again with the owner's yes")
         self.assertEqual(self.mover.asked, [])
 
     def test_two_languages_in_one_subtitle_file_are_said(self):
@@ -310,10 +310,10 @@ class PutIn(Base):
 
     def test_a_move_that_did_not_work_is_told_and_leaves_it_alone(self):
         self.yes()
-        self.mover.ends("refused", "a file came that he has not seen")
+        self.mover.ends("refused", "a file came that the owner has not seen")
         self.trash.tick()
         item = self.item()
-        self.assertEqual((item["state"], item["why"]), ("not moved", "a file came that he has not seen"))
+        self.assertEqual((item["state"], item["why"]), ("not moved", "a file came that the owner has not seen"))
         self.assertTrue(self.there(SHOW))
         self.yes()
         self.assertEqual(self.item()["state"], "moving", "asked again, the old note is gone")
@@ -322,7 +322,7 @@ class PutIn(Base):
         self.runs(40 * DAY)
         self.trash.tick()
         self.assertEqual((self.items(), self.there(SHOW)), ([], True))
-        self.assertEqual(self.ask()[0], 200, "he can ask again")
+        self.assertEqual(self.ask()[0], 200, "the owner can ask again")
 
     def test_a_mover_that_says_no_at_once(self):
         def no(*a, **k):
@@ -362,7 +362,7 @@ class CalledOff(Base):
         self.start()
         self.trash.tick()
         self.assertEqual((self.items(), self.there(SHOW), len(self.mover.asked)), ([], True, 1))
-        self.assertEqual(self.yes()[0], 202, "and he can send it again")
+        self.assertEqual(self.yes()[0], 202, "and the owner can send it again")
 
     def test_every_folder_of_that_yes(self):
         for folder in (SHOW, self.TWIN):
@@ -470,7 +470,7 @@ class ItsNfo(Base):
 
 
 class DeleteNow(Base):
-    """It is for good, so he sees each file first, and his yes is to these files."""
+    """It is for good, so the owner sees each file first, and the owner's yes is to these files."""
 
     def test_the_question_names_each_file(self):
         folder = self.in_the_trash()
@@ -627,8 +627,8 @@ class OnTheDisk(Base):
                 self.trash.tick()
                 self.assertEqual((self.item()["state"], self.item()["why"]), (state, "its volume is not there now"))
 
-    def test_a_folder_he_took_out_of_the_trash_himself(self):
-        """It may be one that waits for him: Delete now, Put Back and the next look all say so and let it go."""
+    def test_a_folder_the_owner_took_out_of_the_trash_themselves(self):
+        """It may be one that waits for the owner: Delete now, Put Back and the next look all say so and let it go."""
         gone = "its folder is not there any more"
         for stopped in (False, True):
             for do in ("now", "back", ""):
@@ -646,7 +646,7 @@ class OnTheDisk(Base):
                     self.assertEqual(self.store.events()[0]["message"], f"Quiet Harbor: {gone}")
                     self.assertEqual(self.trash.came_home(), [])
 
-    def test_a_folder_he_put_back_himself(self):
+    def test_a_folder_the_owner_put_back_themselves(self):
         folder = self.in_the_trash()
         os.rename(self.disk(folder), self.disk(SHOW))
         self.trash.tick()
@@ -687,7 +687,7 @@ class OnTheDisk(Base):
             raise KeyboardInterrupt
         with mock.patch.object(self.trash, "remove", stops), self.assertRaises(KeyboardInterrupt):
             self.trash.tick()
-        self.put(f"{SHOW}/Season 01/a.mkv")             # he has it anew
+        self.put(f"{SHOW}/Season 01/a.mkv")             # the owner has it anew
         self.start()
         self.trash.tick()
         self.assertEqual((self.items(), self.store.events()[0]["message"], self.trash.came_home()), ([], "Quiet Harbor: deleted for good", []))
@@ -703,7 +703,7 @@ class OnTheDisk(Base):
             self.trash.tick()
         self.assertEqual((self.item()["state"], self.mover.forgotten), ("stopped", []))
 
-    def test_one_the_remover_did_not_delete_and_he_did(self):
+    def test_one_the_remover_did_not_delete_and_the_owner_did(self):
         folder = self.in_the_trash()
         self.yes(folder, "now")
         self.up = False
@@ -979,7 +979,7 @@ class Leaves(Base):
         self.trash.tick()
         self.assertEqual((self.there(folder), self.items()), (False, []))
 
-    def test_something_that_changed_there_waits_for_him(self):
+    def test_something_that_changed_there_waits_for_the_owner(self):
         folder = self.in_the_trash()
         self.put(f"{folder}/Season 01/new.mkv")
         self.runs(DAYS * DAY + 60)
@@ -990,7 +990,7 @@ class Leaves(Base):
         self.assertIn("new.mkv", item["why"])
         self.assertIn("Quiet Harbor (2019)", self.attention())
         self.assertEqual(len([s for s in self.said if "refused" in s]), 1, "it is not tried again by itself")
-        self.assertEqual(self.ask(folder, "now")[1]["folders"][0]["files"], 4, "his next yes sees the new list")
+        self.assertEqual(self.ask(folder, "now")[1]["folders"][0]["files"], 4, "the owner's next yes sees the new list")
         self.yes(folder, "now")
         self.trash.tick()
         self.assertEqual((self.there(folder), self.attention()), (False, ""))
@@ -1004,7 +1004,7 @@ class Leaves(Base):
         self.trash.tick()
         self.assertEqual(self.items(), [])
 
-    def test_a_file_that_came_during_the_move_waits_for_him(self):
+    def test_a_file_that_came_during_the_move_waits_for_the_owner(self):
         self.yes()
         self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E03.mkv")
         self.mover.ends()
@@ -1160,9 +1160,9 @@ class PutBack(Base):
         for _ in range(2):
             self.trash.tick()
         item = self.item()
-        self.assertEqual((item["state"], self.there(folder)), ("stopped", True), "he wanted it: no timer takes it now")
+        self.assertEqual((item["state"], self.there(folder)), ("stopped", True), "the owner wanted it: no timer takes it now")
         self.assertIn("that name", item["why"])
-        self.assertEqual(self.ask(folder, "back")[0], 202, "and he can try again")
+        self.assertEqual(self.ask(folder, "back")[0], 202, "and the owner can try again")
 
     def test_one_can_go_back_while_another_is_deleted(self):
         show, film = self.in_the_trash(), self.in_the_trash(FILM)
@@ -1207,7 +1207,7 @@ class Told(Base):
 
     def test_in_until_a_day_and_then_deleted_for_good(self):
         self.in_the_trash()
-        self.assertEqual(self.told(), ["Quiet Harbor: in the Trash until 5 May 2027"], "his day: in UTC it is the 6th")
+        self.assertEqual(self.told(), ["Quiet Harbor: in the Trash until 5 May 2027"], "the owner's day: in UTC it is the 6th")
         self.runs(DAYS * DAY)
         self.trash.tick()
         self.assertEqual(self.told()[1:], ["Quiet Harbor: deleted for good"])
@@ -1354,7 +1354,7 @@ class Departed(Base):
         first = self.now
         self.yes(folder, "now")
         self.trash.tick()
-        self.put(f"{SHOW}/Season 01/a.mkv")             # there again, and he lets it go once more
+        self.put(f"{SHOW}/Season 01/a.mkv")             # there again, and the owner lets it go once more
         self.runs(9 * DAY)
         folder = self.in_the_trash()
         self.assertEqual(self.left(), [("Quiet Harbor", self.now), ("Quiet Harbor", first)])

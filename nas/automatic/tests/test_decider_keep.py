@@ -85,10 +85,10 @@ class Score(unittest.TestCase):
         self.assertLess(seen(13), seen(13, episodes=(9, 10)), "finished and untouched for a year")
         self.assertEqual(seen(11), seen(11, episodes=(9, 10)), "not for a year yet")
 
-    def test_his_stars(self):
+    def test_the_owners_stars(self):
         self.assertEqual([self.points("show", plays=[1], stars=s) - self.points("show", plays=[1], stars=None) for s in (5.0, 4.0, 3.5, 2.0, 0.5)], [3, 3, 0, -4, -4])
 
-    def test_he_brought_it_back_before(self):
+    def test_the_owner_brought_it_back_before(self):
         base = self.points("show", plays=[1])
         self.assertEqual([self.points("show", plays=[1], back={"plex://x/1": ago(months)}) - base for months in (0, 24, 48)], [10, 5, 2])
 

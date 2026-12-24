@@ -168,13 +168,13 @@ class Listing(Base):
         self.put("Quiet Bay", "Old Harbour")
         self.assertEqual([r["title"] for r in self.week.rows()], ["Quiet Bay", "Old Harbour"])
 
-    def test_by_his_own_hand(self):
+    def test_by_the_owners_own_hand(self):
         folder = self.titles["plex://Quiet Bay"].folder
         self.change("Quiet Bay", own_last=NOW - 9 * DAY, last=NOW - 9 * DAY)
         row = self.week.add(folder)
-        self.assertEqual((row["by"], row["state"]), ("you", "listed"), "he played it lately, and he asks for it himself")
+        self.assertEqual((row["by"], row["state"]), ("you", "listed"), "the owner played it lately, and the owner asks for it themselves")
 
-    def test_his_own_hand_is_no_way_past_a_title_that_stays(self):
+    def test_the_owners_own_hand_is_no_way_past_a_title_that_stays(self):
         self.store.tag_put("plex://Quiet Bay", "watching", "2027-01-01", "2099-01-01", "magnet")
         with self.assertRaisesRegex(Conflict, "watching it"):
             self.week.add(self.titles["plex://Quiet Bay"].folder)
@@ -192,7 +192,7 @@ class Listing(Base):
 
 
 class Yes(Base):
-    def test_his_yes_offloads_right_away_with_those_files(self):
+    def test_the_owners_yes_offloads_right_away_with_those_files(self):
         self.put("Quiet Bay")
         row = self.yes()
         self.assertEqual(self.offload.asked, [{"folder": row["folder"], "confirm": True, "files": row["files"], "by": "you", "why": "It is long finished."}],
@@ -223,7 +223,7 @@ class Yes(Base):
         self.assertEqual((self.row()["state"], self.row()["files"][0]["size"], self.offload.jobs), ("listed", 40 * GB, {}))
         self.assertEqual(self.yes()["state"], "agreed")
 
-    def test_a_rule_that_speaks_only_now_is_shown_and_his_second_yes_goes_through(self):
+    def test_a_rule_that_speaks_only_now_is_shown_and_the_owners_second_yes_goes_through(self):
         self.put("Quiet Bay")
         self.runs(2 * DAY)
         self.change("Quiet Bay", others_last=self.now - DAY, last=self.now - DAY)
@@ -234,7 +234,7 @@ class Yes(Base):
                          ([], "listed", ["others_90"], True, "someone else in the house played it lately"))
         self.runs(DAY + 60)
         self.week.tick()
-        self.assertEqual((self.row()["state"], self.row()["said"]), ("listed", row["said"]), "it waits for his second yes, with the same words")
+        self.assertEqual((self.row()["state"], self.row()["said"]), ("listed", row["said"]), "it waits for the owner's second yes, with the same words")
         self.assertEqual(self.yes()["state"], "agreed")
 
     def test_two_rules_at_once_and_another_one_later(self):
@@ -248,7 +248,7 @@ class Yes(Base):
         self.assertEqual(self.row()["codes"], ["others_90", "partway", "played_90"])
         self.assertEqual(self.yes()["state"], "agreed")
 
-    def test_the_play_he_was_shown_does_not_take_the_line_off(self):
+    def test_the_play_the_owner_was_shown_does_not_take_the_line_off(self):
         self.put("Quiet Bay")
         self.now += 60
         self.store.play_add(self.now - 5, guid="plex://Quiet Bay")
@@ -258,7 +258,7 @@ class Yes(Base):
         self.week.tick()
         self.assertEqual(self.row()["state"], "listed")
 
-    def test_a_plain_no_takes_it_off_even_at_his_yes(self):
+    def test_a_plain_no_takes_it_off_even_at_the_owners_yes(self):
         self.put("Quiet Bay")
         self.around["playing"] = frozenset({"plex://Quiet Bay"})
         with self.assertRaisesRegex(Conflict, "watching it now"):
@@ -266,7 +266,7 @@ class Yes(Base):
         self.assertEqual((self.offload.asked, self.row()["state"]), ([], "off"))
 
     def test_the_week_itself_takes_no_second_look_at_a_rule(self):
-        """With nobody pressing, a rule that speaks now takes the line off, also when he was shown it and left it at that."""
+        """With nobody pressing, a rule that speaks now takes the line off, also when the owner was shown it and left it at that."""
         self.stage = "auto"
         self.put("Quiet Bay", "Old Harbour")
         self.change("Quiet Bay", others_last=NOW, last=NOW)
@@ -342,7 +342,7 @@ class Yes(Base):
         self.week.tick()
         self.assertEqual(([b["folder"] for b in self.offload.asked], self.row()["state"]), ([self.row()["folder"]], "agreed"))
 
-    def test_after_a_restart_his_yes_is_still_his(self):
+    def test_after_a_restart_the_owners_yes_is_still_theirs(self):
         self.put("Quiet Bay", "Old Harbour")
         self.change("Quiet Bay", others_last=NOW, last=NOW)
         with self.assertRaises(Conflict):
@@ -353,7 +353,7 @@ class Yes(Base):
         self.change("Old Harbour", others_last=NOW, last=NOW)
         self.week = self.make()
         self.week.tick()
-        self.assertEqual(self.states(), {"Quiet Bay": "agreed", "Old Harbour": "listed"}, "he was shown the one's rule, not the other's")
+        self.assertEqual(self.states(), {"Quiet Bay": "agreed", "Old Harbour": "listed"}, "the owner was shown the one's rule, not the other's")
         self.assertEqual(list(self.offload.jobs), [self.row()["folder"]])
 
     def test_an_offload_of_last_year_is_not_this_one(self):
@@ -374,7 +374,7 @@ class Yes(Base):
             self.week.take_back(other["id"])
 
     def test_a_yes_taken_back_leaves_what_kept_it(self):
-        """What he moved to Visiting himself waits for his yes at every stage, and a yes he takes back is none."""
+        """What the owner moved to Visiting themselves waits for the owner's yes at every stage, and a yes the owner takes back is none."""
         self.stage = "auto"
         self.store.tag_put("plex://Quiet Bay", "moved", "2027-03-01", "2027-06-01", "viewer")
         self.store.tag_put("plex://Quiet Bay", "keep", "2027-02-01", "", "viewer")
@@ -389,7 +389,7 @@ class Yes(Base):
         for _ in range(3):
             self.runs(WEEK_S)
             self.week.tick()
-        self.assertEqual((len(self.offload.asked), self.offload.jobs[self.row()["folder"]]["state"]), (1, "cancelled"), "only his yes")
+        self.assertEqual((len(self.offload.asked), self.offload.jobs[self.row()["folder"]]["state"]), (1, "cancelled"), "only the owner's yes")
 
     def test_a_yes_taken_back_does_not_go_by_itself_a_minute_later(self):
         self.stage = "auto"
@@ -400,7 +400,7 @@ class Yes(Base):
         self.week.tick()
         self.assertEqual((self.row()["state"], self.row()["due"]), ("listed", self.now + WEEK_S))
 
-    def test_a_yes_taken_back_is_no_longer_his(self):
+    def test_a_yes_taken_back_is_no_longer_the_owners(self):
         self.stage = "auto"
         self.put("Quiet Bay")
         self.assertEqual(self.yes()["yes"], "you")
@@ -410,7 +410,7 @@ class Yes(Base):
         self.week.tick()
         self.assertEqual((self.row()["state"], len(self.offload.asked)), ("off", 1), "the rules count again")
 
-    def test_he_plays_it_between_his_yes_and_the_delete(self):
+    def test_the_owner_plays_it_between_their_yes_and_the_delete(self):
         self.put("Quiet Bay", "Old Harbour")
         for name in ("Quiet Bay", "Old Harbour"):
             self.yes(name)
@@ -421,7 +421,7 @@ class Yes(Base):
         self.assertEqual((self.states(), self.row()["said"]), ({"Quiet Bay": "off", "Old Harbour": "agreed"}, "it was played"))
         self.assertEqual(self.offload.jobs[self.row()["folder"]]["state"], "cancelled")
 
-    def test_he_keeps_it_between_his_yes_and_the_delete(self):
+    def test_the_owner_keeps_it_between_their_yes_and_the_delete(self):
         self.put("Quiet Bay")
         self.yes()
         self.store.tag_put("plex://Quiet Bay", "keeping", "2027-03-14", "", "viewer")
@@ -429,7 +429,7 @@ class Yes(Base):
         self.assertEqual((self.row()["state"], self.offload.jobs[self.row()["folder"]]["state"]), ("off", "cancelled"))
 
     def test_a_line_that_changes_while_plex_is_read(self):
-        """His no comes from another window while his yes waits for Plex."""
+        """The owner's no comes from another window while the owner's yes waits for Plex."""
         self.put("Quiet Bay")
         fresh, line = self.fresh, self.row()["id"]
         self.week.fresh = lambda: (fresh(), self.week.off(line))[0]
@@ -437,8 +437,8 @@ class Yes(Base):
             self.yes()
         self.assertEqual((self.row()["state"], self.offload.asked), ("off", []))
 
-    def test_his_own_line_that_the_week_agreed_to_needs_auto(self):
-        """The offload never heard of that yes, and it was none of his."""
+    def test_the_owners_own_line_that_the_week_agreed_to_needs_auto(self):
+        """The offload never heard of that yes, and it was none of the owner's."""
         for stage, said in (("paper", "the AI was turned off"), ("off", "the AI was turned off"), ("ask", "nothing leaves by itself any more")):
             with self.subTest(stage):
                 self.setUp()
@@ -481,7 +481,7 @@ class HandedOver(Base):
             return got
         self.offload.ask = at_once
 
-    def test_it_has_begun_with_his_yes(self):
+    def test_it_has_begun_with_the_owners_yes(self):
         self.put("Quiet Bay")
         self.assertEqual(self.yes()["state"], "going")
         with self.assertRaisesRegex(Conflict, "it has begun"):
@@ -519,7 +519,7 @@ class No(Base):
         facts, around = self.fresh()
         self.assertEqual([r.code for r in why(facts.titles["plex://Quiet Bay"], around)], ["tag"])
 
-    def test_a_no_after_his_yes(self):
+    def test_a_no_after_the_owners_yes(self):
         self.put("Quiet Bay", "Old Harbour")
         self.assertEqual(self.week.off(self.yes()["id"])["state"], "off")
         self.assertEqual(self.offload.jobs[self.row()["folder"]]["state"], "cancelled")
@@ -531,7 +531,7 @@ class No(Base):
 
 
 class Mover:
-    """The library move: a title out of his own folder goes to the automated one beside it."""
+    """The library move: a title out of the owner's own folder goes to the automated one beside it."""
 
     def __init__(self, test):
         self.test, self.jobs, self.asked = test, {}, []
@@ -596,9 +596,9 @@ class MayItLeave(Base):
         self.assertEqual([t["ended"] for t in self.store.tags()], [NOW])
         self.week.tick()
         self.assertEqual(self.row("Old Harbour")["state"], "agreed")
-        self.assertEqual(self.week.spent(), (0, 0), "his own wish doesn't use up the week")
+        self.assertEqual(self.week.spent(), (0, 0), "the owner's own wish doesn't use up the week")
 
-    def test_yes_to_one_in_his_own_folder_moves_it_first(self):
+    def test_yes_to_one_in_the_owners_own_folder_moves_it_first(self):
         self.ask("Quiet Bay")
         self.assertEqual(self.yes()["state"], "moving")
         self.assertEqual((self.mover.asked, self.offload.asked), ([(self.HOME, "decider", "automated")], []))
@@ -632,7 +632,7 @@ class MayItLeave(Base):
         self.now += 60
         self.moved("refused", "an upscale is in it")
         self.assertEqual((self.row()["state"], self.row()["said"], self.offload.asked), ("refused", "an upscale is in it", []))
-        self.assertEqual(kept_by(), ["keeping"], "his yes came to nothing, so that keeps it again")
+        self.assertEqual(kept_by(), ["keeping"], "the owner's yes came to nothing, so that keeps it again")
 
     def test_plex_may_need_a_minute_after_the_move(self):
         self.ask("Quiet Bay")
@@ -643,7 +643,7 @@ class MayItLeave(Base):
         self.moved()
         self.assertEqual(self.row()["state"], "agreed")
 
-    def test_without_the_mover_one_in_his_own_folder_stays(self):
+    def test_without_the_mover_one_in_the_owners_own_folder_stays(self):
         self.mover = None
         self.week = self.make()
         self.ask("Quiet Bay")
@@ -695,15 +695,15 @@ class MayItLeave(Base):
         self.assertEqual(self.week.off(self.row()["id"])["state"], "off")
         self.moved()
         self.assertEqual((self.row()["state"], self.offload.asked), ("off", []))
-        self.assertEqual([t["until"] for t in self.store.tags() if t["reason"] == "no"], [""], "it was his own, so for good")
+        self.assertEqual([t["until"] for t in self.store.tags() if t["reason"] == "no"], [""], "it was the owner's own, so for good")
 
-    def test_he_plays_it_instead_of_an_answer(self):
+    def test_the_owner_plays_it_instead_of_an_answer(self):
         self.ask()
         self.store.play_add(self.now + 5, guid="plex://Old Harbour")
         self.week.tick()
         self.assertEqual((self.row("Old Harbour")["state"], self.row("Old Harbour")["said"]), ("off", "it was played"))
 
-    def test_a_keep_or_a_play_after_his_yes(self):
+    def test_a_keep_or_a_play_after_the_owners_yes(self):
         for change in (lambda: self.store.tag_put("plex://Old Harbour", "keeping", "2027-03-14", "", "viewer"),
                        lambda: self.store.play_add(self.now + 5, guid="plex://Old Harbour")):
             self.setUp()
@@ -808,7 +808,7 @@ class ByItself(Base):
         self.put("Quiet Bay", waits="C")
         self.runs(EARLY_S - 60)
         self.week.tick()
-        self.assertEqual(self.offload.asked, [], "he has a day for his no")
+        self.assertEqual(self.offload.asked, [], "the owner has a day for their no")
         self.now += 120
         self.week.tick()
         self.assertEqual(self.row()["state"], "agreed")
@@ -863,7 +863,7 @@ class ByItself(Base):
             self.week.tick()
         self.assertEqual(self.looks, 0)
 
-    def test_the_weeks_limit_binds_what_he_did_not_agree_to(self):
+    def test_the_weeks_limit_binds_what_the_owner_did_not_agree_to(self):
         self.stage = "auto"
         for name, gb in (("Quiet Bay", 300), ("Old Harbour", 250), ("Example Film", 150)):
             self.sized(name, gb)
@@ -872,7 +872,7 @@ class ByItself(Base):
         self.week.tick()
         self.assertEqual(self.states(), {"Quiet Bay": "agreed", "Old Harbour": "listed", "Example Film": "agreed"}, "500 GB a week")
         self.assertEqual(self.week.spent(), (450 * GB, 2))
-        self.assertEqual(self.yes("Old Harbour")["state"], "agreed", "his own yes isn't held up by it")
+        self.assertEqual(self.yes("Old Harbour")["state"], "agreed", "the owner's own yes isn't held up by it")
         self.assertEqual(self.week.spent(), (700 * GB, 3), "and it counts")
         self.runs(8 * DAY)
         self.assertEqual(self.week.spent(), (0, 0))
@@ -892,7 +892,7 @@ class ByItself(Base):
         self.week.tick()
         self.assertEqual([(b["by"], b["why"]) for b in self.offload.asked], [("week", "It is long finished.")])
 
-    def test_one_with_files_in_another_folder_waits_for_his_yes(self):
+    def test_one_with_files_in_another_folder_waits_for_the_owners_yes(self):
         self.stage = "auto"
         for name in ("Quiet Bay", "Old Harbour"):
             folder = self.titles["plex://" + name].folder
@@ -921,7 +921,7 @@ class ByItself(Base):
         self.week.tick()
         self.assertEqual((self.offload.asked, self.row()["state"], self.row()["said"]), ([], "off", "the AI was turned off"))
 
-    def test_with_the_ai_off_only_his_own_lines_are_there(self):
+    def test_with_the_ai_off_only_the_owners_own_lines_are_there(self):
         self.put("Quiet Bay")
         self.week.add(self.titles["plex://Old Harbour"].folder)
         t = self.titles["plex://Example Film"]
@@ -940,12 +940,12 @@ class ByItself(Base):
         self.assertEqual(self.states(), {"Quiet Bay": "off", "Old Harbour": "agreed", "Example Film": "off"}, "what the AI had listed is over")
         self.assertEqual([b["folder"] for b in self.offload.asked], [self.titles["plex://Old Harbour"].folder])
 
-    def test_his_own_line_takes_his_yes_at_every_stage(self):
+    def test_the_owners_own_line_takes_their_yes_at_every_stage(self):
         for n, (name, stage) in enumerate({"Quiet Bay": "off", "Old Harbour": "paper", "Example Film": "ask"}.items(), 1):
             self.stage = stage
             self.week.add(self.titles["plex://" + name].folder)
             self.week.tick()
-            self.assertEqual((self.row(name)["state"], len(self.offload.asked)), ("listed", n - 1), "it waits for his yes")
+            self.assertEqual((self.row(name)["state"], len(self.offload.asked)), ("listed", n - 1), "it waits for the owner's yes")
             self.assertEqual(self.yes(name)["state"], "agreed")
             self.assertEqual((len(self.offload.asked), self.offload.asked[-1]["by"]), (n, "you"))
 
@@ -960,7 +960,7 @@ class ByItself(Base):
                     self.week.tick()
                     self.runs(6 * DAY)
                     self.stage = "auto"
-                    self.assertEqual(self.week.view()["leaving"][0]["due"], self.now + whole, "and he reads the new day at once")
+                    self.assertEqual(self.week.view()["leaving"][0]["due"], self.now + whole, "and the owner reads the new day at once")
                     self.week.tick()
                     self.runs(whole - 60)
                     self.week = self.make()
@@ -1030,7 +1030,7 @@ class ByItself(Base):
         self.week.tick()
         self.assertEqual({r["title"]: r["due"] - self.now for r in self.week.rows()}, {"Quiet Bay": left, "Old Harbour": left})
 
-    def test_a_restart_with_the_ai_on_paper_keeps_his_yes_to_his_own_line_only(self, stage="paper"):
+    def test_a_restart_with_the_ai_on_paper_keeps_the_owners_yes_to_their_own_line_only(self, stage="paper"):
         self.put("Quiet Bay")
         self.week.add(self.titles["plex://Old Harbour"].folder)
         for name in ("Quiet Bay", "Old Harbour"):
@@ -1043,7 +1043,7 @@ class ByItself(Base):
         self.assertEqual([b["folder"] for b in self.offload.asked], [self.titles["plex://Old Harbour"].folder])
 
     def test_a_restart_with_the_ai_off_does_so_too(self):
-        self.test_a_restart_with_the_ai_on_paper_keeps_his_yes_to_his_own_line_only("off")
+        self.test_a_restart_with_the_ai_on_paper_keeps_the_owners_yes_to_their_own_line_only("off")
 
     def test_with_nothing_on_the_list_plex_is_left_alone(self):
         self.stage, naps = "off", []
@@ -1057,7 +1057,7 @@ class ByItself(Base):
         self.looks = 0
         with self.assertRaises(KeyboardInterrupt):
             self.week.run(nap)
-        self.assertEqual((self.looks, naps), (0, [60] * 5), "nor for his own line, before a day is over")
+        self.assertEqual((self.looks, naps), (0, [60] * 5), "nor for the owner's own line, before a day is over")
 
     def test_its_thread_outlives_a_bad_minute(self):
         def nap(s):

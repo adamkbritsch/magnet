@@ -404,7 +404,7 @@ class Refusals(Base):
         self.assertUntouched()
 
     def test_when_its_folder_cannot_be_read_nothing_is_queued(self):
-        """The caller hears of an error, so nothing may begin later that he knows nothing of."""
+        """The caller hears of an error, so nothing may begin later that the owner knows nothing of."""
         with unittest.mock.patch("automatic.library_move._listing", side_effect=FileNotFoundError(2, "gone")):
             with self.assertRaises(FileNotFoundError):
                 self.mover.enqueue(self.src, "viewer")

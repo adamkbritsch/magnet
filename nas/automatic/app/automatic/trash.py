@@ -1,13 +1,13 @@
 """The Trash: a title its owner doesn't want any more leaves Plex, waits thirty days in its volume's magnet-trash folder, and
-is then deleted for good by the remover. Until then he can put it back or have it deleted now.
+is then deleted for good by the remover. Until then the owner can put it back or have it deleted now.
 
 Nothing here picks a title, and no timer here puts one in. The owner does, and so does the week's list (decider/week.py):
-with his yes to a line, or without one at its stage "auto" only. A yes covers what the question named, every copy of the
+with the owner's yes to a line, or without one at its stage "auto" only. A yes covers what the question named, every copy of the
 title with its exact files, so it carries the question's own checksum; when anything has changed since, it is asked again.
 The library mover does the moving (streams first, its journal, its way back), and may wait for hours. As long as it has begun
 with none of a title's folders, that yes can be taken back. What is deleted is the list from that yes.
 Whatever isn't as it was stops the thirty days for that title, and it waits for the owner. The thirty days are days in which the
-service ran, for only then could he have it put back.
+service ran, for only then could the owner have it put back.
 """
 import hashlib
 import json
@@ -155,7 +155,7 @@ class Trash:
 
     def put_in(self, folder, confirm=None, by="you", why=""):
         """Without a yes to exactly this: what is asked. With it: the moves begin. by: "you", or "week" for one that leaves
-        by itself. why: in words, "" when he only said so."""
+        by itself. why: in words, "" when the owner only said so."""
         plan, lists = self.question(folder)
         if confirm != plan["confirm"]:
             return plan
@@ -168,7 +168,7 @@ class Trash:
         try:
             self._save()                                # written down first: a restart must not lose one that moves
         except Exception:
-            self._items = had                           # he is told that it failed, so nothing may go
+            self._items = had                           # the owner is told that it failed, so nothing may go
             raise
         for item in new:
             try:
@@ -233,7 +233,7 @@ class Trash:
         return True
 
     def stop(self, folder, confirm=None):
-        """His own word for it, and as good as Put Back. folder: the title's own, as "from" has it."""
+        """The owner's own word for it, and as good as Put Back. folder: the title's own, as "from" has it."""
         there, those = [i for i in self._items if i["from"] == folder and i["state"] != "not moved"], self._those(folder)
         if not there:
             raise Refused(NOT_WAITING)
@@ -245,7 +245,7 @@ class Trash:
 
     # -- what is home again ----------------------------------------------------------------
     def came_home(self):
-        """The folders of titles he had put back, until stays_now(). The week gives them the tag of a no: it knows titles, and the
+        """The folders of titles the owner had put back, until stays_now(). The week gives them the tag of a no: it knows titles, and the
         Trash knows folders alone."""
         return [h["folder"] for h in self.store.get(HOME_KEY) or []]
 
@@ -385,7 +385,7 @@ class Trash:
                 why = "a folder of it is in the Trash, and one is where it was" if home else "it is neither where it was nor in the Trash"
         if back and moved:
             self._came_back(item)
-        elif back:                                      # he wanted it back, so no timer takes it now
+        elif back:                                      # the owner wanted it back, so no timer takes it now
             self._is_back(item, False)
             self._stop(item, f"it could not be put back: {why}")
         elif moved:
@@ -426,7 +426,7 @@ class Trash:
 
     def _is_gone(self, item):
         """Why nothing is left to do with one that was in the Trash, or "": its folder isn't there, and its volume is. It is dropped
-        then. Somebody took it out himself, or a restart came while it was being deleted or before its way back was written down."""
+        then. Somebody took it out themselves, or a restart came while it was being deleted or before its way back was written down."""
         if not self._mounted(item["folder"]) or self._lies(item["folder"]):
             return ""
         if not item.get("asked") and self._lies(item["from"]):
@@ -519,7 +519,7 @@ class Trash:
                 self._stop(item, why)
 
     def _stop(self, item, why):
-        """Nothing happens to it by itself any more: he looks at it and decides."""
+        """Nothing happens to it by itself any more: the owner looks at it and decides."""
         item.update(state="stopped", why=why)
         self._save()
         self._said(f"{item['folder']}: stopped: {why}")
@@ -627,7 +627,7 @@ def _bytes(files):
 
 
 def _question(do, title, lists):
-    """What he is asked. confirm: what his yes sends back, so that it is a yes to these files and to nothing else. A title's own .nfo is
+    """What the owner is asked. confirm: what their yes sends back, so that it is a yes to these files and to nothing else. A title's own .nfo is
     written to as long as it is in the library, so a change of that is none. A delete is for good: it names each file, that one too."""
     now = do == "now"
     yes = [do, {c: [f for f in fs if now or f["path"] not in (NFO_MOVIE, NFO_SHOW)] for c, fs in lists.items()}]

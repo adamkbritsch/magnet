@@ -1,9 +1,9 @@
-"""A file the owner wants again from another link. He took off the link it came from; the next best one downloads and
+"""A file the owner wants again from another link. They took off the link it came from; the next best one downloads and
 takes the file's place through the sorter's replace step. The old file stays until the new one is on the NAS and has
-passed the sorter's check, and with no other link it stays until a search finds one. Only his click starts this.
+passed the sorter's check, and with no other link it stays until a search finds one. Only the owner's click starts this.
 
-The copy he has is deleted at the end, so a link is taken only when it is proved as for a delete (check.link_unknowns)
-or is his own choice, holds one video file of the right episode, and is shared by somebody."""
+The copy the owner has is deleted at the end, so a link is taken only when it is proved as for a delete (check.link_unknowns)
+or is the owner's own choice, holds one video file of the right episode, and is shared by somebody."""
 import datetime
 import os
 import threading
@@ -16,7 +16,7 @@ from .names import upscaled
 from .release import parse_release
 from .search import _listed
 from .queue import OWNER_KINDS
-from .units import KEY, chosen_for, covers, his, list_of, usable
+from .units import KEY, chosen_for, covers, list_of, owners, usable
 
 REDO_KEY = "nfo.redo"       # {"target|file": {"target", "unit", "file", "was", "at", "state", "why", "infohash", "since", "no"}}
 TICK_S = 60                 # how often a file under way is looked at
@@ -93,15 +93,15 @@ def _came_from(ctx, doc, ln) -> tuple:
 
 
 def begin(ctx, target, doc, ln) -> dict:
-    """He takes this link off and wants its file again from the next one: {"again": [file], "stays": why not}."""
+    """The owner takes this link off and wants its file again from the next one: {"again": [file], "stays": why not}."""
     found, stays = _came_from(ctx, doc, ln)
     start(ctx, target, [{"unit": unit, "file": file, "was": ln.infohash} for unit, file in found])
     return {"again": [file for _, file in found], "stays": stays}
 
 
 def start(ctx, target, files, back=None, dry=False):
-    """Has these files replaced ({"unit", "file", "was": the link it came from[, "above": True when only his own links
-    above that one may take its place]}). back: with a whole edited list, the links he puts back, whose files stay, as
+    """Has these files replaced ({"unit", "file", "was": the link it came from[, "above": True when only the owner's own links
+    above that one may take its place]}). back: with a whole edited list, the links the owner puts back, whose files stay, as
     do those an earlier edit wanted replaced. Nothing changes when a download is under way already, nor with dry.
     Returns what undoes it."""
     at = check._iso(check.now_of(ctx))
@@ -125,8 +125,8 @@ def start(ctx, target, files, back=None, dry=False):
 
 
 def plan(ctx, target, doc, after, gone, lists) -> tuple:
-    """What his edited list sets going on the NAS: ([a file for start(), with the link that would come next],
-    [{"list", "why"} of what stays]). doc, after: the title before and after the edit; gone: the links he takes off;
+    """What the owner's edited list sets going on the NAS: ([a file for start(), with the link that would come next],
+    [{"list", "why"} of what stays]). doc, after: the title before and after the edit; gone: the links the owner takes off;
     lists: those whose new first link is also to replace what is here."""
     files, stays, used = [], [], in_use(ctx, doc)
     for ln in gone:
@@ -163,7 +163,7 @@ def waits_for(store, target, infohash) -> bool:
 
 
 def call_off(ctx, target, infohash) -> None:
-    """He puts the link back: its file stays as it is. Too late once the other one downloads."""
+    """The owner puts the link back: its file stays as it is. Too late once the other one downloads."""
     with _LOCK:
         jobs = _all(ctx.store)
         mine = [key for key, job in jobs.items() if job["target"] == target and job["was"] == infohash]
@@ -189,7 +189,7 @@ def tick(ctx, checker):
 
 
 def _save(ctx, key, job) -> bool:
-    """False when he called it off meanwhile."""
+    """False when the owner called it off meanwhile."""
     with _LOCK:
         jobs = _all(ctx.store)
         if key not in jobs:
@@ -219,7 +219,7 @@ def _step(ctx, key, job) -> bool:
     if entry is None:
         return True                             # the file went
     if ctx.store.nfo_waiting(job["target"], OWNER_KINDS) if job.get("above") else any(ln.infohash == job["was"] for ln in doc.links):
-        return False                            # the writer hasn't saved his order, or taken the link off, yet
+        return False                            # the writer hasn't saved the owner's order, or taken the link off, yet
     ln, state, why = _next(ctx, doc, entry, job)
     category = _category(ctx, doc) if state == "adding" else ""     # before the link counts as used
     job.update(state=state, why=why, infohash=ln.infohash if ln is not None else "")
@@ -245,9 +245,9 @@ def _entries(doc) -> list:
 
 
 def _may(doc, job, listed) -> tuple:
-    """(the links that may take the file's place, best first, the hashes of those the owner put there himself)."""
+    """(the links that may take the file's place, best first, the hashes of those the owner put there themselves)."""
     film = isinstance(doc, MovieDoc)
-    mine = [ln.infohash for ln in his(doc, job["unit"], job["file"] if film else "")]
+    mine = [ln.infohash for ln in owners(doc, job["unit"], job["file"] if film else "")]
     order, fits, _ = check.in_order(doc, job["unit"], "movie" if film else "episode", job["file"] if film else None,
                                     [ln for ln in doc.links if usable(ln)], listed)
     if job.get("above"):
@@ -361,7 +361,7 @@ def _landed(ctx, job) -> bool:
             return True
         job.update(state="stopped", why="The new copy didn't check out, so both are here.")
     elif status != "copying" and _row(ctx, job["infohash"]) is None:
-        return True                             # he deleted the torrent: the file stays
+        return True                             # the owner deleted the torrent: the file stays
     elif status == "refused" or status == "failed" and said.get("tries", 0) >= 3:
         job.update(state="stopped", why=why or "Its copy failed.")
     else:

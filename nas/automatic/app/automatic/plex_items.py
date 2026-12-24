@@ -206,7 +206,7 @@ class PlexItems:
                                                                                 quote_via=urllib.parse.quote))
 
     def playlists(self):
-        """His ordinary video playlists: [(key, title)]. A smart one fills itself."""
+        """The owner's ordinary video playlists: [(key, title)]. A smart one fills itself."""
         return [(str(m["ratingKey"]), m.get("title") or "") for m in self._list("/playlists?playlistType=video")
                 if not m.get("smart")]
 

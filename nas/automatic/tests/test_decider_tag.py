@@ -343,7 +343,7 @@ class NoEnd(Base):
 
 
 class MovedHere(Base):
-    """One the owner moved to Visiting himself, a film as well as a show: decider/keeping.py says in which folder it lies."""
+    """One the owner moved to Visiting themselves, a film as well as a show: decider/keeping.py says in which folder it lies."""
     OWN, FILM = "/queue/Disk2/Movies/Example Film (2019)", "/queue/Disk2/movies-automated/Example Film (2019)"
 
     def setUp(self):
@@ -397,7 +397,7 @@ class MovedHere(Base):
             self.now += 60
         self.assertEqual(len({r[2] for r in self.rows}), 6, "the queue drops a row it had before")
 
-    def test_a_show_he_watches_too_has_both(self):
+    def test_a_show_the_owner_watches_too_has_both(self):
         self.watch("2027-04-20")
         self.moved(SHOW, A)
         self.tags.tick(quiet=True)

@@ -61,7 +61,7 @@ class Removed(Marks):
         self.assertEqual(doc.versions[0].redownload, alone)
         self.assertEqual([r["infohash"] for r in self.store.nfo_links(target=t)], [H1], "nothing checks it again")
 
-    def test_what_he_decides_about_a_folder_without_a_file_waits_and_is_given_up_after_30_days(self):
+    def test_what_the_owner_decides_about_a_folder_without_a_file_waits_and_is_given_up_after_30_days(self):
         empty, gone = FILM, f"{MOVIES}/Another Bay (2016)"
         os.makedirs(self.paths.to_host(empty))
         self.now = start = dt.datetime.fromisoformat(LATER).timestamp()
@@ -75,7 +75,7 @@ class Removed(Marks):
         self.assertEqual(states(29), [(t, "waiting") for t in (gone, empty) for _ in range(3)])
         self.assertEqual(states(31), [(t, "failed") for t in (gone, empty) for _ in range(3)])
 
-    def test_what_he_decides_about_a_title_left_alone_waits_and_is_done_later(self):
+    def test_what_the_owner_decides_about_a_title_left_alone_waits_and_is_done_later(self):
         t = self.film(H2, H3)
         before = self.bytes_of(t)
         self.store.put("nfo.skip", [t])
@@ -86,7 +86,7 @@ class Removed(Marks):
         self.w.tick()
         self.assertEqual(([ln.infohash for ln in self.doc().links if ln.chosen], self.gone()), ([H2], {H3: AT}))
 
-    def test_only_his_put_back_takes_the_mark_off(self):
+    def test_only_the_owners_put_back_takes_the_mark_off(self):
         t = self.film(H2)
         self.send(queue.remove_link(t, H2, AT))
         self.send(queue.link(t, "", dict(found(H2), size=10)), queue.rejudge(t, H2, "exact", 9, None),

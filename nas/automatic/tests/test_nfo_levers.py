@@ -186,7 +186,7 @@ class FindNow(Levers):
         [jid] = self.jobs()
         self.put_result(jid, self.site_rows([], query="Quiet Bay 2015 1080p"))
         search.tick(self.ctx)
-        self.assertTrue(levers.ask(self.ctx, "find", MOVIE)["queued"], "answered: he may ask again")
+        self.assertTrue(levers.ask(self.ctx, "find", MOVIE)["queued"], "answered: the owner may ask again")
 
     def test_a_season_out_is_no_reason_to_refuse_one_of_its_episodes(self):
         self.pending("now-srch-1", {"Example Show S01": [[SHOW, "S01", "season", ""]]})
@@ -359,7 +359,7 @@ class Looking(Levers):
         self.ctx.docs[MOVIE], self.ctx.docs[SHOW] = film(film_link("L1", 1, BLURAY.format("A"))), W.three()
 
     def look(self, target=MOVIE, unit="", n=7, name=FILM, files=(("a.mkv", 9 * GB),), verdict="ok", per_tracker=None, file=""):
-        """He looks at link n, both answers come back: what he is told."""
+        """The owner looks at link n, both answers come back: what the owner is told."""
         levers.look(self.ctx, target, unit, uri(n), file=file)
         check.tick(self.ctx, checker=FakeChecker())
         for jid in [j for j in self.ctx.store.get(check.JOBS_KEY, {}) if per_tracker is not None]:
@@ -376,7 +376,7 @@ class Looking(Levers):
 
 
 class PastedLink(Looking):
-    """A magnet he gives is read inside before anything changes."""
+    """A magnet the owner gives is read inside before anything changes."""
     def test_it_is_read_first_and_the_nfo_stays_as_it_is(self):
         self.assertEqual(levers.look(self.ctx, MOVIE, "", uri(7, "http://t.example.invalid/announce?passkey=secret")), {"infohash": hx(7), "waits": ""})
         self.assertEqual(levers.seen(self.ctx, hx(7))["state"], "waiting")
@@ -440,7 +440,7 @@ class PastedLink(Looking):
             [doubt] = self.look(name=name)["doubts"]
             self.assertIn(says, doubt)
 
-    def test_a_fake_is_refused_whatever_he_says(self):
+    def test_a_fake_is_refused_whatever_the_owner_says(self):
         for files, says in (((("a.mkv", 9 * GB), ("Setup.exe", 5)), "program"), ((("a.7z", 9 * GB),), "7z"), ((("a.txt", 5),), "no video"),
                             ((("a.mkv", 2 * GB), ("b/a.r00", GB), ("b/a.r01", GB), ("b/a.rar", GB)), "archive")):
             self.ctx.store.kv.clear()
@@ -478,7 +478,7 @@ class PastedLink(Looking):
         ln = self.rows("choose")[0]["link"]
         self.assertEqual((ln["kind"], ln["covers"], ln["covers_from"]), ("season-pack", "S01", "file-list"))
 
-    def test_one_with_doubts_only_when_he_says_so(self):
+    def test_one_with_doubts_only_when_the_owner_says_so(self):
         self.look(name="Quiet.Bay.2015.720p.BluRay.x264.DTS-NEW")
         with self.assertRaises(levers.Doubts) as e:
             levers.use(self.ctx, MOVIE, "", hx(7))
@@ -504,7 +504,7 @@ class PastedLink(Looking):
         with self.assertRaisesRegex(ValueError, "program"):
             levers.use(self.ctx, MOVIE, "", hx(1), anyway=True)
 
-    def test_a_film_with_two_copies_is_judged_by_the_one_he_means(self):
+    def test_a_film_with_two_copies_is_judged_by_the_one_the_owner_means(self):
         self.ctx.docs[MOVIE] = film(files=(HD_FILE, UHD_FILE))
         self.assertEqual(self.look()["doubts"], [], "it is good for one of them")
         self.assertIn("resolution", self.look(n=8, file=UHD_FILE)["doubts"][0])
@@ -592,7 +592,7 @@ class Routes(Http):
         code, got = self.call("GET", f"/v1/nfo/links/look?infohash={hx(7)}")
         self.assertEqual((code, got["state"]), (200, "waiting"))
 
-    def test_a_link_with_doubts_is_a_409_with_them_until_he_says_anyway(self):
+    def test_a_link_with_doubts_is_a_409_with_them_until_the_owner_says_anyway(self):
         self.call("POST", "/v1/nfo/links/look", {"target": self.target, "uri": uri(7)})
         self.store.put(check.META_FILES_PREFIX + hx(7), {"at": AT, "verdict": "ok", "files": [["a.mkv", 9 * GB]], "name": "Other.Thing.2015.1080p.BluRay.x264.DTS-NEW"})
         body = {"target": self.target, "infohash": hx(7)}

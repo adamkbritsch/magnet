@@ -1623,7 +1623,7 @@ def _flying(jobs) -> frozenset:
 
 def _by_hand(target, doc, unit, left):
     """The items of a title the owner wants more links for, each due whatever it has: its copies; a show whole, by
-    season and by the episodes no link covers. One that is missing on the NAS only when it is the one he names."""
+    season and by the episodes no link covers. One that is missing on the NAS only when it is the one the owner names."""
     from .levers import about
     out = []
     for it in _items(target, doc):

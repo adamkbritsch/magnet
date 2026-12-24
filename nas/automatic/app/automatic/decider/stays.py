@@ -15,7 +15,7 @@ MONTH, PLAYED, PARTWAY, UNSEEN, YEAR = 30, 90, 183, 183, 365               # day
 ARRIVED, SEASON, HOLIDAY, THREE_WEEKS = 27, 92, 42, 21
 CHECKS, TWO_YEARS, COMFORT = 8, 2, 3
 KEEPING, WATCHING, LONGER, PROTECTED, NO, MOVED = "keeping", "watching", "longer", "protected", "no", "moved"
-HIS = "his"                     # what why() is asked for the owner's own yes to this very title
+OWNERS = "owners"                  # what why() is asked for the owner's own yes to this very title
 
 
 @dataclass(frozen=True)
@@ -182,13 +182,13 @@ def protected(t, around):
 
 
 # ---- the rules that give way ----
-def _his(t, around):
+def _owners(t, around):
     """When the owner put it here: added, or brought back."""
     return max((at for at in (None if t.guid in around.arrivals else t.added, around.back.get(t.guid)) if at is not None), default=None)
 
 
 def month(t, around):
-    if _within(at := _his(t, around), MONTH, around):
+    if _within(at := _owners(t, around), MONTH, around):
         return Reason("month", f"the viewer added it {_ago(at, around)}")
 
 
@@ -234,7 +234,7 @@ def last_of_kind(t, around):
 
 
 def own_183(t, around):
-    at = _his(t, around)
+    at = _owners(t, around)
     if not t.times and _within(at, UNSEEN, around) and not _within(at, MONTH, around):
         return Reason("own_183", f"the viewer added it {_ago(at, around)} and hasn't seen it yet")
 
@@ -278,8 +278,8 @@ RULES = (kept, not_known, tag, moved, playing, made_here, unchecked, no_link, un
 
 def why(title, around, waits=""):
     """Every Reason it stays; none: it may leave. waits: what the room is for, "A" to "D", once the titles without a reason weren't
-    enough: the rules that give way to that are left out. HIS, for the owner's own yes to this title, is A without what he moved here."""
+    enough: the rules that give way to that are left out. OWNERS, for the owner's own yes to this title, is A without what they moved here."""
     rules = RULES
-    if waits == HIS:
+    if waits == OWNERS:
         rules, waits = [rule for rule in RULES if rule is not moved], "A"
     return [reason for rule in rules if (reason := rule(title, around)) and not (waits and waits in reason.gives)]

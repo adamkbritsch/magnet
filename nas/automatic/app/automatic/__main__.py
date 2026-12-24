@@ -320,7 +320,7 @@ def make_keeping(decider, fresh, mover, trash=None):
 def make_choose(decider, nfo, fresh, trash=None):
     """The weekly job for the list of what may leave, or None. nfo: the .nfo files' context; fresh: make_fresh's. trash: trash.Trash,
     where a yes takes a title; without it the list says which files each one has, and refuses every yes. The list is there while
-    choosing is off too, for what the owner puts on it himself: then no AI is asked and nothing leaves by itself."""
+    choosing is off too, for what the owner puts on it themselves: then no AI is asked and nothing leaves by itself."""
     store, clock = decider.store, decider.clock
     if fresh:
         from .decider.trashed import IntoTheTrash

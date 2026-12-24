@@ -89,16 +89,16 @@ class Cuts(Case):
             self.outcomes(FILM, "unknown", f"A.Film.2019.{w}.{REST}")
         self.outcomes(FILM, "exact", f"A.Film.2019.REPACK.{REST}", f"A.Film.2019.PROPER.{REST}")
 
-    def test_his_own_unusual_cut_matches_the_same_words(self):
+    def test_the_owners_own_unusual_cut_matches_the_same_words(self):
         mine = "A Film (2019) {{edition-{}}} [1080p BluRay x264 DTS 5.1].mkv"
         self.outcomes(mine.format("Ultimate Cut"), "exact", f"A.Film.2019.Ultimate.Cut.{REST}", f"A.Film.2019.The.Ultimate.Cut.{REST}")
         self.outcomes(mine.format("Ultimate Cut"), "unknown", f"A.Film.2019.{REST}")
         self.outcomes(mine.format("Ultimate Cut"), "refuse", f"A.Film.2019.Zebra.Cut.{REST}")
-        for his, theirs in (("Director's Cut", "Directors.Cut"), ("Extended Edition", "EXTENDED"), ("Extended", "Extended.Cut"),
+        for asked, theirs in (("Director's Cut", "Directors.Cut"), ("Extended Edition", "EXTENDED"), ("Extended", "Extended.Cut"),
                             ("Theatrical Cut", "Theatrical"), ("Unrated", "Unrated.Uncut"), ("Redux", "Redux"),
                             ("Black & Chrome", "Black.and.Chrome"), ("50th Anniversary Edition", "50th.Anniversary.Edition"),
                             ("Remastered", "Remastered")):
-            self.outcomes(mine.format(his), "exact", f"A.Film.2019.{theirs}.{REST}")
+            self.outcomes(mine.format(asked), "exact", f"A.Film.2019.{theirs}.{REST}")
 
 
 class SpecialVersions(Case):
