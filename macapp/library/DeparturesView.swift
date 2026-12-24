@@ -8,7 +8,7 @@ struct DeparturesView: View {
     private var stage: String { model.canLeave ? model.week?.stage ?? "off" : "" }
 
     var body: some View {
-        if model.titles == nil || model.week == nil { ReadingNas() } else {
+        if model.titles == nil || model.week == nil { ReadingNas(why: model.missing([.titles, .week])) } else {
             VStack(spacing: 0) {
                 NasPageFrame {
                     half(film: true).padding(.bottom, 44)

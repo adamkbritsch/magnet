@@ -28,11 +28,24 @@ struct NasTitle: Codable, Hashable, Identifiable {
     let poster: String?
     let since: Double?
     let last: Double?
+    /// What each of its folders takes, in their order; nil from a NAS that doesn't say.
+    var sizes: [Int64?]? = nil
 
     var film: Bool { kind == "movie" }
     var stays: Bool { home == "staying" }
     /// The owner moved it to Visiting. While its files still lie in the owner's own folder, the move is on its way.
     var moved: Bool { keep?.why == "moved" }
+
+    /// Whether some of it is on that volume.
+    func lies(on volume: String) -> Bool { folders.isEmpty ? self.volume == volume : folders.contains { $0.hasPrefix(volume + "/") } }
+
+    /// What it takes there; nil when nobody knows.
+    func size(on volume: String) -> Int64? {
+        let here = folders.indices.filter { folders[$0].hasPrefix(volume + "/") }
+        if here.count == folders.count { return size }
+        guard let sizes, sizes.count == folders.count else { return nil }
+        return here.reduce(0) { sum, i in sum.flatMap { all in sizes[i].map { all + $0 } } }
+    }
 
     /// The same title, perhaps in another folder since.
     func same(as t: NasTitle) -> Bool {
@@ -125,6 +138,8 @@ struct NasTrash: Codable {
     /// Why nothing can go into it now, or "".
     let off: String
     let items: [NasTrashed]
+    /// The question about a deletion names every file.
+    var lists: Bool? = nil
 }
 
 /// What the owner is asked before something goes to the Trash or is deleted (state "ask"), or what began.
@@ -138,7 +153,12 @@ struct NasQuestion: Codable, Hashable {
     /// Every folder the yes is for: the NAS takes all that have the title's name.
     var folders: [Folder]? = nil
 
-    struct Folder: Codable, Hashable { let folder: String, bytes: Int64? }
+    struct Folder: Codable, Hashable {
+        let folder: String
+        let bytes: Int64?
+        /// Every file in it the yes is for.
+        var list: [NasFile]? = nil
+    }
 }
 
 struct NasGone: Codable, Hashable { let title: String, year: Int?, kind: String, at: Double, by: String, why: String }

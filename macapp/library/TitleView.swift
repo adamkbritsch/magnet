@@ -138,6 +138,7 @@ struct TrashDialog: View {
                 if again { mind(NasWords.askedAgain(plan.titles)) }
                 Text(NasWords.trashWhat(plan.titles)).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Ink.dim)
                 if one { minds(0) }
+                ForEach(plan.not, id: \.self, content: mind)
                 if !model.canLeave { mind(NasWords.trashShut + ".") }
             }
             .fixedSize(horizontal: false, vertical: true)

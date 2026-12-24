@@ -15,13 +15,16 @@ struct StorageView: View {
         if let volumes = model.volumes, model.titles != nil {
             NasPageFrame {
                 if model.said != nil { SaidLine(model: model).padding(.bottom, 22) }
+                if let shut = model.shut, volumes.contains(where: { model.need($0) > 0 }) {
+                    Text(shut).font(.system(size: 12)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 22)
+                }
                 Legend().padding(.bottom, 26)
                 ForEach(volumes) { VolumeSection(model: model, goals: goals, v: goals.shown($0)) }
                 SeedboxSection(free: automatic.health?.freeBytes, plan: automatic.health?.quotaBytes)
                 if let items = model.trash?.items, !items.isEmpty { TrashSection(model: model, items: items) }
             }
         } else {
-            ReadingNas()
+            ReadingNas(why: model.missing([.titles, .room]))
         }
     }
 }
@@ -49,23 +52,24 @@ private struct VolumeSection: View {
     let v: NasVolume
 
     var body: some View {
-        let name = NasWords.volume(v.path)
+        let name = NasWords.volume(v.path), goal = NasWords.goalText(v, leaving: model.leaving(v))
         PagePart(title: name, note: NasWords.fullLine(v)) {
             if v.size > 0 { VolumeBar(v: v).padding(.bottom, 13) }
             HStack(spacing: 18) {
-                Text(NasWords.goalText(v, leaving: model.leaving(v))).font(.system(size: 12)).monospacedDigit()
-                    .foregroundStyle(NasWords.goalLine(v).over ? Theme.orange : Color.primary)
+                Text(goal.text).font(.system(size: 12)).monospacedDigit().foregroundStyle(goal.needsOwner ? Theme.orange : Color.primary)
                 if model.canMakeRoom(v) { PlainAction(StorageButton.makeRoom.rawValue) { model.asking = .room(v) } }
                 Spacer(minLength: 0)
                 if v.size > 0 {
                     HStack(spacing: 9) {
                         Text("Goal \(v.goal)%").font(.system(size: 12.5)).monospacedDigit()
-                        Steps(of: "goal for \(name)") { goals.step(v, 1) } down: { goals.step(v, -1) }
+                        Steps(of: "goal for \(name)", up: step(1), down: step(-1))
                     }
                 }
             }
         }
     }
+
+    private func step(_ by: Int) -> (() -> Void)? { MakeRoom.step(v.goal, by) == v.goal ? nil : { goals.step(v, by) } }
 }
 
 // MARK: The bar
@@ -194,7 +198,7 @@ private struct TrashSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Text(NasWords.bytes(item.bytes)).font(.system(size: 12)).foregroundStyle(Ink.dim).monospacedDigit()
-                    ForEach(StorageButton.levers(item).prefix(busy ? 1 : 2)) { lever in
+                    ForEach(StorageButton.levers(item, lists: model.trash?.lists == true).prefix(busy ? 1 : 2)) { lever in
                         PlainAction(lever.rawValue, busy: busy) {
                             Task { if lever == .putBack { await model.putBack(item) } else { await model.askDelete(item) } }
                         }
@@ -216,20 +220,45 @@ private struct End<Content: View>: View {
 /// "Delete Example Movie for good?" It says what the NAS asked, as the yes is to exactly that.
 struct DeleteDialog: View {
     @ObservedObject var model: NasModel
-    let item: NasTrashed
     let question: NasQuestion
+    let again: Bool
     let onClose: () -> Void
     @State private var busy = false
 
     var body: some View {
-        NasDialog(NasWords.deleteHeading(question), onClose: onClose) {
+        NasDialog(NasWords.deleteHeading(question), width: 520, onClose: onClose) {
+            if again { mind(NasWords.deletedAgain).padding(.bottom, 8) }
             DialogText(NasWords.deleteText(question))
-            ForEach(question.warnings ?? [], id: \.self) { Text($0).font(.system(size: 12.5)).foregroundStyle(Theme.orange).padding(.top, 8) }
+            ForEach(question.warnings ?? [], id: \.self) { mind($0).padding(.top, 8) }
+            DialogList(max: 270) { files }.padding(.top, 14)
             End {
                 PlainAction(StorageButton.cancel.rawValue, action: onClose)
                 SolidButton(StorageButton.delete.rawValue, busy: busy, ready: !model.justAsked) {
                     busy = true
                     Task { await model.sayYes(); busy = false }
+                }
+            }
+        }
+    }
+
+    private func mind(_ text: String) -> some View {
+        Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.orange).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Every file the yes is for, under the folder it lies in.
+    private var files: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(question.folders ?? [], id: \.folder) { folder in
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text(NasWords.place(folder.folder)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(NasWords.count(folder.list?.count ?? 0, "file")).monospacedDigit()
+                }
+                .font(.system(size: 11.5)).foregroundStyle(Ink.dim).padding(.bottom, 7)
+                ForEach(Array(NasWords.deleted(folder).enumerated()), id: \.offset) { _, file in
+                    RuledRow(pad: 7) {
+                        Text(file.name).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        TitleSize(file.size)
+                    }
                 }
             }
         }
@@ -242,7 +271,7 @@ struct KeepDialog: View {
     let title: NasTitle
     let onClose: () -> Void
     /// As it was when the dialog opened: once the title is kept, there is nothing to say any more.
-    @State private var room: (need: Int64, left: Int64)?
+    @State private var room: (on: String, need: Int64, left: Int64)?
 
     init(model: NasModel, title: NasTitle, onClose: @escaping () -> Void) {
         (self.model, self.title, self.onClose) = (model, title, onClose)
@@ -250,10 +279,10 @@ struct KeepDialog: View {
     }
 
     var body: some View {
-        let volume = model.volumes?.first { $0.path == title.volume }, busy = model.busy.contains(title.id)
+        let volume = model.volumes?.first { $0.path == room?.on ?? title.volume }, busy = model.busy.contains(title.id)
         NasDialog(NasWords.keepHeading(title.title), width: 520, onClose: onClose) {
             if let room {
-                DialogText(NasWords.keepText(NasWords.volume(title.volume), need: room.need, left: room.left)).padding(.bottom, 14)
+                DialogText(NasWords.keepText(NasWords.volume(room.on), need: room.need, left: room.left)).padding(.bottom, 14)
             }
             RuledRow {
                 PosterView(title, name: title.title, width: 34)
@@ -316,17 +345,13 @@ struct RoomDialog: View {
         // The room as it is by now, with the goal that Make Room… was pressed at.
         let v = (model.volumes?.first { $0.path == volume.path } ?? volume).with(goal: volume.goal)
         let need = model.need(v), leaving = model.leaving(v), name = NasWords.volume(v.path)
-        let guests = MakeRoom.visitors(model.notLeaving, on: v, lines: model.roomLines), stayers = MakeRoom.stayers(model.notLeaving, on: v)
-        let chosen = model.chosen(on, on: v), got = MakeRoom.bytes(chosen), visiting = MakeRoom.bytes(guests)
+        let (guests, stayers) = model.offers(on: v)
+        let chosen = model.chosen(on, on: v), got = MakeRoom.bytes(chosen, on: v), visiting = MakeRoom.bytes(guests, on: v)
         let total = NasWords.roomTotal(got: got, need: need)
 
         NasDialog(NasWords.roomHeading(name, enough: visiting >= need), width: 540, onClose: onClose) {
             DialogText(NasWords.roomText(v, need: need, leaving: leaving, visiting: visiting, days: model.trash?.days ?? 30)).padding(.bottom, 14)
-            ViewThatFits(in: .vertical) {
-                list(guests, stayers)
-                ScrollView { list(guests, stayers).padding(.horizontal, 24) }.padding(.horizontal, -24)
-            }
-            .frame(maxHeight: 352)
+            DialogList(max: 352) { list(guests, stayers) }
             Rule()
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(total.text).font(.system(size: 13.5, weight: .bold)).foregroundStyle(total.needsOwner ? Theme.orange : Color.primary)
@@ -389,13 +414,14 @@ struct RoomDialog: View {
 
     private func row(_ t: NasTitle, _ says: String, first: Bool) -> some View {
         TickRow(on: Binding(get: { on.contains(t.id) }, set: { if $0 { on.insert(t.id) } else { on.remove(t.id) } }),
-                title: t, says: says, first: first)
+                title: t, size: t.size(on: volume.path), says: says, first: first)
     }
 }
 
 private struct TickRow: View {
     @Binding var on: Bool
     let title: NasTitle
+    let size: Int64?
     let says: String
     let first: Bool
     @State private var hovering = false
@@ -414,7 +440,7 @@ private struct TickRow: View {
                 }
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                TitleSize(title.size)
+                TitleSize(size)
             }
             .padding(.top, first ? 9 : 0)
             .contentShape(Rectangle())

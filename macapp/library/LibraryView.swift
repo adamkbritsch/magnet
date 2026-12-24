@@ -34,7 +34,7 @@ struct LibraryView: View {
             .background(Theme.surface)
             .task(id: drag.held?.id) { await drag.follow() }
         } else {
-            ReadingNas()
+            ReadingNas(why: model.missing([.titles]))
         }
     }
 

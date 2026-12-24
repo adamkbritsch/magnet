@@ -173,6 +173,12 @@ import Foundation
     fake.refuses = ["trash in Example Movie (2020)": "it is playing now", "trash in Another Example (2020)": "it is being copied"]
     await model.askTrash([here, other])
     check("every refusal is named", model.said?.text == "Example Movie can\u{2019}t leave: it is playing now\nAnother Example can\u{2019}t leave: it is being copied")
+    fake.refuses = ["trash in Another Example (2020)": "it is being copied"]
+    model.said = nil
+    await model.askTrash([here, other])
+    if case .trash(let plan)? = model.asking {
+        check("one of several that is refused is named in the question", plan.titles == [here] && plan.not == ["Another Example can\u{2019}t leave: it is being copied"] && model.said == nil, "\(plan.not)")
+    } else { check("one of several that is refused is named in the question", false) }
 
     // Another page of the strip.
     let automatic = AutomaticModel()

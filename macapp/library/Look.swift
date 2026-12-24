@@ -212,8 +212,9 @@ struct NasSwitch: ToggleStyle {
 struct Steps: View {
     /// What they change: "goal for Disk3".
     let of: String
-    let up: () -> Void
-    let down: () -> Void
+    /// nil where it can't go further. The other one stays in its place, so that a click too many isn't one the other way.
+    let up: (() -> Void)?
+    let down: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -227,12 +228,16 @@ struct Steps: View {
         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
     }
 
-    private func step(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 7, weight: .bold)).frame(width: 17, height: 11).contentShape(Rectangle())
+    @ViewBuilder private func step(_ symbol: String, _ label: String, _ action: (() -> Void)?) -> some View {
+        if let action {
+            Button(action: action) {
+                Image(systemName: symbol).font(.system(size: 7, weight: .bold)).frame(width: 17, height: 11).contentShape(Rectangle())
+            }
+            .buttonStyle(PlainStyle(resting: Ink.dim))
+            .accessibilityLabel(label)
+        } else {
+            Color.clear.frame(width: 17, height: 11).accessibilityHidden(true)
         }
-        .buttonStyle(PlainStyle(resting: Ink.dim))
-        .accessibilityLabel(label)
     }
 }
 
@@ -272,8 +277,12 @@ struct NasPageFrame<Content: View>: View {
 
 /// What a page shows before the NAS has given its first complete list.
 struct ReadingNas: View {
+    /// Why it can't be read; nil while it is being read.
+    let why: String?
+
     var body: some View {
-        Text("Reading the NAS\u{2026}").font(.system(size: 12.5)).foregroundStyle(Ink.dim)
+        Text(why ?? "Reading the NAS\u{2026}").font(.system(size: 12.5)).foregroundStyle(why == nil ? Ink.dim : Theme.orange)
+            .multilineTextAlignment(.center).padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.surface)
     }
@@ -384,6 +393,34 @@ struct NasDialog<Content: View>: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+    }
+}
+
+/// A list in a dialog: as tall as it is, up to `max` or what the window has room for, and then it scrolls.
+struct DialogList<Content: View>: View {
+    let max: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        AtMost(height: max) {
+            ViewThatFits(in: .vertical) {
+                content
+                ScrollView { content.padding(.horizontal, 24) }.padding(.horizontal, -24)
+            }
+        }
+    }
+}
+
+/// A frame with a greatest height takes all of it; this one is only as tall as what is in it.
+private struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: min(proposal.height ?? height, height))) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

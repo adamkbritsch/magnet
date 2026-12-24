@@ -5,6 +5,8 @@ struct OffloadPlan: Equatable {
     var titles: [NasTitle]
     var questions: [NasQuestion]
     var lines: [NasLine]
+    /// Those that were chosen too and can't leave, and why.
+    var not: [String] = []
 
     var bytes: Int64 { questions.reduce(0) { $0 + ($1.bytes ?? 0) } + lines.reduce(0) { $0 + $1.bytes } }
 }
@@ -13,7 +15,8 @@ struct OffloadPlan: Equatable {
 enum NasAsk: Equatable {
     case offload(OffloadPlan)
     case trash(OffloadPlan)
-    case delete(NasTrashed, NasQuestion)
+    /// `again`: its files changed since the owner said yes to the last question.
+    case delete(NasTrashed, NasQuestion, again: Bool = false)
     case keep(NasTitle)
     case room(NasVolume)
     case choose(film: Bool, leave: Bool)
@@ -39,7 +42,7 @@ struct NasDialogHost: View {
         case .trash(let plan): TrashDialog(model: model, plan: plan, onClose: close)
         case .offload(let plan): OffloadDialog(model: model, plan: plan, onClose: close)
         case .choose(let film, let leave): ChooseDialog(model: model, film: film, leave: leave, onClose: close)
-        case .delete(let item, let question): DeleteDialog(model: model, item: item, question: question, onClose: close)
+        case .delete(_, let question, let again): DeleteDialog(model: model, question: question, again: again, onClose: close)
         case .keep(let title): KeepDialog(model: model, title: title, onClose: close)
         case .room(let volume): RoomDialog(model: model, volume: volume, onClose: close)
         case .message(let message): MessageDialog(model: model, message: message, onClose: close)

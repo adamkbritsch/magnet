@@ -55,7 +55,10 @@ enum NasWords {
 
     static func volume(_ path: String) -> String { (path as NSString).lastPathComponent }
 
-    static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(n) \(n == 1 ? one : many ?? one + "s")" }
+    /// "1,234"
+    static func number(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }
+
+    static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(number(n)) \(n == 1 ? one : many ?? one + "s")" }
 
     // MARK: A title
 

@@ -158,7 +158,7 @@ import Foundation
     await model.askTrash([movie, visitor])
     if case .trash(let plan)? = model.asking {
         check("one that can't go is left out and named", plan.titles.map(\.title) == ["Example Show"]
-              && model.said?.text == "Example Movie can\u{2019}t leave: it is on its way already")
+              && plan.not == ["Example Movie can\u{2019}t leave: it is on its way already"])
     } else { check("one that can't go is left out and named", false) }
     model.asking = nil
     await model.askTrash([movie])

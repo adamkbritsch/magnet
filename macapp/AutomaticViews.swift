@@ -27,7 +27,7 @@ struct FilesAutoStrip: View {
             VStack(spacing: 0) {
                 HStack(spacing: 23) {
                     tab(nil, title: "Files", symbol: "folder")
-                    ForEach(AutoPane.offered(nas.has)) { tab($0, title: $0.title, symbol: $0.symbol) }
+                    ForEach(AutoPane.offered(nas.has, without: nas.without)) { tab($0, title: $0.title, symbol: $0.symbol) }
                     Spacer(minLength: 0)
                     pause
                 }

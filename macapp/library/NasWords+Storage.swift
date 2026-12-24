@@ -32,11 +32,12 @@ enum StorageButton: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// What the owner can do now about something in the Trash.
-    static func levers(_ item: NasTrashed) -> [StorageButton] {
+    /// What the owner can do now about something in the Trash. `lists`: the NAS names the files a deletion takes; without that nobody
+    /// can agree to one.
+    static func levers(_ item: NasTrashed, lists: Bool) -> [StorageButton] {
         guard item.folder != nil else { return [] }
         switch item.state {
-        case "in", "stopped": return [.putBack, .deleteNow]
+        case "in", "stopped": return lists ? [.putBack, .deleteNow] : [.putBack]
         case "deleting" where !item.why.isEmpty: return [.putBack]       // it waits for something, so it isn't too late
         default: return []
         }
@@ -48,15 +49,17 @@ extension NasWords {
 
     static func fullLine(_ v: NasVolume) -> String {
         guard v.size > 0 else { return "" }
-        let line = "\(Int((Double(v.size - v.free) / Double(v.size) * 100).rounded()))% full, \(bytes(v.free)) free"
+        // It isn't 100% full while something is free.
+        let used = min(v.free > 0 ? 99 : 100, Int((Double(v.size - v.free) / Double(v.size) * 100).rounded()))
+        let line = "\(used)% full, \(bytes(v.free)) free"
         guard let new = v.episodes, new > 0 else { return line }
         return line + (new <= v.free ? ", \(bytes(new)) of it for new episodes" : ", and new episodes need \(bytes(new))")
     }
 
-    /// `leaving`: what is in the Trash, which still fills the volume.
-    static func goalText(_ v: NasVolume, leaving: Int64) -> String {
+    /// `leaving`: what is in the Trash, which still fills the volume. It needs the owner while more than that has to leave.
+    static func goalText(_ v: NasVolume, leaving: Int64) -> Mark {
         let line = goalLine(v)
-        return line.text + (line.over && leaving > 0 ? ", with \(bytes(leaving)) in the Trash" : "")
+        return Mark(text: line.text + (line.over && leaving > 0 ? ", with \(bytes(leaving)) in the Trash" : ""), needsOwner: needed(v) > leaving)
     }
 
     /// The bar for who can't see it.
@@ -91,7 +94,17 @@ extension NasWords {
     static func deleteHeading(_ question: NasQuestion) -> String { "Delete \(question.title) for good?" }
 
     static func deleteText(_ question: NasQuestion) -> String {
-        question.bytes.map { "That frees \(bytes($0)) now, and it can\u{2019}t be undone." } ?? "It can\u{2019}t be undone."
+        (question.bytes.map { "That frees \(bytes($0)). " } ?? "") + "Once these files are deleted, that can\u{2019}t be undone."
+    }
+
+    static let deletedAgain = "The files changed since you were asked."
+
+    /// Where a folder is: "Disk2/magnet-trash/Example Movie (2020) #1".
+    static func place(_ folder: String) -> String { folder.split(separator: "/").dropFirst().joined(separator: "/") }
+
+    /// The files in it, as they lie there.
+    static func deleted(_ f: NasQuestion.Folder) -> [(name: String, size: Int64)] {
+        (f.list ?? []).map { ($0.path.hasPrefix(f.folder + "/") ? String($0.path.dropFirst(f.folder.count + 1)) : $0.path, $0.size) }
     }
 
     // MARK: Keep
@@ -131,7 +144,7 @@ extension NasWords {
         t.last.map { "Last played on " + day(at: $0, now: now, calendar: calendar) } ?? "Never played"
     }
 
-    static func showAll(_ n: Int) -> String { "Show All \(n)" }
+    static func showAll(_ n: Int) -> String { "Show All \(number(n))" }
     static func raiseTitle(_ goal: Int) -> String { "Raise the Goal to \(goal)%" }
     static func offloadTitle(_ n: Int) -> String { "Offload \(count(n, "Title"))" }
 }

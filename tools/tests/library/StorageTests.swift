@@ -26,15 +26,42 @@ import Foundation
     check("ready to leave first, what the owner moved last", MakeRoom.visitors(guests, on: disk2, lines: listed).map(\.title) == ["Ready", "Forgotten", "Played", "New One", "Moved"],
           "\(MakeRoom.visitors(guests, on: disk2, lines: listed).map(\.title))")
 
+    // What was made here, and what lies on two volumes.
+    let madeHere = title("Made Visitor", size: 90, made: true)
+    check("one made here never makes room, also when it visits", MakeRoom.visitors([madeHere, ready], on: disk2, lines: []).map(\.title) == ["Ready"]
+          && MakeRoom.ticked([madeHere], on: disk2, need: 40, lines: [Made.line(1, of: madeHere)], stage: "auto").isEmpty)
+    let disk3 = Made.disk("Disk3", size: 1000, free: 70), halves = ["/queue/Disk2/movies-automated/Two Halves (2020)", "/queue/Disk3/movies-automated/Two Halves (2020)"]
+    func split(_ sizes: [Int64?]?) -> NasTitle {
+        var t = Made.title("Two Halves", stays: false, volume: "/queue/Disk2", size: 60, folders: halves)
+        t.sizes = sizes
+        return t
+    }
+    check("a title on two volumes is offered on both", [disk2, disk3].allSatisfy { MakeRoom.visitors([split(nil)], on: $0, lines: []).count == 1 })
+    check("and makes room on each with what lies there", MakeRoom.bytes([split([25, 35])], on: disk2) == 25 && MakeRoom.bytes([split([25, 35])], on: disk3) == 35)
+    check("which nobody knows from the total", MakeRoom.bytes([split(nil)], on: disk2) == 0 && MakeRoom.bytes([split([25, nil])], on: disk3) == 0
+          && MakeRoom.bytes([split([25])], on: disk2) == 0)
+    check("so it isn't ticked", MakeRoom.ticked([split(nil)], on: disk2, need: 20, lines: [], stage: "ask").isEmpty
+          && MakeRoom.ticked([split([25, 35])], on: disk2, need: 20, lines: [], stage: "ask").count == 1)
+    var pair = Made.title("Pair", stays: false, volume: "/queue/Disk2", size: 60, folders: ["/queue/Disk2/a/Pair (2020)", "/queue/Disk2/b/Pair (2020)"])
+    check("two folders on one volume are all there", MakeRoom.bytes([pair], on: disk2) == 60)
+    pair.sizes = [20, 30]
+    check("whatever each of them takes", MakeRoom.bytes([pair], on: disk2) == 60)
+    let toKeep = MakeRoom.lastRoom(keeping: split([25, 35]), all: [split([25, 35])], volumes: [volume(size: 1000, free: 500), disk3])
+    check("keeping the last visitor asks on whichever of its volumes needs it", toKeep?.on == "/queue/Disk3" && toKeep?.need == 30 && toKeep?.left == 0)
+
+    // What stays is only offered when what visits isn't enough.
+    check("enough is visiting", MakeRoom.offers([title("Guest", size: 30), title("Resident", stays: true, size: 90)], on: disk2, need: 20, lines: []).stayers.isEmpty)
+    check("too much is staying", MakeRoom.offers([title("Guest", size: 10), title("Resident", stays: true, size: 90)], on: disk2, need: 20, lines: []).stayers.map(\.title) == ["Resident"])
+
     // What is ticked ahead.
     let v30 = title("Thirty", size: 30), v20 = title("Twenty", size: 20), v10 = title("Ten", size: 10), stays = title("Stays", stays: true, size: 500)
     let moved = title("Moved", size: 50, keep: later)
-    check("only visitors are ticked, until it is enough", MakeRoom.ticked([v30, v20, v10], need: 40, lines: [], stage: "ask") == [v30.id, v20.id])
-    check("what the owner moved isn't ticked", !MakeRoom.ticked([moved], need: 40, lines: [], stage: "ask").contains(moved.id))
-    check("unless the owner put it on the list", MakeRoom.ticked([moved], need: 40, lines: [Made.line(1, of: moved, by: "you")], stage: "ask") == [moved.id])
-    check("one that stays never is", MakeRoom.ticked([stays, v10], need: 40, lines: [Made.line(1, of: stays)], stage: "auto") == [v10.id])
-    check("nor one of unknown size", MakeRoom.ticked([title("Unknown", size: nil), v10], need: 5, lines: [], stage: "ask") == [v10.id])
-    check("with choosing off nothing is ticked", MakeRoom.ticked([v30], need: 40, lines: [], stage: "off").isEmpty && MakeRoom.ticked([v30], need: 40, lines: [], stage: "paper").isEmpty)
+    check("only visitors are ticked, until it is enough", MakeRoom.ticked([v30, v20, v10], on: disk2, need: 40, lines: [], stage: "ask") == [v30.id, v20.id])
+    check("what the owner moved isn't ticked", !MakeRoom.ticked([moved], on: disk2, need: 40, lines: [], stage: "ask").contains(moved.id))
+    check("unless the owner put it on the list", MakeRoom.ticked([moved], on: disk2, need: 40, lines: [Made.line(1, of: moved, by: "you")], stage: "ask") == [moved.id])
+    check("one that stays never is", MakeRoom.ticked([stays, v10], on: disk2, need: 40, lines: [Made.line(1, of: stays)], stage: "auto") == [v10.id])
+    check("nor one of unknown size", MakeRoom.ticked([title("Unknown", size: nil), v10], on: disk2, need: 5, lines: [], stage: "ask") == [v10.id])
+    check("with choosing off nothing is ticked", MakeRoom.ticked([v30], on: disk2, need: 40, lines: [], stage: "off").isEmpty && MakeRoom.ticked([v30], on: disk2, need: 40, lines: [], stage: "paper").isEmpty)
 
     // The goal.
     check("the goal that would do", MakeRoom.raise(volume(size: 1000, free: 60), got: 0) == 94)
@@ -49,9 +76,9 @@ import Foundation
     check("a goal step is within 50 and 95", steps == [95, 50, 91])
 
     // Keeping the last one that could leave.
-    check("keeping the last visitor asks", MakeRoom.lastRoom(keeping: v30, all: [v30, stays], volumes: [over(by: 20)])! == (20, 0))
+    check("keeping the last visitor asks", MakeRoom.lastRoom(keeping: v30, all: [v30, stays], volumes: [over(by: 20)])! == ("/queue/Disk2", 20, 0))
     check("keeping one of several doesn't", MakeRoom.lastRoom(keeping: v10, all: [v10, v30], volumes: [over(by: 20)]) == nil)
-    check("what is left may be too little", MakeRoom.lastRoom(keeping: v30, all: [v30, v10], volumes: [over(by: 20)])! == (20, 10))
+    check("what is left may be too little", MakeRoom.lastRoom(keeping: v30, all: [v30, v10], volumes: [over(by: 20)])! == ("/queue/Disk2", 20, 10))
     check("a volume under its goal doesn't ask", MakeRoom.lastRoom(keeping: v30, all: [v30], volumes: [volume(size: 1000, free: 500)]) == nil)
     check("nor does one that stays anyway", MakeRoom.lastRoom(keeping: stays, all: [stays], volumes: [over(by: 20)]) == nil)
 
@@ -108,12 +135,16 @@ import Foundation
     check("ticked when the dialog opens", model.ticks(on: disk2) == [v10.id, v30.id] && model.ticks(on: volume(size: 1000, free: 500)).isEmpty, "\(model.ticks(on: disk2))")
 
     let ticked: Set<String> = [v30.id, stays.id]
-    check("what stays only counts once it is ticked", model.chosen(ticked, on: disk2).map(\.title) == ["Thirty", "Stays"])
+    check("what stays can't be ticked while enough is visiting", model.chosen(ticked, on: disk2).map(\.title) == ["Thirty"])
+    fake.volumes = [over(by: 60)]
+    await model.refresh([.room])
+    check("what stays only counts once it is ticked", model.chosen(ticked, on: over(by: 60)).map(\.title) == ["Thirty", "Stays"])
     fake.titles = [v10, stays]
     await model.refresh([.titles])
-    check("a ticked title that is gone isn't counted, and no other takes its place", model.chosen(ticked, on: disk2).map(\.title) == ["Stays"])
+    check("a ticked title that is gone isn't counted, and no other takes its place", model.chosen(ticked, on: over(by: 60)).map(\.title) == ["Stays"])
     fake.titles = [v30, v10, stays]
-    await model.refresh([.titles])
+    fake.volumes = [over(by: 20)]
+    await model.refresh([.titles, .room])
 
     // Keep, from any page.
     fake.forgetCalls()
@@ -147,6 +178,50 @@ import Foundation
     check("a dialog that was closed meanwhile stays closed", model.asking == nil && fake.calls.last == "keep Thirty true")
     closes.cancel()
 
+    // Make Room and Keep, once nothing can or has to leave.
+    model.asking = .room(over(by: 20))
+    await model.refresh([.room, .trash])
+    check("Make Room stays open while there is something to do", model.asking == .room(over(by: 20)))
+    fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
+    await model.refresh([.trash])
+    check("it closes when the Trash shuts", model.asking == nil)
+    fake.titles = [v30]
+    await model.refresh([.titles])
+    fake.forgetCalls()
+    model.asking = nil
+    await model.keep(v30)
+    check("then Keep doesn't ask about room either", model.asking == nil && fake.calls == ["keep Thirty true"])
+    fake.titles = [v30, v10, stays]
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    await model.refresh([.trash, .titles])
+    model.asking = .room(over(by: 20))
+    fake.volumes = [volume(size: 1000, free: 500)]
+    await model.refresh([.room])
+    check("and when nothing more has to leave", model.asking == nil)
+    fake.volumes = [over(by: 20)]
+    fake.trashNow = NasTrash(days: 30, off: "", items: [trashed("In", "in", bytes: 5)])
+    await model.refresh([.room, .trash])
+    fake.answers404 = ["trash"]
+    await model.refresh([.trash])
+    check("a Trash that is gone has no list and no buttons", model.trash == nil && model.leaving(disk2) == 0)
+    fake.answers404 = []
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    await model.refresh([.trash])
+    fake.weekNow = NasWeek(stage: "paper", leaving: [Made.line(1, of: v30, state: "agreed"), Made.line(2, of: v10, state: "agreed", by: "you")], asked: [])
+    await model.refresh([.week])
+    check("a yes counts only at a stage that lets it leave, or when the owner put it there", model.leaving(disk2) == 10)
+    let twoPlaces = split([25, 35])
+    let files = zip(halves, [Int64(25), 35]).map { NasFile(path: $0 + "/Two Halves.mkv", size: $1) }
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: twoPlaces, state: "agreed", files: files)], asked: [])
+    await model.refresh([.week])
+    check("a yes to files on two volumes makes room on both", model.leaving(disk2) == 25 && model.leaving(disk3) == 35, "\(model.leaving(disk2)) \(model.leaving(disk3))")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [NasTrashed(title: "Two Halves (2020)", from: halves[1], folder: nil, state: "moving", at: 1, until: nil, why: "", bytes: 35)])
+    await model.refresh([.trash])
+    check("and counts once where they are on their way already", model.leaving(disk2) == 25 && model.leaving(disk3) == 35, "\(model.leaving(disk2)) \(model.leaving(disk3))")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    fake.weekNow = NasWeek(stage: "ask", leaving: [], asked: [])
+    await model.refresh([.week, .trash])
+
     // From Make Room to the Trash's question.
     model.asking = .room(disk2)
     await model.askTrash([v10])
@@ -170,6 +245,15 @@ import Foundation
     fake.refuses = [:]
     await model.raise(disk2, to: 94)
     check("one that worked closes it", model.asking == nil)
+    model.asking = .room(disk2)
+    fake.loses = ["goal"]
+    await model.raise(disk2, to: 94)
+    check("one without an answer isn't clear yet", model.asking == .room(disk2) && model.said == .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether the goal changed."), model.said?.text ?? "nothing")
+    fake.volumes = [over(by: 20).with(goal: 89)]
+    await model.raise(disk2, to: 89)
+    check("until the NAS shows it", model.asking == nil && model.said == NasSaid(text: "The goal is 89% now.", undo: nil, stays: false, bad: false), model.said?.text ?? "nothing")
+    fake.loses = []
+    model.said = nil
 
     // The goal's steps.
     fake.volumes = [over(by: 20)]
@@ -187,11 +271,9 @@ import Foundation
     check("only the last click is sent", fake.calls == ["goal /queue/Disk2 92"])
     check("it stays while the NAS reads its library again", shown() == 92)
     fake.reading = false
-    fake.volumes = [volume(size: 1000, free: 80, goal: 92)]
-    await model.refresh([.room])
     fake.volumes = [volume(size: 1000, free: 80, goal: 88)]
     await model.refresh([.room])
-    check("and then the NAS's number counts again", shown() == 88)
+    check("and then the NAS's number counts, also when another Mac has changed it since", shown() == 88)
     fake.refuses["goal"] = "a goal is a whole number from 50 to 95"
     await goals!.step(model.volumes![0], -1)?.value
     check("a refused goal goes back to the NAS's", shown() == 88 && model.said == .no("The goal didn\u{2019}t change: a goal is a whole number from 50 to 95"))
@@ -215,11 +297,16 @@ import Foundation
     fake.forgetCalls()
     fake.trashAnswers = [.ask(confirm: "one", bytes: 43_000_000_000)]
     await model.askDelete(item)
-    check("Delete Now only asks", model.asking == .delete(item, .ask(confirm: "one", bytes: 43_000_000_000)) && fake.calls == ["trash now Example Movie (2020) #1"])
-    fake.trashAnswers = [.ask(confirm: "two", bytes: 9_000_000_000)]
+    check("no question that doesn't name its files", model.asking == nil && model.said == .no("Example Movie (2020) can\u{2019}t be deleted now: your NAS doesn\u{2019}t say which files that would be"),
+          model.said?.text ?? "nothing")
+    fake.forgetCalls()
+    fake.trashAnswers = [.delete(confirm: "one", bytes: 43_000_000_000)]
+    await model.askDelete(item)
+    check("Delete Now only asks", model.asking == .delete(item, .delete(confirm: "one", bytes: 43_000_000_000)) && fake.calls == ["trash now Example Movie (2020) #1"])
+    fake.trashAnswers = [.delete(confirm: "two", bytes: 9_000_000_000)]
     model.settles = .milliseconds(150)
     await model.sayYes()
-    check("files that changed are asked about again", model.asking == .delete(item, .ask(confirm: "two", bytes: 9_000_000_000)) && fake.calls.last == "trash now Example Movie (2020) #1 one")
+    check("files that changed are asked about again", model.asking == .delete(item, .delete(confirm: "two", bytes: 9_000_000_000), again: true) && fake.calls.last == "trash now Example Movie (2020) #1 one")
     let asked = fake.calls.count
     await model.sayYes()
     check("a second click right after the question changed agrees to nothing", fake.calls.count == asked && model.asking != nil)
@@ -241,6 +328,38 @@ import Foundation
     fake.refuses["trash now"] = "it is on its way back already"
     await model.askDelete(item)
     check("one that can't be deleted says why", model.asking == nil && model.said == .no("Example Movie (2020) can\u{2019}t be deleted now: it is on its way back already"))
+    fake.refuses = [:]
+    fake.fails = []
+    fake.holds = ["trash Example Movie (2020) #1"]
+    let late = Task { await model.askDelete(item) }
+    await fake.reached("trash Example Movie (2020) #1")
+    model.show(.library, in: AutomaticModel())
+    fake.letGo("trash Example Movie (2020) #1")
+    await late.value
+    check("a question that comes after the owner left the page doesn't open", model.asking == nil)
+    fake.loses = ["trash now Example Movie (2020) #1"]
+    await model.askDelete(item)
+    check("a question without an answer says that nothing was deleted", model.said == .no("The NAS didn\u{2019}t answer, so Example Movie (2020) isn\u{2019}t deleted."), model.said?.text ?? "nothing")
+    fake.loses = ["trash back"]
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item])
+    await model.refresh([.trash])
+    await model.putBack(item)
+    check("a Put Back without an answer is neither done nor refused", model.said == .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie (2020) is being put back."),
+          model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [trashed("Example Movie", "going back")])
+    await model.refresh([.trash])
+    check("until the Trash's list says so", model.said == NasSaid(text: "Example Movie (2020) is being put back.", undo: nil, stays: false, bad: false), model.said?.text ?? "nothing")
+    model.said = nil
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item])
+    await model.refresh([.trash])
+    await model.putBack(item)
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    fake.titles = [title("Example Movie")]
+    await model.refresh([.titles, .trash])
+    check("or the title is there again", model.said == NasSaid(text: "Example Movie (2020) is back.", undo: nil, stays: false, bad: false), model.said?.text ?? "nothing")
+    fake.loses = []
+    model.said = nil
+
     fake.forgetCalls()
     await model.putBack(trashed("Example Movie", "moving", folder: false))
     await model.askDelete(trashed("Example Movie", "moving", folder: false))
@@ -252,9 +371,12 @@ import Foundation
     func full(free: Int64, episodes: Int64?) -> String { say(NasWords.fullLine(volume(size: 24 * tera, free: free, episodes: episodes))) }
     check("how full it is", full(free: 1_440 * giga, episodes: 48 * giga) == "94% full, 1.4 TB free, 48 GB of it for new episodes")
     check("episodes that aren't counted, or none", full(free: 1_440 * giga, episodes: nil) == "94% full, 1.4 TB free" && full(free: 1_440 * giga, episodes: 0) == "94% full, 1.4 TB free")
-    check("episodes that don't fit", full(free: 30 * giga, episodes: 48 * giga) == "100% full, 30 GB free, and new episodes need 48 GB")
+    check("episodes that don't fit", full(free: 30 * giga, episodes: 48 * giga) == "99% full, 30 GB free, and new episodes need 48 GB")
+    check("full is when nothing is free", full(free: 0, episodes: 0) == "100% full, 0 GB free")
     check("a volume that says nothing", NasWords.fullLine(volume(size: 0, free: 0)) == "")
-    func goal(_ v: NasVolume, _ leaving: Int64) -> String { say(NasWords.goalText(v, leaving: leaving)) }
+    func goal(_ v: NasVolume, _ leaving: Int64) -> String { say(NasWords.goalText(v, leaving: leaving).text) }
+    check("over the goal needs the owner only while more has to leave", NasWords.goalText(over(by: 20), leaving: 19).needsOwner
+          && !NasWords.goalText(over(by: 20), leaving: 20).needsOwner && !NasWords.goalText(volume(size: 1000, free: 500), leaving: 0).needsOwner)
     check("over the goal, with something in the Trash", goal(volume(size: 1000 * giga, free: 60 * giga), 43 * giga) == "4 points over your goal, with 43 GB in the Trash")
     check("under it the Trash isn't mentioned", goal(volume(size: 1000 * giga, free: 500 * giga), 43 * giga) == "400 GB left before your goal"
           && goal(volume(size: 1000 * giga, free: 60 * giga), 0) == "4 points over your goal")
@@ -278,16 +400,22 @@ import Foundation
           && trash("deleting", why: "its volume is not there now").text == "Waiting: its volume is not there now")
     check("one that stopped is orange, with its reason", trash("stopped", why: "a file changed") == Mark(text: "Stopped: a file changed", needsOwner: true))
     check("so is one that never got there", trash("not moved", why: "it is playing now") == Mark(text: "It didn\u{2019}t go to the Trash: it is playing now", needsOwner: true))
-    func can(_ state: String, why: String = "", folder: Bool = true) -> [StorageButton] { StorageButton.levers(trashed("Example Movie", state, folder: folder, why: why)) }
+    func can(_ state: String, why: String = "", folder: Bool = true, lists: Bool = true) -> [StorageButton] { StorageButton.levers(trashed("Example Movie", state, folder: folder, why: why), lists: lists) }
+    check("without a list of the files there is no Delete Now", can("in", lists: false) == [.putBack] && can("stopped", lists: false) == [.putBack])
     check("what can be done in the Trash", can("in") == [.putBack, .deleteNow] && can("stopped") == [.putBack, .deleteNow])
     check("nothing on its way, or not in it", can("moving", folder: false).isEmpty && can("going back").isEmpty && can("not moved", folder: false).isEmpty && can("deleting").isEmpty)
     check("a deletion that waits can still be taken back", can("deleting", why: "its volume is not there now") == [.putBack])
     check("how much is in it", say(NasWords.trashNote([trashed("A", "in"), trashed("B", "stopped", bytes: 12 * giga), trashed("C", "not moved", folder: false)])) == "2 titles, 55 GB"
           && say(NasWords.trashNote([trashed("A", "in")])) == "1 title, 43 GB" && NasWords.trashNote([trashed("C", "not moved", folder: false)]) == "")
 
-    check("deleting for good", say(NasWords.deleteText(.ask(confirm: "one", bytes: 43 * giga))) == "That frees 43 GB now, and it can\u{2019}t be undone."
-          && say(NasWords.deleteText(NasQuestion(state: "ask", title: "", bytes: nil, warnings: nil, confirm: "one"))) == "It can\u{2019}t be undone."
+    check("deleting for good", say(NasWords.deleteText(.ask(confirm: "one", bytes: 43 * giga))) == "That frees 43 GB. Once these files are deleted, that can\u{2019}t be undone."
+          && say(NasWords.deleteText(NasQuestion(state: "ask", title: "", bytes: nil, warnings: nil, confirm: "one"))) == "Once these files are deleted, that can\u{2019}t be undone."
           && say(NasWords.deleteHeading(.ask(confirm: "one", bytes: 1))) == "Delete Example Movie (2020) for good?")
+    let two = NasQuestion.delete(confirm: "one", bytes: 44 * giga, files: ["Example Movie.mkv", "Subs/Example Movie.en.srt"])
+    check("every file, as it lies in its folder", NasWords.deleted(two.folders![0]).map(\.name) == ["Example Movie.mkv", "Subs/Example Movie.en.srt"]
+          && NasWords.deleted(two.folders![0]).map(\.size) == [22 * giga, 22 * giga], "\(NasWords.deleted(two.folders![0]))")
+    check("and where that is", say(NasWords.place(two.folders![0].folder)) == "Disk2/magnet-trash/Example Movie (2020) #1")
+    check("asked again, it says why", say(NasWords.deletedAgain) == "The files changed since you were asked.")
     check("keeping the last one", say(NasWords.keepText("Disk2", need: 40 * giga, left: 0))
           == "It takes 40 GB to reach your goal on Disk2, and nothing else is visiting there. Everything else stays, so it only leaves if you say so.")
     check("keeping one of the last", say(NasWords.keepText("Disk2", need: 40 * giga, left: 10 * giga))
@@ -311,6 +439,24 @@ import Foundation
     check("when it was last played", say(NasWords.played(title("Old", last: epoch("2025-03-02")), now: testNow, calendar: testCalendar)) == "Last played on March 2, 2025"
           && say(NasWords.played(title("Never"), now: testNow, calendar: testCalendar)) == "Never played")
     allTexts += [NasWords.staysNow, NasWords.longest, NasWords.showAll(12)]
+    check("large numbers can be read", NasWords.showAll(1234) == "Show All 1,234" && NasWords.trashNote((0..<1200).map { trashed("\($0)", "in", bytes: giga) }) == "1,200 titles, 1.2 TB")
+
+    // The page itself, when something is missing.
+    let bare = Fake(), first = NasModel { bare }
+    check("before the first answer nothing is wrong", first.missing([.titles, .room]) == nil)
+    bare.fails = ["room"]
+    await first.refresh([.titles, .room])
+    first.said = nil
+    check("a first read that failed says why, also after another page", first.missing([.titles, .room]) == "This page can\u{2019}t be read now: The NAS did not answer in time.", first.missing([.titles, .room]) ?? "nothing")
+    bare.fails = []
+    await first.refresh([.room])
+    check("until it is read", first.missing([.titles, .room]) == nil)
+    check("both parts are there, and so is the page", AutoPane.offered(first.has, without: first.without).contains(.storage))
+    let noRoom = NasModel { bare }
+    bare.answers404 = ["room"]
+    await noRoom.refresh([.titles, .room])
+    check("a NAS that can't say how full it is has no Storage", !AutoPane.offered(noRoom.has, without: noRoom.without).contains(.storage)
+          && noRoom.missing([.titles, .room]) == "This page can\u{2019}t be read now: your NAS doesn\u{2019}t have it yet", noRoom.missing([.titles, .room]) ?? "nothing")
     // The names of the page's parts, and what is said about an action that was refused.
     allTexts += ["Seedbox", "Trash", "Visiting", "Staying", "Goal 90%", "The goal didn\u{2019}t change: ", "Example Movie (2020) can\u{2019}t be put back: ",
                  "Example Movie (2020) can\u{2019}t be deleted now: "]

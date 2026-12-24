@@ -56,13 +56,30 @@ import SwiftUI
     await draw("ask-room-staying") { page(staying, seedbox) }
     let keep = await over(95 * giga) { model in await model.keep(model.notLeaving.first { !$0.stays && $0.keep == nil }!) }
     await draw("ask-keep") { page(keep, seedbox) }
-    fake.trashAnswers = [.ask(confirm: "one", bytes: 43 * giga, title: "Old Example (1998)")]
+    let bin = full.trash!.items[0].folder!
+    func question(_ files: [(String, Int64)]) -> NasQuestion {
+        let list = files.map { NasFile(path: "\(bin)/\($0.0)", size: $0.1) }, bytes = list.reduce(0) { $0 + $1.size }
+        return NasQuestion(state: "ask", title: "Old Example (1998)", bytes: bytes, warnings: [], confirm: "one", folders: [.init(folder: bin, bytes: bytes, list: list)])
+    }
+    let few = question([("Extras/Behind the Scenes of Old Example, the Long Version with Comments.mkv", 4 * giga), ("Old Example (1998).en.srt", 90_000), ("Old Example (1998).mkv", 39 * giga)])
+    fake.trashAnswers = [few]
     await full.askDelete(full.trash!.items[0])
     await draw("ask-delete") { page(full, seedbox) }
+    let many = question((1...24).map { ("Season 01/Old Example S01E\($0 < 10 ? "0" : "")\($0).mkv", 2 * giga) })
+    full.asking = .delete(full.trash!.items[0], many, again: true)
+    await draw("ask-delete-again") { page(full, seedbox) }
+
+    // The Trash is shut, and one goal is as high as it goes.
+    let (_, shut) = await stocked {
+        $0.volumes = [Made.disk("Disk2", size: tera, free: 20 * giga, goal: 95, movies: 600 * giga, shows: 250 * giga, visiting: 100 * giga, other: 30 * giga),
+                      Made.disk("Disk3", size: tera, free: 600 * giga, goal: 50, movies: 200 * giga, shows: 100 * giga, visiting: 60 * giga, other: 40 * giga)]
+        $0.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
+    }
+    await draw("storage-shut") { page(shut, seedbox) }
 }
 
 extension NasTitle {
     fileprivate func on(_ volume: String) -> NasTitle {
-        NasTitle(id: id, folders: folders, kind: kind, title: title, year: year, edition: edition, home: home, volume: volume, size: size, made: made, keep: keep, poster: poster, since: since, last: last)
+        NasTitle(id: id, folders: folders.map { $0.replacingOccurrences(of: self.volume + "/", with: volume + "/") }, kind: kind, title: title, year: year, edition: edition, home: home, volume: volume, size: size, made: made, keep: keep, poster: poster, since: since, last: last)
     }
 }

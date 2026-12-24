@@ -111,8 +111,14 @@ final class Fake: NasService {
     }
 
 
-    func setGoal(_ path: String, _ percent: Int) async throws { try change("goal \(path) \(percent)") }
-    func trash() async throws -> NasTrash { try read("trash"); return trashNow }
+    func setGoal(_ path: String, _ percent: Int) async throws {
+        try change("goal \(path) \(percent)")
+        try lose("goal \(path)")
+    }
+
+    func trash() async throws -> NasTrash { try read("trash"); return trashNow.lists == nil ? NasTrash(days: trashNow.days, off: trashNow.off, items: trashNow.items, lists: lists) : trashNow }
+    /// Whether its question about a deletion names the files.
+    var lists = true
 
     func trashDo(_ what: String, _ folder: String, confirm: String?) async throws -> NasQuestion {
         let name = (folder as NSString).lastPathComponent
@@ -121,6 +127,7 @@ final class Fake: NasService {
         await wait("trash \(name)")
         try lose(call)
         if !trashAnswers.isEmpty { return trashAnswers.removeFirst() }
+        if confirm == nil, what == "now" { return .delete(confirm: "one", bytes: 43_000_000_000, title: name) }
         return confirm == nil && what != "back" ? .ask(confirm: "one", bytes: 43_000_000_000, title: name)
             : NasQuestion(state: what == "in" ? "moving" : what == "now" ? "deleting" : "going back", title: name, bytes: nil,
                           warnings: nil, confirm: nil)
@@ -163,6 +170,13 @@ final class Fake: NasService {
 extension NasQuestion {
     static func ask(confirm: String, bytes: Int64, title: String = "Example Movie (2020)", warnings: [String] = []) -> NasQuestion {
         NasQuestion(state: "ask", title: title, bytes: bytes, warnings: warnings, confirm: confirm)
+    }
+
+    /// The question about a deletion, which names every file.
+    static func delete(confirm: String, bytes: Int64, title: String = "Example Movie (2020)", files: [String] = ["Example Movie.mkv"]) -> NasQuestion {
+        let folder = "/queue/Disk2/magnet-trash/\(title) #1"
+        return NasQuestion(state: "ask", title: title, bytes: bytes, warnings: [], confirm: confirm,
+                           folders: [.init(folder: folder, bytes: bytes, list: files.map { NasFile(path: "\(folder)/\($0)", size: bytes / Int64(files.count)) })])
     }
 }
 

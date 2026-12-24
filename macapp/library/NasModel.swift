@@ -34,6 +34,8 @@ final class NasModel: ObservableObject {
     @Published private(set) var writing: NasWriting?
     /// What this NAS can answer. A page that needs a part it doesn't have isn't shown.
     @Published private(set) var has: Set<NasPart> = []
+    /// What it said it doesn't have.
+    @Published private(set) var without: Set<NasPart> = []
 
     /// What an action came to. Where there is nothing of that kind to say: why a part couldn't be read.
     var said: NasSaid? {
@@ -75,8 +77,9 @@ final class NasModel: ObservableObject {
     private var sent: [String: String] = [:]
     /// An action whose answer got lost: what was said then, and what there is to say once a list shows that it happened.
     private var unclear: (said: NasSaid, happened: () -> NasSaid?)?
-    /// How often something was read, the newest answer of each part that was taken, and how often the Trash's question was asked.
-    private var looks = 0, taken: [NasPart: Int] = [:], questions = 0
+    /// How often something was read, the newest answer of each part that was taken, and how often a question about the Trash was asked for.
+    private var looks = 0, taken: [NasPart: Int] = [:]
+    var questions = 0
     /// How many questions the NAS is being asked now that will open a dialog.
     @Published var wondering = 0
     /// The dialogs that opened, the yeses that were given, and the last of those that Cancel stopped.
@@ -105,6 +108,15 @@ final class NasModel: ObservableObject {
         }
     }
 
+    /// Why a page that needs these parts can't be shown yet; nil while they are only being read.
+    func missing(_ parts: Set<NasPart>) -> String? {
+        for part in NasPart.allCases where parts.contains(part) && !has.contains(part) {
+            if without.contains(part) { return NasWords.unread("your NAS doesn\u{2019}t have it yet") }
+            if let why = told[part] { return NasWords.unread(why) }
+        }
+        return nil
+    }
+
     func title(in path: String) -> NasTitle? {
         titles?.first { $0.folders.contains { path == $0 || path.hasPrefix($0 + "/") } }
     }
@@ -131,6 +143,7 @@ final class NasModel: ObservableObject {
     /// Another page of the strip: what was open over the last one closes.
     func show(_ pane: AutoPane?, in automatic: AutomaticModel) {
         automatic.closeShow()
+        questions += 1
         (open, asking, said) = (nil, nil, nil)
         automatic.filesPane = pane
         if pane == .activity { Task { await automatic.loadActivity() } }
@@ -182,13 +195,18 @@ final class NasModel: ObservableObject {
             guard newest(part, look) else { return }
             take()
             if !has.contains(part) { has.insert(part) }
+            if without.contains(part) { without.remove(part) }
             (told[part], unread[part]) = (nil, nil)
             clearUp()
+            endRoom()
         } catch is CancellationError {
         } catch let error as AutoClientError where error.status == 404 {
             guard newest(part, look) else { return }
             has.remove(part)
+            without.insert(part)
+            if part == .trash { trash = nil }
             (told[part], unread[part]) = (nil, nil)
+            endRoom()
         } catch {
             guard newest(part, look), told[part] != error.localizedDescription else { return }
             told[part] = error.localizedDescription
@@ -238,7 +256,7 @@ final class NasModel: ObservableObject {
         if did != last.said { unclear = nil } else if let now = last.happened() { (did, unclear) = (now, nil) }
     }
 
-    private func isLost(_ error: Error) -> Bool { (error as? AutoClientError)?.status == nil }
+    func isLost(_ error: Error) -> Bool { (error as? AutoClientError)?.status == nil }
 
     /// "The goal didn't change: ...". Without an answer that isn't certain.
     func why(_ no: String, _ error: Error) -> String { "\(no)\(isLost(error) ? ", as far as Magnet knows" : ""): \(error.localizedDescription)" }
@@ -280,14 +298,16 @@ final class NasModel: ObservableObject {
         return new
     }
 
-    /// One change, and then the parts it touched again. `no`: what didn't happen, said when it is refused.
+    /// One change, and then the parts it touched again. `no`: what didn't happen, said when it is refused. `open`: what isn't clear
+    /// when the answer gets lost, and what there is to say once a list shows that it happened. False when it didn't, as far as is known.
     @discardableResult
-    func change(_ parts: Set<NasPart>, no: String, _ call: (NasService) async throws -> Void) async -> Bool {
+    func change(_ parts: Set<NasPart>, no: String, open: (what: String, happened: () -> NasSaid?)? = nil, _ call: (NasService) async throws -> Void) async -> Bool {
         guard let service = service() else { return false }
         do { try await call(service) } catch {
-            said = .no(why(no, error))
-            if isLost(error) { await refresh(parts) }
-            return false
+            let lost = isLost(error), left = lost ? open.map { leaveOpen($0.what, $0.happened) } : nil
+            said = left ?? .no(why(no, error))
+            if lost { await refresh(parts) }
+            return left != nil && did?.bad == false
         }
         await refresh(parts)
         return true
@@ -353,8 +373,8 @@ final class NasModel: ObservableObject {
                 not.append("\(t.title) can\u{2019}t leave: \(error.localizedDescription)")
             }
         }
-        if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
-        if !plan.titles.isEmpty, mine == questions, asking == from { asking = .trash(plan) }
+        plan.not = not
+        if !plan.titles.isEmpty, mine == questions, asking == from { asking = .trash(plan) } else if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
     }
 
     /// The owner's yes to exactly what the open dialog shows. Whatever changed since is asked again.
@@ -390,10 +410,10 @@ final class NasModel: ObservableObject {
                 }
             } else if !going.isEmpty { said = left(going) }
             await refresh(has.intersection([.titles, .room, .week, .trash, .departed]))
-        case .delete(let item, let question):
+        case .delete(let item, let question, _):
             do {
                 let got = try await service.trashDo("now", item.folder ?? "", confirm: question.confirm)
-                finish(asked, got.state == "ask" ? .delete(item, got) : nil)
+                finish(asked, got.state == "ask" ? deletion(item, got, again: true) : nil)
             } catch where isLost(error) {
                 finish(asked, nil)
                 said = leaveOpen("\(item.title) was deleted") {
@@ -430,11 +450,12 @@ final class NasModel: ObservableObject {
 }
 
 extension AutoPane {
-    /// The pages this NAS can fill: without its list of titles there are only today's.
-    static func offered(_ has: Set<NasPart>) -> [AutoPane] {
+    /// The pages this NAS can fill: without its list of titles there are only today's. `without`: what it said it doesn't have.
+    static func offered(_ has: Set<NasPart>, without: Set<NasPart> = []) -> [AutoPane] {
         allCases.filter { pane in
             switch pane {
-            case .library, .storage: return has.contains(.titles)
+            case .library: return has.contains(.titles)
+            case .storage: return has.contains(.titles) && !without.contains(.room)
             case .departures: return has.isSuperset(of: [.titles, .week])
             case .activity, .following: return true
             }
