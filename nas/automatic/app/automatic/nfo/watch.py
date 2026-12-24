@@ -259,14 +259,15 @@ class NfoHooks:
 
     @_guarded(int)
     def process(self, relay_path, reason):
-        """Describe these files again (W2's watcher and backfill, or by hand)."""
+        """Describe these files again (W2's watcher and backfill, or by hand). By hand that is each time it is asked,
+        unless it still waits, and the links stay as they are."""
         n = 0
         for f, size, mtime in self.videos(relay_path):
             where = self._where(f)
             if where:
                 row = (queue.again(where[0], f, size, mtime, loose=where[1]) if reason == "again"
                        else queue.process(where[0], f, reason, size, mtime, loose=where[1]))
-                n += int(bool(self.store.nfo_enqueue(*row)))
+                n += int(bool(self.store.nfo_enqueue(*row, over=reason == queue.MANUAL)))
         return n
 
 

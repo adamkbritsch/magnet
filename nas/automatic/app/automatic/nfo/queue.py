@@ -69,6 +69,7 @@ def again(target, path, size=0, mtime=0, loose=False):
 
 
 NAME = "name"
+MANUAL = "manual"   # the owner has a title done over: described again, its links left as they are
 
 
 def name(target, path, stamp):
@@ -77,11 +78,12 @@ def name(target, path, stamp):
     return target, "process", key, _body(False, path=path, reason=NAME)
 
 
-def refresh(target, path, size=0, mtime=0):
+def refresh(target, path, size=0, mtime=0, by_hand=False):
     """A file written from its name alone that Plex's index now lists: once more, with its streams.
-    Its own key, so the file's first row (written) does not swallow it, and it comes once."""
+    Its own key, so the file's first row (written) does not swallow it, and it comes once. by_hand: it ends a
+    job of the owner's."""
     return target, "process", "plex:" + file_key(_rel(target, path), size, mtime), \
-        _body(False, path=path, reason="plex-listed", size=size, mtime=mtime)
+        _body(False, path=path, reason=MANUAL if by_hand else "plex-listed", size=size, mtime=mtime)
 
 
 def reread(target, nfo_path, size=0, mtime=0):

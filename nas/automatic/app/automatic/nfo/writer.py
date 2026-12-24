@@ -56,7 +56,7 @@ YEARS_APART = 1              # Plex's, Sonarr's and a folder's year for one show
 LOOKUP_COST = 5                # the requests one Plex lookup may take; one for a file the index has
 QUIET_KINDS = ("episodes", "mark")      # rows that wait while someone watches on Plex, as the backlog does
 BACKLOG_REASONS = ("sweep", "backfill", "plex-listed", "again")    # process rows that wait while someone watches on Plex
-NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind}}: entries written from the name alone
+NAME_ONLY_KEY = "nfo.name_only"     # {relay file: {target, kind[, by_hand]}}: entries written from the name alone
 NAME_ONLY_EVERY_S = 3600            # how often Plex's index is asked about them (it is cached an hour)
 
 
@@ -707,9 +707,9 @@ class NfoWriter:
                 continue                        # moved or removed: those rows describe it again
             try:
                 if listed(path, e.get("kind", "movie")):
-                    st = os.stat(disk)
-                    self.store.nfo_enqueue(*queue.refresh(e["target"], path, size=st.st_size,
-                                                          mtime=int(st.st_mtime)))
+                    st, by_hand = os.stat(disk), bool(e.get("by_hand"))
+                    self.store.nfo_enqueue(*queue.refresh(e["target"], path, size=st.st_size, mtime=int(st.st_mtime),
+                                                          by_hand=by_hand), over=by_hand)
                     continue
             except Exception as ex:
                 self.log(f"nfo: Plex index for {path} failed: {ex}")
@@ -717,10 +717,12 @@ class NfoWriter:
         if kept != waiting:
             self.store.put(NAME_ONLY_KEY, kept)
 
-    def _note_name_only(self, path, o, name_only):
+    def _note_name_only(self, path, o, name_only, by_hand=False):
         waiting = self.store.get(NAME_ONLY_KEY, {}) or {}
+        if name_only and by_hand and path in waiting:
+            return                              # its arrival's own second look is still to come
         if name_only:
-            waiting[path] = {"target": o.target, "kind": o.kind}
+            waiting[path] = {"target": o.target, "kind": o.kind, **({"by_hand": True} if by_hand else {})}
         elif path in waiting:
             del waiting[path]
         else:
@@ -966,7 +968,8 @@ class NfoWriter:
             return                              # a film's sample or extra: not one of its versions
         folder = _base(_dir(path))
         body = row["body"]
-        infohash = (body.get("infohash") or self._expected(path) or "").lower()
+        by_hand = body.get("reason") == queue.MANUAL        # a title done over: its links stay as they are
+        infohash = "" if by_hand else (body.get("infohash") or self._expected(path) or "").lower()
         if infohash:
             # The magnet is recorded now: it must not wait on Plex, and the seedbox copy may go.
             self._original_link(o, infohash, body, None, now)
@@ -995,13 +998,16 @@ class NfoWriter:
                         o.split = streams.folders       # Plex keeps it elsewhere too (A23's guard)
             else:
                 self.store.event("nfo_no_plex", infohash, path)
-            self._note_name_only(path, o, not plex_used)
+            self._note_name_only(path, o, not plex_used, by_hand)
         d = describe(_base(path), folder, streams, "show" if is_show else "movie",
                      release_name=body.get("release") or None)
         st = os.stat(disk)
         quality = _quality_from(d, plex_used and _used_streams(d), streams)
         made = MadeFrom(release=d.made_from[0], by=d.made_from[1]) if d.made_from else None
         doc = o.doc
+        if by_hand:     # a record named its source, which no description can: without it no link fits, and one is looked for
+            made = next((e.made_from for e in _all_entries(doc) if (e.file, e.size) == (rel, st.st_size)
+                         and e.made_from and e.made_from.release), made)
         if is_show:
             entry = Episode(key="", on_nas=True, file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime),
                             quality=quality, release=d.release_name, made_from=made)
