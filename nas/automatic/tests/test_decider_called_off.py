@@ -413,6 +413,64 @@ class RightBeforeItBegins(WhileItWaits.__bases__[0]):
                 self.assertEqual((begun, {j["state"] for j in self.mover._jobs}), ([], {"refused"}))
                 self.assertEqual((self.row()["state"], self.row()["said"]), ("off", "its files are other ones now"))
 
+    def begun(self):
+        """The folders the mover begins to take to the Trash once the stream is over."""
+        begun = []
+        with mock.patch.multiple(self.mover, _find=lambda job: None, _work=begun.append):
+            self.begins()
+        return [job["src"] for job in begun if job["to"] == "trash"]
+
+    def one_refused(self, changed="tv-automated"):
+        """A file comes into one of two folders while the stream goes on. The mover refuses that one, and the Trash hears of it first."""
+        self.setUp()
+        self.two_folders()
+        self.minute()
+        self.put(f"{changed}/{SHOW}/late.mkv")
+        self.now += 60
+        self.mover.tick()
+        self.trash.tick()
+        self.assertEqual(sorted(self.items()), ["moving", "not moved"])
+
+    def test_one_of_two_folders_refused_while_the_stream_goes_on(self):
+        for changed in ("tv-automated", "kids-automated"):
+            for looks in (True, False):
+                with self.subTest(changed, looks=looks):
+                    self.one_refused(changed)
+                    if looks:
+                        self.week.tick()
+                    self.assertEqual((self.begun(), self.items(), self.row()["state"]), ([], [], "off"))
+                    self.assertEqual(self.row()["said"], "one of its folders can't go: late.mkv is not as it was when it was put in the Trash")
+
+    def test_one_of_two_folders_refused_for_something_else(self):
+        self.two_folders()
+        self.minute()
+        os.makedirs(self.paths.to_disk(self.mover._jobs[0]["dest"]))
+        self.assertEqual((self.begun(), self.row()["state"]), ([], "off"))
+        self.assertIn("one of its folders can't go: ", self.row()["said"])
+
+    def test_the_levers_when_one_of_two_folders_was_refused(self):
+        for what, do in (("no", lambda: self.week.off(self.row()["id"])), ("take back", lambda: self.week.take_back(self.row()["id"])),
+                         ("keep", lambda: self.keeping.act({"folder": self.home, "keep": True})), ("stop", lambda: self.trash.stop(self.home.replace("tv-", "kids-")))):
+            with self.subTest(what):
+                self.one_refused()
+                do()
+                self.assertEqual((self.begun(), self.items()), ([], []))
+
+    def test_one_folder_gone_and_the_other_refused(self):
+        """What has gone is in the Trash, and what didn't go is told: nothing is taken back then."""
+        self.two_folders()
+        self.minute()
+        self.watching, ask = False, self.trash.ask_again
+
+        def comes(folder):
+            if folder != self.home:
+                self.put(f"kids-automated/{SHOW}/late.mkv")
+            return ask(folder)
+        with mock.patch.object(self.trash, "ask_again", comes):
+            self.mover.tick()
+        self.minute()
+        self.assertEqual((sorted(self.items()), self.there(self.home)), (["in", "not moved"], False))
+
     def test_a_yes_to_two_folders_taken_back_holds_up_nothing_else(self):
         self.two_folders()
         other = self.mover.enqueue(self.film, to="automated")["id"]
@@ -452,6 +510,29 @@ class RightBeforeItBegins(WhileItWaits.__bases__[0]):
                     t.join(20)
                 self.assertEqual(([t.is_alive() for t in two], failed), ([False, False], []), "they wait for each other for ever")
                 self.assertEqual((self.job()["state"], self.job()["error"], self.there(self.home)), ("refused", "it was taken back", True))
+
+
+class NobodyTold(Base):
+    def test_it_went_and_the_move_was_never_written_down(self):
+        """The Trash asks for it once more, and the mover refuses: there is no such folder. It is in the Trash all the same."""
+        self.listed()
+        self.watching, put, fails = True, self.store.put, [OSError("disk full")]
+
+        def full(key, value):
+            if key == "library.moves" and fails and value and value[-1]["to"] == "trash":
+                raise fails.pop()
+            return put(key, value)
+        with mock.patch.object(self.store, "put", full):
+            self.week.yes(self.row()["id"], self.row()["files"])
+        self.assertIsNone(self.trash.items()[0]["move"])
+        self.watching = False
+        self.mover.tick()
+        self.assertFalse(self.there(self.home))
+        self.trash.tick()
+        self.week.tick()
+        for _ in range(2):
+            self.minute()
+        self.assertEqual((self.items(), self.row()["state"]), (["in"], "gone"))
 
 
 class SwitchedOff(WhileItWaits.__bases__[0]):
