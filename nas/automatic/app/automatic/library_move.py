@@ -43,7 +43,7 @@ from .sorter import RelayError, _is_automated_folder
 
 HOLDER = "automatic-mover"
 JOBS_KEY, ID_KEY = "library.moves", "library.move_id"
-KEPT = 200                      # finished moves remembered: a name can be taken back for as long
+KEPT = 200                      # finished moves remembered, the last to end: a name can be taken back for as long
 STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "pictures", "sonarr",
          "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
@@ -63,6 +63,7 @@ POLL_S = (5, 10, 20, 30)
 WAIT_S = 60                     # between looks while a move waits, and between tries of a step
 TRIES = 30
 HOLD_ALARM_S = 4 * 3600
+UNFINISHED = "a library move of it is not finished"
 ALARM_KEY = "autoempty-holds"
 AWAY = (OSError, ValueError, http.client.HTTPException, SonarrError, RelayError)   # a service not answering
 
@@ -185,19 +186,22 @@ class LibraryMove:
             same = next((j for j in self._jobs if (j["src"], j["to"], j.get("name")) == (src, to, name)
                          and j["state"] in ("queued", "running")), None)
             if same:
+                if str(by) not in (same["by"], *same.get("also", ())):
+                    same["also"] = [*same.get("also", ()), str(by)]     # who follows it too: drop() asks
+                    self._save()
                 return {"id": same["id"]}
             jid = int(self.store.get(ID_KEY, 1) or 1)
             self.store.put(ID_KEY, jid + 1)
             job = {"id": jid, "state": "queued", "step": "check", "src": src, "dest": None, "to": to, "name": name,
                    "by": str(by), "kind": None, "note": None, "error": None, "warnings": [], "tries": 0,
                    "at": self.clock(), **more}
-            self._jobs.append(job)
-            try:
+            try:                                    # any other error is the caller's, and nothing is queued
                 job["kind"], job["dest"] = (_film(roots, src) if to == "files" else self._home(roots, job) if to == "back"
                                             else destination(roots, src, to, name))
                 self._still_possible(job)
             except Refused as e:
                 self._end(job, "refused", str(e))
+            self._jobs.append(job)
             self._save()
         self._wake.set()
         return {"id": jid}
@@ -214,11 +218,23 @@ class LibraryMove:
             return "its folder can't be read now"
         return self.busy([src, dest])
 
-    def busy(self, paths):
-        """Why a move not yet ended has a hand in one of these, or "" (the .nfo writer and the organizer ask)."""
+    def busy(self, paths, but=None):
+        """Why a move not yet ended has a hand in one of these, or "" (the .nfo writer and the organizer ask). but: the id of
+        one that doesn't count."""
         with self._lock:
-            mine = {p for j in self._jobs if j["state"] in ("queued", "running") for p in (j["src"], j["dest"])}
-        return "a library move of it is not finished" if overlap(mine, paths) else ""
+            mine = {p for j in self._jobs if j["state"] in ("queued", "running") and j["id"] != but for p in (j["src"], j["dest"])}
+        return UNFINISHED if overlap(mine, paths) else ""
+
+    def trashed(self, paths):
+        """Why the title with one of these folders can't be kept: it is on its way to the Trash, in it, or on its way home; or ""."""
+        with self._lock:
+            job = next((j for j in reversed(self._jobs) if j["to"] in WAYS and j["state"] in ("queued", "running", "moved")
+                        and overlap((j["src"], j["dest"]), paths)), None)
+        if job and job["state"] != "moved":
+            return ("it is on its way to the Trash: once it is there, use Put Back" if job["to"] == "trash" else
+                    "it is on its way back from the Trash: ask again once it is home")
+        there = job and job["to"] == "trash" and os.path.isdir(self._disk(job["dest"])) and not os.path.isdir(self._disk(job["src"]))
+        return "it is in the Trash: use Put Back there" if there else ""
 
     def view(self, jid):
         with self._lock:
@@ -227,22 +243,28 @@ class LibraryMove:
 
     def of(self, what):
         """The newest move between a library folder and its automated twin with this id, or with this folder at one of its
-        ends: view() with who asked for it, `to`, and where the title is now, `at`: "" when that can't be seen. Or None."""
+        ends: view() with who asked for it first, `to`, and where the title is now, `at`: "" when that can't be seen. Or None.
+        Where it never went, or came back from, a folder of that name is another title's."""
         with self._lock:
             job = max((j for j in self._jobs if j["to"] in TWINS and what in (j["id"], j["src"], j["dest"])),
                       key=lambda j: (j["state"] != "refused", j["id"]), default=None)
             if not job:
                 return None
             got = {**self.view(job["id"]), "to": job["to"], "by": job["by"]}
-        ends = (job["src"], job["dest"]) if got["state"] in ("queued", "refused") else (job["dest"], job["src"])
-        ends = [f for f in (what, *ends) if f in ends and f]    # a folder that is there says it itself
+            went = job["step"] not in ("check", *BEFORE, "unwind") or job.get("stuck")
+        src, dest = job["src"], job["dest"]
+        ends = (dest, src) if went else (src, dest) if got["state"] == "running" else (src,)
+        ends = [f for f in (what, *ends) if f in (src, dest) and f]     # a folder that is there says it itself
         return {**got, "at": next((f for f in ends if os.path.isdir(self._disk(f))), "")}
 
-    def drop(self, jid):
+    def drop(self, jid, by=None):
         """Takes back a move between a library folder and its automated twin that has not begun, or was put back to wait:
-        it never runs. False for one that has begun or ended, and for the Trash's, which it follows itself."""
+        it never runs. False for one that has begun or ended, and for the Trash's, which it follows itself. by: only when
+        nobody but these asked for it."""
         with self._lock:
             job = next((j for j in self._jobs if j["id"] == jid and j["state"] == "queued" and j["to"] in TWINS), None)
+            if job and by is not None and not {job["by"], *job.get("also", ())} <= set(by):
+                return False
             if job:
                 self.forget(jid)                    # the journal, when it had begun before
                 job["warnings"] = []
@@ -346,12 +368,12 @@ class LibraryMove:
     def _save(self):
         with self._lock:
             done = [j for j in self._jobs if j["state"] not in ("queued", "running")]
-            for j in done[:-KEPT]:
+            for j in sorted(done, key=lambda j: j.get("ended", 0))[:-KEPT]:     # one from before doesn't say when
                 self._jobs.remove(j)
             self.store.put(JOBS_KEY, self._jobs)
 
     def _end(self, job, state, error=None, note=None):
-        job.update(state=state, error=error, note=note)
+        job.update(state=state, error=error, note=note, ended=self.clock())
         job.pop("files", None)
         name = os.path.basename(job["dest"] or "" if job["to"] == "back" else job["src"]) or job["src"]
         said, files = error or note or "", job["to"] == "files"
@@ -943,7 +965,7 @@ class LibraryMove:
             stuck = ("it could not be put back, because a folder of that name is in the old place again"
                      if os.path.lexists(dest) else "")
         if stuck:
-            job["keep_hold"] = job["keep_copies"] = True
+            job["keep_hold"] = job["keep_copies"] = job["stuck"] = True
             job["why"] += f"; {stuck}"
             job.update(step="unwind", then="failed")
             return

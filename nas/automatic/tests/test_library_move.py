@@ -6,13 +6,14 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import types
 import unittest
 import unittest.mock
 import urllib.error
 import urllib.parse
 
-from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, Refused, Wait, in_flight
+from automatic.library_move import HOLD_ALARM_S, HOLDER, KEPT, TRIES, Halt, LibraryMove, Refused, Wait, in_flight
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.rename import Renamer
 from automatic.nfo.visionary import Visionary
@@ -400,6 +401,14 @@ class Refusals(Base):
         self.plex.items["13"]["show"] = "99"
         self.assertEqual(self.move()["state"], "refused")
         self.assertUntouched()
+
+    def test_when_its_folder_cannot_be_read_nothing_is_queued(self):
+        """The caller hears of an error, so nothing may begin later that he knows nothing of."""
+        with unittest.mock.patch("automatic.library_move._listing", side_effect=FileNotFoundError(2, "gone")):
+            with self.assertRaises(FileNotFoundError):
+                self.mover.enqueue(self.src, "viewer")
+        self.assertEqual((self.mover.of(self.src), self.mover.busy([self.src])), (None, ""))
+        self.assertEqual(self.move()["state"], "moved")
 
     def test_the_same_folder_asked_twice_is_one_move(self):
         self.watching = True
@@ -1649,6 +1658,77 @@ class TakenBack(Base):
         self.assertFalse(self.mover.drop(jid))
         self.assertEqual(self.mover.view(jid)["state"], "queued")
 
+    def test_one_that_somebody_else_asked_for_too_is_not_taken_back_by_one_of_them(self):
+        """enqueue() gives everybody who asks the move that waits already, and each of them follows it."""
+        ours = ("viewer", "decider")
+        jid = self.ask()
+        self.assertEqual([self.mover.enqueue(self.src, by)["id"] for by in ("decider", "viewer", "decider")], [jid] * 3)
+        self.assertEqual(self.mover.enqueue(self.src, "visionary")["id"], jid)
+        self.make()                                 # a restart
+        self.assertFalse(self.mover.drop(jid, by=ours))
+        self.assertEqual(self.mover.view(jid)["state"], "queued")
+        self.watching = False
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+        self.setUp()
+        jid = self.mover.enqueue(self.src, "visionary")["id"]
+        self.ask()
+        self.assertFalse(self.mover.drop(jid, by=ours), "whoever was first")
+        self.setUp()
+        jid = self.ask()
+        self.mover.enqueue(self.src, "decider")
+        self.assertTrue(self.mover.drop(jid, by=ours))
+        self.assertDropped(jid)
+
+    def test_the_worker_never_begins_one_that_is_being_dropped(self):
+        jid, real = self.ask(), self.mover.forget
+        self.watching = False
+        worker = threading.Thread(target=self.mover.tick)
+
+        def meanwhile(job):
+            worker.start()
+            worker.join(.3)
+            self.assertTrue(worker.is_alive(), "it has to wait")
+            real(job)
+        self.mover.forget = meanwhile
+        self.assertTrue(self.mover.drop(jid))
+        worker.join(10)
+        self.assertDropped(jid)
+
+    def test_what_else_has_a_hand_in_its_folder(self):
+        jid = self.ask()
+        self.assertEqual((self.mover.busy([self.src]), self.mover.busy([self.src], but=jid)), ("a library move of it is not finished", ""))
+        self.mover.enqueue(self.src, "test", name="Example Show Superfan (2016)")
+        self.assertEqual(self.mover.busy([self.src], but=jid), "a library move of it is not finished")
+
+
+class Remembered(Base):
+    """The last fifty that ended, and every one that hasn't."""
+
+    def others(self, n):
+        for i in range(n):
+            self.mover.enqueue(f"{Q}/Movies/None {i}", "test", to="automated")
+
+    def test_one_that_waited_long_is_not_forgotten_when_it_ends(self):
+        self.watching = True
+        jid = self.mover.enqueue(self.src, "viewer")["id"]
+        self.others(KEPT + 5)
+        self.watching = False
+        self.assertEqual(self.go_on(jid)["state"], "moved")
+        self.make()
+        self.assertEqual(self.mover.of(self.src)["id"], jid)
+        self.now += 1
+        self.others(KEPT - 1)
+        self.assertEqual(self.mover.view(jid)["state"], "moved")
+        self.others(1)
+        self.assertIsNone(self.mover.view(jid), "fifty have ended since")
+
+    def test_those_from_before_are_the_first_to_be_forgotten(self):
+        self.others(KEPT)
+        self.store.update("library.moves", lambda jobs: [{k: v for k, v in j.items() if k != "ended"} for j in jobs])
+        self.make()
+        self.others(1)
+        self.assertEqual([j["id"] for j in self.store.get("library.moves")], list(range(2, KEPT + 2)))
+
 
 class WhereItIs(Base):
     def of(self, what):
@@ -1689,6 +1769,51 @@ class WhereItIs(Base):
                 self.assertEqual((self.of(jid)[0], self.of(jid)[3]), ("failed" if scans else "rolled_back", at))
         shutil.rmtree(self.paths.to_disk(self.src))
         self.assertEqual(self.of(jid)[3], "", "nobody can see it now")
+
+    def test_another_title_where_it_would_have_gone_is_not_this_one(self):
+        """Two films can have one folder name. One that was refused, or never got as far as the rename, lies where it lay; one that was
+        put back lies there again."""
+        def refused():
+            self.put(f"TV-Shows/{SHOW}/other.mkv")
+            return self.mover.enqueue(self.src, "viewer")["id"]
+
+        def halted():
+            self.mover._last_look = lambda job: self.put(f"TV-Shows/{SHOW}/other.mkv") and self.fail_with(Halt("a folder of that name is there"))
+            return self.go_on(self.mover.enqueue(self.src, "viewer")["id"])["id"]
+
+        def rolled_back():
+            self.plex.scans = False
+            jid = self.go_on(self.mover.enqueue(self.src, "viewer")["id"])["id"]
+            self.put(f"TV-Shows/{SHOW}/other.mkv")
+            return jid
+        for how, state in ((refused, "refused"), (halted, "failed"), (rolled_back, "rolled_back")):
+            with self.subTest(state):
+                self.setUp()
+                jid = how()
+                self.assertEqual((self.of(jid)[0], self.of(jid)[3]), (state, self.src))
+                shutil.rmtree(self.paths.to_disk(self.src))
+                self.assertEqual(self.of(jid)[3], "", "it never lay in the other one")
+
+    def fail_with(self, e):
+        raise e
+
+    def test_one_that_could_not_be_put_back_lies_where_it_went(self):
+        self.plex.scans = False
+        real = self.mover._rollback
+        self.mover._rollback = lambda job: self.put(f"tv-automated/{SHOW}/other.mkv") and real(job)
+        jid = self.go_on(self.mover.enqueue(self.src, "viewer")["id"])["id"]
+        self.assertEqual((self.of(jid)[0], self.of(jid)[3]), ("failed", self.dest))
+
+    def test_while_it_runs(self):
+        seen = []
+        for step in ("_quiet", "_rename", "_verify", "_finish"):
+            def look(job, real=getattr(self.mover, step)):
+                seen.append(self.of(job["id"])[3])
+                real(job)
+                seen.append(self.of(job["id"])[3])
+            setattr(self.mover, step, look)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(seen, [self.src] * 3 + [self.dest] * 5)
 
 
 class Upscales(Base):
