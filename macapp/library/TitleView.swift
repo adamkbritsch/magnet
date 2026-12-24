@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// The page that is open for a title, on the NAS or gone from it.
+struct OpenTitle: View {
+    let model: NasModel
+    let automatic: AutomaticModel
+    let open: NasOpen
+
+    var body: some View {
+        if let gone = open.gone { GoneView(model: model, open: open, gone: gone) } else { TitleView(model: model, automatic: automatic, open: open) }
+    }
+}
+
 /// One title's page, over the page it was opened from.
 struct TitleView: View {
     @ObservedObject var model: NasModel
@@ -128,6 +139,7 @@ private struct TitleHead: View {
             Spacer(minLength: 0)
             PlainPart(rule: nil).frame(width: 84, height: 84)
         }
+        .fixedSize(horizontal: false, vertical: true)       // the picture keeps its width where the page is as tall as the window
         .padding(.bottom, 28)
     }
 }
@@ -136,9 +148,14 @@ private struct TitleHead: View {
 struct GoneView: View {
     @ObservedObject var model: NasModel
     let open: NasOpen
+    /// As it was in the list when its page was opened.
     let gone: NasGone
 
+    /// As the list has it now: the NAS may know more about it since.
+    private var listed: NasGone? { model.gone.first { NasWords.id($0) == open.id } }
+
     var body: some View {
+        let gone = listed ?? gone
         NasPageFrame(fills: true) {
             BackLink(title: open.back, escape: model.asking == nil) { model.open = nil }.padding(.bottom, 20)
             TitleHead(title: nil, name: gone.title, about: NasWords.about(gone), lead: NasWords.offloaded(gone))
@@ -148,7 +165,7 @@ struct GoneView: View {
             } actions: {}
             PlainPart(rule: Ink.soft).frame(minHeight: 160, maxHeight: .infinity)
         }
-        .onChange(of: model.gone.contains(gone)) { _, there in
+        .onChange(of: listed != nil) { _, there in
             if !there, model.open == open { model.open = nil }
         }
     }

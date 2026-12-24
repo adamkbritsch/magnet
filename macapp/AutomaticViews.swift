@@ -94,9 +94,7 @@ struct FilesAutoCover: View {
                     layer(under: nas.open != nil || model.openShowID != nil) { page(pane) }
                 }
                 if let open = nas.open {
-                    layer(under: model.openShowID != nil) {
-                        if let gone = open.gone { GoneView(model: nas, open: open, gone: gone).id(open.id) } else { TitleView(model: nas, automatic: model, open: open).id(open.id) }
-                    }
+                    layer(under: model.openShowID != nil) { OpenTitle(model: nas, automatic: model, open: open).id(open.id) }
                 }
                 if model.filesPane != nil || nas.open != nil, let id = model.openShowID {
                     layer(under: false) { AutoShowPage(model: model, showID: id, back: back, toActivity: toActivity) }
