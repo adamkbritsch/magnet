@@ -20,8 +20,9 @@ from .nfo.release import is_visionary_master
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import attention_clear, attention_post
 
-ITEMS_KEY, ID_KEY = "trash.items", "trash.id"
+ITEMS_KEY, ID_KEY, DEPARTED_KEY = "trash.items", "trash.id", "trash.departed"
 DAYS, DAY = 30, 86400
+DEPARTED = 500                  # titles that have left, as many as are remembered
 TOLD_S = 2 * DAY                # how long a move into it that didn't work is shown
 EVERY_S = 60
 OWN_UPSCALE = "This is your own upscale. Once it's deleted, it has to be made again."
@@ -63,8 +64,14 @@ class Trash:
             items = [_seen(i) for i in self._items]
         return {"days": DAYS, "off": self._shown_in_plex(sorted({trash_of(r) for r in self._roots()})), "items": items}
 
-    def put_in(self, folder, confirm=None):
-        """Without his yes to exactly this: what he is asked. With it: the moves begin."""
+    def departed(self):
+        """What has left through it, the newest first, also what it has deleted since."""
+        return {"titles": [{k: e[k] for k in ("title", "year", "kind", "at", "by", "why")}
+                           for e in reversed(self.store.get(DEPARTED_KEY) or [])]}
+
+    def put_in(self, folder, confirm=None, by="you", why=""):
+        """Without his yes to exactly this: what he is asked. With it: the moves begin. by: "you", or "week" for one that
+        leaves by itself. why: in words, "" when he only said so."""
         kind = next((k for k in (self.roots().tv, self.roots().movies) if os.path.dirname(folder) in k), None)
         name = os.path.basename(folder)
         if not kind or name in ("", ".", ".."):
@@ -74,8 +81,8 @@ class Trash:
         for c in copies:
             if any(i["from"] == c and i["state"] in ("moving", "going back") for i in self._items):
                 raise Refused("it is on its way already")
-        if why := self._shown_in_plex([trash_of(c) for c in copies]):
-            raise Refused(why)
+        if shown := self._shown_in_plex([trash_of(c) for c in copies]):
+            raise Refused(shown)
         lists = {c: self._list(c) for c in copies}
         plan = _question("in", name, lists)
         if confirm != plan["confirm"]:
@@ -87,7 +94,8 @@ class Trash:
         self._items = [i for i in self._items if not (i["from"] in copies and i["state"] == "not moved")]
         for n, c in enumerate(copies):
             item = {"id": self._next_id(), "title": name, "from": c, "folder": None, "state": "moving", "list": lists[c],
-                    "move": None, "back": None, "at": self.clock(), "until": None, "why": "", **self._named(c)}
+                    "move": None, "back": None, "at": self.clock(), "until": None, "why": "",
+                    "by": by, "reason": why, **self._named(c)}
             try:
                 item["move"] = self.mover.enqueue(c, "the owner", to="trash", name=_stay(item), files=lists[c])["id"]
             except Refused as e:
@@ -150,6 +158,10 @@ class Trash:
 
     def tick(self):
         with self._lock:
+            if self.store.get(DEPARTED_KEY) is None:    # what was in it before there was this list
+                self.store.put(DEPARTED_KEY, [])
+                for item in [i for i in self._items if i["folder"]]:
+                    self._departs(item)
             for item in list(self._items):
                 if item["state"] in ("moving", "going back"):
                     self._follow(item)
@@ -171,6 +183,8 @@ class Trash:
             return
         moved = bool(job and job["state"] == "moved")
         why = (job or {}).get("error") or "nobody knows what became of its move"
+        if back:
+            self._is_back(item, moved)
         if back and moved:
             self._said(f"{item['folder']}: back in {item['from']}")
             self._told(item, "put back")
@@ -183,6 +197,7 @@ class Trash:
             self._told(item, why)
         else:
             self._arrived(item, job["dest"])
+            self._departs(item)
 
     def _arrived(self, item, folder):
         item.update(folder=folder, state="in", why="", at=self.clock(), until=self.clock() + DAYS * DAY)
@@ -196,6 +211,31 @@ class Trash:
         item["list"] = now
         self._said(f"{folder}: in the Trash for {DAYS} days")
         self._told(item, f"in the Trash until {self._day(item['until'])}")
+
+    # -- what has left ---------------------------------------------------------------------
+    def _departs(self, item):
+        """The title has left once its last folder is in the Trash. It is one entry, however many folders it had."""
+        kind, roots = self._kind(item["from"])
+        if any(files for r in roots for _, _, files in os.walk(self._disk(f"{r}/{item['title']}"))):
+            return                                      # another folder of it is still there, or home again
+        ids = [i["id"] for i in self._items
+               if i["folder"] and i["title"] == item["title"] and os.path.dirname(i["from"]) in roots]
+        name = item if "name" in item else self._named(item["folder"])
+        entry = {"title": name["name"], "year": name["year"], "kind": kind, "at": item["at"], "by": item.get("by", "you"),
+                 "why": item.get("reason", ""), "of": ids, "home": False}
+        self.store.update(DEPARTED_KEY, lambda had: [
+            *(e for e in had or [] if not set(ids) & set(e["of"])), entry][-DEPARTED:])
+
+    def _is_back(self, item, home):
+        """A title with something of it home again has not left, once nothing more of it is on its way home."""
+        coming = {i["id"] for i in self._items if i["state"] == "going back" and i is not item}
+
+        def after(had):
+            for e in had or []:
+                if item["id"] in e["of"]:
+                    e["home"] = e["home"] or home
+            return [e for e in had or [] if not e["home"] or coming & set(e["of"])]
+        self.store.update(DEPARTED_KEY, after)
 
     def _delete(self, item):
         with self._lock:
@@ -257,6 +297,11 @@ class Trash:
     def _roots(self):
         roots = self.roots()
         return [*roots.tv, *roots.movies]
+
+    def _kind(self, folder):
+        """("show" or "movie", the library folders for those) of a title's folder."""
+        roots = self.roots()
+        return ("show", roots.tv) if os.path.dirname(folder) in roots.tv else ("movie", roots.movies)
 
     def _disk(self, relay):
         return self.paths.to_disk(relay) or ""

@@ -1511,6 +1511,8 @@ def make_handler(api):
                                         else (404, {"error": "no such endpoint"})))
                 if path == "/v1/trash":
                     return self._json(*(api.trash.answer(method, body) if api.trash else (404, {"error": "no such endpoint"})))
+                if path == "/v1/departed" and method == "GET" and api.trash:
+                    return self._json(200, api.trash.departed())
                 if path == "/v1/library/move" or path.startswith("/v1/library/move/"):
                     if not api.library_move:
                         return self._json(404, {"error": "no such endpoint"})
