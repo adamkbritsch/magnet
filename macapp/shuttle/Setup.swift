@@ -202,7 +202,7 @@ final class SetupModel: ObservableObject {
         switch await store.api.targets() {
         case .targets(let t):
             // Go through loadTargets rather than assigning: it is the one place that
-            // also feeds the backends, which is what FreeSpaceLabel reads.
+            // also feeds the backends, which is what SendLine reads.
             await store.loadTargets()
             destinations = t.isEmpty
                 ? .warn("The relay reports no drop targets — add volumes in its compose file")

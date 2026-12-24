@@ -71,3 +71,29 @@ import SwiftUI
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("shuttle.") { UserDefaults.standard.removeObject(forKey: k) }
     }
 }
+
+/// Something VoiceOver finds: its words, whether it is a button, and a press on it.
+@MainActor struct Spoken {
+    let text: String, button: Bool
+    fileprivate let node: AnyObject
+    func press() { _ = node.accessibilityPerformPress?() }
+}
+
+/// What VoiceOver finds in a view, in order. SwiftUI makes it only for whom it takes for one.
+@MainActor func spoken(_ view: NSView) -> [Spoken] {
+    let on = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    if NSApp.accessibilityAttributeValue(on) as? Bool != true {
+        NSApp.accessibilitySetValue(true, forAttribute: on)
+        let end = Date().addingTimeInterval(0.3)
+        while Date() < end { view.window?.contentView?.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+    }
+    func all(_ node: AnyObject, _ depth: Int) -> [Spoken] {
+        guard depth < 60 else { return [] }
+        let role: NSAccessibility.Role? = node.accessibilityRole?() ?? nil, label: String? = node.accessibilityLabel?() ?? nil
+        let title: String? = node.accessibilityTitle?() ?? nil, value: Any? = node.accessibilityValue?() ?? nil, below: [Any]? = node.accessibilityChildren?() ?? nil
+        let button = role == .button || role == .menuButton || role == .popUpButton
+        let text = [label, title, value as? String].compactMap { $0 }.first { !$0.isEmpty }
+        return (text.map { [Spoken(text: $0, button: button, node: node)] } ?? []) + (button ? [] : (below ?? []).flatMap { all($0 as AnyObject, depth + 1) })
+    }
+    return all(view, 0)
+}

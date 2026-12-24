@@ -62,11 +62,7 @@ struct ShuttleView: View {
     @State private var activePane: BrowseStore.Mode = .seedbox
     /// The row a picked search result asked the table to show.
     @State private var revealPath: String?
-    /// A NAS item armed to be replaced. Deliberately NOT BrowseStore.selection —
-    /// navigation clears that and reload prunes it, and this has to survive the
-    /// user going off to find the source. It is the app's only state that outlives
-    /// a sheet, which is why SendBar shows it the whole time it is set.
-    @State private var replacing: Entry?
+    private var replacing: Entry? { dest.replacing }
     @State private var replaceStat: StatResult?
     @State private var replaceSourceStat: StatResult?
     /// The seedbox item that will do the replacing. Held explicitly because it can
@@ -524,14 +520,8 @@ struct ShuttleView: View {
     private var splitLayout: SplitNode {
         FilesLayout.page(left: side(seedbox, tree: sourceTree, search: sourceSearch, key: FilesLayout.keys[2]),
                          right: side(dest, tree: destTree, search: search, key: FilesLayout.keys[3]),
-                         send: SendBar(destinationBackend: dest.backend,
-                                       store: store,
-                                       sources: seedbox.selectedEntries,
-                                       destination: dest.path,
-                                       enabled: canSend,
-                                       action: trySend,
-                                       replacing: replacing,
-                                       onCancelReplace: cancelReplace),
+                         send: SendLine(store: store, chosen: seedbox.selectedEntries, destination: dest, canSend: canSend, onSend: trySend,
+                                        replacing: replacing, onCancel: cancelReplace),
                          queue: TransfersPane(store: store, local: local, tab: $tab, selected: $selectedTransfer))
     }
 
@@ -1221,17 +1211,16 @@ struct ShuttleView: View {
     /// Arm a NAS item for replacement. Nothing is queued and nothing is deleted
     /// here — this only says "the next thing you pick on the left replaces this".
     private func beginReplace(_ entry: Entry) {
-        replacing = entry
+        dest.replacing = entry
         replaceStat = nil
         replaceSource = nil
         replaceSourceStat = nil
         pendingReplace = nil
         Task { replaceStat = await store.statFor(on: dest.backend, entry.path) }
-        store.show("Replacing \(entry.name) — right-click what should replace it", isError: false)
     }
 
     private func cancelReplace() {
-        replacing = nil
+        dest.replacing = nil
         replaceStat = nil
         replaceSource = nil
         replaceSourceStat = nil

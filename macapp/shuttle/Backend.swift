@@ -95,7 +95,7 @@ final class RelayBackend: FileBackend {
     /// Free space arrives on `GET /v1/targets` rather than a per-path endpoint, so
     /// the relay's answer is cached here by `RelayStore.loadTargets` and read back
     /// synchronously. Kept on the backend rather than looked up in `RelayStore` so
-    /// that `FreeSpaceLabel` can ask whichever backend a pane happens to be on.
+    /// that `SendLine` can ask whichever backend a pane happens to be on.
     var targets: [Target] = []
 
     init(kind: BackendKind, api: RelayAPI) {

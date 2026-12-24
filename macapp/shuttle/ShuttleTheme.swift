@@ -33,7 +33,6 @@ enum ShuttleTheme {
     static let listMin: CGFloat = 120
     static let browseMin: CGFloat = 220
     static let paneMinWidth: CGFloat = 330
-    static let statusLineHeight: CGFloat = 20
     /// A 1pt hairline is impossible to grab, so the divider claims 3pt either side.
     static let dividerHitSlop: CGFloat = 3
 

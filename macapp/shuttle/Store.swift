@@ -551,6 +551,9 @@ final class BrowseStore: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var error: String?
     @Published var selection = Set<String>()
+    /// Something here armed to be replaced. Not the selection: navigation clears that and a reload prunes it, and this
+    /// has to stay while the owner goes off to find what takes its place. The line under the sides shows it the whole time.
+    @Published var replacing: Entry?
     /// Most-recently-visited directories for the path bar's dropdown, newest first,
     /// capped at 20 — FileZilla's CViewHeader keeps exactly 20.
     @Published private(set) var recentDirs: [String] = []
@@ -592,6 +595,7 @@ final class BrowseStore: ObservableObject {
     func switchTo(_ next: FileBackend) async {
         guard next.kind != backend.kind else { return }
         backend = next
+        replacing = nil
         entries = []
         selection = []
         filter = ""
