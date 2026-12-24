@@ -604,6 +604,8 @@ enum NfoRenameSave {
 
 struct AutoClientError: LocalizedError {
     let message: String
+    /// What the NAS answered with, when it did.
+    var status: Int?
     var errorDescription: String? { message }
 }
 
@@ -663,6 +665,20 @@ struct AutoClient: Sendable {
 
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [],
                          body: [String: Any]? = nil, timeout: TimeInterval = 30) async throws -> Data {
+        try await answer(method, path, query: query, body: body, timeout: timeout).0
+    }
+
+    /// Keeps a request from being sent on to another address.
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    /// The whole answer. With an If-None-Match among `headers`, a 304 is one too.
+    func answer(_ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
+                headers: [String: String] = [:], redirects: Bool = true, timeout: TimeInterval = 30) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: Self.url(base, path, query: query), timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -670,10 +686,12 @@ struct AutoClient: Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
+        if headers["If-None-Match"] != nil { req.cachePolicy = .reloadIgnoringLocalCacheData }
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.session.data(for: req)
+            (data, response) = try await Self.session.data(for: req, delegate: redirects ? nil : NoRedirects())
         } catch let e as URLError where e.code == .cancelled {
             // Leaving a pane or closing Settings cancels its request; that is not an error.
             throw CancellationError()
@@ -684,14 +702,14 @@ struct AutoClient: Sendable {
         } catch let e as URLError {
             throw AutoClientError(message: "Cannot reach the NAS at \(base.host ?? base.absoluteString) (\(e.localizedDescription)).")
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
+        let http = response as? HTTPURLResponse, status = http?.statusCode ?? 0
+        guard let http, (200..<300).contains(status) || (status == 304 && headers["If-None-Match"] != nil) else {
             if let err = try? JSONDecoder().decode(AutoAPIError.self, from: data) {
-                throw AutoClientError(message: err.error)
+                throw AutoClientError(message: err.error, status: status)
             }
-            throw AutoClientError(message: status == 401 ? "The NAS refused the API token." : "The NAS answered \(status).")
+            throw AutoClientError(message: status == 401 ? "The NAS refused the API token." : "The NAS answered \(status).", status: status)
         }
-        return data
+        return (data, http)
     }
 
     func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {

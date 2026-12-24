@@ -1,0 +1,88 @@
+import Foundation
+import Network
+
+/// A web server on this Mac that gives back what `answer` says, once per connection.
+final class LocalServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let lock = NSLock()
+    private var _seen: [String] = []
+    var seen: [String] { lock.withLock { _seen } }
+
+    init(_ answer: @escaping @Sendable (String) -> String) throws {
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] c in
+            c.start(queue: .global())
+            self?.read(c, Data(), answer)
+        }
+    }
+
+    private func read(_ c: NWConnection, _ sofar: Data, _ answer: @escaping @Sendable (String) -> String) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, done, _ in
+            let all = sofar + (data ?? Data())
+            let text = String(decoding: all, as: UTF8.self)
+            let length = text.range(of: #"(?i)content-length: (\d+)"#, options: .regularExpression)
+                .flatMap { Int(text[$0].drop { !$0.isNumber }) } ?? 0
+            guard let end = text.range(of: "\r\n\r\n"), text[end.upperBound...].utf8.count >= length || done else {
+                if !done { self?.read(c, all, answer) }
+                return
+            }
+            self?.lock.withLock { self?._seen.append(text) }
+            c.send(content: Data(answer(text).utf8), completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+
+    func start() async -> URL {
+        await withCheckedContinuation { go in
+            listener.stateUpdateHandler = { state in if case .ready = state { go.resume() } }
+            listener.start(queue: .global())
+        }
+        listener.stateUpdateHandler = nil
+        return URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!
+    }
+
+    func stop() { listener.cancel() }
+
+    static func reply(_ status: String, _ body: String, _ headers: String...) -> String {
+        "HTTP/1.1 \(status)\r\n" + (headers + ["Content-Length: \(body.utf8.count)", "Connection: close"]).joined(separator: "\r\n") + "\r\n\r\n" + body
+    }
+}
+
+@MainActor func clientTests() async {
+    let server = try! LocalServer { asked in
+        let first = asked.prefix { $0 != "\r" }
+        if first.hasPrefix("GET /v1/titles") {
+            return asked.contains("If-None-Match: \"one\"") ? LocalServer.reply("304 Not Modified", "", "ETag: \"one\"")
+                : LocalServer.reply("200 OK", #"{"titles":[],"reading":false}"#, "ETag: \"one\"")
+        }
+        if first.hasPrefix("PUT /v1/decider/key") { return LocalServer.reply("307 Temporary Redirect", "", "Location: /elsewhere") }
+        return LocalServer.reply("404 Not Found", #"{"error":"no such endpoint"}"#)
+    }
+    let client = AutoClient(base: await server.start(), token: "made-up")
+    defer { server.stop() }
+
+    do {
+        let first = try await client.titles(since: nil)
+        check("the list comes with its tag", first?.tag == "\"one\"" && first?.list.titles.isEmpty == true)
+        let again = try await client.titles(since: "\"one\"")
+        check("asked with it, an unchanged list is no list", again == nil)
+    } catch { check("the list is read", false, "\(error)") }
+    check("the token goes along", server.seen.allSatisfy { $0.contains("Authorization: Bearer made-up") })
+    do {
+        _ = try await client.week()
+        check("a route the NAS doesn't have is a 404", false)
+    } catch { check("a route the NAS doesn't have is a 404", (error as? AutoClientError)?.status == 404, "\(error)") }
+
+    do {
+        _ = try await client.setKey("sk-made-up", for: "https://ai.example.com/v1")
+        check("the key follows no redirect", false)
+    } catch {
+        check("the key follows no redirect", !server.seen.contains { $0.contains("/elsewhere") }, "\(server.seen.count)")
+        check("and isn't in the error", !"\(error) \(error.localizedDescription)".contains("sk-made-up"))
+    }
+    _ = try? await client.keep(Made.title("Example Movie"), false)
+    check("keep names the folder and the title", server.seen.last.map { $0.hasPrefix("POST /v1/decider/keep") && $0.contains(#""title":"Example Movie""#)
+        && $0.contains(#""keep":false"#) } == true)
+    _ = try? await client.page("/queue/Disk3/Movies/Example Movie & More (2020)")
+    check("a folder's name is written so that it arrives whole", server.seen.last?.hasPrefix("GET /v1/title?id=/queue/Disk3/Movies/Example%20Movie%20%26%20More%20(2020) ") == true,
+          server.seen.last.map { String($0.prefix(120)) } ?? "")
+}
