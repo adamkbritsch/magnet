@@ -122,7 +122,7 @@ enum ActivityDays {
     // MARK: What runs next
 
     /// Only what is on and what the NAS would really run, the soonest first. Pause is about downloads and stops none of these.
-    static func next(_ d: NasDecider?, _ w: NasWriting?, _ trash: NasTrash?, now: Date = Date(), calendar: Calendar = .current) -> [NextJob] {
+    static func next(_ d: NasDecider?, _ w: NasWriting?, _ trash: NasTrash?, canLeave: Bool = true, now: Date = Date(), calendar: Calendar = .current) -> [NextJob] {
         var jobs: [(at: Date, job: NextJob)] = []
         func add(_ running: Bool, _ next: String?, _ what: String, _ lever: NextLever) {
             if running {
@@ -133,7 +133,7 @@ enum ActivityDays {
         }
         if let rows = d?.rows, rows.on { add(rows.running, rows.next, "Orders your rows in Plex", .runRows) }
         // This one names its next day also while it couldn't run.
-        if let d, d.choose.stage != "off", d.connection?.test?.passed == true {
+        if let d, d.choose.stage != "off", canLeave || d.choose.practises, d.connection?.test?.passed == true {
             add(d.choose.running, d.choose.next, "Chooses what may leave", .runChoose)
         }
         if let w, w.write { add(w.running, w.next, "Writes to you when something stands out", .runMessage) }

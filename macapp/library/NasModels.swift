@@ -182,7 +182,11 @@ struct NasWriting: Codable { let write: Bool, running: Bool, next: String?, mess
 struct NasDecider: Codable, Hashable {
     struct Rows: Codable, Hashable { let on: Bool, running: Bool, next: String? }
     /// `limit`: how far the NAS lets `stage` go: off, paper, ask or auto.
-    struct Choose: Codable, Hashable { let stage: String, limit: String, running: Bool, next: String? }
+    struct Choose: Codable, Hashable {
+        let stage: String, limit: String, running: Bool, next: String?
+        /// It only lists what it would pick, and nothing leaves.
+        var practises: Bool { stage == "paper" || limit == "paper" }
+    }
     struct Step: Codable, Hashable { let ok: Bool, why: String? }
     struct Test: Codable, Hashable { let running: Bool, passed: Bool?, at: Double?, steps: [String: Step]? }
     struct Connection: Codable, Hashable { let style: String, address: String, model: String, home: Bool, key: Bool, test: Test? }

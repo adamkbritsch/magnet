@@ -48,7 +48,7 @@ struct AISettingsView: View {
         }
         if service.address == nil {
             AIRow(label: "Address", hint: service == .own ? AIWords.addressHint : AIWords.otherHint) {
-                field(service == .own ? "http://192.168.1.20:11434" : "https://ai.example.com/v1", $page.form.address)
+                field("Address", service == .own ? "http://192.168.1.20:11434" : "https://ai.example.com/v1", $page.form.address)
             }
         }
         if page.takesKey {
@@ -62,7 +62,7 @@ struct AISettingsView: View {
         } else if model.decider?.keys == false || page.keySaved {
             AIRow(label: "API key", hint: model.decider?.keys == false ? AIWords.noWay : nil) { if page.keySaved { quiet("Saved") } }
         }
-        AIRow(label: "Model", hint: AIWords.modelHint) { field("", $page.form.model) }
+        AIRow(label: "Model", hint: AIWords.modelHint) { field("Model", "", $page.form.model) }
         if service != .own {
             AIRow(label: "Monthly limit", hint: AIWords.limitHint) {
                 HStack(spacing: 8) {
@@ -72,7 +72,7 @@ struct AISettingsView: View {
                 }
             }
         }
-        if let question = page.question { agree(question) } else if page.changed || page.said != nil || page.busy.contains(.connect) { connect }
+        if let question = page.question { agree(question) } else if page.changed || page.said[.connect] != nil || page.busy.contains(.connect) { connect }
         // Of the address in the form: with another service picked, this would be about the wrong one.
         if let connection, connection.address == page.form.sentAddress {
             let mark = NasWords.tested(connection)
@@ -86,6 +86,7 @@ struct AISettingsView: View {
                         Button("Test") { Task { await page.test() } }
                     }
                 }
+                problem(.test)
             }
         }
     }
@@ -97,9 +98,7 @@ struct AISettingsView: View {
             } else if page.changed {
                 if let missing = page.form.missing { quiet(missing) } else { Button("Connect") { Task { await page.connect() } } }
             }
-            if let said = page.said {
-                Text(said).font(.system(size: 11)).foregroundStyle(Theme.orange).fixedSize(horizontal: false, vertical: true)
-            }
+            problem(.connect)
         }
     }
 
@@ -121,8 +120,15 @@ struct AISettingsView: View {
                 set: { page.form.tokens = Int($0.filter(\.isASCII).filter(\.isNumber).prefix(12)) ?? 0 })
     }
 
-    private func field(_ example: String, _ text: Binding<String>) -> some View {
-        TextField(example, text: text).textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
+    private func field(_ name: String, _ example: String, _ text: Binding<String>) -> some View {
+        TextField(example, text: text).textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced)).accessibilityLabel(name)
+    }
+
+    /// Why something wasn't done, beside what it is about.
+    @ViewBuilder private func problem(_ job: AIPage.Job) -> some View {
+        if let said = page.said[job] {
+            Text(said).font(.system(size: 11)).foregroundStyle(Theme.orange).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func quiet(_ text: String) -> some View { Text(text).font(.system(size: 12)).foregroundStyle(.secondary) }
@@ -133,11 +139,12 @@ struct AISettingsView: View {
         Text("What it does").font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
         if let d = model.decider {
             let stage = d.choose.stage, limit = d.choose.limit
-            if AIStage.shown(limit: limit) {
-                job(AIWords.choose, AIStage.note(stage: stage, limit: limit), on: stage != "off", .stage) { await page.choose(on: $0, ask: true) }
+            if AIStage.shown(d.choose, canLeave: model.canLeave) {
+                job(AIWords.choose, AIStage.note(d.choose), on: stage != "off", .stage) { await page.choose(on: $0, ask: true) }
                 if AIStage.asks(stage: stage, limit: limit) {
                     job(AIWords.ask, AIWords.askHint, on: stage == "ask", .stage) { await page.choose(on: true, ask: $0) }.padding(.leading, 20)
                 }
+                problem(.stage).padding(.init(top: -10, leading: 20, bottom: 0, trailing: 0))
             }
             // The NAS has no switch for this one yet.
             HStack(spacing: 8) {
@@ -147,6 +154,7 @@ struct AISettingsView: View {
         }
         if model.has.contains(.message), let writing = model.writing {
             job(AIWords.write, AIWords.writeHint, on: writing.write, .write) { await page.write($0) }
+            problem(.write).padding(.init(top: -10, leading: 20, bottom: 0, trailing: 0))
         }
         note(AIWords.staying)
     }

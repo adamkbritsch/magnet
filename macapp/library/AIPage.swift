@@ -66,6 +66,9 @@ struct AIForm: Equatable {
 enum AIStage {
     static func shown(limit: String) -> Bool { limit != "off" }
 
+    /// Without the Trash nothing can leave, so there is nothing to choose, except to practise it.
+    static func shown(_ choose: NasDecider.Choose, canLeave: Bool) -> Bool { shown(limit: choose.limit) && (canLeave || choose.practises) }
+
     static func written(on: Bool, ask: Bool, limit: String) -> String {
         guard on, shown(limit: limit) else { return "off" }
         return limit == "auto" && ask ? "ask" : limit
@@ -74,10 +77,7 @@ enum AIStage {
     /// Whether "Ask me before offloading" is a choice.
     static func asks(stage: String, limit: String) -> Bool { limit == "auto" && ["ask", "auto"].contains(stage) }
 
-    static func note(stage: String, limit: String) -> String? {
-        if limit == "paper" || stage == "paper" { return AIWords.practises }
-        return limit == "ask" ? AIWords.alwaysAsks : nil
-    }
+    static func note(_ choose: NasDecider.Choose) -> String? { choose.practises ? AIWords.practises : choose.limit == "ask" ? AIWords.alwaysAsks : nil }
 }
 
 enum AIKey {
@@ -98,8 +98,8 @@ final class AIPage: ObservableObject {
     @Published var form: AIForm { didSet { if form != oldValue { question = nil } } }
     /// Only until it is sent.
     @Published var key = ""
-    /// Why something wasn't done.
-    @Published private(set) var said: String?
+    /// Why something wasn't done, each beside what it is about.
+    @Published private(set) var said: [Job: String] = [:]
     /// The NAS's own sentence about a company's AI, which wants a yes. It is about the form as it is.
     @Published var question: String?
     /// What the NAS is being asked for now.
@@ -128,7 +128,7 @@ final class AIPage: ObservableObject {
     /// How everything stands now.
     func look() async {
         await readTaste()
-        await model.refresh([.decider, .message])
+        await model.refresh([.decider, .message, .trash])
         if key.isEmpty { fill(over: filled) }
     }
 
@@ -147,7 +147,7 @@ final class AIPage: ObservableObject {
     /// Another service: with what is connected there, or empty. A key that was typed for one never goes to another.
     func pick(_ service: AIForm.Service) {
         form = connected.flatMap { $0.service == service ? $0 : nil } ?? AIForm(service)
-        (key, question, said) = ("", nil, nil)
+        (key, question, said[.connect]) = ("", nil, nil)
     }
 
     /// What is connected, unless something else than `old` is in the form by now.
@@ -173,11 +173,11 @@ final class AIPage: ObservableObject {
         }
         guard let refused, !connected else { return }
         if form != sent {
-            said = nil
+            said[.connect] = nil
         } else if sent.service == .own, refused.message.contains("outside your home") {
-            said = AIWords.notAtHome
+            said[.connect] = AIWords.notAtHome
         } else if refused.status == 409, !agreed {
-            (question, said) = (refused.message, nil)
+            (question, said[.connect]) = (refused.message, nil)
         }
     }
 
@@ -185,29 +185,31 @@ final class AIPage: ObservableObject {
         guard await AIKey.may(go: nas.base, tailnet: tailnet) else { throw AutoClientError(message: AIWords.openWay) }
     }
 
-    func test() async { await send(.test) { try await $0.testAI() } }
+    func test() async { await send(.test, done: { self.connection?.test?.running == true }) { try await $0.testAI() } }
 
     // MARK: What it does
 
     func choose(on: Bool, ask: Bool) async {
         let stage = AIStage.written(on: on, ask: ask, limit: model.decider?.choose.limit ?? "off")
-        await send(.stage) { try await $0.setStage(stage) }
+        await send(.stage, done: { self.model.decider?.choose.stage == stage }) { try await $0.setStage(stage) }
     }
 
-    func write(_ on: Bool) async { await send(.write) { try await $0.setWrite(on) } }
+    func write(_ on: Bool) async { await send(.write, done: { self.model.writing?.write == on }) { try await $0.setWrite(on) } }
 
     /// One change, and then how the AI stands. What it answers is said here, on the page, and not on the ones about the NAS.
+    /// `done`: whether it happened although the answer got lost.
     @discardableResult
-    private func send(_ job: Job, _ call: (NasService) async throws -> Void) async -> AutoClientError? {
+    private func send(_ job: Job, done: () -> Bool = { false }, _ call: (NasService) async throws -> Void) async -> AutoClientError? {
         guard let service = model.service(), busy.insert(job).inserted else { return nil }
         defer { busy.remove(job) }
-        said = nil
+        said[job] = nil
         var refused: AutoClientError?
         do { try await call(service) } catch {
             refused = error as? AutoClientError ?? AutoClientError(message: error.localizedDescription)
-            said = refused.map { AIWords.sentence($0.message) }
+            said[job] = refused.map { AIWords.sentence($0.message) }
         }
         await model.refresh([job == .write ? .message : .decider])
+        if let refused, model.isLost(refused), done() { said[job] = nil }
         return refused
     }
 

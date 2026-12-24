@@ -33,8 +33,9 @@ import Foundation
           && AIStage.written(on: true, ask: true, limit: "off") == "off" && AIStage.written(on: false, ask: false, limit: "auto") == "off")
     check("asking is a switch only where it can be off", [("ask", "auto"), ("auto", "auto"), ("off", "auto"), ("paper", "auto"), ("paper", "paper"), ("ask", "ask")]
         .map { AIStage.asks(stage: $0.0, limit: $0.1) } == [true, true, false, false, false, false])
-    check("where it practises, it says so", AIStage.note(stage: "off", limit: "paper") == AIWords.practises && AIStage.note(stage: "paper", limit: "auto") == AIWords.practises
-          && AIStage.note(stage: "ask", limit: "ask") == AIWords.alwaysAsks && AIStage.note(stage: "auto", limit: "auto") == nil)
+    func note(_ stage: String, _ limit: String) -> String? { AIStage.note(NasDecider.choosing(stage, limit: limit).choose) }
+    check("where it practises, it says so", note("off", "paper") == AIWords.practises && note("paper", "auto") == AIWords.practises
+          && note("ask", "ask") == AIWords.alwaysAsks && note("auto", "auto") == nil)
 
     // The key.
     let tailnet = ".ts" + ".net"          // in two parts, as the check before a push refuses such a host
@@ -56,13 +57,13 @@ import Foundation
     let far = Fake(at: plainHTTP), farForm = AIPage(NasModel { far })
     (farForm.form, farForm.key) = (keyForm.form, "sk-made-up")
     await farForm.connect()
-    check("else nothing is sent, and it says why", far.calls.isEmpty && farForm.said == "The key isn\u{2019}t sent: Magnet reaches your NAS without Tailscale or https.")
-    allTexts.append(farForm.said ?? "")
+    check("else nothing is sent, and it says why", far.calls.isEmpty && farForm.said[.connect] == "The key isn\u{2019}t sent: Magnet reaches your NAS without Tailscale or https.")
+    allTexts.append(farForm.said[.connect] ?? "")
     var reports: [TailnetReport] = [on, .offline(name: "nas", lastSeen: nil)]
     let near = Fake(at: URL(string: numbers)!), nearForm = AIPage(NasModel { near }) { _ in reports.isEmpty ? .unavailable : reports.removeFirst() }
     (nearForm.form, nearForm.key) = (keyForm.form, "sk-made-up")
     await nearForm.connect()
-    check("nor when Tailscale stops before it is its turn", near.calls == ["connect"] && nearForm.said == farForm.said && nearForm.key == "sk-made-up", "\(near.calls)")
+    check("nor when Tailscale stops before it is its turn", near.calls == ["connect"] && nearForm.said[.connect] == farForm.said[.connect] && nearForm.key == "sk-made-up", "\(near.calls)")
 
     // Whether there is a place for one.
     func takes(_ keys: Bool?) async -> Bool {
@@ -78,13 +79,13 @@ import Foundation
     keyForm.key = "sk-made-up"
     fake.refuses["connect"] = company
     await keyForm.connect()
-    check("a company's AI asks first, and the key waits", keyForm.question == company && keyForm.said == nil && keyForm.key == "sk-made-up" && fake.calls == ["connect"])
+    check("a company's AI asks first, and the key waits", keyForm.question == company && keyForm.said[.connect] == nil && keyForm.key == "sk-made-up" && fake.calls == ["connect"])
     fake.refuses = ["key for": "that is no key: a key is one word"]
     await keyForm.connect(agreed: true)
     check("a company's AI is only connected after the owner's yes", fake.connects.map { $0["agreed"] as? Bool } == [nil, true])
     check("then the key follows, for that address", fake.calls == ["connect", "connect", "key for https://api.anthropic.com"] && keyForm.question == nil)
-    check("the field is empty whatever the answer, which is shown as it comes", keyForm.key.isEmpty && keyForm.said == "That is no key: a key is one word")
-    allTexts += [keyForm.said ?? "", company, "\(keyForm.form)", "\(keyForm.form.body)"]
+    check("the field is empty whatever the answer, which is shown as it comes", keyForm.key.isEmpty && keyForm.said[.connect] == "That is no key: a key is one word")
+    allTexts += [keyForm.said[.connect] ?? "", company, "\(keyForm.form)", "\(keyForm.form.body)"]
     check("no connection has the key in it", !fake.connects.contains { "\($0)".contains("sk-made-up") })
 
     fake.refuses = ["connect": "an address outside your home begins with https://"]
@@ -93,7 +94,7 @@ import Foundation
     keyForm.form.address = "http://my-computer:11434"
     keyForm.form.model = "m"
     await keyForm.connect()
-    check("a computer the NAS doesn't find at home", keyForm.said == AIWords.notAtHome && keyForm.question == nil)
+    check("a computer the NAS doesn't find at home", keyForm.said[.connect] == AIWords.notAtHome && keyForm.question == nil)
 
     fake.refuses = [:]
     fake.deciderNow = NasDecider(rows: .init(on: true, running: false, next: nil), choose: .init(stage: "ask", limit: "auto", running: false, next: nil),
@@ -101,7 +102,7 @@ import Foundation
     keyForm.form.address = "http://my-computer:11434/"
     check("what isn't connected yet can be", keyForm.changed)
     await keyForm.connect()
-    check("once it is, there is nothing to connect", !keyForm.changed && keyForm.said == nil && keyForm.form.address == "http://my-computer:11434" && keyForm.keySaved)
+    check("once it is, there is nothing to connect", !keyForm.changed && keyForm.said[.connect] == nil && keyForm.form.address == "http://my-computer:11434" && keyForm.keySaved)
     keyForm.key = "another"
     check("but for a new key", keyForm.changed)
     keyForm.pick(.claude)
@@ -173,7 +174,33 @@ import Foundation
     check("each switch and button is one call", fake.calls == ["test", "stage auto", "stage off", "write true"], "\(fake.calls)")
     fake.refuses["test"] = "a test is running"
     await keyForm.test()
-    check("and says why it wasn't done", keyForm.said == "A test is running")
+    check("and says why it wasn't done, beside its button", keyForm.said == [.test: "A test is running"], "\(keyForm.said)")
+    fake.refuses["stage"] = "it can\u{2019}t go further here"
+    await keyForm.choose(on: true, ask: true)
+    check("and so does each switch, without taking what another said", keyForm.said == [.test: "A test is running", .stage: "It can\u{2019}t go further here"], "\(keyForm.said)")
+    keyForm.question = company
+    fake.refuses = ["write": "it is busy"]
+    await keyForm.write(false)
+    check("also while the question about a company is open", keyForm.question == company && keyForm.said[.write] == "It is busy", "\(keyForm.said)")
+    keyForm.question = nil
+    fake.refuses = [:]
+    await keyForm.test()
+    await keyForm.choose(on: true, ask: true)
+    check("what works takes its own off", Set(keyForm.said.keys) == [.write], "\(keyForm.said)")
+    await keyForm.write(true)
+    fake.loses = ["stage", "write", "test"]
+    fake.deciderNow = .choosing("off", limit: "auto")
+    await keyForm.choose(on: true, ask: true)
+    await keyForm.write(true)
+    check("an answer that got lost is said while nothing shows that it happened", keyForm.said[.stage] == "The NAS did not answer in time.", "\(keyForm.said)")
+    check("and not when it did", keyForm.said[.write] == nil, "\(keyForm.said)")
+    fake.deciderNow = .choosing("ask", limit: "auto")
+    await keyForm.choose(on: true, ask: true)
+    check("nor for how far choosing goes", keyForm.said[.stage] == nil, "\(keyForm.said)")
+    fake.loses = []
+    let trashReads = fake.reads["trash"] ?? 0
+    await AIPage(NasModel { fake }).look()
+    check("the page looks whether anything can leave at all", fake.reads["trash"] == trashReads + 1)
 
     // The owner's lines.
     check("the owner's lines go to a company, and it says so", AIForm.tasteNote(home: false) == "These lines go to the company that runs your AI." && AIForm.tasteNote(home: true) == nil)

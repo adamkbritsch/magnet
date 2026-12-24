@@ -99,6 +99,7 @@ final class Fake: NasService {
             files[call] = list.map { NasFile(path: $0["path"] as? String ?? "", size: ($0["size"] as? NSNumber)?.int64Value ?? -1) }
         }
         try change(call)
+        await wait(call)
         try lose(call)
     }
 
@@ -138,6 +139,7 @@ final class Fake: NasService {
     func setStage(_ stage: String) async throws {
         try change("stage \(stage)")
         await wait("stage")
+        try lose("stage")
     }
 
     func message() async throws -> NasWriting { try read("message"); return writingNow }
@@ -148,7 +150,11 @@ final class Fake: NasService {
         try lose("message \(body["do"] as? String ?? "?")")
     }
 
-    func setWrite(_ on: Bool) async throws { try change("write \(on)") }
+    func setWrite(_ on: Bool) async throws {
+        try change("write \(on)")
+        try lose("write")
+    }
+
     func describeAgain(_ folders: [String]) async throws {
         try change("describe " + folders.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "))
     }
@@ -172,6 +178,7 @@ final class Fake: NasService {
     func testAI() async throws {
         try change("test")
         await wait("test")
+        try lose("test")
     }
 
     func setKey(_ key: String, for address: String) async throws -> NasDecider { try change("key for \(address)"); return deciderNow }

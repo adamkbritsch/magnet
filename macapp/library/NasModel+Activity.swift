@@ -44,11 +44,23 @@ extension NasModel {
         do { try await call() } catch where done.contains(error.localizedDescription) {}
     }
 
-    func title(for about: NasMessage.About) -> NasTitle? {
-        titles?.first { ($0.kind, $0.title, $0.year) == (about.kind, about.title, about.year) }
+    private func titles(for about: NasMessage.About) -> [NasTitle] {
+        titles?.filter { ($0.kind, $0.title, $0.year) == (about.kind, about.title, about.year) } ?? []
     }
 
+    /// The title a message is about. With two editions of it there, nobody knows which.
+    func title(for about: NasMessage.About) -> NasTitle? {
+        let all = titles(for: about)
+        return all.count == 1 ? all[0] : nil
+    }
+
+    /// Whose picture it shows: any edition's.
+    func picture(for about: NasMessage.About) -> NasTitle? { titles(for: about).first }
+
     // MARK: Run Now
+
+    /// What the NAS does next.
+    var jobs: [NextJob] { ActivityDays.next(decider, writing, trash, canLeave: canLeave) }
 
     func run(_ lever: NextLever) async {
         switch lever {

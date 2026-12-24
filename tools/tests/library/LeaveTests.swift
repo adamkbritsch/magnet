@@ -9,8 +9,10 @@ import Foundation
     fake.titles = [film, other, kept]
     fake.volumes = [Made.disk("Disk2", size: 1000 * gb, free: 20 * gb)]
     fake.weekNow = NasWeek(stage: "auto", leaving: [Made.line(1, of: film)], asked: [Made.line(2, of: kept, state: "asked", side: "ask")])
-    fake.deciderNow = NasDecider(rows: .init(on: false, running: false, next: nil), choose: .init(stage: "auto", limit: "auto", running: false, next: nil),
-                                 connection: nil, tokens: .init(month: "2026-12", used: 0, limit: 0))
+    fake.deciderNow = NasDecider(rows: .init(on: false, running: false, next: nil), choose: .init(stage: "auto", limit: "auto", running: false, next: "2026-12-27"),
+                                 connection: .init(style: "openai", address: "http://ai.local", model: "example-model", home: true, key: false,
+                                                   test: .init(running: false, passed: true, at: nil, steps: nil)),
+                                 tokens: .init(month: "2026-12", used: 0, limit: 0))
     let model = NasModel { fake }
 
     /// What the pages offer now, by the words on them.
@@ -26,6 +28,8 @@ import Foundation
             ("Arrivals & Departures: Offload 1 Title", !model.offloadable.isEmpty), ("Arrivals & Departures: Make Room", model.roomToMake != nil),
             ("Arrivals & Departures: Ask me before offloading", model.asksFirst != nil),
             ("Storage: Make Room", (model.volumes ?? []).contains(where: model.canMakeRoom)), ("the strip counts what waits for a yes", model.needsOwner > 0),
+            ("Activity: Run Now for what may leave", model.jobs.contains { $0.lever == .runChoose }),
+            ("Settings > AI: Choose what may leave", model.decider.map { AIStage.shown($0.choose, canLeave: model.canLeave) } == true),
         ]
         return Set(all.filter(\.1).map(\.0))
     }
@@ -56,7 +60,7 @@ import Foundation
     await model.refresh([.titles, .week, .room, .trash, .decider])
     check("the pages say what leaves, and when", Set(says()).isSuperset(of: ["Can it leave?", "Leaves", "Ready to leave", "It can leave when Magnet needs the room", "Here until January 23", "Stays until January 23",
                                                                                                 "Until January 23 or longer", "It stays there until January 23 or longer"]), "\(Set(says()))")
-    check("with the Trash there are nine signs that a title can leave", ways().count == 9, ways().sorted().joined(separator: ", "))
+    check("with the Trash there are eleven signs that a title can leave", ways().count == 11, ways().sorted().joined(separator: ", "))
     fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
     await model.refresh([.trash])
     check("switch the Trash off, and all of them are gone", ways().isEmpty, ways().sorted().joined(separator: ", "))
@@ -73,10 +77,16 @@ import Foundation
     check("and nothing asks for a yes any more", model.asking == nil && fake.calls.isEmpty)
     fake.trashNow = NasTrash(days: 30, off: "", items: [])
     await model.refresh([.trash])
-    check("switch it on again, and they are back", ways().count == 9)
+    check("switch it on again, and they are back", ways().count == 11)
     fake.answers404 = ["trash"]
     let none = NasModel { fake }
     await none.refresh([.titles, .week, .room, .trash, .decider])
     check("a NAS without a Trash has none of them", !none.canLeave && none.offloadable.isEmpty && none.roomToMake == nil && none.choices(film: true, leave: true).isEmpty
-          && !none.canMakeRoom(fake.volumes[0]) && none.asksFirst == nil && none.needsOwner == 0)
+          && !none.canMakeRoom(fake.volumes[0]) && none.asksFirst == nil && none.needsOwner == 0
+          && !none.jobs.contains { $0.lever == .runChoose })
+    // Practising lets nothing leave, so it goes on without the Trash.
+    fake.deciderNow = NasDecider(rows: fake.deciderNow.rows, choose: .init(stage: "paper", limit: "paper", running: false, next: "2026-12-27"), connection: fake.deciderNow.connection,
+                                 tokens: fake.deciderNow.tokens)
+    await none.refresh([.decider])
+    check("while the AI only practises, the Trash doesn't matter", none.jobs.contains { $0.lever == .runChoose } && AIStage.shown(fake.deciderNow.choose, canLeave: false))
 }

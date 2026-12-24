@@ -56,6 +56,7 @@ extension NasModel {
 
     /// Closes the dialog once the NAS has the new goal.
     func raise(_ v: NasVolume, to goal: Int) async {
+        guard !justAsked else { return }
         let from = asking
         if await setGoal(v.path, goal), asking == from { asking = nil }
     }
@@ -79,7 +80,7 @@ extension NasModel {
 
     /// The Keep dialog's way on to Make Room…, once the title is kept.
     func keepAndMakeRoom(_ t: NasTitle) async {
-        guard !busy.contains(t.id) else { return }
+        guard !busy.contains(t.id), !justAsked else { return }
         let on = lastRoom(keeping: t)?.on ?? t.volume
         await move(t, stays: true)
         guard asking == .keep(t) else { return }

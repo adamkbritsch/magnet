@@ -131,8 +131,30 @@ import Foundation
     fake.loses = ["yes 1"]
     model.offloadAll()
     await model.sayYes()
-    check("one whose answer got lost may have left", model.said?.text == "Example Movie didn\u{2019}t leave, as far as Magnet knows: The NAS did not answer in time.", model.said?.text ?? "nothing")
-    fake.loses = []
+    func unclear(_ what: String) -> NasSaid { .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether \(what).") }
+    check("one whose answer got lost may have left", model.said == unclear("Example Movie is leaving"), model.said?.text ?? "nothing")
+    let asked = fake.weekNow
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: a, state: "agreed")] + asked.leaving.dropFirst(), asked: [])
+    await model.refresh([.week])
+    check("until the list shows it", model.said == .good("Example Movie is leaving."), model.said?.text ?? "nothing")
+    fake.weekNow = asked
+    await model.refresh([.week])
+    fake.loses = ["yes 1", "yes 2"]
+    fake.refuses = ["yes 3": "it is playing now"]
+    model.offloadAll()
+    await model.sayYes()
+    check("several, and one that was refused", model.said == .no("Another Example didn\u{2019}t leave: it is playing now\n" + unclear("2 titles are leaving").text), model.said?.text ?? "nothing")
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: a, state: "agreed")] + asked.leaving.dropFirst(), asked: [])
+    await model.refresh([.week])
+    check("one of the two isn't both", model.said?.text.contains("isn\u{2019}t clear yet") == true, model.said?.text ?? "nothing")
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: a, state: "agreed"), Made.line(2, of: show, state: "going")] + asked.leaving.dropFirst(2), asked: [])
+    await model.refresh([.week])
+    check("both are, and the refusal stays", model.said == .no("Another Example didn\u{2019}t leave: it is playing now\n2 titles are leaving."), model.said?.text ?? "nothing")
+    allTexts += [unclear("2 titles are leaving").text, "2 titles are leaving."]
+    model.said = nil
+    fake.weekNow = asked
+    await model.refresh([.week])
+    (fake.loses, fake.refuses) = ([], [:])
 
     // The levers beside a line.
     fake.weekNow = NasWeek(stage: "ask", leaving: lines, asked: [Made.line(9, of: kept, state: "asked", side: "ask")])
@@ -177,6 +199,51 @@ import Foundation
     _ = await pull(.takeOff, lines[2])
     check("what works takes the old refusal off the screen", model.said == nil)
 
+    // Answers that get lost.
+    let week = fake.weekNow
+    func settled(_ now: NasWeek) async -> NasSaid? {
+        fake.weekNow = now
+        await model.refresh([.week])
+        defer { model.said = nil }
+        return model.said
+    }
+    fake.loses = ["off", "take_back", "add", "stage"]
+    _ = await pull(.takeOff, lines[2])
+    check("one that may have come off the list", model.said == unclear("Another Example came off the list"), model.said?.text ?? "nothing")
+    var after = await settled(NasWeek(stage: "ask", leaving: lines.filter { $0.id != 3 }, asked: week.asked))
+    check("until it isn't there any more", after == .good("Another Example came off the list."), after?.text ?? "nothing")
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: a, state: "agreed")] + lines.dropFirst(), asked: week.asked)
+    await model.refresh([.week])
+    _ = await pull(.stop, Made.line(1, of: a, state: "agreed"))
+    check("one that may have stopped", model.said == unclear("Example Movie stopped leaving"), model.said?.text ?? "nothing")
+    after = await settled(week)
+    check("until it waits for a yes again", after == .good("Example Movie stopped leaving."), after?.text ?? "nothing")
+    await model.putOnList([free])
+    check("one that may be on the list", model.said == unclear("Placeholder is on the list"), model.said?.text ?? "nothing")
+    after = await settled(NasWeek(stage: "ask", leaving: lines + [Made.line(6, of: free, by: "you")], asked: week.asked))
+    check("until it is there", after == .good("Placeholder is on the list."), after?.text ?? "nothing")
+    fake.weekNow = week
+    await model.refresh([.week])
+    await model.setAsk(false)
+    check("whether it still asks", model.said == unclear("Magnet still asks first"), model.said?.text ?? "nothing")
+    after = await settled(NasWeek(stage: "auto", leaving: lines, asked: week.asked))
+    check("is what the list goes by", after == .good("Magnet doesn\u{2019}t ask first any more."), after?.text ?? "nothing")
+    await model.setAsk(true)
+    check("and the other way", model.said == unclear("Magnet asks first now"), model.said?.text ?? "nothing")
+    after = await settled(week)
+    check("too", after == .good("Magnet asks first now."), after?.text ?? "nothing")
+    allTexts += ["Another Example came off the list.", "Example Movie stopped leaving.", "Placeholder is on the list.", "Magnet doesn\u{2019}t ask first any more.", "Magnet asks first now.",
+                 unclear("Magnet still asks first").text, unclear("Example Movie stopped leaving").text]
+    fake.loses = []
+
+    // What was made here never leaves.
+    let film3 = Made.title("Example Movie Two", stays: false, made: true), all = fake.titles
+    fake.titles = all + [film3]
+    await model.refresh([.titles])
+    check("a film of the owner's own isn't offered for the list", model.choices(film: true, leave: true) == [free], "\(model.choices(film: true, leave: true).map(\.title))")
+    fake.titles = all
+    await model.refresh([.titles])
+
     // Putting titles on the list.
     fake.forgetCalls()
     fake.refuses["add \(c.id)"] = "it is on the list already"
@@ -196,6 +263,21 @@ import Foundation
     fake.titles = list.map { $0.id == kept.id ? Made.title(kept.title, year: kept.year, film: kept.film, keep: NasKeep(why: "moved", until: "2027-01-22")) : $0 }
     await model.refresh([.titles])
     check("until the list shows it", model.said?.undo == kept.id, model.said?.text ?? "nothing")
+    fake.titles = list
+    await model.refresh([.titles])
+    model.said = nil
+    fake.loses = ["keep Second Sample"]
+    await model.moveToVisiting([kept, both])
+    check("of several, one whose answer got lost is open too", model.said?.text == "The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Second Sample moved.\n"
+          + "In Two Places moved to Visiting. It stays there for at least a month." && model.said?.undo == both.id && model.said?.bad == true, model.said?.text ?? "nothing")
+    fake.titles = list.map { $0.id == kept.id ? Made.title(kept.title, year: kept.year, film: kept.film, keep: NasKeep(why: "moved", until: "2027-01-22")) : $0 }
+    await model.refresh([.titles])
+    check("until the list shows it as well", model.said == NasSaid(text: "2 titles go to Visiting for at least a month. Undo is only for the last one, In Two Places.", undo: both.id, stays: true, bad: false),
+          model.said?.text ?? "nothing")
+    fake.forgetCalls()
+    await model.undo()
+    check("and then Undo is about the one it names", fake.calls == ["keep In Two Places true"], "\(fake.calls)")
+    fake.loses = []
     fake.titles = list
     await model.refresh([.titles])
     model.said = nil
@@ -282,7 +364,7 @@ import Foundation
     check("nor does a NAS that has none", none.shut == nil && !none.canLeave)
 }
 
-private extension NasDecider {
+extension NasDecider {
     static func choosing(_ stage: String, limit: String) -> NasDecider {
         NasDecider(rows: .init(on: true, running: false, next: nil), choose: .init(stage: stage, limit: limit, running: false, next: nil),
                    connection: nil, tokens: .init(month: "2026-12", used: 0, limit: 0))

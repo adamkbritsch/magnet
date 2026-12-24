@@ -245,6 +245,15 @@ import Foundation
     fake.refuses = [:]
     await model.raise(disk2, to: 94)
     check("one that worked closes it", model.asking == nil)
+    fake.forgetCalls()
+    model.settles = .milliseconds(150)
+    model.asking = .room(disk2)
+    await model.raise(disk2, to: 94)
+    model.asking = .keep(v30)
+    await model.keepAndMakeRoom(v30)
+    check("a double click on what opened the dialog neither raises the goal nor keeps the title", model.justAsked && fake.calls.isEmpty && model.asking == .keep(v30), "\(fake.calls)")
+    model.settles = .zero
+    model.asking = nil
     model.asking = .room(disk2)
     fake.loses = ["goal"]
     await model.raise(disk2, to: 94)
@@ -320,6 +329,18 @@ import Foundation
     await model.sayYes()
     check("a yes whose answer got lost is neither done nor refused", model.asking == nil
           && model.said == .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie (2020) was deleted."), model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [trashed("Example Movie", "stopped", why: "it is playing now")])
+    await model.refresh([.trash])
+    check("one that is still there isn't deleted", model.said?.text.hasPrefix("The NAS didn\u{2019}t answer") == true, model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [trashed("Example Movie", "deleting")])
+    await model.refresh([.trash])
+    check("nor is one that is being deleted", model.said == .good("Example Movie (2020) is being deleted."), model.said?.text ?? "nothing")
+    allTexts.append(model.said?.text ?? "")
+    model.said = nil
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item])
+    await model.refresh([.trash])
+    await model.askDelete(item)
+    await model.sayYes()
     fake.loses = []
     fake.trashNow = NasTrash(days: 30, off: "", items: [])
     await model.refresh([.trash])

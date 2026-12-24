@@ -34,6 +34,18 @@ import SwiftUI
     await asked.connect()
     await draw("settings-ai-question", width: 840, height: 580) { AISettingsView(model: new.model, page: asked) }
 
+    // What was refused, each beside its button, also while that question is open.
+    let refused = AIPage(own.model)
+    own.fake.refuses = ["test": "a test is running", "stage": "it can\u{2019}t go further than ask here", "write": "it is writing now", "connect": new.fake.refuses["connect"]!]
+    refused.form = AIForm(.claude, model: "example-model", tokens: 2_000_000)
+    await refused.connect()
+    await refused.choose(on: true, ask: false)
+    await refused.write(false)
+    await draw("settings-ai-refused", width: 840, height: 900) { AISettingsView(model: own.model, page: refused) }
+    let tested = AIPage(own.model)
+    await tested.test()
+    await draw("settings-ai-untested", width: 840, height: 860) { AISettingsView(model: own.model, page: tested) }
+
     // Over a connection no key may take, with the taste changed somewhere else, and while a switch and a test are under way.
     let open = await stocked { fake in
         fake.taste = "Slow ones are fine\nNo musicals"
@@ -47,12 +59,12 @@ import SwiftUI
     busy.taste = "Slow ones are fine\nNo musicals\nNothing sad"
     await busy.saveTaste()
     open.fake.holds = ["test", "stage"]
-    async let tested: Void = busy.test()
+    async let test: Void = busy.test()
     async let chosen: Void = busy.choose(on: true, ask: false)
     await open.fake.reached("test")
     await open.fake.reached("stage")
     await draw("settings-ai-busy", width: 840, height: 960) { AISettingsView(model: open.model, page: busy) }
     open.fake.letGo("test")
     open.fake.letGo("stage")
-    _ = await (tested, chosen)
+    _ = await (test, chosen)
 }

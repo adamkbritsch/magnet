@@ -37,7 +37,7 @@ extension NasModel {
     /// What can be put on the list (`leave`), or moved to Visiting.
     func choices(film: Bool, leave: Bool) -> [NasTitle] {
         guard canLeave || !leave else { return [] }
-        return notLeaving.filter { $0.film == film && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.made && !$0.moved) }
+        return notLeaving.filter { $0.film == film && !$0.made && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.moved) }
     }
 
     // MARK: Asking
@@ -48,14 +48,19 @@ extension NasModel {
         case .keep:
             if let t = title(in: line.folder) { await keep(t) } else { await takeOff(line) }
         case .keepIt, .takeOff: await takeOff(line)
-        case .stop: await ask([(place(of: line), ["do": "take_back", "id": line.id], "\(line.title) didn\u{2019}t stop")])
+        case .stop:
+            await ask([(place(of: line), line.title, ["do": "take_back", "id": line.id])], no: "didn\u{2019}t stop", open: ("stopped leaving", "stopped leaving")) { _ in
+                ["listed", "asked"].contains(self.line(line.id)?.state)
+            }
         case .letGo: askOffload([line])
         case .stopKeeping, .again, .episodes, .trash: break
         }
     }
 
     private func takeOff(_ line: NasLine) async {
-        await ask([(place(of: line), ["do": "off", "id": line.id], "\(line.title) didn\u{2019}t come off the list")])
+        await ask([(place(of: line), line.title, ["do": "off", "id": line.id])], no: "didn\u{2019}t come off the list", open: ("came off the list", "came off the list")) { _ in
+            self.week != nil && [nil, "off"].contains(self.line(line.id)?.state)
+        }
     }
 
     /// Asks about everything the page's button is for.
@@ -69,48 +74,86 @@ extension NasModel {
     /// The owner's yes to these lines of the week's list, each for its exact files.
     func offload(_ plan: OffloadPlan) async {
         await ask(plan.lines.map { line in
-            (place(of: line), ["do": "yes", "id": line.id, "files": line.files.map { ["path": $0.path, "size": $0.size] as [String: Any] }],
-             "\(line.title) didn\u{2019}t leave")
-        })
+            (place(of: line), line.title, ["do": "yes", "id": line.id, "files": line.files.map { ["path": $0.path, "size": $0.size] as [String: Any] }])
+        }, no: "didn\u{2019}t leave", open: ("is leaving", "are leaving")) { i in
+            self.line(plan.lines[i].id).map { !["listed", "asked", "off", "refused"].contains($0.state) } == true
+        }
     }
 
     func putOnList(_ titles: [NasTitle]) async {
-        await ask(titles.map { ($0.id, ["do": "add", "folder": $0.id], "\($0.title) isn\u{2019}t on the list") })
+        await ask(titles.map { ($0.id, $0.title, ["do": "add", "folder": $0.id]) }, no: "isn\u{2019}t on the list", open: ("is on the list", "are on the list")) { i in
+            self.line(of: titles[i]) != nil
+        }
     }
+
+    private func line(_ id: Int) -> NasLine? { week.flatMap { w in (w.leaving + w.asked).first { $0.id == id } } }
 
     /// What a line is busy under: its title's id.
     func place(of line: NasLine) -> String { title(in: line.folder)?.id ?? line.folder }
 
-    /// One change of the week's list after the other. One that is refused doesn't stop the others, and each of those is named.
-    private func ask(_ changes: [(id: String, body: [String: Any], no: String)]) async {
+    /// One change of the week's list after the other, until the dialog it was asked from is cancelled. One that is refused doesn't
+    /// stop the others, and each of those is named. `open`: what isn't clear about one or about several when the answer gets lost,
+    /// and `happened`: whether the list shows it after all.
+    private func ask(_ changes: [(id: String, title: String, body: [String: Any])], no: String, open: (one: String, more: String), _ happened: @escaping (Int) -> Bool) async {
         guard let service = service() else { return }
-        let ids = Set(changes.map(\.id)).subtracting(busy)
+        let ids = Set(changes.map(\.id)).subtracting(busy), mine = dialogs
         busy.formUnion(ids)
         defer { busy.subtract(ids) }
-        var not: [String] = []
-        for change in changes {
-            do { try await service.weekDo(change.body) } catch { not.append(why(change.no, error)) }
+        var not: [String] = [], lost: [Int] = []
+        for (i, change) in changes.enumerated() where !cancelled.contains(mine) {
+            do { try await service.weekDo(change.body) } catch where isLost(error) { lost.append(i) } catch { not.append(why("\(change.title) \(no)", error)) }
         }
-        said = not.isEmpty ? nil : .no(not.joined(separator: "\n"))
+        if lost.isEmpty { said = not.isEmpty ? nil : .no(not.joined(separator: "\n")) } else {
+            let what = lost.count == 1 ? "\(changes[lost[0]].title) \(open.one)" : "\(lost.count) titles \(open.more)"
+            said = leaveOpen(what, after: not) { lost.allSatisfy(happened) ? .good(what + ".") : nil }
+        }
         await refresh(has.intersection([.week, .titles, .room]))
     }
 
-    /// Several at once. Undo can only be about the last one that moved, so the line says which that is.
+    /// The yes of the dialog that chooses titles. It stays open until the NAS has answered for each of them.
+    func choose(_ titles: [NasTitle], leave: Bool) async {
+        let mine = dialogs
+        if leave { await putOnList(titles) } else { await moveToVisiting(titles) }
+        if mine == dialogs { asking = nil }
+    }
+
+    /// Several at once, until the dialog they were chosen in is cancelled. Undo can only be about the last one that moved, so the
+    /// line says which that is.
     func moveToVisiting(_ titles: [NasTitle]) async {
-        var last: NasSaid?, moved: [NasTitle] = [], text: [String] = []
-        for t in titles {
+        var tried: [(title: NasTitle, said: NasSaid, happened: (() -> NasSaid?)?)] = []
+        let mine = dialogs
+        for t in titles where !cancelled.contains(mine) {
             said = nil
             await move(t, stays: false)
-            if let said, said.undo == t.id { (last, moved) = (said, moved + [t]) } else if let said { text.append(said.text) }
+            if let said { tried.append((t, said, whetherHappened)) }
         }
-        guard titles.count > 1 else { return }
-        if moved.count > 1, let name = moved.last?.title {
-            text.append("\(moved.count) titles go to Visiting for at least a month. Undo is only for the last one, \(name).")
-        } else if let last { text.append(last.text) }
-        said = NasSaid(text: text.joined(separator: "\n"), undo: last?.undo, stays: true, bad: moved.count < titles.count)
+        guard tried.count > 1 else { return }
+        /// nil while it still isn't clear about one of them.
+        func clear() -> NasSaid? {
+            var all: [(NasTitle, NasSaid)] = []
+            for t in tried {
+                guard let said = t.happened == nil ? t.said : t.happened?() else { return nil }
+                all.append((t.title, said))
+            }
+            return together(all)
+        }
+        said = clear() ?? leaveOpen(as: together(tried.map { ($0.title, $0.said) }), clear)
+    }
+
+    /// What became of several moves, in one line for all that went well.
+    private func together(_ all: [(title: NasTitle, said: NasSaid)]) -> NasSaid {
+        let moved = all.filter { $0.said.undo == $0.title.id }
+        var text = all.filter { $0.said.undo != $0.title.id }.map(\.said.text)
+        if moved.count > 1, let last = moved.last {
+            text.append("\(moved.count) titles go to Visiting for at least a month. Undo is only for the last one, \(last.title.title).")
+        } else if let one = moved.last { text.append(one.said.text) }
+        if let last = moved.last { lastMoved = last.title }
+        return NasSaid(text: text.joined(separator: "\n"), undo: moved.last?.title.id, stays: true, bad: moved.count < all.count)
     }
 
     func setAsk(_ on: Bool) async {
-        await change([.week, .decider], no: "Magnet \(on ? "doesn\u{2019}t ask first yet" : "still asks first")") { try await $0.setStage(on ? "ask" : "auto") }
+        await change([.week, .decider], no: "Magnet \(on ? "doesn\u{2019}t ask first yet" : "still asks first")", open: (on ? "Magnet asks first now" : "Magnet still asks first", {
+            self.week?.stage != (on ? "ask" : "auto") ? nil : .good(on ? "Magnet asks first now." : "Magnet doesn\u{2019}t ask first any more.")
+        })) { try await $0.setStage(on ? "ask" : "auto") }
     }
 }

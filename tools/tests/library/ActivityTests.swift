@@ -131,6 +131,13 @@ import Foundation
     await model.openUnseen()
     check("it opens by itself, and the NAS hears that it was seen", model.asking == .message(message) && fake.calls == ["message seen 4"])
     check("its titles are found on the NAS", model.title(for: message.titles[0]) == both[0])
+    let second = Made.title(both[0].title, year: both[0].year, film: both[0].film, volume: "/queue/Media")
+    fake.titles = [second] + both
+    await model.refresh([.titles])
+    check("of two with the same name and year, neither is the one it means", model.title(for: message.titles[0]) == nil)
+    check("but either has its picture", model.picture(for: message.titles[0]) == second)
+    fake.titles = both
+    await model.refresh([.titles])
     model.asking = nil
     await model.openUnseen()
     check("once, also when the NAS didn't hear it", model.asking == nil && model.unseen == nil && fake.calls.count == 1)

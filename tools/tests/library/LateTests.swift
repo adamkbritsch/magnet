@@ -118,6 +118,39 @@ import Foundation
     await model.refresh([.trash])
     check("until the Trash's list says", model.said == NasSaid(text: "Example Movie is on its way to the Trash.", undo: nil, stays: false, bad: false))
     (fake, model) = await start([here])
+    fake.loses = ["trash in Example Movie (2020)"]
+    await model.askTrash([here])
+    check("a question without an answer is no refusal", model.asking == nil && model.said == .no("The NAS didn\u{2019}t answer, so Example Movie isn\u{2019}t going to the Trash."), model.said?.text ?? "nothing")
+    allTexts.append(model.said?.text ?? "")
+
+    // Another copy of the title went to the Trash long ago.
+    let earlier = item(here, "in", at: 1)
+    (fake, model) = await start([here])
+    fake.trashNow = NasTrash(days: 30, off: "", items: [earlier])
+    await model.refresh([.trash])
+    fake.loses = ["trash in Example Movie (2020) one"]
+    await model.askTrash([here])
+    await model.sayYes()
+    check("an older copy in the Trash doesn't say that the yes arrived", model.said == .no(unclear), model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [earlier, item(here, "moving", at: 9)])
+    await model.refresh([.trash])
+    check("the new one does", model.said == .good("Example Movie is on its way to the Trash."), model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [earlier, item(here, "not moved", why: "a file is open", at: 12)])
+    await model.refresh([.trash])
+    check("and when it doesn't make it after all, that is said", model.said == .no("Example Movie didn\u{2019}t go to the Trash: a file is open."), model.said?.text ?? "nothing")
+
+    // One that is refused, and one whose answer gets lost.
+    (fake, model) = await start([here, other])
+    await model.askTrash([other, here])
+    fake.refuses = ["trash in Another Example (2020) one": "it is playing now"]
+    fake.loses = ["trash in Example Movie (2020) one"]
+    await model.sayYes()
+    let refusal = "Another Example can\u{2019}t leave: it is playing now"
+    check("a refusal and a lost answer are both said", model.said == .no(refusal + "\n" + unclear), model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item(here, "moving")])
+    await model.refresh([.trash])
+    check("and the refusal stays once the other is clear", model.said == .no(refusal + "\nExample Movie is on its way to the Trash."), model.said?.text ?? "nothing")
+    (fake, model) = await start([here])
     fake.loses = ["keep"]
     await model.move(here, stays: false)
     check("nor is a move", model.said == .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie moved."), model.said?.text ?? "nothing")
@@ -240,6 +273,48 @@ import Foundation
     fake.letGo("trash Example Movie (2020)")
     await yes.value
     check("another page doesn't: the yes was given", fake.calls.count == 2, "\(fake.calls)")
+
+    // That yes goes on, whatever is cancelled after it.
+    (fake, model) = await start([here, other, visitor])
+    await model.askTrash([here, other])
+    fake.forgetCalls()
+    fake.holds = ["trash Example Movie (2020)"]
+    yes = Task { await model.sayYes() }
+    await fake.reached("trash Example Movie (2020)")
+    model.show(.storage, in: automatic)
+    model.asking = .keep(visitor)
+    model.cancel()
+    fake.letGo("trash Example Movie (2020)")
+    await yes.value
+    check("Cancel in another dialog doesn't stop it", fake.calls.count == 2, "\(fake.calls)")
+
+    // Cancel while titles are being chosen for a list.
+    let guests = ["Example Movie", "Another Example"].map { Made.title($0, stays: false) }
+    (fake, model) = await start(guests)
+    model.asking = .choose(film: true, leave: true)
+    fake.holds = ["add \(guests[0].id)"]
+    yes = Task { await model.choose(guests, leave: true) }
+    await fake.reached("add \(guests[0].id)")
+    model.cancel()
+    fake.letGo("add \(guests[0].id)")
+    await yes.value
+    check("Cancel stops what isn't on the list yet", fake.calls == ["add \(guests[0].id)"] && model.busy.isEmpty, "\(fake.calls)")
+    (fake, model) = await start([here, other])
+    model.asking = .choose(film: true, leave: false)
+    fake.holds = ["keep Example Movie"]
+    yes = Task { await model.choose([here, other], leave: false) }
+    await fake.reached("keep Example Movie")
+    model.cancel()
+    model.asking = .choose(film: true, leave: false)
+    fake.letGo("keep Example Movie")
+    await yes.value
+    check("and what hasn't moved yet", fake.calls == ["keep Example Movie false"], "\(fake.calls)")
+    check("what did move is said, and nothing failed", model.said?.text == "Example Movie moved to Visiting. It stays there for at least a month." && model.said?.bad == false && model.said?.undo == here.id,
+          model.said?.text ?? "nothing")
+    check("a dialog that was opened since stays", model.asking == .choose(film: true, leave: false))
+    model.asking = .choose(film: true, leave: false)
+    await model.choose([other], leave: false)
+    check("the one it was for closes when all is done", model.asking == nil)
 
     // The AI's message, while the NAS is still being asked something.
     (fake, model) = await start([here])

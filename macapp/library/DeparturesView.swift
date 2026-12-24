@@ -291,10 +291,7 @@ struct ChooseDialog: View {
     /// It stays open until the NAS has answered for each of them.
     private func choose(_ chosen: [NasTitle]) {
         working = true
-        Task {
-            if leave { await model.putOnList(chosen) } else { await model.moveToVisiting(chosen) }
-            if case .choose = model.asking { onClose() }
-        }
+        Task { await model.choose(chosen, leave: leave) }
     }
 }
 

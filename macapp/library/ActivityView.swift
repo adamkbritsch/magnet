@@ -20,7 +20,7 @@ struct ActivityView: View {
         .task { await automatic.loadActivity() }
     }
 
-    private var jobs: [NextJob] { ActivityDays.next(model.decider, model.writing, model.trash) }
+    private var jobs: [NextJob] { model.jobs }
 
     private var next: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -205,7 +205,7 @@ struct MessageDialog: View {
 
     @ViewBuilder private func poster(_ about: NasMessage.About) -> some View {
         let title = model.title(for: about), picture = VStack(alignment: .leading, spacing: 7) {
-            PosterView(title, name: about.title, width: 74)
+            PosterView(model.picture(for: about), name: about.title, width: 74)
             Text(verbatim: about.title).font(.system(size: 12, weight: .semibold)).lineLimit(3).frame(width: 74, alignment: .leading)
         }
         if let title {
