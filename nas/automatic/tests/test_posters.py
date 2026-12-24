@@ -121,6 +121,19 @@ class Which(Base):
         self.posters.look()
         self.assertEqual(self.got("poster"), ("15-1700000000",))
 
+    def test_a_folder_with_two_editions_has_the_first_ones_picture_and_the_plays_of_both(self):
+        """Its page is the film's, of no edition, and Plex knows both by their names alone."""
+        self.plex.items["2"] = [Plex.item(15, "imdb://tt0000015", editionTitle="60 FPS", viewCount=2, lastViewedAt=1700000500, addedAt=1690000090),
+                                Plex.item(16, "imdb://tt0000015", editionTitle="Theatrical", viewCount=1, lastViewedAt=1700000100)]
+        self.posters.look()
+        self.assertEqual(self.got("poster", "since", "last"), ("15-1700000000", 1690000016, 1700000500))
+        self.assertEqual(self.posters.played("movie", ["imdb://tt0000015"]), {"times": 3, "seen": None, "of": None, "last": 1700000500})
+        self.assertEqual(self.posters.of("movie", ["imdb://tt0000015"], "Theatrical"), ("16-1700000000", 1690000016), "one by its name has its own")
+        self.assertEqual(self.posters.of("movie", ["imdb://tt0000015"], "Harbour Cut"), ("", None), "and one that Plex doesn't have has none")
+        self.plex.items["2"][0].update(thumb="", viewCount=0, lastViewedAt=None)
+        self.posters.look()
+        self.assertEqual(self.got("poster", "last"), ("16-1700000000", 1700000100))
+
     def test_one_plex_has_no_picture_for_has_none(self):
         for thumb in (None, "/somewhere/else", "/library/metadata/15/thumb/../../x", "/library/metadata/15/thumb/17/x"):
             self.plex.items["2"][0]["thumb"] = thumb

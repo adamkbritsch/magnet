@@ -20,11 +20,18 @@ class NoPicture(Exception):
     """Plex didn't give it now."""
 
 
+def _both(one, other):
+    """Two editions of a film as one: the first picture there is, the day the first of them came, and the plays of both."""
+    (key, since, had), (key2, since2, more) = one, other
+    return (key or key2, min(filter(None, (since, since2)), default=None),
+            {**had, "times": had["times"] + more["times"], "last": max(filter(None, (had["last"], more["last"])), default=None)})
+
+
 class Posters:
     def __init__(self, plex, folder, libraries, log=print):
         """plex: seasons.Plex. folder: where the pictures are kept. libraries: plays.Libraries, the only ones that are read."""
         self.plex, self.folder, self.libraries, self.log = plex, folder, libraries, log
-        self._of = {}                   # {(kind, id, edition): (key, when Plex added it, what was played)}
+        self._of = {}                   # {(kind, id, edition): (key, when Plex added it, what was played)}; edition None: all of them
         self._keys = {}                 # {key: Plex's path of the picture}
         self._silent, self._few = False, threading.BoundedSemaphore(AT_ONCE)
         self._scaling, self._turn = set(), threading.Condition()        # the pictures Plex is being asked for
@@ -46,8 +53,10 @@ class Posters:
                     film = section["type"] == "movie"
                     played = {"times": item.get("viewCount", 0) if film else None, "seen": None if film else item.get("viewedLeafCount", 0),
                               "of": None if film else item.get("leafCount"), "last": item.get("lastViewedAt")}
-                    for i in [item.get("guid"), *(g["id"] for g in item.get("Guid") or [])]:
-                        of.setdefault((section["type"], i, item.get("editionTitle") or ""), (key, item.get("addedAt"), played))
+                    for i in {item.get("guid"), *(g["id"] for g in item.get("Guid") or [])}:
+                        got, both = (key, item.get("addedAt"), played), (section["type"], i, None)
+                        of.setdefault((section["type"], i, item.get("editionTitle") or ""), got)
+                        of[both] = _both(of[both], got) if film and both in of else of.get(both, got)
         except (OSError, http.client.HTTPException, ValueError, LookupError, AttributeError, TypeError) as e:
             if not self._silent:
                 self.log(f"posters: Plex gave no list ({type(e).__name__}); the known ones stay")
@@ -68,9 +77,9 @@ class Posters:
             start += PAGE
 
     def _find(self, kind, ids, edition):
-        """What Plex says of a title. It may not know an edition by its name."""
+        """What Plex says of a title. It may not know an edition by its name, and of a folder with two it knows only those."""
         known = self._of
-        return next((known[k] for e in dict.fromkeys((edition, "")) for i in ids if (k := (kind, i, e)) in known), ("", None, None))
+        return next((known[k] for e in (edition, "" if edition else None) for i in ids if (k := (kind, i, e)) in known), ("", None, None))
 
     def of(self, kind, ids, edition=""):
         """(its picture's key or "", when Plex added it or None)"""
