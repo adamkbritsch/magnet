@@ -224,6 +224,33 @@ class Pictures(Base):
             t.join(5)
         self.assertEqual((most, got, len(asked)), ([2], [JPEG] * 8, 5))
 
+    def test_one_asked_for_again_while_plex_scales_it_waits_and_holds_up_no_other(self):
+        self.plex.items["2"] = [Plex.item(n, f"imdb://tt{n}") for n in (20, 21)]
+        self.posters.look()
+        asked, inside, go = [], threading.Semaphore(0), threading.Event()
+
+        def fetch(path):
+            asked.append(path)
+            inside.release()
+            go.wait(5)
+            return JPEG
+        self.plex.fetch, got = fetch, []
+
+        def ask(n):
+            t = threading.Thread(target=lambda: got.append(self.posters.picture(f"{n}-1700000000", 160)))
+            t.start()
+            return t
+        askers = [ask(20)]
+        self.assertTrue(inside.acquire(timeout=5))
+        askers.append(ask(20))
+        self.assertFalse(inside.acquire(timeout=.2))        # Plex isn't asked for the same one twice
+        askers.append(ask(21))
+        self.assertTrue(inside.acquire(timeout=5))          # and the other one has the second place
+        go.set()
+        for t in askers:
+            t.join(5)
+        self.assertEqual((got, len(asked)), ([JPEG] * 3, 2))
+
     def test_what_is_no_picture_is_never_kept(self):
         self.plex.picture = b"<html>busy</html>"
         self.assertEqual((self.get("/v1/poster/15-1700000000")[0], self.kept()), (502, []))
