@@ -227,6 +227,22 @@ class Decider:
             raise Conflict("the AI is disconnected, but the file with its key could not be removed") from e
         return self.status()
 
+    def set_key(self, body):
+        """The owner's key, for the one address it comes with. An empty one takes away the key that is saved for that address."""
+        address, key = (body.get(k) if isinstance(body, dict) else None for k in ("address", "key"))
+        if not isinstance(address, str) or not isinstance(key, str):
+            raise ValueError("a key comes with the address it is for")
+        address = normal_address(address)
+        try:
+            if key:
+                self.keys.save(address, key)
+            elif self.keys.id(address):
+                self.keys.remove()
+        except OSError as e:
+            raise Conflict("the file with the key could not be changed") from e
+        self.log(f"decider: the key to an AI is {'saved' if key else 'taken away'}")
+        return self.status()
+
     # ---- the test ----
     def start_test(self):
         conn = load(self.store)

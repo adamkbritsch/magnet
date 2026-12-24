@@ -2,7 +2,10 @@
 import http.server
 import json
 import os
+import re
 import shutil
+import socket
+import stat
 import tempfile
 import threading
 import time
@@ -18,7 +21,7 @@ from automatic.api import API, make_handler
 from automatic.decider import service
 from automatic.decider.ask import NOTICE, Asker
 from automatic.decider.clock import US_DAYS, OwnerClock
-from automatic.decider.connect import KeyFile, load
+from automatic.decider.connect import SHARED, KeyFile, load
 from automatic.decider.goal import Goals
 from automatic.decider.known import Known
 from automatic.decider.service import COMPANY, Conflict, Decider
@@ -476,6 +479,104 @@ class Disconnecting(Service):
             status, got = self.off()
         self.assertEqual((status, got["error"]), (409, "the AI is disconnected, but the file with its key could not be removed"))
         self.assertIsNone(load(self.store))
+
+
+class TheKey(Service):
+    """The owner's key comes over the network once, and is seen nowhere but in its file. The Host is a loopback address here."""
+    KEY = "sk-made-up"
+
+    def setUp(self):
+        super().setUp()
+        self.api.log = self.lines.append
+        self.path = os.path.join(self.tmp, "decider-key.json")
+
+    def send(self, address, key, **headers):
+        return self.raw(json.dumps({"address": address, "key": key}).encode(), **headers)[:2]
+
+    def raw(self, body, token="tok", method="PUT", **headers):
+        """(status, answer, everything that came back). The connection stays open, and another request follows on it, as an app sends them."""
+        head = {"Host": "127.0.0.1", "Authorization": f"Bearer {token}", "Content-Length": str(len(body)), **{k.replace("_", "-"): v for k, v in headers.items()}}
+        with socket.create_connection(self.url.removeprefix("http://").split(":"), timeout=10) as s:
+            s.sendall(f"{method} /v1/decider/key HTTP/1.1\r\n".encode() + b"".join(f"{k}: {v}\r\n".encode() for k, v in head.items() if v is not None) + b"\r\n" + body
+                      + b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            got = b""
+            try:
+                while some := s.recv(65536):
+                    got += some
+            except OSError:
+                pass
+        head, _, rest = got.partition(b"\r\n\r\n")
+        size = int(re.search(rb"Content-Length: (\d+)", head)[1])
+        return int(head.split()[1]), json.loads(rest[:size]), got.decode()
+
+    def nowhere(self, *answers):
+        with open(os.path.join(self.tmp, "automatic.db"), "rb") as f:
+            kept = f.read()
+        self.assertNotIn(self.KEY.encode(), kept)
+        self.assertNotIn("sk-", "".join(map(str, answers)) + "".join(self.lines) + json.dumps(self.store.events(500)))
+
+    def test_it_is_saved_and_the_status_says_only_that_there_is_one(self):
+        old = os.umask(0o002)
+        self.addCleanup(os.umask, old)
+        self.connect()
+        status, got = self.send(self.ai.url + "/", self.KEY)
+        self.assertEqual((status, got["connection"]["key"], got), (200, True, self.call("GET", "/v1/decider")[1]))
+        self.assertEqual((self.keys.read(self.ai.url), stat.S_IMODE(os.stat(self.path).st_mode)), (self.KEY, 0o600))
+        self.assertTrue(self.run_test()["passed"])
+        self.assertEqual({headers["authorization"] for _, headers, _ in self.ai.seen}, {f"Bearer {self.KEY}"})
+        self.assertEqual(self.send(self.ai.url, self.KEY + "2")[1]["rows"]["why_not"], "the key changed since its test")
+        self.nowhere(got)
+
+    def test_it_goes_to_the_address_it_came_with_and_to_no_other(self):
+        self.connect()
+        status, got = self.send("https://ai.example.com", self.KEY)
+        self.assertEqual((status, got["connection"]["key"], self.keys.read("https://ai.example.com")), (200, False, self.KEY))
+        self.run_test()
+        self.assertEqual([headers.get("authorization") for _, headers, _ in self.ai.seen], [None] * 3)
+
+    def test_an_empty_one_takes_away_the_one_of_that_address(self):
+        self.send("https://ai.example.com", self.KEY)
+        self.assertEqual((self.send("https://other.example.com", "")[0], self.keys.read("https://ai.example.com")), (200, self.KEY))
+        self.assertEqual((self.send("https://ai.example.com/", "")[0], os.path.exists(self.path)), (200, False))
+        self.assertEqual(self.send("https://ai.example.com", "")[0], 200, "there is none any more")
+
+    def test_what_is_wrong_is_said_without_it(self):
+        good = "https://ai.example.com"
+        for address, key in ((good, "sk-made\nup"), (good, "sk-made up"), (good, "sk-m\u00e4de"), (good, " \n"), (good, None), (good, ["sk-made-up"]), (None, self.KEY), (5, self.KEY),
+                             (self.KEY, good), ("https://ai.example.com:sk-made-up", "x"), ("https://sk-made-up@ai.example.com", "x")):
+            status, got = self.send(address, key)
+            self.assertEqual((status, list(got)), (400, ["error"]), (address, key))
+            self.nowhere(got)
+        for body in (b'["sk-made-up"]', b'"sk-made-up"', b"sk-made-up", b'{"address": "https://ai.example.com", "key": "sk-made\nup"}', b'{"key": "sk-made\\sk"}', b'{"key": "sk-\xe4\xf6"}', b""):
+            status, got, whole = self.raw(body)
+            self.assertEqual(status, 400, body)
+            self.nowhere(whole)
+            self.assertNotRegex(whole, "made|0xe4", body)
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_a_request_that_is_turned_away_unread_is_not_read_as_the_next_one(self):
+        body = json.dumps({"address": "https://ai.example.com", "key": self.KEY}).encode()
+        for status, sent in ((401, {"token": "nope"}), (400, {"Content_Length": str(2 * 1024 * 1024)})):
+            got = self.raw(body, **sent)
+            self.assertEqual(got[0], status)
+            self.nowhere(got[2])
+            self.assertEqual((got[2].count("HTTP/1.1 "), "Connection: close" in got[2]), (1, True))
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_only_over_tailscale_or_https(self):
+        no = (409, {"error": "The key can only be sent over Tailscale."})
+        for host in ("192.168.1.5:8790", "nas.local:8790", None):
+            self.assertEqual(self.send("https://ai.example.com", self.KEY, Host=host), no, host)
+        self.assertEqual(self.send("https://ai.example.com", self.KEY, Host=None, X_Forwarded_Proto="https"), no)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(self.call("GET", "/v1/decider")[0], 200)
+        for headers in ({"Host": f"{SHARED[5]}:8790"}, {"Host": "nas.example.com", "X_Forwarded_Proto": "https"}):
+            self.assertEqual(self.send("https://ai.example.com", self.KEY, **headers)[0], 200, headers)
+
+    def test_a_file_that_cannot_be_written_is_said(self):
+        with mock.patch.object(self.keys, "save", side_effect=OSError("no space")):
+            self.assertEqual(self.send("https://ai.example.com", self.KEY), (409, {"error": "the file with the key could not be changed"}))
+        self.nowhere()
 
 
 class RowsNow(Service):

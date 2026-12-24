@@ -39,6 +39,7 @@ everything runs without it.
 1. In `site.env`: `OWNER_TZ`, `DECIDER_LIBRARIES` and `ROWS_DIR`, then deploy. The file says what each one is.
 2. Enter the key, if your AI has one. It is asked for, never shown, and goes to that address only:
    `docker exec -it magnet-automatic python -m automatic.decider.key https://ai.example.com`
+   Or send it: `PUT /v1/decider/key` with `address` and `key`, over Tailscale or https only. An empty key takes the saved one away.
 3. Connect it: `PUT /v1/decider/connection` with `style` (`openai` or `claude`), `address`, `model`, and
    `tokens_month`, the monthly limit. An address outside your home needs `https://`, the limit, and `"agreed": true`:
    your titles and what you watched go to that company.

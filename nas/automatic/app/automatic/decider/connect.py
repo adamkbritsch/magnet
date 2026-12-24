@@ -15,6 +15,7 @@ KEY_FILE = "decider-key.json"
 SHARED = ipaddress.ip_network((0x64400000, 10))         # RFC 6598; a home's private network over the internet uses it
 HOME = [SHARED] + [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
                                                      "::1/128", "fc00::/7", "fe80::/10")]
+TAILSCALE = [SHARED] + [ipaddress.ip_network(n) for n in ("fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128")]     # and the NAS itself
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,11 @@ def save(store, conn):
 def normal_address(text):
     """The address as it is compared and kept; ValueError for one that is no plain http(s) address."""
     text = text.strip()
-    parts = urllib.parse.urlsplit(text)
+    try:
+        parts = urllib.parse.urlsplit(text)
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        raise ValueError("that is no address") from None        # its own words have a piece of the text, and that may be a key
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("an address begins with http:// or https://")
     if "@" in parts.netloc or "?" in text or "#" in text:
@@ -52,14 +57,29 @@ def normal_address(text):
     if not text.isascii() or not text.isprintable() or " " in text:
         raise ValueError("an address has no spaces or special characters")
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-    port = f":{parts.port}" if parts.port else ""       # .port raises ValueError for one that is no number
     return f"{parts.scheme}://{host}{port}{parts.path.rstrip('/')}"
 
 
-def home_ip(ip):
+def home_ip(ip, networks=HOME):
     one = ipaddress.ip_address(ip)
     one = getattr(one, "ipv4_mapped", None) or one
-    return any(one.version == n.version and one in n for n in HOME)
+    return any(one.version == n.version and one in n for n in networks)
+
+
+def over_tailnet(host, proto):
+    """Whether a request came by a way a key may take: to an address of Tailscale's, a *.ts.net name or the NAS itself, or over https.
+    host, proto: its Host and X-Forwarded-Proto headers, or None.
+    The service is plain HTTP on every network the NAS is in, and this keeps the owner from sending the key over an open one by mistake.
+    It is no defence against anyone who has the token: the headers are the caller's own words. And the key was sent before they are read."""
+    if not host:
+        return False
+    if (proto or "").strip().lower() == "https":
+        return True
+    try:
+        name = urllib.parse.urlsplit(f"//{host}").hostname or ""
+        return name == "localhost" or name.rstrip(".").endswith(".ts.net") or home_ip(name, TAILSCALE)
+    except ValueError:                  # a name that is no address
+        return False
 
 
 def at_home(address, resolve=socket.getaddrinfo):
@@ -79,7 +99,7 @@ class KeyFile:
     def save(self, address, key):
         key = key.strip()
         if not key or not key.isascii() or not key.isprintable() or " " in key:
-            raise ValueError("that is no key")
+            raise ValueError("that is no key: a key is one word of plain letters, numbers and signs")
         tmp = f"{self._path}.{secrets.token_hex(4)}"
         try:
             with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:

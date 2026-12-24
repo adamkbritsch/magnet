@@ -6,11 +6,12 @@ import os
 import shutil
 import stat
 import tempfile
+import traceback
 import unittest
 from unittest import mock
 
 from automatic.decider import key as key_command
-from automatic.decider.connect import SHARED, Connection, KeyFile, at_home, home_ip, load, normal_address, save
+from automatic.decider.connect import SHARED, Connection, KeyFile, at_home, home_ip, load, normal_address, over_tailnet, save
 from automatic.store import Store
 
 
@@ -43,6 +44,32 @@ class Settings(Base):
                     "https://x.example:port", "https://x.example/a b", "https://x.example/\r\nX: 1", "file:///etc/hosts"):
             with self.assertRaises(ValueError, msg=bad):
                 normal_address(bad)
+
+    def test_what_is_wrong_with_an_address_is_said_without_it(self):
+        """The owner may have typed the key there."""
+        for bad in ("https://x.example:sk-made-up", "https://[sk-made-up", "https://sk-made\u2100up", "sk-made-up", "https://sk-made-up@x.example"):
+            with self.assertRaises(ValueError, msg=bad) as got:
+                normal_address(bad)
+            self.assertNotIn("sk-", "".join(traceback.format_exception(got.exception)).split("ValueError: ", 1)[1], bad)
+
+
+class Way(unittest.TestCase):
+    """How a request with the key came, by its Host and X-Forwarded-Proto."""
+    NAME = ".".join(("nas", "tailnet-example", "ts", "net"))
+
+    def test_over_tailscale_or_from_the_nas_itself(self):
+        for host in ("127.0.0.1:8790", "localhost:8790", "[::1]:8790", f"{SHARED[5]}:8790", str(SHARED[-2]), "[fd7a:115c:a1e0::1]:8790", self.NAME,
+                     self.NAME.upper() + ":8790", self.NAME + "."):
+            self.assertTrue(over_tailnet(host, None), host)
+
+    def test_over_https_under_any_name(self):
+        for host, proto, came in (("nas.example.com", "https", True), ("nas.example.com", " HTTPS ", True), ("nas.example.com", "http", False), (None, "https", False)):
+            self.assertEqual(over_tailnet(host, proto), came, (host, proto))
+
+    def test_any_other_way_or_no_host(self):
+        for host in (None, "", "192.168.1.5:8790", "10.0.0.2", "nas.local:8790", "nas", f"{SHARED[0] - 1}:8790", str(SHARED[-1] + 1), "[fd00::1]:8790", "8.8.8.8",
+                     self.NAME + ".example.com", "sts.net", "[::1", "nas:port"):
+            self.assertFalse(over_tailnet(host, None), host)
 
 
 class Home(unittest.TestCase):

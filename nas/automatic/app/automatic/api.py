@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 
 from . import match as matching
+from .decider.connect import over_tailnet
 from .decider.service import Conflict
 from . import qbstate, rules
 from .qbit import AuthRejected, UpstreamError
@@ -1264,6 +1265,8 @@ def make_handler(api):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
 
@@ -1304,8 +1307,12 @@ def make_handler(api):
         def _body(self):
             n = int(self.headers.get("Content-Length") or 0)
             if n > 1024 * 1024:
+                self.close_connection = True        # as for a wrong token
                 raise ValueError("request too large")
-            return json.loads(self.rfile.read(n) or b"{}") if n else {}
+            try:
+                return json.loads(self.rfile.read(n) or b"{}") if n else {}
+            except ValueError:
+                raise ValueError("the request is no JSON") from None    # json's own words can have a piece of it
 
         def _route(self, method):
             path, _, query = self.path.partition("?")
@@ -1313,6 +1320,8 @@ def make_handler(api):
             if path == "/healthz":
                 return self._json(200, {"ok": True, "version": VERSION})
             if not self._authed():
+                # Its body stays unread. Read as the next request it would be refused word for word, and it can have a key in it.
+                self.close_connection = True
                 return self._json(401, {"error": "missing or wrong token"})
             try:
                 if method == "GET" and path == "/v1/overview":
@@ -1388,6 +1397,10 @@ def make_handler(api):
                         return self._json(200, d.status())
                     if path == "/v1/decider/connection" and method == "PUT":
                         return self._json(200, d.connect(body))
+                    if path == "/v1/decider/key" and method == "PUT":
+                        if not over_tailnet(self.headers.get("Host"), self.headers.get("X-Forwarded-Proto")):
+                            return self._json(409, {"error": "The key can only be sent over Tailscale."})
+                        return self._json(200, d.set_key(body))
                     if path == "/v1/decider/disconnect" and method == "POST":
                         return self._json(200, d.disconnect())
                     if path == "/v1/decider/test" and method == "POST":
