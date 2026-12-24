@@ -4,7 +4,8 @@ is then deleted for good by the remover. Until then he can put it back or have i
 Nothing here picks a title, and no timer here puts one in. The owner does, and so does the week's list (decider/week.py):
 with his yes to a line, or without one at its stage "auto" only. A yes covers what the question named, every copy of the
 title with its exact files, so it carries the question's own checksum; when anything has changed since, it is asked again.
-The library mover does the moving (streams first, its journal, its way back). What is deleted is the list from that yes.
+The library mover does the moving (streams first, its journal, its way back), and may wait for hours. As long as it has begun
+with none of a title's folders, that yes can be taken back. What is deleted is the list from that yes.
 Whatever isn't as it was stops the thirty days for that title, and it waits for the owner.
 """
 import hashlib
@@ -29,6 +30,8 @@ TOLD_S = 2 * DAY                # how long a move into it that didn't work is sh
 EVERY_S = 60
 OWN_UPSCALE = "This is your own upscale. Once it's deleted, it has to be made again."
 TWO_TRACKS = "One of its subtitle files holds more than one language. After Put Back, Plex may show only one of them."
+NO_STOP = "it can't be stopped any more: once it is in the Trash, use Put Back there"
+NOT_WAITING = "nothing of it waits for the Trash"
 
 
 class Trash:
@@ -63,15 +66,15 @@ class Trash:
             return 200, self.view()
         if method != "POST":
             return 404, {"error": "no such endpoint"}
-        do = {"in": self.put_in, "back": self.put_back, "now": self.delete_now}.get(body.get("do"))
+        do = {"in": self.put_in, "stop": self.stop, "back": self.put_back, "now": self.delete_now}.get(body.get("do"))
         if not do:
-            return 400, {"error": '"do" is in, back or now'}
+            return 400, {"error": '"do" is in, stop, back or now'}
         try:
             with self.asking():
                 got = do(str(body.get("folder") or "").rstrip("/"), body.get("confirm"))
         except Refused as e:
             return 409, {"error": str(e)}
-        return 200 if got.get("state") == "ask" else 202, got
+        return 200 if got["state"] in ("ask", "called off") else 202, got
 
     def view(self):
         with self._lock:
@@ -89,12 +92,7 @@ class Trash:
 
     def question(self, folder):
         """(what is asked before this title goes, {each of its folders: its exact files}). Refused when it can't go."""
-        kind = next((k for k in (self.roots().tv, self.roots().movies) if os.path.dirname(folder) in k), None)
-        name = os.path.basename(folder)
-        if not kind or name in ("", ".", ".."):
-            raise Refused("only a title's own folder in a Movies or TV library folder can go to the Trash")
-        copies = [folder] + [f"{r}/{name}" for r in kind if f"{r}/{name}" != folder
-                             and os.path.isdir(self._disk(f"{r}/{name}"))]
+        name, copies = os.path.basename(folder), self._copies(folder)
         for c in copies:
             if any(i["from"] == c and i["state"] in ("moving", "going back") for i in self._items):
                 raise Refused("it is on its way already")
@@ -106,6 +104,14 @@ class Trash:
                      for c, f in files)
         warnings = [OWN_UPSCALE] * any(is_visionary_master(f["path"]) for _, f in files) + [TWO_TRACKS] * tracks
         return {**_question("in", name, lists), "warnings": warnings}, lists
+
+    def _copies(self, folder):
+        """This folder and every other one of the title. Refused when it is no title's own."""
+        kind = next((k for k in (self.roots().tv, self.roots().movies) if os.path.dirname(folder) in k), None)
+        name = os.path.basename(folder)
+        if not kind or name in ("", ".", ".."):
+            raise Refused("only a title's own folder in a Movies or TV library folder can go to the Trash")
+        return [folder] + [f"{r}/{name}" for r in kind if f"{r}/{name}" != folder and os.path.isdir(self._disk(f"{r}/{name}"))]
 
     def put_in(self, folder, confirm=None, by="you", why=""):
         """Without a yes to exactly this: what is asked. With it: the moves begin. by: "you", or "week" for one that leaves
@@ -140,6 +146,49 @@ class Trash:
         by = "the owner" if item["by"] == "you" else "the week's list"
         item["move"] = self.mover.enqueue(item["from"], by, to="trash", name=_stay(item), files=item["list"])["id"]
         self._save()
+
+    def waits(self, item):
+        """The mover has not begun with this one, or has put it off again."""
+        return item["state"] == "moving" and (item["move"] is None or (self.mover.view(item["move"]) or {}).get("state") == "queued")
+
+    def _those(self, folder):
+        """The yes that this folder of a title is on its way with: all of its items."""
+        yes = next((yes_of(i) for i in self._items if i["from"] == folder and i["state"] == "moving"), None)
+        return [i for i in self._items if yes is not None and yes_of(i) == yes]
+
+    def call_off(self, folder):
+        """Takes back the yes that this folder of a title waits with: each folder of it stays where it is, and the Trash forgets that yes.
+        False, and nothing is changed: one of them has begun already, or nothing waits."""
+        with self.asking():
+            those = self._those(folder)
+            if not those or not self.mover.call_off({_stay(i): i["move"] for i in those if i["state"] != "not moved"}):
+                return False
+            self._items = [i for i in self._items if i not in those]
+            self._save()
+            self._said(f"{folder}: taken back before it began")
+        return True
+
+    def stop(self, folder, confirm=None):
+        """His own word for it. folder: the title's own, as "from" has it."""
+        there = [i for i in self._items if i["from"] == folder and i["state"] != "not moved"]
+        if not there:
+            raise Refused(NOT_WAITING)
+        if not self.call_off(folder):
+            raise Refused(NO_STOP)
+        return {"state": "called off", "title": there[-1]["title"]}
+
+    def changed(self, folder):
+        """Whether the title that this folder waits with isn't what the yes was to any more: another file, or one more folder of it. What
+        can't be read now is no change: the mover looks once more before it begins."""
+        with self._lock:
+            those = self._those(folder)
+            try:
+                return bool(those) and (not set(self._copies(folder)) <= {i["from"] for i in those}
+                                        or any(first_change(i["list"], self._list(i["from"])) for i in those if i["state"] == "moving"))
+            except Refused:
+                return True
+            except OSError:
+                return False
 
     def put_back(self, folder, confirm=None):
         item = self._in_it(folder)
@@ -386,6 +435,11 @@ class Trash:
         """As the rules for what stays write one ("9 May 2027")."""
         day = datetime.fromtimestamp(at, self.zone)
         return f"{day.day} {day:%B} {day.year}"
+
+
+def yes_of(item):
+    """The folders of one yes have this in common. One from before had none."""
+    return item.get("with", item["id"])
 
 
 def _stay(item):

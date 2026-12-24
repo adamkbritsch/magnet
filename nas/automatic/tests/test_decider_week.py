@@ -95,6 +95,13 @@ class Base(unittest.TestCase):
         folder = self.titles["plex://" + name].folder
         self.offload.files[folder] = [{"path": folder + "/a.mkv", "size": gb * GB}]
 
+    def unheard(self):
+        """A restart came between the saved yes and the offload."""
+        self.offload.jobs = {}
+        for r in self.store.decider_week():
+            if r["state"] == "sent":
+                self.store.decider_week_set(r["id"], state="agreed")
+
     def yes(self, name="Quiet Bay", files=None):
         row = self.row(name)
         return self.week.yes(row["id"], row["files"] if files is None else files)
@@ -332,7 +339,7 @@ class Yes(Base):
             self.yes()
         self.yes()
         self.yes("Old Harbour")
-        self.offload.jobs.clear()                       # stopped between the line and the offload
+        self.unheard()
         self.change("Old Harbour", others_last=NOW, last=NOW)
         self.week = self.make()
         self.week.tick()
@@ -343,6 +350,7 @@ class Yes(Base):
         self.put("Quiet Bay")
         folder = self.row()["folder"]
         self.yes()
+        self.unheard()
         self.offload.jobs[folder] = {"folder": folder, "state": "offloaded", "why": [], "at": self.now - 300 * DAY}
         self.week.tick()
         self.assertEqual((self.row()["state"], len(self.offload.asked)), ("agreed", 2))
@@ -355,6 +363,23 @@ class Yes(Base):
         with self.assertRaisesRegex(Conflict, "it has begun"):
             self.week.take_back(other["id"])
 
+    def test_a_yes_taken_back_leaves_what_kept_it(self):
+        """What he moved to Visiting himself waits for his yes at every stage, and a yes he takes back is none."""
+        self.stage = "auto"
+        self.store.tag_put("plex://Quiet Bay", "moved", "2027-03-01", "2027-06-01", "viewer")
+        self.store.tag_put("plex://Quiet Bay", "keep", "2027-02-01", "", "viewer")
+        self.store.tag_end("plex://Quiet Bay", "keep", self.now - DAY)      # over long before
+        before = self.store.tags()
+        self.week.add(self.titles["plex://Quiet Bay"].folder)
+        self.yes()
+        self.assertEqual([t["reason"] for t in self.store.tags() if not t["ended"]], [])
+        self.now += 60
+        self.week.take_back(self.row()["id"])
+        self.assertEqual(self.store.tags(), before)
+        for _ in range(3):
+            self.now += WEEK_S
+            self.week.tick()
+        self.assertEqual((len(self.offload.asked), self.offload.jobs[self.row()["folder"]]["state"]), (1, "cancelled"), "only his yes")
 
     def test_a_yes_taken_back_does_not_go_by_itself_a_minute_later(self):
         self.stage = "auto"
@@ -392,6 +417,14 @@ class Yes(Base):
         self.store.tag_put("plex://Quiet Bay", "keeping", "2027-03-14", "", "viewer")
         self.week.tick()
         self.assertEqual((self.row()["state"], self.offload.jobs[self.row()["folder"]]["state"]), ("off", "cancelled"))
+
+    def test_one_that_begins_this_very_moment(self):
+        self.put("Quiet Bay")
+        self.yes()
+        self.store.play_add(self.now + 1, guid="plex://Quiet Bay")
+        with mock.patch.object(self.offload, "ask", side_effect=ValueError("it has begun")):
+            self.week.tick()
+        self.assertEqual((self.row()["state"], self.said), ("agreed", []), "the next look says so")
 
     def test_what_is_being_deleted_is_not_called_off(self):
         self.put("Quiet Bay")
@@ -558,10 +591,15 @@ class MayItLeave(Base):
         self.assertEqual((self.row()["state"], self.row()["files"][0]["size"], self.offload.jobs), ("asked", 31 * GB, {}))
 
     def test_a_move_that_is_refused_says_why_and_it_stays(self):
+        self.store.tag_put("plex://Quiet Bay", "keeping", "2027-01-01", "", "viewer")
         self.ask("Quiet Bay")
         self.yes()
+        kept_by = lambda: [t["reason"] for t in self.store.tags() if t["guid"] == "plex://Quiet Bay" and not t["ended"]]
+        self.assertEqual(kept_by(), [])
+        self.now += 60
         self.moved("refused", "an upscale is in it")
         self.assertEqual((self.row()["state"], self.row()["said"], self.offload.asked), ("refused", "an upscale is in it", []))
+        self.assertEqual(kept_by(), ["keeping"], "his yes came to nothing, so that keeps it again")
 
     def test_plex_may_need_a_minute_after_the_move(self):
         self.ask("Quiet Bay")
@@ -882,7 +920,8 @@ class ByItself(Base):
         self.week.add(self.titles["plex://Old Harbour"].folder)
         for name in ("Quiet Bay", "Old Harbour"):
             self.yes(name)
-        self.offload.jobs, self.offload.asked, self.stage = {}, [], stage      # it had not heard of either
+        self.unheard()                                                         # of either
+        self.offload.asked, self.stage = [], stage
         self.week = self.make()
         self.week.tick()
         self.assertEqual(self.states(), {"Quiet Bay": "off", "Old Harbour": "agreed"})
