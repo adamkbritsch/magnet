@@ -23,8 +23,9 @@ class Arrivals:
     """The OFFLOADED lifecycle's reader and its marks. read() gives a folder's MovieDoc or ShowDoc, or None
     when it has none (NfoContext.read); clock() is the owner's clock."""
 
-    def __init__(self, store, read, clock=time.time):
+    def __init__(self, store, read, clock=time.time, log=None):
         self.store, self.read, self.clock = store, read, clock
+        self.log = log or (lambda _m: None)
 
     # -- the lifecycle -------------------------------------------------------------------------
     def offloaded(self):
@@ -84,9 +85,13 @@ class Arrivals:
         return rows
 
     def _doc(self, path):
+        """The title's document, or None when it cannot be read for any reason: an unreadable .nfo, a row whose
+        path left the library (Paths.to_disk gives None, and join on None raises), or an I/O error. Like every
+        other ctx.read caller (check.py's, levers.py's), one bad row must not take the whole request down."""
         try:
             return self.read(path)
-        except NfoUnreadable:
+        except Exception as e:
+            self.log(f"nfo: an arrivals read of {path} failed: {e}")
             return None
 
     def _played(self, doc):
@@ -134,6 +139,11 @@ class Arrivals:
             marks = dict(marks or {})
             row = marks.get(key)
             if row is None:
+                self.log(f"nfo: a settle of {key} found no mark; nothing changed")
+                return marks
+            if row.get("state") != "arriving":
+                # Idempotent: a second settle of a settled mark keeps the first's time and state, and a late
+                # "failed" never downgrades a mark that arrived since.
                 return marks
             marks[key] = {**row, "state": state, "settled": self.clock()}
             return marks

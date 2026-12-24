@@ -168,6 +168,30 @@ class ShortlistTest(ArrivalsCase):
         self.index(path, redownload=80)
         self.assertEqual(self.arr.shortlist(), [])
 
+    def test_a_read_that_raises_anything_else_skips_the_title_and_survives(self):
+        # an index row whose path left the library makes ctx.read raise TypeError (join on None), and an I/O
+        # error raises OSError: either is one bad row, not a failed request
+        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        self.index(path, redownload=80)
+
+        def boom(_p):
+            raise TypeError("must be str, not NoneType")
+
+        arr = arrivals.Arrivals(self.store, read=boom, clock=lambda: 1_800_000_000.0)
+        self.assertEqual(arr.shortlist(), [])
+
+    def test_a_failed_read_is_logged_then_skipped(self):
+        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        self.index(path, redownload=80)
+        logged = []
+
+        def boom(_p):
+            raise OSError("disk gone")
+
+        arr = arrivals.Arrivals(self.store, read=boom, clock=lambda: 1_800_000_000.0, log=logged.append)
+        self.assertEqual(arr.shortlist(), [])
+        self.assertEqual(logged, [f"nfo: an arrivals read of {path} failed: disk gone"])
+
 
 class BringBackTest(ArrivalsCase):
     def test_a_first_pull_makes_an_open_mark(self):
@@ -216,6 +240,38 @@ class BringBackTest(ArrivalsCase):
         row = self.arr.bring_back({"path": path})
         self.assertEqual(row["state"], "arriving")
         self.assertEqual(self.arr.arriving(), {path})
+
+    def test_a_second_settle_keeps_the_first_mark_whole(self):
+        # a retry of settle must not move the settled time (the clock is advanced so a re-stamp would show)
+        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        self.index(path)
+        now = [1_800_000_000.0]
+        arr = arrivals.Arrivals(self.store, read=self.docs.get, clock=lambda: now[0])
+        arr.bring_back({"path": path})
+        arr.settle(path, "arrived")
+        first = dict(self.store.get(arrivals.ARRIVALS_KEY)[path])
+        now[0] += 500
+        arr.settle(path, "arrived")
+        self.assertEqual(self.store.get(arrivals.ARRIVALS_KEY)[path], first)
+
+    def test_a_late_failed_never_downgrades_an_arrived_mark(self):
+        # W9's failed pull can report after the mark was re-pulled and arrived: arrived stays arrived
+        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        self.index(path)
+        arr = arrivals.Arrivals(self.store, read=self.docs.get, clock=lambda: 1_800_000_000.0)
+        arr.bring_back({"path": path})
+        arr.settle(path, "arrived")
+        arr.settle(path, "failed")
+        self.assertEqual(self.store.get(arrivals.ARRIVALS_KEY)[path]["state"], "arrived")
+
+    def test_a_settle_of_a_path_with_no_mark_changes_nothing_and_says_so(self):
+        self.index(f"{MOVIES_OFF}/Dune Part Two (2024)")
+        logged = []
+        arr = arrivals.Arrivals(self.store, read=self.docs.get, clock=lambda: 1_800_000_000.0, log=logged.append)
+        missing = f"{MOVIES_OFF}/Quiet Bay (2015)"
+        arr.settle(missing, "arrived")
+        self.assertFalse(self.store.get(arrivals.ARRIVALS_KEY))
+        self.assertEqual(logged, [f"nfo: a settle of {missing} found no mark; nothing changed"])
 
 
 if __name__ == "__main__":

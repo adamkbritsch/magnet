@@ -71,7 +71,7 @@ def arm_arrivals(api, ctx, store):
     """Put the arrivals reader on the .nfo service and tell the lists which titles are on their way back
     (ctx.bringing, nfo.lists._away's hook). Returns the Arrivals it attached."""
     from .nfo.arrivals import Arrivals
-    api.nfo_api.arrivals = attached = Arrivals(store, ctx.read, clock=time.time)
+    api.nfo_api.arrivals = attached = Arrivals(store, ctx.read, clock=time.time, log=ctx.log)
     ctx.bringing = attached.arriving
     return attached
 
