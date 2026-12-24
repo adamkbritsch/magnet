@@ -3,7 +3,8 @@ import Foundation
 /// Every way to let a title leave, over all the pages. They all go by the store's one `canLeave`.
 @MainActor func leaveTests() async {
     let gb: Int64 = 1_000_000_000
-    let film = Made.title("Example Movie", stays: false, volume: "/queue/Disk2", size: 10 * gb), other = Made.title("Another Example", stays: false, volume: "/queue/Disk2", size: 10 * gb)
+    let film = Made.title("Example Movie", stays: false, volume: "/queue/Disk2", size: 10 * gb)
+    let other = Made.title("Another Example", stays: false, volume: "/queue/Disk2", size: 10 * gb, since: testNow.timeIntervalSince1970 - 86_400)
     let kept = Made.title("Second Sample", volume: "/queue/Disk2", size: 10 * gb)
     let fake = Fake()
     fake.titles = [film, other, kept]
@@ -27,6 +28,7 @@ import Foundation
             ("Arrivals & Departures: Offload a Movie", !model.choices(film: true, leave: true).isEmpty),
             ("Arrivals & Departures: Offload 1 Title", !model.offloadable.isEmpty), ("Arrivals & Departures: Make Room", model.roomToMake != nil),
             ("Arrivals & Departures: Ask me before offloading", model.asksFirst != nil),
+            ("Arrivals & Departures: Keep under a new arrival", model.arrivals(film: true, now: testNow).contains { model.arrivalLever($0) != nil }),
             ("Storage: Make Room", (model.volumes ?? []).contains(where: model.canMakeRoom)), ("the strip counts what waits for a yes", model.needsOwner > 0),
             ("Activity: Run Now for what may leave", model.jobs.contains { $0.lever == .runChoose }),
             ("Settings > AI: Choose what may leave", model.decider.map { AIStage.shown($0.choose, canLeave: model.canLeave) } == true),
@@ -60,7 +62,7 @@ import Foundation
     await model.refresh([.titles, .week, .room, .trash, .decider])
     check("the pages say what leaves, and when", Set(says()).isSuperset(of: ["Can it leave?", "Leaves", "Ready to leave", "It can leave when Magnet needs the room", "Here until January 23", "Stays until January 23",
                                                                                                 "Until January 23 or longer", "It stays there until January 23 or longer"]), "\(Set(says()))")
-    check("with the Trash there are eleven signs that a title can leave", ways().count == 11, ways().sorted().joined(separator: ", "))
+    check("with the Trash there are twelve signs that a title can leave", ways().count == 12, ways().sorted().joined(separator: ", "))
     fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
     await model.refresh([.trash])
     check("switch the Trash off, and all of them are gone", ways().isEmpty, ways().sorted().joined(separator: ", "))
@@ -77,7 +79,7 @@ import Foundation
     check("and nothing asks for a yes any more", model.asking == nil && fake.calls.isEmpty)
     fake.trashNow = NasTrash(days: 30, off: "", items: [])
     await model.refresh([.trash])
-    check("switch it on again, and they are back", ways().count == 11)
+    check("switch it on again, and they are back", ways().count == 12)
     fake.answers404 = ["trash"]
     let none = NasModel { fake }
     await none.refresh([.titles, .week, .room, .trash, .decider])

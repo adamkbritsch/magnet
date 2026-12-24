@@ -40,6 +40,20 @@ extension NasModel {
         return notLeaving.filter { $0.film == film && !$0.made && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.moved) }
     }
 
+    // MARK: New arrivals
+
+    /// What Plex added within the last week, the newest first. What the owner moved to Visiting is in its own part of the page.
+    func arrivals(film: Bool, now: Date = Date()) -> [NasTitle] {
+        let day = 86_400.0, today = now.timeIntervalSince1970, week = today - 7 * day ... today + day     // the NAS's clock may be ahead
+        return (titles ?? []).filter { $0.film == film && !$0.moved && week.contains($0.since ?? 0) }.sorted { ($1.since ?? 0, $0.title) < ($0.since ?? 0, $1.title) }
+    }
+
+    /// Whether it stays, for the owner to change. Nothing while nothing can leave, nor for what is leaving or always stays.
+    func arrivalLever(_ t: NasTitle) -> Lever? {
+        guard canLeave, !t.made, !isLeaving(t) else { return nil }
+        return NasWords.kept(t) ? .stopKeeping : .keep
+    }
+
     // MARK: Asking
 
     /// What a lever beside a line of the week's list does; used by its row and by the title's own page.

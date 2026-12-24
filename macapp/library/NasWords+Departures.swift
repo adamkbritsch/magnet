@@ -6,6 +6,10 @@ extension NasWords {
 
     // MARK: The lists
 
+    static func inPlex(_ t: NasTitle) -> String { "In Plex" + (t.size.map { ", " + bytes($0) } ?? "") }
+
+    static func nothingNew(film: Bool) -> String { "\(them(film)) show up here for a week once they\u{2019}re in Plex." }
+
     static func nothingMoved(film: Bool) -> String { "\(them(film)) you move to Visiting show up here for a month." }
 
     static func nothingLeaves(film: Bool, choosing: Bool, canLeave: Bool = true) -> String {

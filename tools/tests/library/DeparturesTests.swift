@@ -236,6 +236,40 @@ import Foundation
                  unclear("Magnet still asks first").text, unclear("Example Movie stopped leaving").text]
     fake.loses = []
 
+    // New arrivals: what Plex added within a week.
+    let day = 86_400.0, today = testNow.timeIntervalSince1970
+    func new(_ name: String, _ days: Double?, film: Bool = true, stays: Bool = false, made: Bool = false, keep: NasKeep? = nil, size: Int64? = 41 * gb) -> NasTitle {
+        Made.title(name, film: film, stays: stays, size: size, made: made, keep: keep, since: days.map { today - $0 * day })
+    }
+    let early = new("Example Movie", 6.9), late = new("Another Example", 0.1), old = new("Placeholder", 7.1), unknown = new("Sample Night", nil), ahead = new("Night of Samples", -40), series = new("Example Show", 2, film: false)
+    let sent = new("Second Sample", 1, keep: NasKeep(why: "moved", until: "2027-01-22")), dropped = new("A Test in Paris", 3, stays: true), mine = new("In Two Places", 4, stays: true, made: true)
+    let keeping = new("Example Movie Two", 5, keep: NasKeep(why: "keeping", until: nil))
+    fake.titles = [early, late, old, unknown, ahead, series, sent, dropped, mine, keeping]
+    await model.refresh([.titles])
+    check("the newest first, and none from before that week", model.arrivals(film: true, now: testNow) == [late, dropped, mine, keeping, early], "\(model.arrivals(film: true, now: testNow).map(\.title))")
+    check("a day that is still to come is a mistake of Plex's, and nothing is new for good", !model.arrivals(film: true, now: testNow).contains(ahead))
+    check("what the owner moved to Visiting is in its own part", !model.arrivals(film: true, now: testNow).contains(sent))
+    check("shows by themselves", model.arrivals(film: false, now: testNow) == [series])
+    check("each says that it is in Plex, and how large it is", NasWords.inPlex(late) == "In Plex, 41 GB" && NasWords.inPlex(new("Example Movie", 1, size: nil)) == "In Plex")
+    check("one that visits can be kept", model.arrivalLever(late) == .keep)
+    check("one that stays can stop that", model.arrivalLever(dropped) == .stopKeeping && model.arrivalLever(keeping) == .stopKeeping)
+    check("one made here stays anyway", model.arrivalLever(mine) == nil)
+    await model.pull(.keep, of: late)
+    fake.titles = fake.titles.map { $0.id == late.id ? new("Another Example", 0.1, keep: NasKeep(why: "keeping", until: nil)) : $0 }
+    await model.refresh([.titles])
+    check("once it is kept, that can be taken back", model.arrivals(film: true, now: testNow).first.flatMap(model.arrivalLever) == .stopKeeping)
+    await model.pull(.stopKeeping, of: late)
+    fake.titles = fake.titles.map { $0.id == late.id ? late : $0 }
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: late, state: "going")], asked: [])
+    await model.refresh([.week, .titles])
+    check("one on its way out has nothing to keep", model.arrivalLever(late) == nil && model.arrivalLever(early) == .keep)
+    check("a week without any says what belongs there", NasWords.nothingNew(film: true) == "Movies show up here for a week once they\u{2019}re in Plex."
+          && NasWords.nothingNew(film: false) == "Shows show up here for a week once they\u{2019}re in Plex.")
+    allTexts += ["New arrivals", "in Plex this week", NasWords.inPlex(late), NasWords.nothingNew(film: true), NasWords.nothingNew(film: false)]
+    fake.weekNow = week
+    fake.titles = [a, show, c, free, kept, made, moving, both]
+    await model.refresh([.titles, .week])
+
     // What was made here never leaves.
     let film3 = Made.title("Example Movie Two", stays: false, made: true), all = fake.titles
     fake.titles = all + [film3]

@@ -8,8 +8,8 @@ struct Mark: Equatable {
     init(text: String, needsOwner: Bool = false) { (self.text, self.needsOwner) = (text, needsOwner) }
 }
 
-/// Every line of text on the pages about the NAS that depends on a state. Nothing here says that a title
-/// that left can come back.
+/// Every line of text on the pages about the NAS that depends on a state. Nothing here says or hints that a
+/// title is there again once it left.
 enum NasWords {
     private static let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                                  "November", "December"]

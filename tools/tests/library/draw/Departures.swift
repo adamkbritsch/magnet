@@ -15,8 +15,29 @@ import SwiftUI
         }
     }
 
-    let ask = await stocked(moveSome)
-    await page("departures-ask", ask.model)
+    /// Some that came this week, of each kind: one that visits, one that stays, and one made here.
+    func arrive(_ fake: Fake) {
+        let now = Date().timeIntervalSince1970, new = ["Another Example": 0.2, "Example Movie": 2.0, "Sample Night": 5.0, "The Sample Files": 1.0, "Test Kitchen Stories": 3.0]
+        fake.titles = fake.titles.map { t in
+            Made.title(t.title, year: t.year, film: t.film, stays: t.stays, volume: t.volume, size: t.size, made: t.made, keep: t.keep, poster: t.poster,
+                       since: new[t.title].map { now - $0 * 86_400 } ?? now - 30 * 86_400, last: t.last)
+        }
+    }
+
+    let new = await stocked { fake in
+        arrive(fake)
+        moveSome(fake)
+    }
+    await page("departures-new", height: 2100, new.model)
+    await page("departures-new-narrow", width: 740, height: 1900, new.model)
+    await page("departures-new-wide", width: 1400, height: 1900, new.model)
+    let ask = await stocked { fake in
+        moveSome(fake)
+        fake.titles = fake.titles.map { t in
+            Made.title(t.title, year: t.year, film: t.film, stays: t.stays, volume: t.volume, size: t.size, made: t.made, keep: t.keep, poster: t.poster, since: 0, last: t.last)
+        }
+    }
+    await page("departures-ask", height: 1500, ask.model)
     await page("departures-narrow", width: 740, height: 640, ask.model)
     await page("departures-wide", width: 1440, ask.model)
 
@@ -28,11 +49,11 @@ import SwiftUI
     await page("departures-auto", auto.model)
 
     let empty = await stocked { fake in
-        fake.titles = fake.titles.filter { !$0.moved }
+        fake.titles = fake.titles.filter { !$0.moved && $0.title != "Example Movie" }
         fake.weekNow = NasWeek(stage: "off", leaving: [], asked: [])
         fake.volumes.removeAll { NasWords.needed($0) > 0 }
     }
-    await page("departures-empty", height: 480, empty.model)
+    await page("departures-empty", height: 1000, empty.model)
 
     let noTrash = await stocked { fake in
         moveSome(fake)

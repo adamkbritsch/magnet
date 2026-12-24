@@ -15,14 +15,16 @@ extension NasModel {
         return roomLines.filter { ["going", "moving"].contains($0.state) || $0.state == "agreed" && (may || $0.by == "you") }
     }
 
-    /// What can still be chosen to leave. Not what is on its way out or in the Trash already, nor what was just kept, whatever the
-    /// list still says; but a copy that is newer than the one in the Trash can.
-    var notLeaving: [NasTitle] {
+    /// Whether a title is on its way out or in the Trash already. A copy that is newer than the one in the Trash isn't.
+    var isLeaving: (NasTitle) -> Bool {
         let items = (trash?.items ?? []).filter { $0.state != "not moved" }, out = Set(going.map(\.folder))
-        return (titles ?? []).filter { t in
-            out.isDisjoint(with: t.folders) && !items.contains { t.folders.contains($0.from) && (t.since ?? 0) <= $0.at }
-                && (t.stays || !takenBack.contains(where: t.same))
-        }
+        return { t in !out.isDisjoint(with: t.folders) || items.contains { t.folders.contains($0.from) && (t.since ?? 0) <= $0.at } }
+    }
+
+    /// What can still be chosen to leave. Not what was just kept either, whatever the list still says.
+    var notLeaving: [NasTitle] {
+        let leaving = isLeaving
+        return (titles ?? []).filter { t in !leaving(t) && (t.stays || !takenBack.contains(where: t.same)) }
     }
 
     /// The bytes that leave a volume without another word. What is in the Trash fills it until it is deleted.

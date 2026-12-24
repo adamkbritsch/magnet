@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Arrivals & Departures: what may leave, and what the owner moved to Visiting.
+/// Arrivals & Departures: what is new in Plex, what may leave, and what the owner moved to Visiting.
 struct DeparturesView: View {
     @ObservedObject var model: NasModel
 
@@ -19,19 +19,38 @@ struct DeparturesView: View {
     private func half(film: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeading(title: film ? "Movies" : "TV Shows")
-            WideAndNarrow {
+            VStack(alignment: .leading, spacing: 28) {
+                ThreeParts {
+                    PlainPart()
+                    new(film: film)
+                    leaving(film: film)
+                }
+                if !film { PlainPart().frame(height: 200) }
                 moved(film: film)
-                leaving(film: film)
             }
         }
     }
 
+    private func part(_ title: String, note: String = "", @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rule().padding(.bottom, 9)
+            PageHeading(title: title, note: note, size: 13)
+            content()
+        }
+    }
+
+    /// With the button that adds to it: beside its title, or under it in a narrow window.
     private func part(_ title: String, film: Bool, leave: Bool, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Rule().padding(.bottom, 9)
-            PageHeading(title: title, size: 13) {
-                if !model.choices(film: film, leave: leave).isEmpty {
-                    PlainAction(NasWords.chooseAction(film: film, leave: leave)) { model.asking = .choose(film: film, leave: leave) }
+            if model.choices(film: film, leave: leave).isEmpty { PageHeading(title: title, size: 13) } else {
+                let add = PlainAction(NasWords.chooseAction(film: film, leave: leave)) { model.asking = .choose(film: film, leave: leave) }
+                ViewThatFits(in: .horizontal) {
+                    PageHeading(title: title, size: 13) { add }
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHeading(title: title, size: 13).padding(.bottom, -10)
+                        add.padding(.bottom, 14)
+                    }
                 }
             }
             content()
@@ -42,30 +61,55 @@ struct DeparturesView: View {
         Text(text).font(.system(size: 12)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
     }
 
+    // MARK: New arrivals
+
+    private func new(film: Bool) -> some View {
+        let titles = model.arrivals(film: film)
+        return part("New arrivals", note: "in Plex this week") {
+            if titles.isEmpty { nothing(NasWords.nothingNew(film: film)) } else {
+                shelf(titles, across: 2) { t in
+                    tile(t) { Text(NasWords.inPlex(t)).monospacedDigit() } action: {
+                        if let lever = model.arrivalLever(t) {
+                            PlainAction(lever.title, busy: model.busy.contains(t.id)) { Task { await model.pull(lever, of: t) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Moved to Visiting
 
     private func moved(film: Bool) -> some View {
         let titles = (model.titles ?? []).filter { $0.film == film && $0.moved }
         return part("Moved to Visiting", film: film, leave: false) {
             if titles.isEmpty { nothing(NasWords.nothingMoved(film: film)) } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 22, alignment: .topLeading)], alignment: .leading, spacing: 24) {
-                    ForEach(titles) { tile($0) }
+                shelf(titles) { t in
+                    tile(t) { said(NasWords.mark(t, line: model.line(of: t), stage: model.stage), resting: Ink.dim) } action: {
+                        PlainAction("Move to Staying", busy: model.busy.contains(t.id)) { Task { await model.keep(t) } }
+                    }
                 }
             }
         }
     }
 
-    private func tile(_ t: NasTitle) -> some View {
-        let mark = NasWords.mark(t, line: model.line(of: t), stage: model.stage)
-        return VStack(alignment: .leading, spacing: 7) {
+    /// `across`: how many beside each other; nil for as many as fit.
+    private func shelf(_ titles: [NasTitle], across: Int? = nil, @ViewBuilder _ tile: @escaping (NasTitle) -> some View) -> some View {
+        let columns = across.map { Array(repeating: GridItem(.flexible(), spacing: 22, alignment: .topLeading), count: $0) }
+            ?? [GridItem(.adaptive(minimum: 130), spacing: 22, alignment: .topLeading)]
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 24) { ForEach(titles) { tile($0) } }
+    }
+
+    private func tile(_ t: NasTitle, @ViewBuilder state: () -> some View, @ViewBuilder action: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
             OpensTitle(model: model, title: t) {
                 VStack(alignment: .leading, spacing: 9) {
                     PosterView(t, name: t.title)
                     Text(t.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
                 }
             }
-            said(mark, resting: Ink.dim).font(.system(size: 12)).padding(.top, -5)
-            PlainAction("Move to Staying", busy: model.busy.contains(t.id)) { Task { await model.keep(t) } }
+            state().font(.system(size: 12)).padding(.top, -5)
+            action()
         }
     }
 
@@ -110,8 +154,10 @@ struct DeparturesView: View {
         let all = model.levers(line)
         if let first = all.first {
             if model.busy.contains(model.place(of: line)) { PlainAction(first.title, busy: true) {} } else {
-                HStack(spacing: 12) {
-                    ForEach(all) { lever in PlainAction(lever.title) { Task { await model.pull(lever, line) } } }
+                let actions = ForEach(all) { lever in PlainAction(lever.title) { Task { await model.pull(lever, line) } } }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { actions }
+                    VStack(alignment: .leading, spacing: 5) { actions }
                 }
             }
         }
@@ -159,25 +205,37 @@ struct DeparturesView: View {
     }
 }
 
-/// Two parts side by side; the first is 1.7 times as wide.
-private struct WideAndNarrow: Layout {
-    private let gap: CGFloat = 28
+/// A part of the page that this app has nothing for: its line, and a plain field as large as its place.
+private struct PlainPart: View {
+    var body: some View {
+        VStack(spacing: 9) {
+            Rule()
+            Rectangle().fill(Ink.field)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Three parts side by side. The one in the middle is 1.7 times as wide as the others, and the first is as tall as the taller of
+/// the other two.
+private struct ThreeParts: Layout {
+    private let gap: CGFloat = 28, least: CGFloat = 150
 
     private func widths(_ width: CGFloat) -> [CGFloat] {
-        let room = max(0, width - gap)
-        return [room * 1.7 / 2.7, room / 2.7]
+        let room = max(0, width - 2 * gap) / 3.7
+        return [room, room * 1.7, room]
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 800, height: 0)).width
-        let heights = zip(subviews, widths(width)).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
-        return CGSize(width: width, height: heights.max() ?? 0)
+        let heights = zip(subviews, widths(width)).dropFirst().map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }
+        return CGSize(width: width, height: max(least, heights.max() ?? 0))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
-        for (part, width) in zip(subviews, widths(bounds.width)) {
-            part.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: nil))
+        for (i, (part, width)) in zip(subviews, widths(bounds.width)).enumerated() {
+            part.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: i == 0 ? bounds.height : nil))
             x += width + gap
         }
     }
