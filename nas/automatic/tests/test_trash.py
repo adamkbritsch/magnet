@@ -1303,10 +1303,12 @@ class Departed(Base):
     def test_it_has_left_when_it_is_in_the_trash_and_still_when_it_is_deleted(self):
         self.yes()
         self.assertEqual(self.trash.departed(), {"titles": []}, "it is only on its way")
+        size = self.trash.view()["items"][0]["bytes"]
+        self.assertGreater(size, 0)
         self.now += 7200
         self.mover.ends()
         self.trash.tick()
-        gone = {"titles": [{"title": "Quiet Harbor", "year": 2019, "kind": "show", "at": self.now, "by": "you", "why": ""}]}
+        gone = {"titles": [{"title": "Quiet Harbor", "year": 2019, "kind": "show", "at": self.now, "by": "you", "why": "", "bytes": size}]}
         self.assertEqual(self.trash.departed(), gone)
         self.runs(DAYS * DAY)
         self.trash.tick()
@@ -1333,6 +1335,17 @@ class Departed(Base):
             self.in_the_trash(folder)
         self.assertEqual([(e["title"], e["year"]) for e in self.trash.departed()["titles"]],
                          [("Third Show", None), ("Quiet Bay", 2015), ("Quiet Harbor: The Second Part", 2020)])
+
+    def test_its_size_is_that_of_all_its_folders(self):
+        self.both()
+        sizes = [i["bytes"] for i in self.trash.view()["items"]]
+        self.assertEqual((len(sizes), [e["bytes"] for e in self.trash.departed()["titles"]]), (2, [sum(sizes)]))
+
+    def test_one_from_before_it_kept_the_size_has_none(self):
+        self.in_the_trash()
+        self.store.update("trash.departed", lambda had: [{k: v for k, v in e.items() if k != "bytes"} for e in had])
+        self.start()
+        self.assertEqual([e["bytes"] for e in self.trash.departed()["titles"]], [None])
 
     def test_put_back_takes_it_off_once_it_is_home(self):
         folder = self.in_the_trash()
