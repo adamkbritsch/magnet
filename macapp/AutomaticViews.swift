@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-// Automatic's screens, inside Files: a strip of views under Files' bar (Files itself
-// first), each view laid over the panes, and a show's page beside them. Status is a tinted capsule with coloured type -- never a
+// Automatic's screens, inside Files: a strip of pages under Files' bar (Files itself
+// first), each page laid over the panes, and a show's page beside them. The pages about
+// what is on the NAS are in library/. Status is a tinted capsule with coloured type -- never a
 // stripe down the side of a row -- and controls that cannot do anything right now
 // are hidden rather than shown disabled.
 
@@ -14,71 +15,63 @@ private enum Tint {
     static let check = Color(nsColor: .systemPurple)
 }
 
-/// Automatic's strip at the top of Files: Files itself, then Automatic's views, then
-/// the NAS's state and Pause; under it, anything that needs you. Nothing at all without
-/// the NAS service.
+/// The strip at the top of Transfer: Files itself, then the pages, then Pause; under it,
+/// anything that needs you. Nothing at all without the NAS service.
 struct FilesAutoStrip: View {
     @ObservedObject var model: AutomaticModel
+    @ObservedObject var nas: NasModel
     let openSettings: () -> Void
 
     var body: some View {
         if model.configured {
             VStack(spacing: 0) {
-                HStack(spacing: 4) {
-                    chip(nil, title: "Files", symbol: "folder", count: nil)
-                    ForEach(AutoPane.allCases) { pane in
-                        chip(pane, title: pane.title, symbol: pane.symbol, count: model.count(pane))
-                    }
-                    Spacer(minLength: 8)
-                    AutoHealthLine(model: model)
+                HStack(spacing: 23) {
+                    tab(nil, title: "Files", symbol: "folder")
+                    ForEach(AutoPane.offered(nas.has)) { tab($0, title: $0.title, symbol: $0.symbol) }
+                    Spacer(minLength: 0)
                     pause
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 30)
+                .padding(.horizontal, 24)
+                .frame(height: 35)
                 .background(Theme.chrome)
                 Divider().overlay(Theme.hairline)
                 AutoBanners(model: model, openSettings: openSettings)
             }
+            .onChange(of: watched, initial: true) { _, parts in nas.watch(parts) }
+            .onChange(of: model.filesPane) { _, _ in nas.said = nil }
         }
     }
 
-    private func chip(_ pane: AutoPane?, title: String, symbol: String, count: Int?) -> some View {
-        Button {
-            // A show's page opened beside the files stays; one opened over a view closes.
-            if pane != nil || model.filesPane != nil { model.closeShow() }
+    /// What the NAS is asked about while this is on screen.
+    private var watched: Set<NasPart> { model.active ? NasModel.needs(model.filesPane, title: nas.open != nil) : [] }
+
+    private func tab(_ pane: AutoPane?, title: String, symbol: String) -> some View {
+        StripTab(title: title, symbol: symbol, needs: needs(pane), on: model.filesPane == pane && nas.open == nil) {
+            // A show's page opened beside the files stays; one opened over a page closes.
+            if pane != nil || model.filesPane != nil || nas.open != nil { model.closeShow() }
+            nas.open = nil
             model.filesPane = pane
             if pane == .activity { Task { await model.loadActivity() } }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 10.5, weight: .medium))
-                Text(title).font(.system(size: 11.5, weight: .medium))
-                if let count {
-                    Text("\(count)").font(.system(size: 9, weight: .semibold)).monospacedDigit()
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.12)))
-                }
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 21)
         }
-        .buttonStyle(QBTabButtonStyle(selected: model.filesPane == pane))
+    }
+
+    private func needs(_ pane: AutoPane?) -> Int {
+        switch pane {
+        case .departures: return nas.needsHim
+        case .activity: return model.attention.count + (nas.writing?.message.map { $0.seen == nil } == true ? 1 : 0)
+        default: return 0
+        }
     }
 
     // Only against a NAS that knows how to pause.
     @ViewBuilder private var pause: some View {
         if model.overview?.paused != nil {
             if model.busy.contains("pause") {
-                ProgressView().controlSize(.mini).frame(width: 70)
+                ProgressView().controlSize(.mini)
             } else {
-                Button { Task { await model.setPaused(!model.paused) } } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: model.paused ? "play.fill" : "pause.fill").font(.system(size: 9))
-                        Text(model.paused ? "Resume" : "Pause").font(.system(size: 11, weight: .medium))
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(height: 21)
+                StripTab(title: model.paused ? "Resume" : "Pause", symbol: model.paused ? "play.fill" : "pause.fill", on: false) {
+                    Task { await model.setPaused(!model.paused) }
                 }
-                .buttonStyle(QBTabButtonStyle(selected: false))
                 .help(model.paused
                       ? "Start searching, downloading and copying again"
                       : "Stop searching for, starting and copying anything new. Downloads under way finish.")
@@ -87,29 +80,65 @@ struct FilesAutoStrip: View {
     }
 }
 
-/// One of Automatic's views, laid over Files' panes while its chip is chosen. A show's
-/// page opens over the view it was opened from.
+/// The page that is chosen in the strip, laid over Files' panes. A title's page and a show's
+/// open over it, and it is as it was when they close; the one open dialog is over all of them.
 struct FilesAutoCover: View {
     @ObservedObject var model: AutomaticModel
-    @ObservedObject var settings: AppSettings
-    let openSettings: () -> Void
+    @ObservedObject var nas: NasModel
+    let openAISettings: () -> Void
 
     var body: some View {
-        if model.configured, let pane = model.filesPane {
+        if model.configured {
             ZStack {
-                if let id = model.openShowID {
-                    AutoShowPage(model: model, showID: id)
-                } else {
-                    switch pane {
-                    case .following: AutoFollowingView(model: model)
-                    case .upcoming: AutoComingUpView(model: model)
-                    case .activity: AutoActivityView(model: model)
-                    case .suggestions: AutoSuggestionsView(model: model)
-                    }
+                if let pane = model.filesPane {
+                    layer(under: nas.open != nil || model.openShowID != nil) { page(pane) }
                 }
+                if let open = nas.open {
+                    layer(under: model.openShowID != nil) { TitleView(model: nas, automatic: model, open: open).id(open.id) }
+                }
+                if model.filesPane != nil || nas.open != nil, let id = model.openShowID {
+                    layer(under: false) { AutoShowPage(model: model, showID: id, back: back) }
+                }
+                NasDialogHost(model: nas)
             }
+        }
+    }
+
+    private func layer(under: Bool, @ViewBuilder _ content: () -> some View) -> some View {
+        content()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.surface)
+            .opacity(under ? 0 : 1)
+            .disabled(under)
+            .accessibilityHidden(under || nas.asking != nil)
+    }
+
+    /// Where a show's page goes back to.
+    private var back: String {
+        if let open = nas.open { return nas.titles?.first { $0.id == open.id }?.title ?? "Back" }
+        return model.filesPane == .following ? model.followingTab.title : model.filesPane?.title ?? "Close"
+    }
+
+    @ViewBuilder private func page(_ pane: AutoPane) -> some View {
+        switch pane {
+        case .library: LibraryView(model: nas)
+        case .departures: DeparturesView(model: nas)
+        case .storage: StorageView(model: nas, automatic: model)
+        case .activity: AutoActivityView(model: model)
+        case .following:
+            VStack(spacing: 0) {
+                HStack {
+                    WordTabs(selection: $model.followingTab, words: FollowingTab.allCases.map { ($0, $0.title, model.count($0)) })
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24).padding(.vertical, 12)
+                Rule()
+                switch model.followingTab {
+                case .following: AutoFollowingView(model: model)
+                case .upcoming: AutoComingUpView(model: model)
+                case .suggestions: AutoSuggestionsView(model: model)
+                }
+            }
         }
     }
 }
@@ -118,9 +147,10 @@ struct FilesAutoCover: View {
 /// notification).
 struct FilesShowPanel: View {
     @ObservedObject var model: AutomaticModel
+    @ObservedObject var nas: NasModel
 
     var body: some View {
-        if model.configured, model.filesPane == nil, let id = model.openShowID {
+        if model.configured, model.filesPane == nil, nas.open == nil, let id = model.openShowID {
             HStack(spacing: 0) {
                 Divider().overlay(Theme.hairline)
                 AutoShowPage(model: model, showID: id, compact: true)
@@ -177,40 +207,36 @@ private struct AutoBanners: View {
     var body: some View {
         let copies = model.attention.filter { $0.key.hasPrefix("copy-") }
         let organizer = model.attention.filter(\.isOrganizer)
-        let show = model.error != nil || model.needsSeedboxLogin || model.notice != nil || model.paused
-            || !copies.isEmpty || !organizer.isEmpty
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             if model.paused && model.error == nil {
-                AutoBanner(symbol: "pause.circle",
+                NoticeLine(symbol: "pause.circle",
                            text: "Automatic is paused. Nothing new is searched for, started or copied to the NAS; downloads already under way finish.",
                            tint: Tint.warn,
                            action: model.busy.contains("pause") ? nil : ("Resume", { Task { await model.setPaused(false) } }))
             }
             ForEach(copies.prefix(3)) { a in
-                AutoBanner(symbol: "exclamationmark.triangle", text: "\(a.title). \(a.detail)", tint: Tint.bad,
+                NoticeLine(symbol: "exclamationmark.triangle", text: "\(a.title). \(a.detail)", tint: Tint.bad,
                            action: ("Show", { model.closeShow(); model.filesPane = nil }))
             }
             ForEach(organizer) { a in
-                AutoBanner(symbol: a.isOrganizerStop ? "exclamationmark.triangle" : "folder", text: "\(a.title). \(a.detail)",
+                NoticeLine(symbol: a.isOrganizerStop ? "exclamationmark.triangle" : "folder", text: "\(a.title). \(a.detail)",
                            tint: a.isOrganizerStop ? Tint.bad : Tint.warn,
                            action: a.opensOrganizer
                                ? ("Review\u{2026}", { Task { await OrganizeReview.shared.open() } }) : nil)
             }
             if let err = model.error {
-                AutoBanner(symbol: "wifi.exclamationmark", text: err, tint: Tint.bad,
+                NoticeLine(symbol: "wifi.exclamationmark", text: err, tint: Tint.bad,
                            action: ("Settings\u{2026}", openSettings))
             } else if model.needsSeedboxLogin {
-                AutoBanner(symbol: "key",
+                NoticeLine(symbol: "key",
                            text: sendError ?? "The NAS needs the seedbox's qBittorrent sign-in before it can download anything. Magnet can send the one it uses for magnets.",
                            tint: Tint.warn,
                            action: sending ? nil : ("Send Sign-In", send))
             }
             if let notice = model.notice {
-                AutoBanner(symbol: "info.circle", text: notice, tint: Tint.busy, action: ("OK", { model.notice = nil }))
+                NoticeLine(symbol: "info.circle", text: notice, tint: Tint.busy, action: ("OK", { model.notice = nil }))
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, show ? 12 : 0)
     }
 
     private func send() {
@@ -1044,6 +1070,8 @@ private struct AutoStoryCard: View {
 private struct AutoShowPage: View {
     @ObservedObject var model: AutomaticModel
     let showID: Int
+    /// The page it lies over; nil in the panel beside Files.
+    var back: String?
     /// Laid out for the panel beside Files rather than a whole pane.
     var compact = false
     @State private var confirmUnfollow = false
@@ -1054,9 +1082,9 @@ private struct AutoShowPage: View {
             VStack(alignment: .leading, spacing: 22) {
                 Button { model.closeShow() } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: model.filesPane == nil ? "xmark" : "chevron.left")
+                        Image(systemName: back == nil ? "xmark" : "chevron.left")
                             .font(.system(size: 10, weight: .semibold))
-                        Text(model.filesPane?.title ?? "Close")
+                        Text(back ?? "Close")
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .contentShape(Rectangle())

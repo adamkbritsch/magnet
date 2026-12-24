@@ -9,6 +9,8 @@ struct RootView: View {
     @StateObject private var blocker = ContentBlocker()
     @StateObject private var plugins = SearchPluginSync()
     @StateObject private var automatic = AutomaticModel()
+    /// What is on the NAS, for Transfer's pages about it.
+    @StateObject private var nas = NasModel()
     @StateObject private var sources = AutoSourceSync()
     @StateObject private var qbPane = QBPaneController()
     /// Files: Shuttle's seedbox, NAS and Mac browser. Its stores exist from launch so
@@ -96,6 +98,7 @@ struct RootView: View {
         AutoNotifier.shared.onOpen = { show in
             NSApp.activate(ignoringOtherApps: true)
             NotificationCenter.default.post(name: .qbModeFiles, object: nil)
+            nas.open = nil
             if let show {
                 automatic.filesPane = nil
                 automatic.openShow(show)
@@ -338,10 +341,9 @@ struct RootView: View {
     /// Automatic, inside Files: its strip, its views over the panes, a show's page beside them.
     private var filesChrome: FilesChrome {
         let openSettings = { settingsTab = .automatic; showSettings = true }
-        return FilesChrome(strip: AnyView(FilesAutoStrip(model: automatic, openSettings: openSettings)),
-                           cover: AnyView(FilesAutoCover(model: automatic, settings: settings,
-                                                         openSettings: openSettings)),
-                           side: AnyView(FilesShowPanel(model: automatic)),
+        return FilesChrome(strip: AnyView(FilesAutoStrip(model: automatic, nas: nas, openSettings: openSettings)),
+                           cover: AnyView(FilesAutoCover(model: automatic, nas: nas, openAISettings: openSettings)),
+                           side: AnyView(FilesShowPanel(model: automatic, nas: nas)),
                            corner: AnyView(TorrentHistoryButton()))
     }
 

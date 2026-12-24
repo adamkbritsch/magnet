@@ -12,7 +12,7 @@ var allTexts: [String] = []
 
 await storeTests()
 await clientTests()
-wordsTests()
+await wordsTests()
 await libraryTests()
 await titleTests()
 await departuresTests()

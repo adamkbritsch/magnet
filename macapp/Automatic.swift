@@ -1103,26 +1103,41 @@ final class AutoSourceSync: ObservableObject {
 
 // MARK: - State behind Automatic mode
 
-/// Automatic's views, in the strip at the top of Files (after Files itself).
+/// The pages in the strip at the top of Transfer (after Files itself).
 enum AutoPane: String, CaseIterable, Identifiable {
-    case following, upcoming, activity, suggestions
+    case library, departures, storage, activity, following
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .following: return "Following"
-        case .upcoming: return "Coming Up"
+        case .library: return "Library"
+        case .departures: return "Arrivals & Departures"
+        case .storage: return "Storage"
         case .activity: return "Activity"
-        case .suggestions: return "Suggestions"
+        case .following: return "Following"
         }
     }
 
     var symbol: String {
         switch self {
+        case .library: return "film.stack"
+        case .departures: return "arrow.up.arrow.down"
+        case .storage: return "internaldrive"
+        case .activity: return "list.bullet"
         case .following: return "tv"
-        case .upcoming: return "calendar"
-        case .activity: return "list.bullet.rectangle"
-        case .suggestions: return "sparkles.tv"
+        }
+    }
+}
+
+/// The three views of Following.
+enum FollowingTab: String, CaseIterable {
+    case following, upcoming, suggestions
+
+    var title: String {
+        switch self {
+        case .following: return "Following"
+        case .upcoming: return "Coming Up"
+        case .suggestions: return "Suggestions"
         }
     }
 }
@@ -1133,8 +1148,11 @@ final class AutomaticModel: ObservableObject {
     @Published var error: String?
     @Published var loading = false
     @Published var lastRefresh: Date?
-    /// The view showing in Files: nil for Files itself, else one of Automatic's.
+    /// The page showing in Transfer: nil for Files itself.
     @Published var filesPane: AutoPane?
+    @Published var followingTab = FollowingTab.following
+    /// Transfer is on screen, in a window that can be seen.
+    @Published private(set) var active = false
 
     @Published var suggestions: [AutoShow] = []
     @Published var suggestionsLoaded = false
@@ -1167,12 +1185,11 @@ final class AutomaticModel: ObservableObject {
     var configured: Bool { AutoClient.current() != nil }
     var needsSeedboxLogin: Bool { health.map { !$0.seedboxLogin || $0.seedboxBlocked } ?? false }
 
-    func count(_ pane: AutoPane) -> Int? {
+    func count(_ tab: FollowingTab) -> Int? {
         guard let o = overview else { return nil }
-        switch pane {
+        switch tab {
         case .following: return o.following.isEmpty ? nil : o.following.count
         case .upcoming: return nil
-        case .activity: return attention.isEmpty ? nil : attention.count
         case .suggestions: return suggestionsLoaded && !suggestions.isEmpty ? suggestions.count : nil
         }
     }
@@ -1191,6 +1208,7 @@ final class AutomaticModel: ObservableObject {
 
     private func apply() {
         let active = wantActive && visible
+        if self.active != active { self.active = active }
         if active {
             guard poller == nil else { return }
             poller = Task { [weak self] in

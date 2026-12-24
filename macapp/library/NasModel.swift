@@ -15,6 +15,8 @@ struct NasSaid: Equatable {
     static func no(_ text: String) -> NasSaid { NasSaid(text: text, undo: nil, stays: false, bad: true) }
 }
 
+enum LibraryTab: String, CaseIterable { case all, staying, visiting, offloaded }
+
 /// The title's page that is open, and the page its back link names.
 struct NasOpen: Equatable { let id: String, back: String }
 
@@ -37,6 +39,8 @@ final class NasModel: ObservableObject {
     /// The titles something is being asked about, by id.
     @Published var busy: Set<String> = []
     @Published var open: NasOpen?
+    /// The word chosen in Library, which is still chosen after a title's page.
+    @Published var libraryTab = LibraryTab.all
     /// The one dialog that is open.
     @Published var asking: NasAsk?
 
@@ -65,7 +69,29 @@ final class NasModel: ObservableObject {
         week.flatMap { w in (w.asked + w.leaving).first { t.folders.contains($0.folder) && !["gone", "off", "refused"].contains($0.state) } }
     }
 
+    /// How many titles wait for the owner's word. Without the Trash nothing can leave, so nothing waits.
+    var needsHim: Int {
+        guard canLeave, let week else { return 0 }
+        return week.asked.filter { $0.state == "asked" }.count + week.leaving.filter { line in
+            line.state == "listed" && NasWords.holds(line, stage: week.stage) && (week.stage != "auto" || line.by == "you" || title(in: line.folder)?.stays == true)
+        }.count
+    }
+
     // MARK: Reading
+
+    /// What has to be read while this page is on screen; nil is Files. The strip needs the first four everywhere.
+    static func needs(_ pane: AutoPane?, title: Bool) -> Set<NasPart> {
+        var parts: Set<NasPart> = [.titles, .week, .trash, .message]
+        if title { parts.formUnion([.room]) }
+        switch pane {
+        case .library: parts.formUnion([.room, .departed])
+        case .departures: parts.formUnion([.room, .decider])
+        case .storage: parts.formUnion([.room])
+        case .activity: parts.formUnion([.decider])
+        case .following, nil: break
+        }
+        return parts
+    }
 
     /// The parts a page on screen needs, read every 20 seconds; none stops it.
     func watch(_ parts: Set<NasPart>) {
@@ -128,6 +154,18 @@ final class NasModel: ObservableObject {
             }
         }
         titles = new
+    }
+
+    /// One change, and then the parts it touched again. `no`: what didn't happen, said when it is refused.
+    @discardableResult
+    func change(_ parts: Set<NasPart>, no: String, _ call: (NasService) async throws -> Void) async -> Bool {
+        guard let service = service() else { return false }
+        do { try await call(service) } catch {
+            said = .no("\(no): \(error.localizedDescription)")
+            return false
+        }
+        await refresh(parts)
+        return true
     }
 
     // MARK: Staying and Visiting
@@ -213,5 +251,18 @@ final class NasModel: ObservableObject {
     /// Closes the dialog his yes was for, or puts the next question in its place; not another that opened since.
     private func finish(_ asked: NasAsk, _ next: NasAsk?) {
         if asking == asked { asking = next }
+    }
+}
+
+extension AutoPane {
+    /// The pages this NAS can fill: without its list of titles there are only today's.
+    static func offered(_ has: Set<NasPart>) -> [AutoPane] {
+        allCases.filter { pane in
+            switch pane {
+            case .library, .storage: return has.contains(.titles)
+            case .departures: return has.isSuperset(of: [.titles, .week])
+            case .activity, .following: return true
+            }
+        }
     }
 }
