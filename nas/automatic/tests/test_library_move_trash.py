@@ -300,6 +300,33 @@ class IntoTheTrash(TrashBase):
         self.assertEqual((self.mover.drop(back["id"]), self.mover.view(back["id"])["state"]), (False, "queued"))
         self.assertIsNone(self.mover.of(self.home), "nor is it a move between the two library folders")
 
+    def test_while_it_is_on_its_way_there_or_home_or_in_it(self):
+        """What Keep is refused with. A move between the two library folders is none of these."""
+        there, back = "it is on its way to the Trash: once it is there, use Put Back", "it is on its way back from the Trash: ask again once it is home"
+        self.assertEqual(self.mover.trashed([self.home]), "")
+        self.watching = True
+        way = self.away(end="queued")
+        self.assertEqual((self.mover.trashed([self.home]), self.mover.trashed([f"{Q}/TV-Shows/Quiet Bay (2015)"])), (there, ""))
+        self.watching, real, seen = False, self.mover._left, []
+        self.mover._left = lambda job: seen.append(self.mover.trashed([self.home])) or real(job)
+        got = self.go_on(way["id"])
+        self.assertEqual((seen, self.mover.trashed([self.home])), ([there], "it is in the Trash: use Put Back there"))
+        self.watching = True
+        home = self.back(got, end="queued")
+        self.make()                                 # a restart
+        self.assertEqual(self.mover.trashed([self.home]), back)
+        self.watching = False
+        self.assertEqual(self.go_on(home["id"])["state"], "moved")
+        self.assertEqual(self.mover.trashed([self.home]), "")
+        self.watching = True
+        self.mover.enqueue(self.home, "viewer", to="library" if "automated" in self.home else "automated")
+        self.assertEqual(self.mover.trashed([self.home]), "")
+
+    def test_one_that_came_anew_while_the_old_one_is_in_the_trash(self):
+        self.away()
+        self.put(f"{self.home[len(Q) + 1:]}/new.mkv")
+        self.assertEqual(self.mover.trashed([self.home]), "")
+
     def test_without_a_trash_folder_or_with_its_place_taken_it_stays(self):
         self.put(f"magnet-trash/{SHOW} #1/a.mkv")
         self.assertIn("already", self.away(end="refused")["error"])
