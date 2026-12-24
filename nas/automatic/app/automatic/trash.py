@@ -202,12 +202,13 @@ class Trash:
         self._save()
 
     def waits(self, item):
-        """The mover has not begun with this one, has put it off again, or won't take it. One that it won't take because it is no longer
-        there may be in the Trash already: _follow finds out."""
+        """The mover has not begun with this one, has put it off again, or won't take it. When it won't because the folder is in the Trash
+        already, _follow finds out."""
         if item["state"] != "moving" or item["move"] is None:
             return item["state"] == "moving"
         state = (self.mover.view(item["move"]) or {}).get("state")
-        return state == "queued" or state == "refused" and self.at_home(item)
+        return state == "queued" or state == "refused" and (
+            self.at_home(item) or not os.path.lexists(self._disk(f"{trash_of(item['from'])}/{_stay(item)}")))
 
     def halves(self, item):
         """For a title of several folders of which some didn't go: what is in the Trash and until when, and what stayed. Else ""."""
@@ -230,7 +231,8 @@ class Trash:
     def _those(self, folder):
         """The yes that this folder of a title is on its way with: all of its items, as long as one of them is on its way."""
         moving = {yes_of(i) for i in self._items if i["state"] == "moving"}
-        yes = next((yes_of(i) for i in self._items if i["from"] == folder and yes_of(i) in moving), None)
+        its = sorted((i for i in self._items if i["from"] == folder), key=lambda i: i["state"] != "moving")
+        yes = next((yes_of(i) for i in its if yes_of(i) in moving), None)
         return [i for i in self._items if yes is not None and yes_of(i) == yes]
 
     def call_off(self, folder):
