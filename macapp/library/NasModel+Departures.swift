@@ -34,10 +34,10 @@ extension NasModel {
         canLeave && choosing && decider?.choose.limit == "auto" ? week?.stage == "ask" : nil
     }
 
-    /// What can be put on the list (`leave`), or moved to Visiting.
+    /// What can be put on the list (`leave`), or moved to Visiting. The NAS does neither with one that lies in several folders.
     func choices(film: Bool, leave: Bool) -> [NasTitle] {
         guard canLeave || !leave else { return [] }
-        return notLeaving.filter { $0.film == film && !$0.made && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.moved) }
+        return notLeaving.filter { $0.film == film && !$0.made && $0.folders.count < 2 && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.moved) }
     }
 
     // MARK: New arrivals
@@ -91,7 +91,7 @@ extension NasModel {
     func offload(_ plan: OffloadPlan) async {
         await ask(plan.lines.map { line in
             (place(of: line), line.title, ["do": "yes", "id": line.id, "files": line.files.map { ["path": $0.path, "size": $0.size] as [String: Any] }])
-        }, no: "didn\u{2019}t leave", open: ("is leaving", "are leaving")) { i in
+        }, no: "didn\u{2019}t leave", open: ("is leaving", "are leaving"), yes: { self.agreed[plan.lines[$0].id] = plan.lines[$0].title }) { i in
             self.line(plan.lines[i].id).map { !["listed", "asked", "off", "refused"].contains($0.state) } == true
         }
     }
@@ -109,15 +109,22 @@ extension NasModel {
 
     /// One change of the week's list after the other, until the dialog it was asked from is cancelled. One that is refused doesn't
     /// stop the others, and each of those is named. `open`: what isn't clear about one or about several when the answer gets lost,
-    /// and `happened`: whether the list shows it after all.
-    private func ask(_ changes: [(id: String, title: String, body: [String: Any])], no: String, open: (one: String, more: String), _ happened: @escaping (Int) -> Bool) async {
+    /// and `happened`: whether the list shows it after all. `yes`: what to note about one that wasn't refused.
+    private func ask(_ changes: [(id: String, title: String, body: [String: Any])], no: String, open: (one: String, more: String),
+                     yes: (Int) -> Void = { _ in }, _ happened: @escaping (Int) -> Bool) async {
         guard let service = service() else { return }
         let ids = Set(changes.map(\.id)).subtracting(busy), mine = dialogs
         busy.formUnion(ids)
         defer { busy.subtract(ids) }
         var not: [String] = [], lost: [Int] = []
         for (i, change) in changes.enumerated() where !cancelled.contains(mine) {
-            do { try await service.weekDo(change.body) } catch where isLost(error) { lost.append(i) } catch { not.append(why("\(change.title) \(no)", error)) }
+            do {
+                try await service.weekDo(change.body)
+                yes(i)
+            } catch where isLost(error) {
+                lost.append(i)
+                yes(i)
+            } catch { not.append(why("\(change.title) \(no)", error)) }
         }
         if lost.isEmpty { said = not.isEmpty ? nil : .no(not.joined(separator: "\n")) } else {
             let what = lost.count == 1 ? "\(changes[lost[0]].title) \(open.one)" : "\(lost.count) titles \(open.more)"

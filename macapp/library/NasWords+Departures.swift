@@ -66,7 +66,7 @@ extension NasWords {
     static func offloadButton(_ n: Int) -> String { "Offload " + count(n, "Title") }
 
     static func unasked(days: Int) -> String {
-        "Titles that visit leave by themselves, and the Trash deletes them for good \(days) days later, even if you never looked. The ones that stay always need your yes."
+        "Titles that visit leave by themselves, and the Trash deletes them for good \(days) days later\(sooner(2, of: 2).within), even if you never looked. The ones that stay always need your yes."
     }
 
     // MARK: The question before anything leaves
@@ -75,13 +75,13 @@ extension NasWords {
         "Offload \(lines.count == 1 ? lines[0].title : count(lines.count, "title"))?"
     }
 
-    /// `keeps`: the one title it is about is one that stays.
-    static func offloadText(_ lines: [NasLine], keeps: Bool, days: Int) -> String {
-        let size = bytes(lines.reduce(0) { $0 + $1.bytes })
+    /// `keeps`: the one title it is about is one that stays. `visiting`: how many of them the Trash may delete sooner.
+    static func offloadText(_ lines: [NasLine], keeps: Bool, visiting: Int, days: Int) -> String {
+        let size = bytes(lines.reduce(0) { $0 + $1.bytes }), sooner = sooner(visiting, of: lines.count)
         return lines.count == 1
             ? (keeps ? "You keep this one. " : "")
-                + "It leaves Plex now, waits in the Trash for \(days) days, and is then deleted for good. That frees \(size) once it\u{2019}s deleted."
-            : "They leave Plex now, wait in the Trash for \(days) days, and are then deleted for good. That frees \(size) once they\u{2019}re deleted."
+                + "It leaves Plex now, waits in the Trash for \(days) days, and is then deleted for good\(sooner.within). That frees \(size) once it\u{2019}s deleted."
+            : "They leave Plex now, wait in the Trash for \(days) days, and are then deleted for good\(sooner.within).\(sooner.after) That frees \(size) once they\u{2019}re deleted."
     }
 
     static func everyCopy(_ folders: Int) -> String { "In \(folders) folders, and every copy goes" }

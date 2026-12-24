@@ -257,7 +257,7 @@ struct OffloadDialog: View {
 
     var body: some View {
         NasDialog(NasWords.offloadHead(plan.lines), onClose: onClose) {
-            Text(NasWords.offloadText(plan.lines, keeps: keeps, days: model.trash?.days ?? 30))
+            Text(NasWords.offloadText(plan.lines, keeps: keeps, visiting: visiting, days: model.trash?.days ?? 30))
                 .font(.system(size: 13)).lineSpacing(3).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 14)
             if plan.lines.count > 5 {
@@ -276,6 +276,9 @@ struct OffloadDialog: View {
     private var keeps: Bool {
         plan.lines.first.map { $0.state == "asked" || model.title(in: $0.folder)?.stays == true } ?? false
     }
+
+    /// Those the Trash may delete sooner. One the list doesn't have any more may be such a one.
+    private var visiting: Int { plan.lines.filter { model.title(in: $0.folder)?.stays != true }.count }
 
     private var rows: some View {
         VStack(spacing: 0) {

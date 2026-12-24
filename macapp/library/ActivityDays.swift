@@ -32,7 +32,7 @@ enum ActivityFilter: String, CaseIterable {
         case .all: return true
         case .library: return events[0].seriesId != nil && (events[0].category == .library || events.contains { $0.kind == "transferred" })
         case .refused: return events.contains { $0.category == .refused }
-        case .problems: return events.contains { $0.category == .problem }
+        case .problems: return events.contains { $0.category == .problem || ActivityDays.wentWrong($0) }
         }
     }
 }
@@ -42,19 +42,20 @@ enum ActivityDays {
     /// is compared with every title.
     private struct Names {
         private var named: [String: NasTitle] = [:], folders: [String: NasTitle] = [:]
-        /// The names that fit more than one title.
-        private var unsure: Set<String> = []
+        /// The names that fit more than one title, and those of what has left.
+        private var unsure: Set<String> = [], left: Set<String> = []
 
-        init(_ titles: [NasTitle]) {
+        init(_ titles: [NasTitle], gone: [NasGone] = []) {
+            left = Set(gone.flatMap { [$0.title, Self.full($0.title, $0.year)] })
             for t in titles {
                 for folder in t.folders { folders[folder] = t }
-                for name in Set([t.title, Self.full(t)] + t.folders.map(Self.last)) {
+                for name in Set([t.title, Self.full(t.title, t.year)] + t.folders.map(Self.last)) {
                     if let other = named.updateValue(t, forKey: name), other.id != t.id { unsure.insert(name) }
                 }
             }
         }
 
-        func knows(_ name: String) -> Bool { named[name] != nil }
+        func knows(_ name: String) -> Bool { named[name] != nil || left.contains(name) }
         func fitsSeveral(_ name: String) -> Bool { unsure.contains(name) }
 
         /// The title a line is about. Its folder says which, and then no other of that name is meant.
@@ -75,20 +76,27 @@ enum ActivityDays {
         }
 
         /// What a title is called on the page: as it's called elsewhere in the app, and never by a path.
-        func shown(_ name: String, _ t: NasTitle?) -> String { t.map { name == $0.title ? name : Self.full($0) } ?? (name.hasPrefix("/") ? Self.last(name) : name) }
+        func shown(_ name: String, _ t: NasTitle?) -> String { t.map { name == $0.title ? name : Self.full($0.title, $0.year) } ?? (name.hasPrefix("/") ? Self.last(name) : name) }
 
-        private static func full(_ t: NasTitle) -> String { t.year.map { "\(t.title) (\($0))" } ?? t.title }
-        private static func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
+        /// Whether a line's folder is that of this name: a folder's has a dash for a colon, and leaves out what can't be in one.
+        static func fits(_ name: String, _ folder: String) -> Bool {
+            func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+            let folder = last(folder), year = folder.range(of: " \\(\\d{4}\\)$", options: .regularExpression)
+            return [folder, year.map { String(folder[..<$0.lowerBound]) } ?? folder].map(plain).contains(plain(name))
+        }
+
+        private static func full(_ title: String, _ year: Int?) -> String { year.map { "\(title) (\($0))" } ?? title }
+        static func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
     }
 
     // MARK: What happened
 
     /// `events`: the newest first, as the NAS gives them. So are the days and what is in them, but a story is told from its beginning.
-    static func days(_ events: [AutoActivity], titles: [NasTitle], filter: ActivityFilter = .all, now: Date = Date(),
+    static func days(_ events: [AutoActivity], titles: [NasTitle], gone: [NasGone] = [], filter: ActivityFilter = .all, now: Date = Date(),
                      calendar: Calendar = .current) -> [(day: String, stories: [DayStory])] {
-        let names = Names(titles)
+        let names = Names(titles, gone: gone)
         var order: [Date] = [], keys: [Date: [String]] = [:], stories: [String: [AutoActivity]] = [:]
-        for e in events {
+        for e in events where !unsaid.contains(e.kind) {
             guard let date = e.date else { continue }
             let day = calendar.startOfDay(for: date), key = "\(day.timeIntervalSince1970) \(about(e, names))"
             if keys[day] == nil { order.append(day) }
@@ -116,7 +124,7 @@ enum ActivityDays {
         for e in events.reversed() {
             let line = DayLine(time: time(e.date!, calendar), text: text(e, episode ? Names([]) : names))
             // The NAS looks at its descriptions every hour, and notes each time what still stands.
-            if e.kind.hasPrefix("nfo_"), lines.last?.text == line.text { lines.removeLast() }
+            if e.kind.hasPrefix("nfo_") { lines.removeAll { $0.text == line.text } }
             lines.append(line)
         }
         return DayStory(id: id, name: name.map { episode ? $0 : names.shown($0, title) } ?? "Automatic", seriesId: episode ? e.seriesId : nil,
@@ -126,46 +134,76 @@ enum ActivityDays {
     private static func text(_ e: AutoActivity, _ names: Names) -> String {
         if e.kind == "transferred", !e.badges.isEmpty { return ([e.text] + e.badges.map(\.text)).joined(separator: ", ") }
         // The NAS cuts at the first colon, which may be one in the title. And of a move, e.text has only the reason.
-        guard let (name, rest) = line(e, names) ?? (isFollowing(e) ? ("", e.message) : nil), name != e.subject || e.kind == "move" else { return e.text }
-        return rest.prefix(1).uppercased() + rest.dropFirst().replacingOccurrences(of: " -- ", with: ": ")
+        guard let (name, rest) = line(e, names) ?? following(e), name != e.subject || e.kind == "move" else { return e.text }
+        return rest.replacingOccurrences(of: " -- ", with: ": ")
     }
 
-    private static func isFollowing(_ e: AutoActivity) -> Bool { e.kind == "follow" || e.kind == "unfollow" }
+    /// Notes the NAS writes for whoever works on it.
+    private static let unsaid: Set<String> = ["nfo_note_unused", "nfo_evidence_dropped"]
+
+    static func capital(_ s: some StringProtocol) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
+    /// Which shows Magnet follows is about Magnet, whatever is in their names. Where the NAS puts them says nothing to the owner.
+    private static func following(_ e: AutoActivity) -> (name: String, rest: String)? {
+        guard e.kind == "follow" || e.kind == "unfollow" else { return nil }
+        return ("", capital(e.message.range(of: " in /", options: .backwards).map { e.message[..<$0.lowerBound] } ?? e.message[...]))
+    }
+
+    /// A move that didn't come about, a title that didn't get to the Trash, or a deletion that stopped. The NAS marks none of
+    /// them, so of the Trash it is whatever isn't one of its steps.
+    static func wentWrong(_ e: AutoActivity) -> Bool {
+        func says(_ pattern: String) -> Bool { e.message.range(of: ": (\(pattern))", options: .regularExpression) != nil }
+        switch e.kind {
+        case "move": return says("(library move|new names for its files|move to the Trash|way back from the Trash) (failed|rolled back|refused)|not (copied|moved) to ")
+        case "trash": return !says("in the Trash|on its way|put back|back in|to be deleted|deleting|deleted")
+        default: return false
+        }
+    }
 
     /// What the NAS says of a move that went well, and how that is said here.
-    private static let moves = ["new names for its files moved": "its files have new names", "library move moved": "moved in the library",
-                                "move to the Trash moved": "moved to the Trash", "way back from the Trash moved": "back from the Trash"]
+    private static let moves = ["new names for its files moved": "Its files have new names", "library move moved": "Moved in the library",
+                                "move to the Trash moved": "Moved to the Trash", "way back from the Trash moved": "Back from the Trash"]
 
     /// Whom an event is about and what it says of it, in the owner's words where the NAS has only its own; nil when it's about Automatic itself.
     private static func line(_ e: AutoActivity, _ names: Names) -> (name: String, rest: String)? {
         switch e.kind {
         case "follow", "unfollow": return nil
         // These are nothing but a path.
-        case "nfo_held_split": return (e.message, "in more than one folder, so it isn\u{2019}t described yet")
-        case "nfo_missing": return (e.message, "one of its files isn\u{2019}t on the NAS any more")
-        case "nfo_no_plex": return (e.message, "Plex didn\u{2019}t list one of its files in time")
+        case "nfo_held_split": return (e.message, "In more than one folder, so it isn\u{2019}t described yet")
+        case "nfo_missing": return (home(e.message), "\(Names.last(e.message)) isn\u{2019}t on the NAS any more")
+        case "nfo_no_plex": return (home(e.message), "Plex didn\u{2019}t list \(Names.last(e.message)) in time")
         case "nfo_name":
             guard let cut = e.message.range(of: " has its name already") ?? e.message.range(of: " keeps its name") else { break }
-            return (String(e.message[..<cut.lowerBound]), String(e.message[cut.lowerBound...].dropFirst()))
+            let path = String(e.message[..<cut.lowerBound])
+            return (home(path), Names.last(path) + e.message[cut.lowerBound...])
         case "move":
-            guard let (name, rest) = name(e.message, names), let (words, text) = moves.first(where: { rest.hasPrefix($0.key) }) else { break }
+            guard let (name, rest) = name(e.message, names, folder: e.folder), let (words, text) = moves.first(where: { rest.hasPrefix($0.key) }) else { break }
             return (name, text + rest.dropFirst(words.count))
         default: break
         }
-        return name(e.message, names)
+        return name(e.message, names, folder: e.folder).map { ($0.name.hasPrefix("/") ? home($0.name) : $0.name, capital($0.rest)) }
     }
 
-    /// Whom a line of the NAS's is about, and the rest of it. A title may have a colon of its own, so the longest one
-    /// that is known counts; without one it is what stands before the first colon.
+    /// The title's folder that a file is in. A show's are in one for each season.
+    private static func home(_ path: String) -> String {
+        var parts = path.split(separator: "/")
+        if let file = parts.last, let dot = file.lastIndex(of: "."), ["mkv", "mp4", "m4v", "avi", "mov", "ts", "m2ts", "webm", "wmv"].contains(file[file.index(after: dot)...].lowercased()) { parts.removeLast() }
+        if let season = parts.last, season.range(of: "^(Season \\d+|Specials)$", options: .regularExpression) != nil { parts.removeLast() }
+        return parts.isEmpty ? path : "/" + parts.joined(separator: "/")
+    }
+
+    /// Whom a line of the NAS's is about, and the rest of it. A title may have a colon of its own, so the one that its folder is
+    /// named after counts, or the longest that is known; without one it is what stands before the first colon.
     static func name(_ message: String, titles: [NasTitle]) -> (name: String, rest: String)? { name(message, Names(titles)) }
 
-    private static func name(_ message: String, _ names: Names) -> (name: String, rest: String)? {
+    private static func name(_ message: String, _ names: Names, folder: String? = nil) -> (name: String, rest: String)? {
         var cuts: [Range<String.Index>] = [], from = message.startIndex
         while let cut = message.range(of: ": ", range: from..<message.endIndex) {
             cuts.append(cut)
             from = cut.upperBound
         }
-        guard let cut = cuts.last(where: { names.knows(String(message[..<$0.lowerBound])) }) ?? cuts.first else { return nil }
+        func last(_ fits: (String) -> Bool) -> Range<String.Index>? { cuts.last { fits(String(message[..<$0.lowerBound])) } }
+        guard let cut = folder.flatMap({ folder in last { Names.fits($0, folder) } }) ?? last(names.knows) ?? cuts.first else { return nil }
         return (String(message[..<cut.lowerBound]), String(message[cut.upperBound...]))
     }
 

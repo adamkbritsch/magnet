@@ -446,7 +446,7 @@ import Foundation
     _ = say(NasWords.keepHeading("Example Movie"))
 
     func room(need: Int64, leaving: Int64 = 0, visiting: Int64) -> String { say(NasWords.roomText(volume(size: 1000 * giga, free: 60 * giga), need: need, leaving: leaving, visiting: visiting, days: 30)) }
-    let wait = " What you offload waits in the Trash for 30 days before its room is free."
+    let wait = " What you offload waits in the Trash for 30 days before its room is free. What visits goes sooner if its volume runs out of room."
     check("the visitors are enough", room(need: 40 * giga, visiting: 43 * giga) == "It takes 40 GB to reach your goal of 90%." + wait)
     check("they are part of it", room(need: 40 * giga, visiting: 10 * giga)
           == "It takes 40 GB to reach your goal of 90%. What\u{2019}s visiting makes 10 GB of it, and the rest only leaves if you say so." + wait)
@@ -454,6 +454,9 @@ import Foundation
     check("with something in the Trash", room(need: 40 * giga, leaving: 5 * giga, visiting: 43 * giga)
           == "5 GB is in the Trash already, and it takes 40 GB more to reach your goal of 90%." + wait)
     check("the goal was reached meanwhile", room(need: 0, visiting: 43 * giga) == "Nothing more has to leave for your goal of 90%.")
+    check("the Trash says what may go sooner", NasWords.trashSooner([trashed("a", "in", bytes: giga)]) == "What was visiting goes sooner if its volume runs out of room."
+          && NasWords.trashSooner([trashed("a", "not moved", bytes: giga), trashed("b", "deleting", bytes: giga)]) == nil)
+    allTexts.append(NasWords.trashSooner([trashed("a", "in", bytes: giga)]) ?? "")
     check("the dialog's two names", say(NasWords.roomHeading("Disk2", enough: true)) == "Make room on Disk2" && say(NasWords.roomHeading("Disk2", enough: false)) == "Too much is staying")
     check("the running total", NasWords.roomTotal(got: 13 * giga, need: 43 * giga) == Mark(text: "30 GB short", needsOwner: true)
           && NasWords.roomTotal(got: 43 * giga, need: 43 * giga) == Mark(text: "That\u{2019}s enough") && say(NasWords.roomSum(got: 13 * giga, need: 43 * giga)) == "13 GB of 43 GB")

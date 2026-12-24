@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension AutoAttention {
+    /// The NAS's notes that this page has a line for: every one that isn't a banner on all of them.
+    static func onlyInActivity(_ all: [AutoAttention]) -> [AutoAttention] { all.filter { !$0.key.hasPrefix("copy-") && !$0.isOrganizer } }
+}
+
 /// Activity: what runs next, what happened, and what Magnet is connected to.
 struct ActivityView: View {
     @ObservedObject var model: NasModel
@@ -11,6 +16,8 @@ struct ActivityView: View {
     var body: some View {
         NasPageFrame {
             SaidLine(model: model).padding(.bottom, model.said == nil ? 0 : 22)
+            let notes = AutoAttention.onlyInActivity(automatic.attention)
+            if !notes.isEmpty { self.notes(notes).padding(.bottom, 36) }
             VStack(alignment: .leading, spacing: 44) {
                 if !jobs.isEmpty { next }
                 done
@@ -18,6 +25,24 @@ struct ActivityView: View {
             }
         }
         .task { await automatic.loadActivity() }
+    }
+
+    /// What the number beside Activity counts.
+    private func notes(_ notes: [AutoAttention]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(notes) { note in
+                RuledRow(first: note.id == notes.first?.id, pad: 10) {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: 13)).foregroundStyle(Theme.orange).accessibilityLabel("Needs you")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(note.title).font(.system(size: 13, weight: .semibold))
+                        if !note.detail.isEmpty { Text(ActivityDays.capital(note.detail)).font(.system(size: 12)).foregroundStyle(Ink.dim) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                }
+            }
+        }
     }
 
     private var jobs: [NextJob] { model.jobs }
@@ -46,7 +71,7 @@ struct ActivityView: View {
     // MARK: Done
 
     @ViewBuilder private var done: some View {
-        let events = automatic.activity?.events, days = ActivityDays.days(events ?? [], titles: model.titles ?? [], filter: filter)
+        let events = automatic.activity?.events, days = ActivityDays.days(events ?? [], titles: model.titles ?? [], gone: model.gone, filter: filter)
         VStack(alignment: .leading, spacing: 0) {
             PageHeading(title: "Done") {
                 if events?.isEmpty == false { WordTabs(selection: $filter, words: ActivityFilter.allCases.map { ($0, $0.rawValue, nil) }) }

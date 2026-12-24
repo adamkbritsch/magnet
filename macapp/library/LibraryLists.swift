@@ -28,8 +28,8 @@ enum LibraryLists {
 
     /// The word a title can be moved to by hand; nil when it can't be moved, or is on its way already.
     static func way(_ t: NasTitle, line: NasLine? = nil) -> LibraryTab? {
-        // "keeping" is the owner's own Keep, while the files still wait for their move.
-        if t.made || (t.stays ? t.moved : t.keep?.why == "keeping") || ["agreed", "moving", "going"].contains(line?.state) { return nil }
+        // "keeping" is the owner's own Keep, while the files still wait for their move. And the NAS moves none that lies in several folders.
+        if t.made || t.folders.count > 1 || (t.stays ? t.moved : t.keep?.why == "keeping") || ["agreed", "moving", "going"].contains(line?.state) { return nil }
         return t.stays ? .visiting : .staying
     }
 

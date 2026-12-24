@@ -22,6 +22,7 @@ import Foundation
     check("visiting takes what stays, but not a film made here", LibraryLists.takes(.visiting, staying) && !LibraryLists.takes(.visiting, madeHere))
     check("all and offloaded take nothing", !LibraryLists.takes(.all, visiting) && !LibraryLists.takes(.offloaded, visiting))
     check("one that is on its way to Visiting goes nowhere", LibraryLists.way(onItsWay) == nil)
+    check("nor one in two folders, which the NAS never moves", LibraryLists.way(Made.title("Example Movie", folders: ["/queue/Disk3/Movies/Example Movie (2020)", "/queue/Disk2/Movies/Example Movie (2020)"])) == nil)
     check("nor does one that is kept and still waits for its move", LibraryLists.way(Made.title("Example Movie", stays: false, keep: NasKeep(why: "keeping", until: ""))) == nil)
     check("one the owner moved there can stay after all", LibraryLists.way(Made.title("Example Movie", stays: false, keep: NasKeep(why: "moved", until: "2027-01-22"))) == .staying)
     check("what is leaving now goes nowhere", ["agreed", "moving", "going"].allSatisfy { LibraryLists.way(visiting, line: Made.line(1, of: visiting, state: $0)) == nil })

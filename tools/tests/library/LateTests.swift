@@ -53,7 +53,22 @@ import Foundation
     fake.trashNow = NasTrash(days: 30, off: "", items: [item(here, "not moved", why: "a file is open")])
     await model.refresh([.trash])
     check("one that fails later is said, with why", model.said == .no("Example Movie didn\u{2019}t go to the Trash: a file is open."), model.said?.text ?? "nothing")
-    model.said = nil
+    // It is found while Files or Following is open, which have no line for it.
+    let strip = AutomaticModel()
+    strip.filesPane = .following
+    model.turned(from: nil)
+    model.show(.library, in: strip)
+    model.turned(from: .following)
+    check("it waits until a page has shown it", model.said == .no("Example Movie didn\u{2019}t go to the Trash: a file is open."), model.said?.text ?? "nothing")
+    model.show(.storage, in: strip)
+    check("and is over on the next page", model.said == nil, model.said?.text ?? "")
+    model.said = .no("One more.")
+    model.turned(from: .storage)
+    check("however that one was opened", model.said == nil)
+    strip.filesPane = nil
+    (model.open, model.said) = (NasOpen(id: here.id, back: "Library"), .no("One more."))
+    model.show(.library, in: strip)
+    check("a title's page shows it too", model.said == nil)
     await model.refresh([.trash])
     check("once", model.said == nil)
     await model.askTrash([here])
@@ -380,5 +395,5 @@ import Foundation
 
     // A NAS without the lists isn't asked for what only they need.
     check("without titles only what the page shows is read", NasModel.needs(.following, title: false, has: []) == [.titles]
-          && NasModel.needs(nil, title: false, has: [.trash]) == [.titles] && NasModel.needs(.activity, title: false, has: []) == [.titles, .decider, .trash, .message])
+          && NasModel.needs(nil, title: false, has: [.trash]) == [.titles] && NasModel.needs(.activity, title: false, has: []) == [.titles, .decider, .trash, .message, .departed])
 }

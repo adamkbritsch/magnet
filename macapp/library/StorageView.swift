@@ -190,6 +190,9 @@ private struct TrashSection: View {
 
     var body: some View {
         PagePart(title: "Trash", note: NasWords.trashNote(items)) {
+            if let sooner = NasWords.trashSooner(items) {
+                Text(sooner).font(.system(size: 12)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+            }
             ForEach(items) { item in
                 let says = NasWords.trashed(item), busy = model.busy.contains(item.id)
                 RuledRow {

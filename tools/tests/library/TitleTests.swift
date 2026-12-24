@@ -90,6 +90,8 @@ import SwiftUI
     check("another doesn't", row("Episodes", facts(series, line: nil, stage: "ask")) == nil)
     check("the Trash", facts(film, line: nil, stage: "ask", trash: NasTrash(days: 30, off: "", items: [])).last
           == Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days", levers: [.trash]))
+    check("which may be sooner for one that visits", facts(page(visiting()), line: nil, stage: "ask", trash: NasTrash(days: 30, off: "", items: [])).last?.note
+          == "The Trash deletes it for good after 30 days, or sooner if its volume runs out of room")
     check("a NAS without the Trash says nothing about it", row("Trash", facts(film, line: nil, stage: "ask")) == nil)
     let going = NasTrashed(title: "Example Movie (2020)", from: movie.id, folder: nil, state: "moving", at: epoch("2026-12-23"), until: nil, why: "", bytes: 43)
     let onItsWay = facts(film, line: nil, stage: "ask", trash: NasTrash(days: 30, off: "", items: [going]))
@@ -119,10 +121,13 @@ import SwiftUI
     }
     check("the question", Array(asks([movie]).prefix(2)) == ["Move Example Movie to the Trash?",
           "You keep this one. It leaves Plex right away. Its files stay in the Trash for 30 days, then they\u{2019}re deleted for good."])
-    check("about one that visits", asks([visiting()])[1].hasPrefix("It leaves Plex right away."))
+    check("about one that visits", asks([visiting()])[1]
+          == "It leaves Plex right away. Its files stay in the Trash for 30 days, then they\u{2019}re deleted for good, or sooner if its volume runs out of room.")
     check("one on its way to Visiting isn't kept", asks([queued])[1].hasPrefix("It leaves Plex right away."))
     check("about several", Array(asks([movie, visiting(), series.title]).prefix(2)) == ["Move these 3 titles to the Trash?",
-          "They leave Plex right away. Their files stay in the Trash for 30 days, then they\u{2019}re deleted for good."])
+          "They leave Plex right away. Their files stay in the Trash for 30 days, then they\u{2019}re deleted for good. What visits goes sooner if its volume runs out of room."])
+    check("several that stay have their 30 days", asks([movie, series.title])[1] == "They leave Plex right away. Their files stay in the Trash for 30 days, then they\u{2019}re deleted for good.")
+    check("several that visit don't", asks([visiting(), visiting()])[1].hasSuffix("deleted for good, or sooner if their volume runs out of room."))
     allTexts += [NasWords.keptByOwner, NasWords.trashShut]
 
     // The show the app follows.

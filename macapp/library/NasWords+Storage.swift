@@ -94,6 +94,11 @@ extension NasWords {
         return there.isEmpty ? "" : "\(count(there.count, "title")), \(bytes(there.reduce(0) { $0 + $1.bytes }))"
     }
 
+    /// What to know about all of them.
+    static func trashSooner(_ items: [NasTrashed]) -> String? {
+        items.contains { $0.state == "in" } ? "What was visiting goes sooner if its volume runs out of room." : nil
+    }
+
     static func deleteHeading(_ question: NasQuestion) -> String { "Delete \(question.title) for good?" }
 
     static func deleteText(_ question: NasQuestion) -> String {
@@ -132,7 +137,7 @@ extension NasWords {
             : "It takes \(bytes(need)) to reach your goal of \(v.goal)%."
         let rest = visiting >= need ? "" : visiting > 0 ? " What\u{2019}s visiting makes \(bytes(visiting)) of it, and the rest only leaves if you say so."
             : " Everything there stays, and only leaves if you say so."
-        return first + rest + " What you offload waits in the Trash for \(count(days, "day")) before its room is free."
+        return first + rest + " What you offload waits in the Trash for \(count(days, "day")) before its room is free." + sooner(1, of: 2).after
     }
 
     static func roomTotal(got: Int64, need: Int64) -> Mark {

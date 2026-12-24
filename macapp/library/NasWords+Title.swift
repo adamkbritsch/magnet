@@ -51,7 +51,7 @@ extension NasWords {
         if followed { facts.append(Fact("Episodes", "New ones come in as they air", "", levers: [.episodes])) }
         if let trash, state.key != "Leaves" || state.needsOwner {
             facts.append(shut(trash).map { Fact("Trash", trashShut, $0) }
-                ?? Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days", levers: [.trash]))
+                ?? Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days" + sooner(t.stays ? 0 : 1, of: 1).within, levers: [.trash]))
         }
         return facts
     }
@@ -134,8 +134,16 @@ extension NasWords {
         "Move \(titles.count == 1 ? titles[0].title : "these \(titles.count) titles") to the Trash?"
     }
 
+    /// The Trash makes room for what is new, or where a volume has next to none, with what was visiting. What stayed has all its
+    /// 30 days. `within`: for the sentence that has the 30 days, when it goes for all of them; `after`: behind it, when only some visit.
+    static func sooner(_ visiting: Int, of all: Int) -> (within: String, after: String) {
+        if visiting == 0 { return ("", "") }
+        return visiting == all ? (", or sooner if \(all == 1 ? "its" : "their") volume runs out of room", "") : ("", " What visits goes sooner if its volume runs out of room.")
+    }
+
     static func trashWhat(_ titles: [NasTitle]) -> String {
-        let then = "files stay in the Trash for 30 days, then they\u{2019}re deleted for good."
+        let sooner = sooner(titles.filter { !$0.stays }.count, of: titles.count)
+        let then = "files stay in the Trash for 30 days, then they\u{2019}re deleted for good\(sooner.within)." + sooner.after
         guard titles.count == 1 else { return "They leave Plex right away. Their " + then }
         return (kept(titles[0]) ? keptByOwner + " " : "") + "It leaves Plex right away. Its " + then
     }

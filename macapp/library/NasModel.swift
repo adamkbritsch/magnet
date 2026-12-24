@@ -79,6 +79,8 @@ final class NasModel: ObservableObject {
     private var lost: [NasTitle] = []
     /// The titles the owner said yes for and that haven't arrived in the Trash yet, by folder, and what was in it before that yes.
     private var sent: [String: (title: String, before: Set<String>)] = [:]
+    /// The lines of the week's list the owner said yes to and that haven't left yet, with their titles.
+    var agreed: [Int: String] = [:]
     /// An action whose answer got lost: what was said then, and what there is to say once a list shows that it happened.
     private var unclear: (said: NasSaid, happened: () -> NasSaid?)?
     /// How often something was read, the newest answer of each part that was taken, and how often a question about the Trash was asked for.
@@ -155,10 +157,16 @@ final class NasModel: ObservableObject {
     func show(_ pane: AutoPane?, in automatic: AutomaticModel) {
         automatic.closeShow()
         questions += 1
-        (open, asking, said) = (nil, nil, nil)
+        if open != nil { said = nil }
+        turned(from: automatic.filesPane)
+        (open, asking) = (nil, nil)
         automatic.filesPane = pane
         if pane == .activity { Task { await automatic.loadActivity() } }
     }
+
+    /// Another page is on screen now. What the last one said is over, but Files and Following have no line for it, so what was
+    /// found out there waits for a page that has one.
+    func turned(from pane: AutoPane?) { if pane != nil, pane != .following { said = nil } }
 
     // MARK: Reading
 
@@ -172,7 +180,7 @@ final class NasModel: ObservableObject {
         case .library: parts.formUnion([.room, .departed])
         case .departures: parts.formUnion([.room, .decider])
         case .storage: parts.formUnion([.room])
-        case .activity: parts.formUnion([.decider])
+        case .activity: parts.formUnion([.decider, .departed])
         case .following, nil: break
         }
         return parts
@@ -250,12 +258,25 @@ final class NasModel: ObservableObject {
         case .room:
             let room = try await service.room()
             return { if !room.reading { self.volumes = room.volumes } }
-        case .week: return { [now = try await service.week()] in self.week = now }
+        case .week: return { [now = try await service.week()] in self.listed(now) }
         case .trash: return { [now = try await service.trash()] in self.arrived(now) }
         case .departed: return { [now = try await service.departed()] in self.gone = now }
         case .decider: return { [now = try await service.decider()] in self.decider = now }
         case .message: return { [now = try await service.message()] in self.writing = now }
         }
+    }
+
+    private static func notGone(_ title: String, _ why: String) -> String { "\(title) didn\u{2019}t go to the Trash" + (why.isEmpty ? "." : ": \(why).") }
+
+    /// The week's new list. One the owner said yes to and that the NAS refused after all is said once.
+    private func listed(_ new: NasWeek) {
+        var not: [String] = []
+        for line in new.leaving + new.asked where ["refused", "gone", "off"].contains(line.state) {
+            guard let title = agreed.removeValue(forKey: line.id), line.state == "refused" else { continue }
+            not.append(Self.notGone(title, line.said))
+        }
+        if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
+        week = new
     }
 
     /// The Trash's new list. A title on its way there that didn't make it is said once.
@@ -264,7 +285,7 @@ final class NasModel: ObservableObject {
         for item in new.items where item.state != "moving" {
             guard let (title, before) = sent[item.from], !before.contains(item.id) else { continue }
             sent[item.from] = nil
-            let line = "\(title) didn\u{2019}t go to the Trash" + (item.why.isEmpty ? "." : ": \(item.why).")
+            let line = Self.notGone(title, item.why)
             if item.state == "not moved", !not.contains(line) { not.append(line) }      // a title can lie in two folders
         }
         if !not.isEmpty { said = .no(not.joined(separator: "\n")) }

@@ -88,14 +88,33 @@ import Foundation
         let line = said("move", "Example Movie: \(words)")
         check("what became of a move: \(text)", line == "Example Movie: [\"\(text)\"]", line)
     }
+    // One that has left is in no list of titles any more.
+    let hasLeft = event(2, "2026-12-22T21:00:00Z", "Example Show: The Second Part: deleted for good", folder: "/queue/Disk2/Movies/Example Show - The Second Part (2021)")
+    let since = days([hasLeft], [both[0]])[0].stories
+    check("one that has left is named as its folder is", since.map(\.name) == ["Example Show: The Second Part"] && since[0].titleID == nil && since[0].lines.map(\.text) == ["Deleted for good"], "\(since)")
+    let departed = [NasGone(title: "Example Show: The Second Part", year: 2021, kind: "movie", at: 1, by: "you", why: "")]
+    func told(_ message: String, _ gone: [NasGone]) -> [DayStory] {
+        ActivityDays.days([event(1, "2026-12-22T21:00:00Z", message)], titles: [both[0]], gone: gone, now: now, calendar: newYork)[0].stories
+    }
+    let one = told("Example Show: The Second Part (2021): deleted for good", departed)
+    check("or as Offloaded has it", one.map(\.name) == ["Example Show: The Second Part (2021)"] && one[0].titleID == nil && one[0].lines.map(\.text) == ["Deleted for good"], "\(one)")
+    let here = told("Example Show: put back", [NasGone(title: "Example Show", year: 2019, kind: "show", at: 1, by: "you", why: "")])
+    check("one of that name that is on the NAS still opens", here[0].titleID == both[0].id)
+
     let split = days((1...3).map { event($0, "2026-12-22T2\($0):00:00Z", kind: "nfo_held_split", dashed.id) }.reversed(), [dashed])[0].stories
     check("what the NAS notes every hour is said once, with its last time", split.count == 1 && split[0].name == "Example Voyage: Home (1994)" && split[0].titleID == dashed.id
           && split[0].lines == [DayLine(time: ActivityDays.time(at("2026-12-22T23:00:00Z"), newYork), text: "In more than one folder, so it isn\u{2019}t described yet")], "\(split)")
-    check("a name that stays", said("nfo_name", "\(dashed.id)/Example Voyage - Home (1994).mkv has its name already") == "Example Voyage: Home (1994): [\"Has its name already\"]"
-          && said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is") == "Example Voyage: Home (1994): [\"Keeps its name: nothing says what it is\"]",
+    check("a name that stays", said("nfo_name", "\(dashed.id)/Example Voyage - Home (1994).mkv has its name already") == "Example Voyage: Home (1994): [\"Example Voyage - Home (1994).mkv has its name already\"]"
+          && said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is") == "Example Voyage: Home (1994): [\"a.mkv keeps its name: nothing says what it is\"]",
           said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is"))
-    check("a file that is gone", said("nfo_missing", "\(dashed.id)/a.mkv") == "Example Voyage: Home (1994): [\"One of its files isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "\(dashed.id)/a.mkv"))
-    check("following a show isn't cut at its colon", said("follow", "following Example Trek: New Worlds (new episodes only)")
+    check("a file that is gone", said("nfo_missing", "\(dashed.id)/a.mkv") == "Example Voyage: Home (1994): [\"a.mkv isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "\(dashed.id)/a.mkv"))
+    check("of one that has left too", said("nfo_missing", "/queue/Media/Movies/Gone Example (1998)/b.mkv") == "Gone Example (1998): [\"b.mkv isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "/queue/Media/Movies/Gone Example (1998)/b.mkv"))
+    let files = days([4, 3, 2, 1].map { event($0, "2026-12-22T2\($0 % 3):0\($0):00Z", kind: "nfo_missing", "\(dashed.id)/\($0 % 2 == 0 ? "a" : "b").mkv") }, [dashed]).flatMap(\.stories)
+    check("each file has its line, and each line is there once", files.count == 1 && Set(files[0].lines.map(\.text)) == ["a.mkv isn\u{2019}t on the NAS any more", "b.mkv isn\u{2019}t on the NAS any more"]
+          && files[0].lines.count == 2, "\(files)")
+    check("what the NAS only notes for itself isn't there", days([event(2, "2026-12-22T21:00:00Z", kind: "nfo_note_unused", "a move note queued nothing: /a to /b"),
+                                                                  event(1, "2026-12-22T20:00:00Z", kind: "nfo_evidence_dropped", "\(dashed.id): no link 0123 for its finding")], [dashed]).isEmpty)
+    check("following a show isn't cut at its colon", said("follow", "following Example Trek: New Worlds (new episodes only) in /tv3/Example Trek - New Worlds (2022)")
           == "Automatic: [\"Following Example Trek: New Worlds (new episodes only)\"]", said("follow", "following Example Trek: New Worlds (new episodes only)"))
     let again = days([event(2, "2026-12-22T21:00:00Z", kind: "move", "Example Movie: library move moved"), event(1, "2026-12-22T20:00:00Z", kind: "move", "Example Movie: library move moved")])[0].stories
     check("two moves are two lines", again[0].lines.count == 2)
@@ -107,6 +126,16 @@ import Foundation
     check("only what reached the library", days(mixed, [], .library).flatMap(\.stories).map(\.name) == ["Example Show, S01E05"])
     check("only what was refused", days(mixed, [], .refused).flatMap(\.stories).map(\.name) == ["Some.Release"])
     check("only the problems", days(mixed, [], .problems).flatMap(\.stories).map(\.name) == ["Another.Release"])
+    func problem(_ kind: String, _ message: String) -> Bool { !days([event(1, "2026-12-22T21:00:00Z", kind: kind, message)], [], .problems).isEmpty }
+    let wrong = [("move", "Example: Movie: library move failed -- a file is open"), ("move", "Example Movie: new names for its files rolled back -- Plex lost it"),
+                 ("move", "Example Movie: move to the Trash refused -- it is playing"), ("move", "Example Movie: not moved to Disk2 -- there is no room"),
+                 ("trash", "Example Movie: a file is open"), ("trash", "Disk2 has less than 50 GB free, and nothing that is still in its Trash can be deleted early")]
+    let fine = [("move", "Example: Movie: library move moved"), ("move", "Example Movie: moved to Disk2"), ("move", "Example Movie: copy to Disk2 stopped"), ("trash", "Example: Movie: put back"),
+                ("trash", "Example Movie: in the Trash until 22 January 2027"), ("trash", "Example Movie: deleted from the Trash early to make room for Another Example"), ("trash", "Example Movie: deleted for good")]
+    check("a move, a way to the Trash or a deletion that failed is one", wrong.allSatisfy(problem), "\(wrong.filter { !problem($0.0, $0.1) })")
+    check("one that went well isn't", !fine.contains(where: problem), "\(fine.filter(problem))")
+    let notes = ["copy-1", "organize-review", "library-move-3", "nfo-split-1"].map { AutoAttention(key: $0, title: "", detail: "") }
+    check("the notes that no other page has are in Activity", AutoAttention.onlyInActivity(notes).map(\.key) == ["library-move-3", "nfo-split-1"])
 
     // What runs next.
     func next(_ d: NasDecider?, _ w: NasWriting? = nil, _ t: NasTrash? = nil) -> [NextJob] { ActivityDays.next(d, w, t, now: now, calendar: newYork) }

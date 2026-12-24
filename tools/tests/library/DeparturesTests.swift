@@ -74,13 +74,18 @@ import Foundation
     check("what adds to a list", [NasWords.chooseAction(film: true, leave: true), NasWords.chooseAction(film: false, leave: false)] == ["Offload a Movie\u{2026}", "Move a Show\u{2026}"])
     let two = [leaves(20), leaves(30)]
     check("the question about one", NasWords.offloadHead([leaves(43)]) == "Offload Example Movie?"
-          && NasWords.offloadText([leaves(43)], keeps: false, days: 30) == "It leaves Plex now, waits in the Trash for 30 days, and is then deleted for good. That frees 43 GB once it\u{2019}s deleted.")
-    check("about one that stays", NasWords.offloadText([leaves(43)], keeps: true, days: 30).hasPrefix("You keep this one. It leaves Plex now, "))
+          && NasWords.offloadText([leaves(43)], keeps: false, visiting: 1, days: 30)
+          == "It leaves Plex now, waits in the Trash for 30 days, and is then deleted for good, or sooner if its volume runs out of room. That frees 43 GB once it\u{2019}s deleted.")
+    check("about one that stays", NasWords.offloadText([leaves(43)], keeps: true, visiting: 0, days: 30)
+          == "You keep this one. It leaves Plex now, waits in the Trash for 30 days, and is then deleted for good. That frees 43 GB once it\u{2019}s deleted.")
     check("about several", NasWords.offloadHead(two) == "Offload 2 titles?"
-          && NasWords.offloadText(two, keeps: false, days: 30) == "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good. That frees 50 GB once they\u{2019}re deleted.")
+          && NasWords.offloadText(two, keeps: false, visiting: 2, days: 30)
+          == "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good, or sooner if their volume runs out of room. That frees 50 GB once they\u{2019}re deleted.")
+    check("where only some visit, those go sooner", NasWords.offloadText(two, keeps: false, visiting: 1, days: 30) == "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good. "
+          + "What visits goes sooner if its volume runs out of room. That frees 50 GB once they\u{2019}re deleted.")
     check("the button counts", [1, 3].map(NasWords.offloadButton) == ["Offload 1 Title", "Offload 3 Titles"])
-    check("what it means not to be asked", NasWords.unasked(days: 30) == "Titles that visit leave by themselves, and the Trash deletes them for good 30 days later, even if you never looked. The ones that stay always need your yes.")
-    allTexts += [NasWords.offloadHead(two), NasWords.offloadText(two, keeps: false, days: 30), NasWords.offloadText([leaves(43)], keeps: true, days: 30),
+    check("what it means not to be asked", NasWords.unasked(days: 30) == "Titles that visit leave by themselves, and the Trash deletes them for good 30 days later, or sooner if their volume runs out of room, even if you never looked. The ones that stay always need your yes.")
+    allTexts += [NasWords.offloadHead(two), NasWords.offloadText(two, keeps: false, visiting: 1, days: 30), NasWords.offloadText([leaves(43)], keeps: true, visiting: 0, days: 30),
                  NasWords.offloadButton(3), NasWords.unasked(days: 30), NasWords.everyCopy(2)]
 
     // What the page lists, and what it offers.
@@ -104,7 +109,7 @@ import Foundation
     check("the button is for what is listed and has no copy that stays", model.offloadable.map(\.id) == [1, 2, 3])
     check("room is made where it lacks most", model.roomToMake?.path == "/queue/Disk2")
     check("what visits and isn't on the list can be put there", model.choices(film: true, leave: true) == [free])
-    check("what stays can move, but not one made here or one on its way", model.choices(film: true, leave: false) == [kept, both])
+    check("what stays can move, but not one made here, one on its way or one in two folders, which the NAS never moves", model.choices(film: true, leave: false) == [kept])
     check("the switch is on while the owner is asked", model.asksFirst == true)
 
     // The button asks, and the yes is for what the dialog shows.
@@ -128,6 +133,26 @@ import Foundation
     check("every one that didn't leave is named", model.said?.text == "Example Movie didn\u{2019}t leave: its files changed, so look at them again\nExample Show didn\u{2019}t leave: it is playing now")
     allTexts.append(model.said?.text ?? "")
     fake.refuses = [:]
+
+    // A yes that comes to nothing later.
+    let twoLines = fake.weekNow
+    model.offloadAll()
+    await model.sayYes()
+    check("at first there is nothing to say", model.said == nil, model.said?.text ?? "")
+    func week(_ states: [(NasTitle, Int, String, String)]) -> NasWeek { NasWeek(stage: "ask", leaving: states.map { Made.line($0.1, of: $0.0, state: $0.2, said: $0.3) }, asked: []) }
+    fake.weekNow = week([(a, 1, "moving", ""), (show, 2, "agreed", ""), (c, 3, "gone", ""), (free, 16, "refused", "it is playing now")])
+    await model.refresh([.week])
+    check("nor while they leave, nor about one the owner didn't say yes to", model.said == nil, model.said?.text ?? "")
+    fake.weekNow = week([(a, 1, "refused", "a file is open"), (show, 2, "refused", ""), (c, 3, "refused", "a file is open")])
+    await model.refresh([.week])
+    check("one the NAS refuses later is said, with why, but none that has left", model.said == .no("Example Movie didn\u{2019}t go to the Trash: a file is open.\nExample Show didn\u{2019}t go to the Trash."),
+          model.said?.text ?? "nothing")
+    model.said = nil
+    await model.refresh([.week])
+    check("and only once", model.said == nil, model.said?.text ?? "")
+    fake.weekNow = twoLines
+    await model.refresh([.week])
+
     fake.loses = ["yes 1"]
     model.offloadAll()
     await model.sayYes()
@@ -401,7 +426,7 @@ import Foundation
     check("and the page says why", model.shut == "Nothing can go into the Trash now. A Plex library reads the folder it is in.")
     allTexts.append(model.shut ?? "")
     check("the list still says what would", model.weekLines(film: true).map(\.id) == [1, 3, 8, 7])
-    check("and moving between Staying and Visiting goes on", model.choices(film: true, leave: false) == [kept, both])
+    check("and moving between Staying and Visiting goes on", model.choices(film: true, leave: false) == [kept])
     fake.forgetCalls()
     model.offloadAll()
     await model.pull(.letGo, lines[5])

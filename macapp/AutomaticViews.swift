@@ -38,7 +38,7 @@ struct FilesAutoStrip: View {
                 AutoBanners(model: model, showFiles: { nas.show(nil, in: model) }, openSettings: openSettings)
             }
             .onChange(of: watched, initial: true) { _, parts in nas.watch(parts) }
-            .onChange(of: model.filesPane) { _, _ in nas.said = nil }
+            .onChange(of: model.filesPane) { was, _ in nas.turned(from: was) }
         }
     }
 
