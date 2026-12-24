@@ -87,7 +87,8 @@ changes nothing. `PUT` with `{"write": false}` ends it. It needs `DECIDER_ROWS`,
 
 Without any AI, `POST /v1/decider/keep` with `folder` and `keep` (true or false) keeps a title: it stays from that moment, and
 with `LIBRARY_MOVE` on it moves to your own folder. False moves it back; that deletes nothing, and it stays there for thirty
-days at least, unless you say yes to letting it go. Asking for the opposite takes back a move that hasn't begun.
+days at least, unless you say yes to letting it go. Asking for the opposite takes back a move that hasn't begun. A title in the
+Trash, or on its way there or back, can't be moved back like that: the answer is 409, and nothing changes.
 
 Run the tests with:
 

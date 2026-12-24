@@ -506,6 +506,34 @@ class SwitchedOff(WhileItWaits.__bases__[0]):
         self.assertEqual(self.trash.items()[1]["why"], "the Trash is off")
 
 
+class StopKeeping(WhileItWaits.__bases__[0]):
+    """The other lever, on a title that Plex still lists while it leaves or comes back."""
+    by_hand = WhileItWaits.by_hand
+
+    def refused(self, said):
+        known = Facts(self.now, {GUID: self.title}, None), Around(self.now, date.fromtimestamp(self.now))
+        with mock.patch.object(self.keeping, "fresh", lambda: known):
+            with self.assertRaises(Conflict) as no:
+                self.keeping.act({"folder": self.home, "keep": False})
+        self.assertEqual((str(no.exception), self.store.tags(), self.keeping.view()), (said, [], {"waiting": []}))
+
+    def test_on_its_way(self):
+        self.by_hand()
+        self.refused("it is on its way to the Trash: once it is there, use Put Back")
+        self.stream_ends()
+        self.assertEqual(self.items(), ["in"], "it goes all the same")
+
+    def test_in_it_and_on_its_way_back(self):
+        self.by_hand()
+        self.stream_ends()
+        self.refused("it is in the Trash: use Put Back there")
+        self.watching = True
+        self.trash.put_back(self.trash.items()[0]["folder"])
+        self.refused("it is on its way back from the Trash: ask again once it is home")
+        self.stream_ends()
+        self.assertTrue(self.keeping.act({"folder": self.home, "keep": False})["kept"] is False, "home again, it can")
+
+
 class TheMover(Base):
     """library_move.LibraryMove.call_off."""
 
