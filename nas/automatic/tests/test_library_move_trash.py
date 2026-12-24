@@ -328,6 +328,10 @@ class IntoTheTrash(TrashBase):
         self.put(f"{self.home[len(Q) + 1:]}/new.mkv")
         self.assertEqual(self.mover.trashed([self.home]), "")
 
+    def test_one_that_was_deleted_for_good_has_nothing_to_put_back(self):
+        shutil.rmtree(self.paths.to_disk(self.away()["dest"]))
+        self.assertEqual(self.mover.trashed([self.home]), "")
+
     def test_the_place_it_had_is_another_titles_until_it_is_back(self):
         """A move asked for before it went there says so, and says where it is again once it is home."""
         jid = self.mover.enqueue(self.home, "viewer", to="library" if "automated" in self.home else "automated")["id"]
