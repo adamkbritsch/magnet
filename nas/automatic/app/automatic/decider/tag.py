@@ -12,7 +12,7 @@ from ..nfo.doc import Keep, NfoUnreadable
 from ..plays import as_of
 
 TAG_DAYS, LONG_ENOUGH_S = 122, 600
-WATCHING, MOVED = "watching", "moved"       # moved: the owner put it into Visiting himself (keeping.py)
+WATCHING, MOVED = "watching", "moved"       # moved: the owner put it into Visiting themselves (keeping.py)
 LOOK_S, SOON_S = 86400, 3600        # a tag's folders are looked at once a day; after an entry was queued, an hour later
 LOOKS = 5                           # a tick: each may wait for Plex, and the play log runs in the same thread
 WAITING, QUEUED, WRITTEN = "waiting", "queued", "in the .nfo"

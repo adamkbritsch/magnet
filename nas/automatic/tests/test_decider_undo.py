@@ -86,7 +86,7 @@ class Whole(Base):
         return keeps, row["keep"]
 
     def ways(self):
-        """The moves asked for since the title lay in his own folder."""
+        """The moves asked for since the title lay in the owner's own folder."""
         return [(j["to"], j["state"]) for j in self.store.get("library.moves") or [] if j["by"] != "test"]
 
     def assertHome(self):
@@ -184,7 +184,7 @@ class Undo(Whole):
                     self.assertHome()
                     self.assertEqual(self.ways(), [("automated", "moved"), ("library", "moved")])
 
-    def test_while_the_way_back_waits_its_nfo_no_longer_says_that_he_moved_it(self):
+    def test_while_the_way_back_waits_its_nfo_no_longer_says_that_the_owner_moved_it(self):
         self.begin()
         self.watching = True
         self.ask(False)

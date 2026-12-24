@@ -8,7 +8,7 @@ own yes, but one that wasn't there when the line was listed is shown first.
 A yes may wait for hours until its title begins to move. Until then it is looked at every minute, and whatever would have kept the title
 takes it back: a play, a tag, a no, other files, and for the week's own yes a lower stage too.
 
-What the owner put on the list himself needs no AI: his yes to it holds at every stage, also while choosing is off.
+What the owner put on the list themselves needs no AI: their yes to it holds at every stage, also while choosing is off.
 
 A title that stays is only ever a question. The owner's yes to it is the one yes that names a title: it ends what kept it, and one in
 their own folder is first moved to the automated one, by the library move and its checks."""
@@ -24,7 +24,7 @@ from ..trash import later
 from .choose import AGAIN, WEEK
 from .facts import NotKnown
 from .service import Conflict
-from .stays import DAY, HIS, LONGER, MOVED, NO, sundays, why
+from .stays import DAY, LONGER, MOVED, NO, OWNERS, sundays, why
 from .trashed import same_files
 
 WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
@@ -94,7 +94,7 @@ class Week:
         return said
 
     def spent(self):
-        """(bytes, films and seasons) that left within a week for the AI's own ideas, his yes to them included."""
+        """(bytes, films and seasons) that left within a week for the AI's own ideas, the owner's yes to them included."""
         since = self.clock.clock() - WEEK_S
         rows = [r for r in self.store.decider_week(since) if r["state"] in (*AGREED, "going", "gone") and r["agreed"] > since
                 and r["waits"] not in WAITING]
@@ -191,7 +191,7 @@ class Week:
         t = next((t for t in facts.titles.values() if t.folder == folder), None)
         if not t:
             raise ValueError("no title of this library has that folder")
-        if reasons := why(t, around, HIS):
+        if reasons := why(t, around, OWNERS):
             raise Conflict(reasons[0].told)
         with self._lock:
             if any(r["guid"] == t.guid for r in self._open()):
@@ -309,7 +309,7 @@ class Week:
         t = t and self.whole(t)
         if not t or not t.units:
             return self._end(row, "off", "its .nfo file can't be read" if t else "it isn't in Plex any more")
-        if reasons := [r for r in why(t, around, HIS) if not r.asks]:
+        if reasons := [r for r in why(t, around, OWNERS) if not r.asks]:
             return self._end(row, "off", reasons[0].told)
         if not t.pool and not self.move:
             return "it can't be moved out of your own folder now"
@@ -326,14 +326,14 @@ class Week:
     def _agree(self, row, known):
         """Hands the title to the offload. Else why not, and the line says so too: it is off the list, or shows its new files."""
         facts, around = known
-        t, ask, his = facts.titles.get(row["guid"]), row["side"] == "ask", row["yes"] == "you"
+        t, ask, by_owner = facts.titles.get(row["guid"]), row["side"] == "ask", row["yes"] == "you"
         if not t:
             return self._end(row, "off", "it isn't in Plex any more")
-        if not his and (said := self._touched(row)):    # while Plex was read
+        if not by_owner and (said := self._touched(row)):   # while Plex was read
             return self._end(row, "off", said)
-        if reasons := [r for r in why(t, around, HIS if his else row["waits"]) if not (ask and r.asks)]:
+        if reasons := [r for r in why(t, around, OWNERS if by_owner else row["waits"]) if not (ask and r.asks)]:
             return self._end(row, "off", reasons[0].told)
-        if his and (said := self._news(row, t, around)):
+        if by_owner and (said := self._news(row, t, around)):
             return said
         if not t.pool:                                  # only after its move
             self._save(row, said="Plex doesn't show it in its new folder yet")
@@ -352,13 +352,13 @@ class Week:
         got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"], "by": by, "why": row["why"], **named})
         if got["state"] == "refused":
             return self._end(row, "refused", "; ".join(got["why"]))
-        if his:                                         # not before: a yes that is refused ends nothing
+        if by_owner:                                    # not before: a yes that is refused ends nothing
             self._free(row, at)
         self._save(row, state=STATES[got["state"]])     # what the offload has heard of is never asked for again
         return ""
 
     def _free(self, row, at):
-        """His yes ends what kept it: what he moved to Visiting himself, and for one that stays every other tag too. at: the yes's own
+        """The owner's yes ends what kept it: what they moved to Visiting themselves, and for one that stays every other tag too. at: the yes's own
         time, by which _hold() knows them again."""
         for reason in {MOVED, *(t["reason"] for t in self._tags(row) if row["side"] == "ask")}:
             self.store.tag_end(row["guid"], reason, at)
@@ -480,7 +480,7 @@ class Week:
 
     def _due(self, row, stage, now):
         """The step for a line that the offload doesn't have yet."""
-        alone = stage == "auto" and all(f["path"].startswith(row["folder"] + "/") for f in json.loads(row["files"]))     # in two folders: only with his yes
+        alone = stage == "auto" and all(f["path"].startswith(row["folder"] + "/") for f in json.loads(row["files"]))     # in two folders: only with the owner's yes
         if stage == "off" and row["by"] == "ai":
             self._end(row, "off", TURNED_OFF)
         elif row["state"] == "asked":
@@ -499,7 +499,7 @@ class Week:
         return None
 
     def _tags(self, row):
-        """The tags that keep it now; one that only the AI set gives way, and what he moved here waits for his yes to a line he added."""
+        """The tags that keep it now; one that only the AI set gives way, and what the owner moved here waits for their yes to a line they added."""
         today, known = self.clock.now().date().isoformat(), row["state"] == "listed" and MOVED in json.loads(row["codes"])
         return [t for t in self.store.tags() if t["guid"] == row["guid"] and not t["ended"] and t["reason"] != LONGER and not (known and t["reason"] == MOVED)
                 and (not t["until"] or t["until"] >= today)]

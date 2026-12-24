@@ -75,7 +75,7 @@ class WhatMayGo(unittest.TestCase):
     def test_a_title_with_a_reason_to_stay_is_not_on_it(self):
         self.assertEqual(names(film(last=20), film("Tagged", tags=(("watching", "2027-07-01"),)), film("Unread", units={}), film("Plain")), ["Plain"])
 
-    def test_a_title_of_his_own_folders_is_on_no_list(self):
+    def test_a_title_of_the_owners_own_folders_is_on_no_list(self):
         self.assertEqual(names(own(), film("Plain")), ["Plain"])
 
     def test_forty_with_the_lowest_keep(self):
@@ -165,24 +165,24 @@ class TheSecondQuestion(unittest.TestCase):
 
 
 class Staying(unittest.TestCase):
-    """The titles he may be asked about: only his own word keeps them, and that for a while already."""
+    """The titles the owner may be asked about: only their own word keeps them, and that for a while already."""
     WATCHED = (("watching", "2027-07-01"),)
 
     def names(self, *titles, asked=(), whole=lambda t: t, moves=True, **kw):
         return [r["title"] for r in staying(facts(*titles), FULL, around(**kw), whole, dict(asked), moves)]
 
-    def test_one_he_watches_after_three_weeks(self):
+    def test_one_the_owner_watches_after_three_weeks(self):
         watched = lambda name, last, **kw: show(name, seen=3, last=last, tags=self.WATCHED, **kw)
         self.assertEqual(self.names(watched("Example Show", 20), watched("Third Show", 21)), ["Third Show"])
         row, = staying(facts(watched("Third Show", 21)), FULL, around(), lambda t: t, {})
         self.assertEqual((row["stays because"], row["shelf"], row["last played"]), ("watching it", "A", "3 weeks"))
 
-    def test_one_he_keeps_after_a_year(self):
+    def test_one_the_owner_keeps_after_a_year(self):
         units = {"a.mkv": unit()}
         whole = lambda t: replace(t, units=units)
         old, late, never, new = own("Old", last=365), own("Late", last=364), own("Never", last=None, added=ago(400)), own("New", last=None, added=ago(300))
         self.assertEqual(self.names(old, late, never, new, whole=whole), ["Old", "Never"])
-        self.assertEqual(self.names(old, whole=whole, moves=False), [], "it couldn't be moved out of his folder")
+        self.assertEqual(self.names(old, whole=whole, moves=False), [], "it couldn't be moved out of the owner's folder")
         self.assertEqual(staying(facts(old), FULL, around(), whole, {})[0]["stays because"], "kept")
         self.assertEqual(self.names(film("Pressed Keep", last=300, tags=(("keeping", ""),))), [], "kept as well, its move only waits")
 
@@ -193,14 +193,14 @@ class Staying(unittest.TestCase):
         self.assertEqual(self.names(own(last=500), whole=lambda t: replace(t, units={"a.mkv": unit(90)})), ["Quiet Bay"])
         self.assertEqual(self.names(show(seen=3, last=30, tags=self.WATCHED), playing={"plex://Example Show"}), [])
 
-    def test_his_no_and_what_is_not_his_word(self):
+    def test_the_owners_no_and_what_is_not_their_word(self):
         for tags in ((*self.WATCHED, ("no", "2027-05-01")), (("no", ""),), (("protected", ""),), (("a later version's", ""),), ()):
             self.assertEqual(self.names(show(seen=3, last=30, tags=tags)), [], tags)
 
     def test_a_rule_alone_does_not_keep_the_question_away(self):
         found = show(seen=3, last=30, tags=self.WATCHED, partway=ago(30))
-        self.assertEqual(self.names(found), ["Example Show"], "his yes counts more")
-        self.assertEqual(staying(facts(found), FULL, around(), lambda t: t, {})[0]["codes"], ["partway", "played_90"], "so it is no news at his yes")
+        self.assertEqual(self.names(found), ["Example Show"], "the owner's yes counts more")
+        self.assertEqual(staying(facts(found), FULL, around(), lambda t: t, {})[0]["codes"], ["partway", "played_90"], "so it is no news at the owner's yes")
 
     def test_only_while_its_shelf_needs_room(self):
         self.assertEqual(self.names(show(seen=3, last=30, tags=self.WATCHED, disk=B)), [])
@@ -285,7 +285,7 @@ class TheRoom(unittest.TestCase):
     def test_nothing_must_leave(self):
         self.assertEqual(room([FULL[1]])[1], "")
 
-    def test_a_goal_of_his_own(self):
+    def test_a_goal_of_the_owners_own(self):
         self.assertEqual(room([replace(FULL[1], goal=80)])[0][0]["goal"], "80%")
 
     def test_the_second_question_says_what_waits_and_shows_all_that_is_missing(self):
@@ -340,7 +340,7 @@ class KeptForGood(unittest.TestCase):
 class ThePage(unittest.TestCase):
     def page(self, *titles, waits="", **kw):
         found = facts(*titles)
-        return page("choose", "Sunday.", (["his line"], ["counted"]), numbered(lists(found, FULL, around(**kw), waits), random.Random(1)),
+        return page("choose", "Sunday.", (["the owner's line"], ["counted"]), numbered(lists(found, FULL, around(**kw), waits), random.Random(1)),
                     {"Kept for good": kept(found.own), "Room": room(FULL, waits)}, ("let_go",) if waits else None)
 
     def test_the_sections_in_their_order(self):

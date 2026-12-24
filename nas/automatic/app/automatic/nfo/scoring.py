@@ -138,19 +138,19 @@ def rate(doc, store, target="", choices=True):
         counted = [e for e in s.episodes if e.on_nas or e.missing != "unconfirmed"]
         mine = {f"{e.key}|{e.file}": e.covered_by.split() for e in counted}
         unit = f"S{s.number:02d}"
-        held, his = {}, {}
+        held, picked = {}, {}
         for e in counted:
             for i in e.covered_by.split():
                 held.setdefault(i, []).append(e.key)
             for i, w in chosen(e.key, ""):
-                his[i] = w
+                picked[i] = w
                 mine[f"{e.key}|{e.file}"] = [*(x for x in e.covered_by.split() if x != i), i]
         # A pack is judged against the season, even one that lacks some of it; a link for single episodes against those.
         weights = {i: _weight(doc, live[i], unit, "season", None, store, target)
                    if live[i].kind in search.PACK_KINDS or search._covers(live[i], unit)
                    else min(_weight(doc, live[i], key, "episode", None, store, target) for key in keys)
                    for i, keys in sorted(held.items())}
-        weights |= {i: max(w, weights.get(i, 0)) for i, w in his.items()}
+        weights |= {i: max(w, weights.get(i, 0)) for i, w in picked.items()}
         for i in [i for i, w in weights.items() if w < 1]:
             files = (link_files(store, live[i].infohash) or {}).get("files")
             own = [] if fake(files) else [f"{e.key}|{e.file}" for e in counted if e.key in held.get(i, ()) and our_file(e.size, files)]

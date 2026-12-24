@@ -1,6 +1,6 @@
 """What the owner does with a title's links by hand: see them all, take one off, put it back, use one first. Reading
-changes nothing; the marks go to the writer as rows, and it alone writes the .nfo. And what he asks for now: more
-links, or a check of those there are. That goes to the front of the queue, never around a guard. A link he pastes is
+changes nothing; the marks go to the writer as rows, and it alone writes the .nfo. And what the owner asks for now: more
+links, or a check of those there are. That goes to the front of the queue, never around a guard. A link the owner pastes is
 looked into first (look, seen): what it holds, before anything changes (use)."""
 import copy
 import datetime
@@ -14,13 +14,13 @@ from .magnets import public_magnet
 from .match import RULES, match_detail
 from .release import parse_release
 from .search import WHOLE, _listed
-from .units import KEY, SEASONS, WHOLE_KINDS, covers as holds_key, his, holds, list_of, usable
+from .units import KEY, SEASONS, WHOLE_KINDS, covers as holds_key, holds, list_of, owners, usable
 
 SAME_SECOND = 5         # clicks of one kind on one link within a second, each its own row
 ASK_KEYS = {"find": "nfo.ask.find", "check": "nfo.ask.check"}   # [{"target", "unit"[, "left": the items still to ask]}, ...]
 NOW = "now-"            # a job named so is taken first by the worker
 CHECKED_LATELY_S = 3600     # a link checked this recently is not asked again
-LOOK_KEY = "nfo.look"       # {infohash he pasted: {"target", "unit", "file", "uri", "at", "sent"[, "seeders", "checked", "failed"]}}
+LOOK_KEY = "nfo.look"       # {infohash the owner pasted: {"target", "unit", "file", "uri", "at", "sent"[, "seeders", "checked", "failed"]}}
 LOOK_KEEP_S = 86400
 _ASK_LOCK = threading.Lock()    # the HTTP thread asks, the search and check threads answer
 _EDIT_LOCK = threading.Lock()   # one edited list at a time
@@ -36,7 +36,7 @@ def _doc(ctx, target):
 
 # ---- the list ----------------------------------------------------------------------------
 def row(doc, ln, used, files=None):
-    """files: its file list, where it was read: a fake says so, for his own choice counts nothing then."""
+    """files: its file list, where it was read: a fake says so, for the owner's own choice counts nothing then."""
     last = ln.checks[0] if ln.checks else None
     copies = [v.file for v in getattr(doc, "versions", ()) if v.chosen and v.chosen == ln.infohash]
     return {"id": ln.id, "infohash": ln.infohash, "name": ln.name, "size": ln.size, "seeders": last and last.seeders,
@@ -47,7 +47,7 @@ def row(doc, ln, used, files=None):
 
 def _whole(doc, live):
     """The links that hold the whole show, in the order they'd be used."""
-    mine = his(doc, WHOLE)
+    mine = owners(doc, WHOLE)
     found = sorted((ln for ln in live if ln.kind in WHOLE_KINDS), key=lambda ln: -(ln.checks[0].seeders if ln.checks else -1))
     return mine + [ln for ln in found if all(ln is not m for m in mine)]
 
@@ -61,12 +61,12 @@ def _works(ctx, ln) -> bool:
 
 
 def _shown(doc) -> list:
-    """The links he sees: the live ones, and of the history those he removed or has in his order."""
+    """The links the owner sees: the live ones, and of the history those they removed or have in their order."""
     return [*doc.links, *(h for h in doc.history if h.removed or h.place)]
 
 
 def _lists(doc, listed) -> dict:
-    """{list: its links, removed ones left out, in the order they'd be used}: what he picked, his order with the dead
+    """{list: its links, removed ones left out, in the order they'd be used}: what the owner picked, their order with the dead
     ones in their places, then Magnet's order, and last those that would not be used."""
     out, live = {}, [ln for ln in doc.links if usable(ln)]
     shown = _shown(doc)
@@ -87,15 +87,15 @@ def _lists(doc, listed) -> dict:
 
 
 def _saving(ctx, target) -> bool:
-    """Has the writer still something of his to do for this title?"""
+    """Has the writer still something of the owner's to do for this title?"""
     return ctx.store.nfo_waiting(target, queue.OWNER_KINDS)
 
 
 def links(ctx, target) -> dict:
     """Every link the .nfo has for a title, the removed ones too, and for each copy of a film, or the whole show, each
-    season and each episode with a link of its own, the ids in the order they'd be used. "lists" is the same as he edits
-    it: each link in one list; "works" False with "by" you: none of his does, so Magnet's order is used. "seen" goes back
-    with his edit; "saving": his last one isn't in the .nfo yet."""
+    season and each episode with a link of its own, the ids in the order they'd be used. "lists" is the same as the owner edits
+    it: each link in one list; "works" False with "by" you: none of the owner's does, so Magnet's order is used. "seen" goes back
+    with the owner's edit; "saving": their last one isn't in the .nfo yet."""
     from . import redo
     doc = _doc(ctx, target)
     live, listed = [ln for ln in doc.links if usable(ln)], _listed(ctx, target)
@@ -112,7 +112,7 @@ def links(ctx, target) -> dict:
             "units": ([{"unit": "all", "file": "", "order": whole}] if whole else []) + units, "again": redo.of(ctx, target)}
 
 
-# ---- his marks ---------------------------------------------------------------------------
+# ---- the owner's marks ---------------------------------------------------------------------------
 def _find(doc, infohash):
     h = str(infohash or "").strip().lower()
     ln = next((x for x in [*doc.links, *doc.history] if h and x.infohash == h), None)
@@ -220,12 +220,12 @@ def _within(now, iso, seconds) -> bool:
 
 
 def _by_hand_out(ctx, key) -> list:
-    """The jobs still out that he asked for by hand."""
+    """The jobs still out that the owner asked for by hand."""
     return [job for jid, job in (ctx.store.get(key, {}) or {}).items() if jid.startswith(NOW) and not job.get("saved")]
 
 
 def to_check(ctx, target, unit) -> list:
-    """The title's live links in the index that nobody checked within the hour, nor is checking now because he asked."""
+    """The title's live links in the index that nobody checked within the hour, nor is checking now because the owner asked."""
     now, recent = check.now_of(ctx), ctx.store.get(check.RECENT_KEY, {}) or {}
     out = {h.lower() for job in _by_hand_out(ctx, check.JOBS_KEY) for _, _, h, _ in job["links"]}
 
@@ -237,7 +237,7 @@ def to_check(ctx, target, unit) -> list:
 
 
 def _searching(ctx, target, unit) -> bool:
-    """Is a search out that he asked for by hand, for this title ("") or this unit of it?"""
+    """Is a search out that the owner asked for by hand, for this title ("") or this unit of it?"""
     return any(w[0] == target and unit in ("", w[1]) for job in _by_hand_out(ctx, search.SEARCH_JOBS_KEY)
                for ws in job["queries"].values() for w in ws)
 
@@ -275,19 +275,19 @@ def ask(ctx, kind, target, unit="") -> dict:
     return {"queued": queued, "waits": _waits(ctx)}
 
 
-# ---- a link he pastes --------------------------------------------------------------------
+# ---- a link the owner pastes --------------------------------------------------------------------
 class Refused(ValueError):
-    """Not possible, whatever he says: a fake, or the link checks are switched off."""
+    """Not possible, whatever the owner says: a fake, or the link checks are switched off."""
 
 
 class Doubts(ValueError):
-    """The link doesn't look like what it is wanted for: his to decide (use's anyway)."""
+    """The link doesn't look like what it is wanted for: the owner's to decide (use's anyway)."""
     def __init__(self, doubts):
         super().__init__(" ".join(doubts))
         self.doubts = doubts
 
 
-SAYS = {                    # match.py's word for what rules a release out -> what he reads
+SAYS = {                    # match.py's word for what rules a release out -> what the owner reads
     "version": "Its name says another version of this show.", "title": "Its name says another title.",
     "year": "Its name says another year.", "bad source": "It was filmed in a cinema or made from a screener.",
     "3D": "One of the two is 3D and the other isn't.", "upscaled": "Its name says it was upscaled.",
@@ -304,7 +304,7 @@ def _looks(ctx) -> dict:
 
 
 def _look_says(ctx, infohash, **said) -> None:
-    """What came back about a link he looks at; nothing for any other hash."""
+    """What came back about a link the owner looks at; nothing for any other hash."""
     with _ASK_LOCK:
         looks = _looks(ctx)
         if infohash in looks:
@@ -354,7 +354,7 @@ def look(ctx, target, unit, uri, file="") -> dict:
 
 
 def _covers(doc, name, files, unit) -> tuple:
-    """(what a TV torrent holds, by its files, else by its name, else what he wants it for; where that comes from)."""
+    """(what a TV torrent holds, by its files, else by its name, else what the owner wants it for; where that comes from)."""
     held = check.pack_covers(doc, files)
     if held:
         return held, "file-list"
@@ -373,7 +373,7 @@ def _wanted(doc, unit) -> list:
 
 
 def _judge(ctx, target, doc, unit, file, name, size, files) -> tuple:
-    """(the match kind, what refused it) against the copies we have of what he wants it for; ("", "") with none."""
+    """(the match kind, what refused it) against the copies we have of what the owner wants it for; ("", "") with none."""
     film = isinstance(doc, MovieDoc)
     kind = "movie" if film else "show" if unit == WHOLE else "episode" if KEY.match(unit) else "season"
     listed = None if film else _listed(ctx, target)
@@ -425,7 +425,7 @@ def _inside(ctx, target, unit, file, h, got) -> dict:
 
 def seen(ctx, infohash) -> dict:
     """What came of a look: {"state": "waiting" | "reading" | "ready" | "failed", ...}; ready: what the link holds, how
-    many share it (None while nobody counted), what it lacks of what he wants it for, why it may be wrong ("doubts")
+    many share it (None while nobody counted), what it lacks of what the owner wants it for, why it may be wrong ("doubts")
     and why it can't be used at all ("fake")."""
     h = str(infohash or "").strip().lower()
     at = _looks(ctx).get(h)
@@ -442,7 +442,7 @@ def seen(ctx, infohash) -> dict:
 
 
 def _kind(doc, unit, covers) -> str:
-    """The .nfo's kind for a link he wants for a unit."""
+    """The .nfo's kind for a link the owner wants for a unit."""
     if isinstance(doc, MovieDoc):
         return "movie"
     many = SEASONS.match(covers)
@@ -453,8 +453,8 @@ def _kind(doc, unit, covers) -> str:
 
 
 def use(ctx, target, unit, infohash, file="", anyway=False) -> None:
-    """Use a link first that he found on the title's list or pasted. One that isn't on it yet must have been looked at,
-    and one that looks wrong raises Doubts unless he says so anyway. A fake is never used."""
+    """Use a link first that the owner found on the title's list or pasted. One that isn't on it yet must have been looked at,
+    and one that looks wrong raises Doubts unless the owner says so anyway. A fake is never used."""
     doc, h = _doc(ctx, target), str(infohash or "").strip().lower()
     _check_unit(doc, unit, file)
     if any(ln.infohash == h for ln in [*doc.links, *doc.history]):
@@ -466,7 +466,7 @@ def use(ctx, target, unit, infohash, file="", anyway=False) -> None:
 
 
 def _pasted(ctx, target, doc, unit, h, file="") -> tuple:
-    """(a link he pasted as the .nfo has it, what it holds). It was looked at first, and a fake is refused."""
+    """(a link the owner pasted as the .nfo has it, what it holds). It was looked at first, and a fake is refused."""
     at, got = _looks(ctx).get(h), check.link_files(ctx.store, h)
     if at is None or not got or not got.get("files"):
         raise ValueError("look at that link first: nobody has read what is in it")
@@ -478,9 +478,9 @@ def _pasted(ctx, target, doc, unit, h, file="") -> tuple:
             "found": {"how": "by-hand", "site": "", "via": "", "at": check._iso(check.now_of(ctx)), "page": ""}}, view
 
 
-# ---- his whole edited list ---------------------------------------------------------------
+# ---- the owner's whole edited list ---------------------------------------------------------------
 def _hashes(body, key) -> list:
-    """The links one part of his edit names, each once."""
+    """The links one part of the owner's edit names, each once."""
     got = body.get(key) or []
     if not isinstance(got, list) or not all(isinstance(h, str) and h for h in got):
         raise ValueError(f"{key} must be a list of links")
@@ -531,22 +531,22 @@ def _wanted_edit(ctx, target, doc, body) -> tuple:
             if h in gone or have.get(h) is not None and have[h].removed and h not in back:
                 raise ValueError("a link in that order is removed: put it back first")
 
-    def his_now(name):
+    def owners_now(name):
         placed = sorted((ln for ln in have.values() if ln.place and home[ln.infohash] == name), key=lambda ln: ln.place)
         return orders.get(name) or [ln.infohash for ln in placed if ln.infohash not in gone]
-    for name, hs in top.items():                # pasted: on top, unless he dragged it somewhere else afterwards
+    for name, hs in top.items():                # pasted: on top, unless the owner dragged it somewhere else afterwards
         if name not in sort:
-            now = his_now(name)
+            now = owners_now(name)
             orders[name] = [h for h in hs if h not in now] + now
-    for h in back:                              # put back: at the end, where the order is his
-        if home[h] not in sort and h not in (now := his_now(home[h])) and now:
+    for h in back:                              # put back: at the end, where the order is the owner's
+        if home[h] not in sort and h not in (now := owners_now(home[h])) and now:
             orders[home[h]] = [*now, h]
     return {"order": orders, "sort": sort, "remove": gone, "put_back": back, "add": new}, also
 
 
 def edit(ctx, target, body, checks=True) -> dict:
-    """Done: his whole edited list at once, all of it or nothing. body: {"seen": what links() said, "order": {list:
-    [infohash]} for the lists he changed, "sort": the lists Magnet orders again, "remove", "put_back", "add": links he
+    """Done: the owner's whole edited list at once, all of it or nothing. body: {"seen": what links() said, "order": {list:
+    [infohash]} for the lists the owner changed, "sort": the lists Magnet orders again, "remove", "put_back", "add": links they
     pasted and looked at, "replace": the new first link also replaces what is on the NAS, "try": only say what it would
     do}. The answer, the same with try: {"order": as it will be, "downloads": [{"unit", "file", "infohash": the link that
     comes next, "" with none}], "stays": [{"list", "why"}], "empty": the lists left without a working link, "also"}."""

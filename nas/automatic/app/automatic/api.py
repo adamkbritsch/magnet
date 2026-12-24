@@ -463,7 +463,7 @@ class API:
         if path:
             body["path"] = path
         else:
-            # What is in an automated folder may leave by itself: a show starts there only when he puts it there.
+            # What is in an automated folder may leave by itself: a show starts there only when the owner puts it there.
             mine = [r for r in roots if not _is_automated_folder(r["path"])] or roots
             body["rootFolderPath"] = max(mine, key=lambda r: r.get("freeSpace", 0))["path"]
         added = self.sonarr.call("POST", "series", body=body)
@@ -1402,7 +1402,7 @@ def make_handler(api):
                     if what and method == ("PUT" if what in ("choice", "list") else "POST"):
                         try:
                             got = n.links_do(what, body or {})
-                        except Doubts as e:         # his to decide: the same call with "anyway": true
+                        except Doubts as e:         # the owner's to decide: the same call with "anyway": true
                             return self._json(409, {"error": str(e), "doubts": e.doubts})
                         except Refused as e:
                             return self._json(409, {"error": str(e)})

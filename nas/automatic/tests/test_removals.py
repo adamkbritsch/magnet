@@ -40,7 +40,7 @@ class Handing(Base):
         self.assertEqual((got["state"], got["removed"], len(self.left())), ("refused", [], 5))
         self.assertIn("new.mkv", got["why"][0])
 
-    def test_the_dates_are_the_ones_from_his_yes(self):
+    def test_the_dates_are_the_ones_from_the_owners_yes(self):
         files = self.files(SHOW)
         os.utime(self.disk(files[1]["path"]), ns=(1, 1))
         self.assertIn("changed", self.ask(files=files)["why"][0])

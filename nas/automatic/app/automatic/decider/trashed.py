@@ -2,7 +2,7 @@
 
 The Trash takes every folder of a title, so a plan has the files of all of them, and a yes holds only while exactly those are there. It
 then goes through the Trash's own question and its own yes, so every check of the Trash and of the library move stays. Without the owner's
-yes no title goes that has more than one folder, or something he should know first. One with a folder of his own goes only when his yes
+yes no title goes that has more than one folder, or something the owner should know first. One with a folder of their own goes only when their yes
 names it."""
 import os
 from collections import Counter
@@ -85,14 +85,14 @@ class IntoTheTrash:
 
     def _no(self, body, plan, lists, files):
         """Why this yes is none to what is there now, or ""."""
-        his = body.get("by") == "you"
+        by_owner = body.get("by") == "you"
         if not same_files(body.get("files") or [], files):
             return CHANGED
-        if not all(_is_automated_folder(os.path.dirname(c)) for c in lists) and not (his and body.get("title") == plan["title"]):
+        if not all(_is_automated_folder(os.path.dirname(c)) for c in lists) and not (by_owner and body.get("title") == plan["title"]):
             return "it is in your own folder, so it leaves only by your own Move to Trash"
-        if not his and len(lists) > 1:
+        if not by_owner and len(lists) > 1:
             return "it lies in more than one folder, so it needs your yes"
-        return f"it needs your yes: {plan['warnings'][0]}" if not his and plan["warnings"] else ""
+        return f"it needs your yes: {plan['warnings'][0]}" if not by_owner and plan["warnings"] else ""
 
     def _away(self):
         """A volume without any of its library folders isn't mounted."""

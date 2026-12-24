@@ -1430,7 +1430,7 @@ class NfoWriter:
             return
         mine = set(entry.covered_by.split())
         others = {i for e in _all_entries(so.doc) if e is not entry for i in e.covered_by.split()}
-        if not getattr(entry, "key", ""):       # a film's chosen link goes with it, and those of his order, match or not
+        if not getattr(entry, "key", ""):       # a film's chosen link goes with it, and those of the owner's order, match or not
             chosen = getattr(entry, "chosen", "")
             own = {ln.id for ln in so.doc.links if chosen and ln.infohash == chosen or ln.place or "movie" in chosen_units(ln)}
             mine |= own

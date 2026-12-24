@@ -7,7 +7,7 @@ from unittest import mock
 from automatic.decider.clock import OwnerClock
 from automatic.decider.keeping import DAY, Keeping
 from automatic.decider.service import Conflict
-from automatic.decider.stays import HIS, KEEPING, MOVED, NO, WATCHING, why
+from automatic.decider.stays import OWNERS, KEEPING, MOVED, NO, WATCHING, why
 from test_decider_choose_page import film
 from test_decider_week import Base
 
@@ -76,7 +76,7 @@ class Lever(Base):
         return (datetime.fromtimestamp(self.now, timezone.utc).date() + timedelta(days=days)).isoformat()
 
     def visiting(self):
-        """The one tag it has: moved here by himself, for thirty days."""
+        """The one tag it has: moved here by themselves, for thirty days."""
         return {("plex://Quiet Bay", MOVED, self.until(), "viewer")}
 
     def visiting_since(self, days):
@@ -134,7 +134,7 @@ class KeepIt(Lever):
         self.keeping.tick()
         self.assertEqual([j["state"] for j in self.mover.jobs], ["refused", "queued"])
 
-    def test_a_title_that_came_to_his_folder_by_another_way_is_done(self):
+    def test_a_title_that_came_to_the_owners_folder_by_another_way_is_done(self):
         self.mover.no[self.folder] = "no"
         self.keep()
         self.change("Quiet Bay", pool=False, folder="/queue/Disk1/movies/Quiet Bay (2019)")
@@ -205,7 +205,7 @@ class KeepIt(Lever):
 
 
 class StopKeeping(Lever):
-    def test_one_in_his_own_folder_goes_through_the_movers_checks(self):
+    def test_one_in_the_owners_own_folder_goes_through_the_movers_checks(self):
         self.change("Quiet Bay", pool=False)
         got = self.stop()
         self.assertEqual(got, {"folder": self.folder, "title": "Quiet Bay", "kept": False, "waits": "its move to the automated folder is queued"})
@@ -230,7 +230,7 @@ class StopKeeping(Lever):
         self.assertEqual(self.stop(), {"folder": self.folder, "title": "Quiet Bay", "kept": False, "waits": ""})
         self.assertEqual((self.held(), self.codes(), self.keeping.view()), (self.visiting(), ["moved"], {"waiting": []}))
 
-    def test_while_its_move_goes_on_he_is_told_to_wait(self):
+    def test_while_its_move_goes_on_the_owner_is_told_to_wait(self):
         self.keep()
         self.mover.jobs[0]["state"] = "running"
         with self.assertRaisesRegex(Conflict, "a library move of it is not finished"):
@@ -241,7 +241,7 @@ class StopKeeping(Lever):
             self.stop()
 
     def test_a_refusal_leaves_the_way_home_as_it_was(self):
-        """Something else has a hand in its folder too, such as a new name for its files: he is asked to wait, and what he asked for before goes on."""
+        """Something else has a hand in its folder too, such as a new name for its files: the owner is asked to wait, and what the owner asked for before goes on."""
         self.keep()
         self.mover.busy_with = "a library move of it is not finished"
         rows = self.store.get("decider.keep")
@@ -261,7 +261,7 @@ class StopKeeping(Lever):
         self.keeping.tick()
         self.assertEqual(self.store.get("decider.keep"), {})
 
-    def test_his_no_ends_with_it_and_what_he_watches_does_not(self):
+    def test_the_owners_no_ends_with_it_and_what_they_watch_does_not(self):
         self.store.tag_put("plex://Quiet Bay", NO, "2027-01-01", "", "viewer")
         self.store.tag_put("plex://Quiet Bay", WATCHING, "2027-01-01", "2099-01-01", "magnet")
         self.stop()
@@ -269,13 +269,13 @@ class StopKeeping(Lever):
 
 
 class Ways(Lever):
-    """Between his own folder and Visiting."""
+    """Between the owner's own folder and Visiting."""
 
     def setUp(self):
         super().setUp()
         self.auto, self.own = self.folder, Mover.other(self.folder)
 
-    def in_his_own(self):
+    def in_their_own(self):
         self.change("Quiet Bay", folder=self.own, pool=False)
         self.folder = self.own
 
@@ -295,7 +295,7 @@ class Visiting(Ways):
         self.assertEqual((self.held(), self.codes(), self.mover.jobs), (self.visiting(), ["moved"], []))
         facts, around = self.fresh()
         self.assertEqual([r.told for r in why(facts.titles["plex://Quiet Bay"], around)], ["you moved it here yourself, so it stays until 13 April 2027"])
-        self.assertEqual(why(facts.titles["plex://Quiet Bay"], around, HIS), [])
+        self.assertEqual(why(facts.titles["plex://Quiet Bay"], around, OWNERS), [])
         self.now += 30 * DAY
         self.assertEqual(self.codes(), ["moved"], "its last day")
         self.now += DAY
@@ -322,8 +322,8 @@ class Visiting(Ways):
             tag, = [t for t in self.store.tags() if t["reason"] == MOVED]
             self.assertEqual((tag["start"], tag["until"]), (at[:10], last), zone)
 
-    def test_from_his_own_folder_it_is_held_at_once_and_moved_when_it_can_be(self):
-        self.in_his_own()
+    def test_from_the_owners_own_folder_it_is_held_at_once_and_moved_when_it_can_be(self):
+        self.in_their_own()
         self.assertEqual(self.stop()["waits"], "its move to the automated folder is queued")
         self.assertEqual((self.held(), self.ways()), (self.visiting(), [("automated", "queued")]))
         self.mover.jobs[0].update(note="someone is watching on Plex")
@@ -341,7 +341,7 @@ class Visiting(Ways):
             for restart in (False, True):
                 with self.subTest(state, restart=restart):
                     self.setUp()
-                    self.in_his_own()
+                    self.in_their_own()
                     self.stop()
                     self.moved(state, error="no")
                     if restart:
@@ -350,15 +350,15 @@ class Visiting(Ways):
                     self.assertEqual((self.held(), self.codes(), self.store.get("decider.keep"), len(self.mover.jobs)), (set(), ["kept"], {}, 1))
 
     def test_one_that_failed_once_it_had_moved_is_visiting(self):
-        """The mover gave up on a later step, and the title is where he wanted it."""
-        self.in_his_own()
+        """The mover gave up on a later step, and the title is where the owner wanted it."""
+        self.in_their_own()
         self.stop()
         self.moved("failed", at=self.auto, error="stopped at sonarr")
         self.keeping.tick()
         self.assertEqual((self.held(), self.codes(), self.store.get("decider.keep")), (self.visiting(), ["moved"], {}))
 
     def test_a_folder_that_cannot_be_seen_now_keeps_its_tag(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.mover.jobs[0].update(state="failed", at="")
         self.keeping.tick()
@@ -380,7 +380,7 @@ class Visiting(Ways):
         for asked, held in ((False, set()), (True, self.visiting())):
             with self.subTest(asked=asked):
                 self.setUp()
-                self.in_his_own()
+                self.in_their_own()
                 real, self.mover.enqueue = self.mover.enqueue, lambda *a, **kw: cut(*a, asked=asked, **kw)
                 with self.assertRaises(Stop):
                     self.stop()
@@ -403,7 +403,7 @@ class Undo(Ways):
         for restart in (False, True):
             with self.subTest(restart=restart):
                 self.setUp()
-                self.in_his_own()
+                self.in_their_own()
                 self.stop()
                 self.mover.jobs[0]["note"] = "someone is watching on Plex"
                 self.keeping.tick()
@@ -417,7 +417,7 @@ class Undo(Ways):
         for restart in (False, True):
             with self.subTest(restart=restart):
                 self.setUp()
-                self.in_his_own()
+                self.in_their_own()
                 self.stop()
                 self.mover.jobs[0]["state"] = "running"
                 says = "a move to the automated folder ends first; then it comes back to your own folder"
@@ -441,7 +441,7 @@ class Undo(Ways):
         for state in ("refused", "failed", "rolled_back"):
             with self.subTest(state):
                 self.setUp()
-                self.in_his_own()
+                self.in_their_own()
                 self.stop()
                 self.mover.jobs[0]["state"] = "running"
                 self.keep()
@@ -451,7 +451,7 @@ class Undo(Ways):
                 self.assertEqual((self.held(), self.codes(), self.store.get("decider.keep"), len(self.mover.jobs)), (set(), ["kept"], {}, 1))
 
     def test_one_that_was_put_back_to_wait_never_goes(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.mover.jobs[0]["state"] = "running"
         self.keep()
@@ -460,7 +460,7 @@ class Undo(Ways):
         self.assertEqual((self.held(), self.ways(), self.store.get("decider.keep")), (set(), [("automated", "refused")], {}))
 
     def test_the_worker_begins_between_the_look_and_the_drop(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         real = self.mover.drop
 
@@ -475,7 +475,7 @@ class Undo(Ways):
         self.assertEqual((self.held(), self.ways()), (self.kept, [("automated", "moved"), ("library", "queued")]))
 
     def test_one_that_is_done_is_moved_back_as_before(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.moved()
         self.keeping.tick()
@@ -484,8 +484,8 @@ class Undo(Ways):
         self.assertEqual((self.held(), self.ways()), (self.kept, [("automated", "moved"), ("library", "queued")]))
 
     def test_the_folder_it_had_before_the_move_will_do(self):
-        """The page he presses Undo on is a moment old, and so may Plex be."""
-        self.in_his_own()
+        """The page the owner presses Undo on is a moment old, and so may Plex be."""
+        self.in_their_own()
         self.stop()
         self.mover.jobs[0]["state"] = "moved"               # neither the next tick nor Plex has seen it
         self.assertEqual(self.keep()["waits"], "its move to your own folder is queued")
@@ -493,16 +493,16 @@ class Undo(Ways):
         self.moved()
         self.keeping.tick()
         self.folder = self.auto
-        self.assertEqual((self.keep()["waits"], self.held(), len(self.mover.jobs)), ("", set(), 2), "it is in his own folder already")
+        self.assertEqual((self.keep()["waits"], self.held(), len(self.mover.jobs)), ("", set(), 2), "it is in the owner's own folder already")
 
     def test_while_plex_shows_it_in_both_folders(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.mover.jobs[0]["state"] = "running"
         self.change("Quiet Bay", folder="", pool=False)
         got = self.keep(folder=self.own)
         self.assertEqual((got["title"], got["folder"], self.held()), ("Quiet Bay", self.own, self.kept))
-        self.titles = None                                  # nor is Plex needed for a move he asked for here
+        self.titles = None                                  # nor is Plex needed for a move the owner asked for here
         self.assertEqual((self.keeping.act({"folder": self.own, "keep": False})["kept"], self.held()), (False, self.visiting()))
 
     def test_a_keep_that_has_not_begun_to_move_is_taken_back_too(self):
@@ -521,7 +521,7 @@ class Undo(Ways):
             for last in (True, False):
                 with self.subTest(begun=begun, keep=last):
                     self.setUp()
-                    self.in_his_own()
+                    self.in_their_own()
                     self.stop()
                     if begun:
                         self.mover.jobs[0]["state"] = "running"
@@ -539,8 +539,8 @@ class Undo(Ways):
                     self.assertEqual(len(self.held()), 0 if last else 1)
 
     def test_a_move_another_service_asked_for_is_never_taken_back(self):
-        """enqueue() gives him the one that waits already, whoever asked."""
-        self.in_his_own()
+        """enqueue() gives the owner the one that waits already, whoever asked."""
+        self.in_their_own()
         self.mover.jobs.append({"id": 1, "state": "queued", "src": self.own, "to": "automated", "by": "another", "note": None, "error": None})
         self.stop()
         self.assertEqual((len(self.mover.jobs), self.held()), (1, self.visiting()))
@@ -602,7 +602,7 @@ class Undo(Ways):
         self.keeping.tick()
         self.assertEqual((self.held(), self.store.get("decider.keep"), len(self.mover.jobs)), (set(), {}, 1))
         self.setUp()
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.mover.enqueue(self.own, by="another", to="automated")
         self.assertIn("ends first; then it comes back", self.keep()["waits"], "and so for the other way")
@@ -611,15 +611,15 @@ class Undo(Ways):
         self.assertEqual((self.held(), self.ways()), (self.kept, [("automated", "moved"), ("library", "queued")]))
 
     def test_keep_before_the_next_minute_has_seen_that_it_never_went(self):
-        """He moved nothing, so neither tag stays."""
-        self.in_his_own()
+        """The owner moved nothing, so neither tag stays."""
+        self.in_their_own()
         self.stop()
         self.moved("rolled_back", error="no")
         self.assertEqual((self.keep()["waits"], self.held(), self.store.get("decider.keep"), self.ways()), ("", set(), {}, [("automated", "rolled_back")]))
 
-    def test_keep_after_his_yes_to_the_ais_question(self):
-        """The week's own move, which nobody else follows once he keeps the title."""
-        self.in_his_own()
+    def test_keep_after_the_owners_yes_to_the_ais_question(self):
+        """The week's own move, which nobody else follows once the owner keeps the title."""
+        self.in_their_own()
         self.week.move = self.mover
         self.week.whole = lambda t: t.__class__(**{**t.__dict__, "units": film("Quiet Bay").units})
         self.week.ask(self.pick("Quiet Bay"))
@@ -627,7 +627,7 @@ class Undo(Ways):
         self.assertEqual((self.keep()["waits"], self.ways(), self.row()["state"], self.held()), ("", [("automated", "refused")], "off", set()))
 
     def test_with_the_mover_off_meanwhile(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.keeping = self.keeper(mover=False)
         self.keeping.tick()
@@ -647,7 +647,7 @@ class Undo(Ways):
         self.assertEqual((self.held(), self.store.get("decider.keep")), (set(), {}))
 
     def test_a_move_of_long_ago_says_nothing_about_a_keep_of_now(self):
-        """It went to his own folder once, and came back by another way than the mover."""
+        """It went to the owner's own folder once, and came back by another way than the mover."""
         self.mover.jobs.append({"id": 1, "state": "moved", "src": self.auto, "to": "library", "by": "viewer", "note": None, "error": None, "at": self.auto})
         self.keeping = self.keeper(mover=False)
         self.keep()
@@ -673,7 +673,7 @@ class Undo(Ways):
         self.assertEqual((self.held(), self.keeping.view()["waiting"][0]["waits"]), (self.kept, "it lies in more than one folder"))
 
     def test_an_undo_during_a_tick_is_not_written_over(self):
-        self.in_his_own()
+        self.in_their_own()
         self.stop()
         self.mover.jobs[0]["state"] = "running"
         real = self.keeping._rows

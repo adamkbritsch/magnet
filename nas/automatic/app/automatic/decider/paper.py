@@ -149,7 +149,7 @@ def sunday(fresh, decider, day, need):
     for guid, plays in sorted(played.items(), key=lambda one: one[1][0]["at"]):
         t, known = facts.titles.get(guid), names.get(guid) or {}
         after.append((one_line(t.title if t else known.get("title") or "?", TITLE), t.year if t else known.get("year"),
-                      " and ".join(who for who, his in (("the owner", True), ("somebody else", False)) if any((p["account_id"] == decider.owner) == his for p in plays)),
+                      " and ".join(who for who, by_owner in (("the owner", True), ("somebody else", False)) if any((p["account_id"] == decider.owner) == by_owner for p in plays)),
                       "yes" if any(map(was_finished, plays)) else "no", said(guid)))
     parts = [f"# {day.isoformat()}",
              f"{given}As if {need // GB} GB had to leave on each volume. The .nfo files, the links' numbers and Plex's list are today's; plays, tags and arrivals are "

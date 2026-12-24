@@ -169,7 +169,7 @@ class WhatIsRead(Base):
         self.assertEqual((facts.own.films, facts.own.shows), (1, 1))
         self.assertNotIn("/queue", repr(facts.own))
         self.assertNotIn("plex://", repr(facts.own))
-        self.assertEqual([p for p in self.plex.asked if "show.id" in p], [], "nothing more is asked about his own titles")
+        self.assertEqual([p for p in self.plex.asked if "show.id" in p], [], "nothing more is asked about the owner's own titles")
 
     def test_a_show_that_lies_in_a_manual_folder_too_is_not_in_the_pool(self):
         self.show(21, "Example Show", places=[f"{SHOWS}/Example Show (2016)", f"{OWN_SHOWS}/Example Show (2016)"])
@@ -182,7 +182,7 @@ class WhatIsRead(Base):
             self.plex.items["11"]["Media"].append({"Part": [{"file": f"/data/disk1/movies-automated/{elsewhere}", "size": GB}]})
             facts = self.gather()
             self.assertEqual([(t.pool, t.folder) for t in facts.titles.values()], [(False, "")], elsewhere)
-            self.assertEqual(facts.own.films, 0, "nor is it one of his own")
+            self.assertEqual(facts.own.films, 0, "nor is it one of the owner's own")
 
     def test_a_long_list_comes_in_pages(self):
         for n in range(5):
@@ -211,7 +211,7 @@ class WhatIsRead(Base):
             self.plex.items = films
 
     def test_episodes_that_change_between_the_pages_are_not_known(self):
-        """The one in his own folder would be left out, and the show would be in the pool."""
+        """The one in the owner's own folder would be left out, and the show would be in the pool."""
         auto, own = f"{SHOWS}/Example Show (2016)", f"{OWN_SHOWS}/Example Show (2016)"
         self.show(21, "Example Show", places=[auto, auto, own, auto])
         self.store.nfo_ids_set(own, [])
@@ -317,7 +317,7 @@ class WhatIsRead(Base):
         with mock.patch.object(facts_module, "PAGE", 2):
             facts = self.gather()
         self.assertEqual([(t.pool, t.folder) for t in facts.titles.values()], [(False, "")] * 3)
-        self.assertEqual(facts.own.shows, 0, "nor is it one of his own")
+        self.assertEqual(facts.own.shows, 0, "nor is it one of the owner's own")
         self.assertEqual(len([p for p in self.plex.asked if "show.id" in p]), 3, "a page each")
 
     def test_a_show_plex_lists_no_file_of_is_not_in_the_pool(self):
@@ -473,7 +473,7 @@ class Plays(Base):
 
 
 class HisOwn(Base):
-    def test_what_he_has_in_his_own_folders(self):
+    def test_what_the_owner_has_in_their_own_folders(self):
         self.film(11, "Example Film", OWN_FILMS, year=1987, genres=("crime", "drama"))
         self.film(12, "Quiet Orbit", OWN_FILMS, year=2003, genres=("drama",))
         self.show(21, "Example Show", OWN_SHOWS)

@@ -144,7 +144,7 @@ class APlan(Base):
         for by in ("you", "week"):
             self.refused(self.door.ask({"folder": BAY, "confirm": True, "files": files, "by": by}), "a volume is not there now")
 
-    def test_what_he_must_know_first(self):
+    def test_what_the_owner_must_know_first(self):
         self.put(f"{BAY}/Quiet Bay (2019) [2160p] HDR10 DV upscaled.mkv")
         self.assertRegex("; ".join(self.door.ask({"folder": BAY})["why"]), "upscale")
         self.refused(self.send(by="week"), "^it needs your yes: ")
@@ -191,13 +191,13 @@ class AYes(Base):
         with mock.patch.object(self.trash, "put_in", late):
             self.refused(self.send(), "its files are other ones now")
 
-    def test_two_folders_never_without_his_yes(self):
+    def test_two_folders_never_without_the_owners_yes(self):
         self.put(f"{TWIN}/a.mkv")
         self.refused(self.send(by="week"), "more than one folder")
         self.refused(self.door.ask({"folder": BAY, "confirm": True, "files": self.files()}), "more than one folder")
         self.assertEqual(self.send()["state"], "waiting")
 
-    def test_his_own_folder_only_when_his_yes_names_the_title(self):
+    def test_the_owners_own_folder_only_when_their_yes_names_the_title(self):
         self.put(f"{OWN}/a.mkv")
         self.refused(self.send(OWN), "your own folder")
         self.refused(self.send(OWN, title="Old Harbour (2019)"), "your own folder")
@@ -298,7 +298,7 @@ class Rows(Base):
 
 
 class WithTheWeek(Base):
-    def test_his_yes_and_what_becomes_of_it(self):
+    def test_the_owners_yes_and_what_becomes_of_it(self):
         self.listed()
         self.assertEqual(self.agree()["state"], "agreed")
         self.minute()
@@ -368,8 +368,8 @@ class WithTheWeek(Base):
         with self.assertRaisesRegex(Conflict, "can't be stopped"):
             self.week.off(self.row()["id"])
 
-    def test_a_restart_before_his_yes_ended_what_kept_it(self):
-        """The Trash has it, and the tag still speaks: his yes was to that."""
+    def test_a_restart_before_the_owners_yes_ended_what_kept_it(self):
+        """The Trash has it, and the tag still speaks: the owner's yes was to that."""
         self.asked()
         with mock.patch.object(self.week, "_free", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.agree()
@@ -409,7 +409,7 @@ class WithTheWeek(Base):
         self.nothing_moved()
         self.assertEqual(self.said_of(), ("off", "nobody answered in time"))
 
-    def test_with_his_yes_both_folders_go(self):
+    def test_with_the_owners_yes_both_folders_go(self):
         self.put(f"{TWIN}/a.mkv")
         self.listed()
         self.agree()
@@ -417,7 +417,7 @@ class WithTheWeek(Base):
         self.assertEqual(([i["from"] for i in self.items()], self.row()["state"], len(self.trash.departed()["titles"])), ([BAY, TWIN], "gone", 1))
 
     def asked(self):
-        """The AI asks about one that he keeps."""
+        """The AI asks about one that the owner keeps."""
         self.store.tag_put("plex://Quiet Bay", "keep", "2026-01-01", "", "viewer")
         self.kept_by = lambda: [t["reason"] for t in self.store.tags() if not t["ended"]]
         t = self.titles["plex://Quiet Bay"]
@@ -445,8 +445,8 @@ class WithTheWeek(Base):
         self.asked()
         self.assertEqual((self.agree()["state"], self.kept_by()), ("agreed", []))
 
-    def test_what_he_does_while_plex_is_read_holds(self):
-        """At the due time: the list has its facts already when he moves the title to Visiting himself, or plays it."""
+    def test_what_the_owner_does_while_plex_is_read_holds(self):
+        """At the due time: the list has its facts already when the owner moves the title to Visiting themselves, or plays it."""
         self.stage = "auto"
         for does, said in ((lambda: self.store.tag_put("plex://Quiet Bay", "moved", "2026-01-01", "2099-01-01", "viewer"), "it stays now"),
                            (lambda: self.store.play_add(self.now, guid="plex://Quiet Bay"), "it was played")):
@@ -464,7 +464,7 @@ class WithTheWeek(Base):
         self.listed()
         self.agree()
         self.assertEqual((self.week.holds(), self.week.leaving()), ({}, {"plex://Quiet Bay"}), "counted once")
-        self.yes(HARBOUR)                               # his own Move to Trash has no line
+        self.yes(HARBOUR)                               # the owner's own Move to Trash has no line
         harbour = lambda: next(i for i in self.items() if i["from"] == HARBOUR)
         self.assertEqual(self.week.holds(), {"/queue/Disk1": harbour()["bytes"]})
         self.mover.ends()
@@ -479,7 +479,7 @@ class WithTheWeek(Base):
         self.minute()
         self.assertEqual(self.week.holds(), {})
 
-    def test_in_his_own_folder_at_the_due_time(self):
+    def test_in_the_owners_own_folder_at_the_due_time(self):
         self.stage = "auto"
         self.listed("Quiet Bay", "Old Harbour")
         os.rename(self.disk(BAY), self.disk(OWN))
@@ -499,9 +499,9 @@ class WithTheWeek(Base):
         with self.assertRaisesRegex(Conflict, "it moved, so look at its files again"):
             self.agree("Old Harbour")
         self.nothing_moved()
-        self.assertEqual(self.agree("Old Harbour")["folder"], HARBOUR.replace(AUTO, AUTO2), "his yes to what it shows now")
+        self.assertEqual(self.agree("Old Harbour")["folder"], HARBOUR.replace(AUTO, AUTO2), "the owner's yes to what it shows now")
 
-    def test_his_own_move_to_trash_while_the_line_waits(self):
+    def test_the_owners_own_move_to_trash_while_the_line_waits(self):
         self.stage = "auto"
         self.listed()
         self.yes(BAY)
@@ -520,7 +520,7 @@ class WithTheWeek(Base):
         self.minute(WEEK_S)
         self.assertEqual(([i["from"] for i in self.items()], self.there(BAY)), ([HARBOUR], True))
 
-    def test_his_own_line_with_the_ai_off(self):
+    def test_the_owners_own_line_with_the_ai_off(self):
         self.stage = "off"
         self.week.add(BAY)
         self.minute()
@@ -544,7 +544,7 @@ class Room(Base):
         os.rename(self.disk(BAY), self.disk("/queue/Disk1/magnet-trash/Quiet Bay (2019) #1"))
         self.assertEqual(self.held(), {"/queue/Disk1": 11}, "Plex may not have it any more")
 
-    def test_one_he_sends_while_a_question_about_it_waits(self):
+    def test_one_the_owner_sends_while_a_question_about_it_waits(self):
         t = self.titles["plex://Quiet Bay"]
         self.week.ask({"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []})
         self.yes(BAY)
@@ -586,13 +586,13 @@ class AnotherFile(Base):
         self.put(relay, "y" * st.st_size)
         os.utime(self.disk(relay), (st.st_atime, st.st_mtime + 5))
 
-    def test_between_the_list_and_his_yes(self):
+    def test_between_the_list_and_the_owners_yes(self):
         self.listed()
         self.swap()
         with self.assertRaisesRegex(Conflict, "its files changed"):
             self.agree()
         self.nothing_moved()
-        self.assertEqual(self.agree()["state"], "agreed", "now he has seen it")
+        self.assertEqual(self.agree()["state"], "agreed", "now the owner has seen it")
 
     def test_between_the_list_and_the_week(self):
         self.stage = "auto"
@@ -609,7 +609,7 @@ class AnotherFile(Base):
         self.week.tick()
         self.assertEqual((self.said_of(), self.items()), (("off", "its files are other ones now"), []))
 
-    def test_his_nfo_may_change_all_the_while(self):
+    def test_the_owners_nfo_may_change_all_the_while(self):
         self.listed()
         self.swap(f"{BAY}/movie.nfo")
         self.assertEqual(self.agree()["state"], "agreed")
@@ -716,7 +716,7 @@ class ComesHome(Base):
         self.week.tick()
         self.as_after_a_no()
 
-    def test_one_he_had_sent_himself(self):
+    def test_one_the_owner_had_sent_themselves(self):
         self.yes(HARBOUR)
         self.mover.ends()
         self.trash.tick()
@@ -774,8 +774,8 @@ class ComesHome(Base):
         self.week.tick()
         self.assertEqual(self.tags(), [("plex://Quiet Bay", "no", "", "viewer")])
 
-    def test_one_that_he_stops_on_its_way(self):
-        """Move to Trash, and he changes his mind before it begins."""
+    def test_one_that_the_owner_stops_on_its_way(self):
+        """Move to Trash, and the owner changes their mind before it begins."""
         self.put(f"{TWIN}/a.mkv")
         self.yes(BAY)
         self.assertEqual(self.ask(TWIN, "stop")[0], 200)

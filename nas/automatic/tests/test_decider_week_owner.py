@@ -1,15 +1,15 @@
-"""The owner's own yes to a title he moved to Visiting himself (made-up titles only)."""
+"""The owner's own yes to a title the owner moved to Visiting themselves (made-up titles only)."""
 import unittest
 
 from automatic.decider.stays import MOVED
 from test_decider_keep_lever import DAY, Lever
 
 
-class His(Lever):
+class OwnersYes(Lever):
     def moved(self):
         return [t["reason"] for t in self.store.tags() if t["reason"] == MOVED and not t["ended"]]
 
-    def test_his_own_yes_to_a_line_he_added_gets_past_it(self):
+    def test_the_owners_own_yes_to_a_line_they_added_gets_past_it(self):
         self.stop()
         self.week.act({"do": "add", "folder": self.folder})
         self.now += 60
@@ -23,7 +23,7 @@ class His(Lever):
         self.week.tick()
         self.assertEqual(self.row()["state"], "agreed")
 
-    def test_moved_there_again_after_his_yes_it_stays(self):
+    def test_moved_there_again_after_the_owners_yes_it_stays(self):
         self.stop()
         self.week.act({"do": "add", "folder": self.folder})
         self.yes()

@@ -1,4 +1,4 @@
-"""The owner's word on a title's links, done to its .nfo document: what he takes off, puts back, and the order he puts
+"""The owner's word on a title's links, done to its .nfo document: what they take off, put back, and the order they put
 them in. The writer saves it; levers.edit does the same to a copy, to say what Done would do."""
 import hashlib
 import json
@@ -19,7 +19,7 @@ def bring_back(doc, old) -> None:
 
 
 def take_off(doc, infohash, at) -> bool:
-    """He took a link off: it stays in the history with the date, so nothing that finds it again brings it back, and
+    """The owner took a link off: it stays in the history with the date, so nothing that finds it again brings it back, and
     it is chosen for nothing any more. False when it isn't there or is off already."""
     ln = _by_hash(doc.links, infohash)
     old = ln or _by_hash(doc.history, infohash)
@@ -37,8 +37,8 @@ def take_off(doc, infohash, at) -> bool:
 
 
 def order(doc, lists, sort=()) -> None:
-    """lists: {list: [infohash, ...]}, his order of each list he changed; sort: the lists Magnet orders again. Either
-    ends what he had picked for that list before; a copy of a film that has several keeps its own."""
+    """lists: {list: [infohash, ...]}, the owner's order of each list they changed; sort: the lists Magnet orders again. Either
+    ends what the owner had picked for that list before; a copy of a film that has several keeps its own."""
     for name in [*lists, *sort]:
         for ln in doc.links + doc.history:
             if list_of(doc, ln) == name:
@@ -53,7 +53,7 @@ def order(doc, lists, sort=()) -> None:
 
 
 def edit(doc, b, at, add) -> None:
-    """His whole edited list ({"remove", "put_back", "add", "order", "sort"}). add(link): puts a new one in."""
+    """The owner's whole edited list ({"remove", "put_back", "add", "order", "sort"}). add(link): puts a new one in."""
     for h in b.get("remove") or []:
         take_off(doc, h, at)
     for h in b.get("put_back") or []:
@@ -76,7 +76,7 @@ def cover(doc, ln, covers) -> None:
 
 
 def last_places(doc) -> dict:
-    """{list: his last place in it}: links that come with a file from another folder go after those."""
+    """{list: the owner's last place in it}: links that come with a file from another folder go after those."""
     out = {}
     for ln in doc.links + doc.history:
         out[list_of(doc, ln)] = max(ln.place, out.get(list_of(doc, ln), 0))
@@ -84,7 +84,7 @@ def last_places(doc) -> dict:
 
 
 def seen(doc) -> str:
-    """What he has decided about the links so far, in short: another answer than before means that it changed."""
+    """What the owner has decided about the links so far, in short: another answer than before means that it changed."""
     marks = sorted([ln.infohash, ln.chosen, ln.place, bool(ln.removed)] for ln in doc.links + doc.history
                    if ln.chosen or ln.place or ln.removed)
     copies = sorted([v.file, v.chosen] for v in getattr(doc, "versions", []) if v.chosen)

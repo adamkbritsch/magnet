@@ -331,7 +331,7 @@ def _frame_rate(nas, cand, cand_name, evidence, states, stand_in):
     rate when known, else its name's; a file made here (RIFE, AI-Enhanced) is its original's regular
     one. The candidate's is its name's fps word, else evidence. Interlacing on either side leaves
     the class unknown, as does a high original against a name with no fps word: ranked lower,
-    never refused. Only a master (stand_in) was made here: a 60fps file he downloaded, RIFE or not, matches its
+    never refused. Only a master (stand_in) was made here: a 60fps file the owner downloaded, RIFE or not, matches its
     own class."""
     ev = evidence or {}
     if (nas.scan == "interlaced" or INTERLACED.search(cand_name or "")

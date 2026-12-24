@@ -336,7 +336,7 @@ def test_apibay_placeholder_row_means_no_results(self):       # apibay's "No res
 **Files:** none in the repo. The box gets `<root>/.magnet-worker/magnet_worker.py`, plus `jobs/` and
 `results/`, through Magnet's upload only.
 
-- [ ] **Step 1: Wait for the hub's word** that the owner has cleared the blocked tools himself:
+- [ ] **Step 1: Wait for the hub's word** that the owner has cleared the blocked tools themselves:
   `magnet_files_upload_from_mac`, `magnet_files_mkdir`, `magnet_files_browse`.
 - [ ] **Step 2: Upload** `seedbox/magnet_worker.py` to `/seedbox/downloads/.magnet-worker/` through Magnet.
   Create `jobs/` and `results/` there.
@@ -701,7 +701,7 @@ def test_low_score_target_researched_after_seven_days(self):
     - `payload(rows) -> list[dict]` maps them to I3 rows, with `trackers` and `sources` as lists;
     - `main(argv, post=None) -> int`: `import_known.py <tsv> [--dry-run] [--chunk 200]`. Without `post` it
       lazily imports `mcp/magnet_mcp.py`'s `_call` and posts `v1/nfo/known`. That default is for the owner to
-      run, or for a run he has allowed; W4 doesn't use it around the deny list.
+      run, or for a run the owner has allowed; W4 doesn't use it around the deny list.
     - It prints totals only (rows, attached, unmatched), never names or paths.
 
 - [ ] **Step 1: Failing tests:** `test_attach_by_release_name_is_exact`,

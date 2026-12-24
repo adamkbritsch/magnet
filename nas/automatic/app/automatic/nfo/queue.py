@@ -110,12 +110,12 @@ OWNER_KINDS = ("mark", "remove_link", "put_back", "choose", "links")     # what 
 
 
 def links(target, at, edit):
-    """His whole edited list (arrange.edit): {"remove", "put_back", "add": [link], "order": {list: [infohash]}, "sort": [list]}."""
+    """The owner's whole edited list (arrange.edit): {"remove", "put_back", "add": [link], "order": {list: [infohash]}, "sort": [list]}."""
     return target, "links", at, dict(edit, at=at)
 
 
 def remove_link(target, infohash, at):
-    """He took it off: kept in the .nfo with the date, and used or found again only once he puts it back."""
+    """The owner took it off: kept in the .nfo with the date, and used or found again only once they put it back."""
     return target, "remove_link", f"{infohash}@{at}", {"infohash": infohash, "at": at}
 
 
@@ -124,7 +124,7 @@ def put_back(target, infohash, at):
 
 
 def choose(target, unit, infohash, at, file="", link=None):
-    """The link he wants first for a film (unit "", file: for one copy of it), a whole show ("all"), a season or an
+    """The link the owner wants first for a film (unit "", file: for one copy of it), a whole show ("all"), a season or an
     episode; infohash "": Magnet's own pick again. link: the link itself, for one the .nfo may not have."""
     return target, "choose", f"{at}:{unit}:{file}:{infohash}", {"unit": unit, "infohash": infohash, "file": file, "link": link,
                                                                               "at": at}

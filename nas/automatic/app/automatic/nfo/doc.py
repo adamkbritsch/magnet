@@ -183,8 +183,8 @@ class Link:
     header: str = ""                # its own video header, raw: transfer, dv_profile, dv_compat, duration, runtime (A39)
     rules: int | None = None        # match.RULES when a search last judged it
     chosen: str = ""                # what the owner chose it for: movie, all, S01, S01E02 (", "-separated)
-    place: int = 0                  # its place (1 is first) in the order he gave the list it is in (units.list_of); 0: Magnet's order
-    removed: str = ""               # when the owner took it off; then in the history, and only he puts it back
+    place: int = 0                  # its place (1 is first) in the order the owner gave the list it is in (units.list_of); 0: Magnet's order
+    removed: str = ""               # when the owner took it off; then in the history, and only they put it back
 
 
 @dataclass
