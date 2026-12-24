@@ -333,7 +333,9 @@ class LibraryMove:
             else:
                 if job["step"] == step and step in steps and job["state"] == "running":
                     job["step"] = steps[steps.index(step) + 1]
-                job.update(tries=0, note=job["note"] if job["state"] != "running" else None)
+                job["tries"] = 0
+                if job["state"] == "running":       # one that waits again keeps its note, and drop() may have ended it already
+                    job["note"] = None
             self._save()
 
     def _stop(self, job, why, then):
