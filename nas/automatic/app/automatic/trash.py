@@ -125,8 +125,9 @@ class Trash:
             return [dict(i) for i in self._items]
 
     def departed(self):
-        """What has left through it, the newest first, also what it has deleted since."""
-        return {"titles": [{k: e[k] for k in ("title", "year", "kind", "at", "by", "why")}
+        """What has left through it, the newest first, also what it has deleted since. bytes: of its
+        folders that were in here when it left; None for one from before that was kept."""
+        return {"titles": [{**{k: e[k] for k in ("title", "year", "kind", "at", "by", "why")}, "bytes": e.get("bytes")}
                            for e in reversed(self.store.get(DEPARTED_KEY) or [])]}
 
     def question(self, folder):
@@ -501,11 +502,12 @@ class Trash:
         kind, roots = self._kind(item["from"])
         if any(files for r in roots for _, _, files in os.walk(self._disk(f"{r}/{item['title']}"))):
             return                                      # another folder of it is still there, or home again
-        ids = [i["id"] for i in self._items
-               if i["folder"] and i["title"] == item["title"] and os.path.dirname(i["from"]) in roots]
+        those = [i for i in self._items
+                 if i["folder"] and i["title"] == item["title"] and os.path.dirname(i["from"]) in roots]
+        ids = [i["id"] for i in those]
         name = item if "name" in item else self._named(item["folder"])
         entry = {"title": name["name"], "year": name["year"], "kind": kind, "at": item["at"], "by": item.get("by", "you"),
-                 "why": item.get("reason", ""), "of": ids, "home": False}
+                 "why": item.get("reason", ""), "bytes": sum(_bytes(i["list"]) for i in those), "of": ids, "home": False}
         self.store.update(DEPARTED_KEY, lambda had: [
             *(e for e in had or [] if not set(ids) & set(e["of"])), entry][-DEPARTED:])
 
