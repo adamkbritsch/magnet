@@ -1344,6 +1344,8 @@ MainActor.assumeIsolated {
           "\(CategoryPill.narrowest([long, word])) \(size(pill(word), 400).width) \(CategoryPill.narrowest(["movies-automated"]))")
 }
 
+MainActor.assumeIsolated { testFilesWords() }
+
 // MARK: - The relay gone and back
 
 /// A relay on this Mac that can stop answering, and that says "nothing changed" (304) as the real one does.

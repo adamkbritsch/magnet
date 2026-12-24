@@ -67,24 +67,7 @@ enum ShuttleTint {
     }
 }
 
-/// 1024-based sizes, matching render.py's `human()` on the NAS, so a number in this
-/// app and the same number in an FTP listing read identically.
-func humanBytes(_ n: Int64) -> String {
-    let units = ["B", "K", "M", "G", "T"]
-    var v = Double(n)
-    var i = 0
-    while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
-    return i == 0 ? "\(Int(v))B" : String(format: "%.1f%@", v, units[i])
-}
-
-func humanETA(_ seconds: Int) -> String {
-    if seconds <= 0 { return "--" }
-    if seconds < 60 { return "\(seconds)s" }
-    let m = seconds / 60, s = seconds % 60
-    if m < 60 { return s > 0 ? "\(m)m\(s)s" : "\(m)m" }
-    let h = m / 60
-    return "\(h)h\(m % 60)m"
-}
+func humanBytes(_ n: Int64) -> String { FilesWords.size(n) }
 
 /// What the AppKit menu bar needs to know about the SwiftUI tree in order to grey
 /// items out honestly.

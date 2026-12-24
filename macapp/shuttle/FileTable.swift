@@ -4,24 +4,10 @@ import UniformTypeIdentifiers
 // MARK: - Column helpers
 
 extension Entry {
-    /// One formatter for the whole app. `Entry.detail` used to build a DateFormatter
-    /// per row per render — invisible in a 20-row List, a real cost in a Table that
-    /// can hold thousands.
-    static let stamp: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH:mm"
-        return f
-    }()
-
     var sizeLabel: String {
         // FileZilla leaves the size cell blank for directories; so does this.
         guard !isDir, let size else { return "" }
         return humanBytes(size)
-    }
-
-    var stampLabel: String {
-        guard let mtime else { return "" }
-        return Entry.stamp.string(from: Date(timeIntervalSince1970: mtime))
     }
 
     var kindLabel: String {
@@ -199,7 +185,7 @@ struct FileTable: View {
                 .customizationID("kind")
 
                 TableColumn("Last modified", sortUsing: KeyPathComparator(\Entry.sortDate)) { e in
-                    Text(e.stampLabel).font(.system(size: 11.5, design: .monospaced)).lineLimit(1)
+                    Text(FilesWords.changed(e.mtime)).font(.system(size: 11.5, design: .monospaced)).lineLimit(1)
                 }
                 .width(min: 112, ideal: 132)
                 .customizationID("modified")
@@ -628,9 +614,7 @@ struct FileTable: View {
 
 // MARK: - Status line
 
-/// FileZilla's CFilelistStatusBar, phrasing included. The inconsistent punctuation
-/// (a trailing period on some variants and not others) is FileZilla's own; it is
-/// reproduced deliberately.
+/// What the list holds, or what is chosen in it.
 struct ListStatusLine: View {
     @ObservedObject var browse: BrowseStore
     let connected: Bool
@@ -648,32 +632,11 @@ struct ListStatusLine: View {
         guard connected else { return "Not connected." }
 
         let selected = browse.selectedEntries
-        if !selected.isEmpty {
-            let d = selected.filter(\.isDir).count
-            let f = selected.count - d
-            let bytes = selected.reduce(Int64(0)) { $0 + ($1.isDir ? 0 : ($1.size ?? 0)) }
-            if f == 0 {
-                return "Selected \(Self.dirs(d))."
-            } else if d == 0 {
-                return "Selected \(Self.files(f)). Total size: \(humanBytes(bytes))"
-            }
-            return "Selected \(Self.files(f)) and \(Self.dirs(d)). Total size: \(humanBytes(bytes))"
-        }
-
-        if let total = browse.truncatedTotal {
-            // Past the limit the breakdown would be wrong, so say so rather than lie.
-            return "\(total) items (showing first \(browse.entries.count))"
-        }
-        if browse.entries.isEmpty { return "Empty directory." }
-
-        let d = browse.dirCount, f = browse.fileCount
-        if f == 0 { return Self.dirs(d) }                       // no trailing period
-        if d == 0 { return "\(Self.files(f)). Total size: \(humanBytes(browse.byteTotal))" }
-        return "\(Self.files(f)) and \(Self.dirs(d)). Total size: \(humanBytes(browse.byteTotal))"
+        if !selected.isEmpty { return FilesWords.chosen(selected) }
+        // Past the limit the counts would be wrong.
+        if let total = browse.truncatedTotal { return FilesWords.cut(shown: browse.entries.count, of: total) }
+        return FilesWords.footer(folders: browse.dirCount, files: browse.fileCount, bytes: browse.byteTotal)
     }
-
-    static func files(_ n: Int) -> String { "\(n) file\(n == 1 ? "" : "s")" }
-    static func dirs(_ n: Int) -> String { "\(n) director\(n == 1 ? "y" : "ies")" }
 }
 
 

@@ -215,30 +215,22 @@ struct Job: Decodable, Identifiable, Equatable {
         }
     }
 
-    /// Deliberately mirrors render.py's phrasing, so this app and an FTP listing of
-    /// the same job read identically when you compare them while debugging.
+    /// The line under a transfer's name.
     var progressText: String {
+        var bits: [String]
         switch kind {
-        case .queued:
-            return "Queued"
+        case .queued: return "Queued"
         case .running:
-            var bits = [String(format: "%.1f%%", percent),
-                        "\(humanBytes(bytesDone)) of \(humanBytes(bytesTotal))"]
-            if speed > 0 { bits.append("\(humanBytes(Int64(speed)))/s") }
-            bits.append("ETA \(humanETA(eta))")
+            bits = [bytesTotal > 0 ? "\(Int(percent))% of \(FilesWords.size(bytesTotal))" : "Starting"]
+            if speed > 0 { bits.append(FilesWords.size(Int64(speed)) + "/s") }
+            bits.append(FilesWords.left(eta))
             if filesTotal > 1 { bits.append("file \(filesDone) of \(filesTotal)") }
-            if let nasNote { bits.append(nasNote) }
-            return bits.joined(separator: "  ·  ")
-        case .done:
-            let verb = isNASMove && nasKeep != true ? "Moved" : "Copied"
-            return "\(verb) \(humanBytes(bytesDone))" + (nasNote.map { "  ·  \($0)" } ?? "")
-        case .failed:
-            return error ?? "Failed"
-        case .cancelled:
-            return "Cancelled at \(humanBytes(bytesDone))"
-        default:
-            return state.capitalized
+        case .done: bits = ["\(isNASMove && nasKeep != true ? "Moved" : "Copied") \(FilesWords.size(bytesDone))"]
+        case .failed: return error ?? "Failed"
+        case .cancelled: return "Stopped at \(Int(percent))%"
+        default: return state.capitalized
         }
+        return (bits + [nasNote ?? ""]).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// The virtual path the copy landed at, for the row's secondary line.
