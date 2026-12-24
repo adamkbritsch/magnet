@@ -189,7 +189,7 @@ struct RootView: View {
             settingsTab = .sites
         }) {
             SettingsPane(routes: routes, bookmarks: bookmarks, blocker: blocker,
-                         plugins: plugins, automatic: automatic, sources: sources,
+                         plugins: plugins, automatic: automatic, nas: nas, sources: sources,
                          shuttle: shuttle, syncSources: syncSources, initialTab: settingsTab)
         }
         .task {
@@ -342,7 +342,7 @@ struct RootView: View {
     private var filesChrome: FilesChrome {
         let openSettings = { settingsTab = .automatic; showSettings = true }
         return FilesChrome(strip: AnyView(FilesAutoStrip(model: automatic, nas: nas, openSettings: openSettings)),
-                           cover: AnyView(FilesAutoCover(model: automatic, nas: nas, openAISettings: openSettings)),
+                           cover: AnyView(FilesAutoCover(model: automatic, nas: nas, openAISettings: { settingsTab = .ai; showSettings = true })),
                            side: AnyView(FilesShowPanel(model: automatic, nas: nas)),
                            corner: AnyView(TorrentHistoryButton()))
     }
@@ -800,7 +800,7 @@ private struct SetupView: View {
 // MARK: - Settings
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case sites, connection, client, files, automatic, categories, downloads, mirrors, appearance, blocking, about
+    case sites, connection, client, files, automatic, ai, categories, downloads, mirrors, appearance, blocking, about
     var id: String { rawValue }
 
     var title: String {
@@ -810,6 +810,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .client: return "Torrent Client"
         case .files: return "Files"
         case .automatic: return "Automatic"
+        case .ai: return "AI"
         case .categories: return "Categories"
         case .downloads: return "Downloads"
         case .mirrors: return "Mirrors"
@@ -826,6 +827,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .client: return "arrow.down.circle"
         case .files: return "folder"
         case .automatic: return "tv"
+        case .ai: return "brain"
         case .categories: return "tag"
         case .downloads: return "internaldrive"
         case .mirrors: return "arrow.triangle.branch"
@@ -874,6 +876,7 @@ struct SettingsPane: View {
     @ObservedObject var blocker: ContentBlocker
     @ObservedObject var plugins: SearchPluginSync
     @ObservedObject var automatic: AutomaticModel
+    @ObservedObject var nas: NasModel
     @ObservedObject var sources: AutoSourceSync
     let shuttle: ShuttleStores
     let syncSources: () -> Void
@@ -882,7 +885,7 @@ struct SettingsPane: View {
     @State private var tab: SettingsTab
 
     init(routes: RouteStore, bookmarks: BookmarkStore, blocker: ContentBlocker,
-                     plugins: SearchPluginSync, automatic: AutomaticModel, sources: AutoSourceSync,
+                     plugins: SearchPluginSync, automatic: AutomaticModel, nas: NasModel, sources: AutoSourceSync,
                      shuttle: ShuttleStores,
                      syncSources: @escaping () -> Void, initialTab: SettingsTab = .sites) {
         self.routes = routes
@@ -890,6 +893,7 @@ struct SettingsPane: View {
         self.blocker = blocker
         self.plugins = plugins
         self.automatic = automatic
+        self.nas = nas
         self.sources = sources
         self.shuttle = shuttle
         self.syncSources = syncSources
@@ -915,6 +919,11 @@ struct SettingsPane: View {
                              bookmarks: bookmarks, syncSources: syncSources)
                     .tabItem { Label(SettingsTab.automatic.title, systemImage: SettingsTab.automatic.symbol) }
                     .tag(SettingsTab.automatic)
+                if nas.has.contains(.decider) {
+                    AISettingsView(model: nas)
+                        .tabItem { Label(SettingsTab.ai.title, systemImage: SettingsTab.ai.symbol) }
+                        .tag(SettingsTab.ai)
+                }
                 CategoriesTab(relay: shuttle.store.api)
                     .tabItem { Label(SettingsTab.categories.title, systemImage: SettingsTab.categories.symbol) }
                     .tag(SettingsTab.categories)
@@ -954,6 +963,7 @@ struct SettingsPane: View {
         // Wide enough for every tab's full name: at 620 the nine labels clipped to
         // "Conne\u{2026}" and "Autom\u{2026}". Still narrower than the smallest window.
         .frame(width: 840, height: 580)
+        .task { await nas.refresh([.decider]) }     // whether this NAS has an AI to set up
     }
 }
 
