@@ -2,7 +2,7 @@
 
 ## In their own words
 
-The newest first. These win over everything below, and over the guides.
+What the viewer told Magnet, newest first. Their words win over everything below, and over the guides.
 
 {words}
 
