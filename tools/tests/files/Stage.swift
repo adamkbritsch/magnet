@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Takes itself for the window with the keyboard, which one that isn't on screen never is.
-private final class KeyWindow: NSWindow {
+final class KeyWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var isKeyWindow: Bool { true }
 }
@@ -120,9 +120,9 @@ private final class KeyWindow: NSWindow {
 final class Question {
     let host: NSHostingView<AnyView>, window: NSWindow
 
-    init(_ view: some View, dark: Bool = false) {
+    init(_ view: some View, dark: Bool = false, key: Bool = false) {
         host = NSHostingView(rootView: AnyView(view))
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: .titled, backing: .buffered, defer: false)
+        window = (key ? KeyWindow.self : NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host

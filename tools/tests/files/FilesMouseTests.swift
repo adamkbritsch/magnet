@@ -61,11 +61,47 @@ func testFilesMouse() {
     let onScreen = found.map { s.window.convertFromScreen($0.frame) } ?? .zero
     mouse([NSPoint(x: onScreen.midX, y: s.window.frame.height - onScreen.midY)], s)
     check("a click on the magnifier opens the search", s.stores.sourceSearch.active, "\(onScreen)")
-    until { (s.window.firstResponder as? NSTextView)?.delegate is NSTextField }
-    let field = (s.window.firstResponder as? NSTextView)?.delegate as? NSTextField
-    check("with the keyboard in its field", field != nil, "\(String(describing: s.window.firstResponder))")
-    s.stores.sourceSearch.active = false
-    s.settle()
+    // More than once each: a field asked for too early gets the keyboard most of the time, and then never.
+    func click(_ label: String) {
+        guard let r = spoken(s.host).first(where: { $0.button && $0.text == label }).map({ s.window.convertFromScreen($0.frame) }) else { return check("there is a button \(label)", false) }
+        mouse([NSPoint(x: r.midX, y: s.window.frame.height - r.midY)], s)
+    }
+    func typing(_ hint: String) -> Bool { ((s.window.firstResponder as? NSTextView)?.delegate as? NSTextField)?.placeholderString?.hasPrefix(hint) == true }
+    var without: [String] = []
+    click("Close search")
+    for (open, shut, hint) in Array(repeating: [("Search the Seedbox", "Close search", "Search the"), ("Type a path", "Cancel", "Type a path"), ("Filter this folder", "Clear the filter", "Filter")], count: 8).joined() {
+        click(open)
+        until { typing(hint) }
+        if !typing(hint) { without.append(open) }
+        click(shut)
+    }
+    check("the keyboard is in the search, the path and the filter as soon as they are open", without.isEmpty, "\(without)")
+    without = []
+    click("Filter this folder")
+    until { typing("Filter") }
+    for _ in 1...4 {
+        click("Type a path")
+        until { typing("Type a path") }
+        s.settle()
+        if !typing("Type a path") { without.append("path") }
+        click("Cancel")
+        if typing("Filter") { without.append("filter") }
+    }
+    click("Clear the filter")
+    check("the filter beside a path that is typed leaves the keyboard alone", without.isEmpty, "\(without)")
+    without = []
+    let taken = ConflictReport(destName: "a.mkv", conflicts: [.init(path: "a.mkv", srcSize: 1, srcMtime: 0, destSize: 2, destMtime: 0)], truncated: false)
+    for n in 1...8 {
+        for (name, view, choice) in [("New Folder", AnyView(NewFolderSheet(place: "Media", name: .constant(""), onCancel: {}, onConfirm: { _ in })), nil),
+                                     ("Keep both", AnyView(ConflictSheet(report: taken, place: "Media", onCancel: {}, onConfirm: { _, _, _ in })), ConflictAction.rename.label(inside: false))] {
+            let asked = Question(view, key: true)
+            if let choice { asked.buttons.first { $0.text.hasPrefix(choice) }?.press() }
+            func typing() -> Bool { (asked.window.firstResponder as? NSTextView)?.delegate is NSTextField }
+            until { asked.host.layoutSubtreeIfNeeded(); return typing() }
+            if !typing() { without.append("\(name) \(n)") }
+        }
+    }
+    check("and in a dialog's field, there from the start or not", without.isEmpty, "\(without)")
 
     // MARK: A column's edge
     guard let table = list(1, s), let head = table.headerView, let col = table.tableColumns.firstIndex(where: { $0.title == "Size" }) else { return check("the right list has a Size column", false) }

@@ -124,7 +124,8 @@ private struct Field: View {
             .background(Theme.surface)
             .overlay(Rectangle().strokeBorder(typing ? Theme.blue : Theme.border))
             .accessibilityLabel(hint)
-            .onAppear { if first { typing = true } }
+            // From a task, as in a pane's own fields: earlier than that the keyboard sometimes never comes.
+            .task { if first { typing = true } }
     }
 }
 

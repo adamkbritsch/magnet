@@ -32,6 +32,8 @@ struct PaneHead: View {
 
     @State private var typing = false
     @State private var filterOpen = false
+    /// Just opened, so the keyboard goes there. Beside a path that is typed the filter is put up anew, and leaves the keyboard alone.
+    @State private var filterAsks = false
     /// Kept here and not in the store until Return: a search runs then, and never while typing.
     @State private var draft = ""
     @FocusState private var focus: Field?
@@ -64,7 +66,6 @@ struct PaneHead: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.surface)
         .onChange(of: browse.path) { typing = false; filterOpen = false }
-        .onChange(of: search.active) { _, on in if on { draft = search.query; focus = .search } }
     }
 
     private var heading: some View {
@@ -112,7 +113,7 @@ struct PaneHead: View {
                 search.query = draft
                 Task { await search.run() }
             }
-            .onAppear { draft = search.query; focus = .search }
+            .onAppear { draft = search.query }
             if search.running { ProgressView().controlSize(.mini) }
             close("Close search", action: closeSearch)
         case .favorites:
@@ -140,7 +141,7 @@ struct PaneHead: View {
             }
             .layoutPriority(1)
         }
-        Button { draft = browse.path; typing = true; focus = .path } label: {
+        Button { draft = browse.path; typing = true } label: {
             Color.clear.frame(minWidth: 16, maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -210,6 +211,7 @@ struct PaneHead: View {
     private var filter: some View {
         HStack(spacing: 7) {
             TextField("Filter", text: $browse.filter).textFieldStyle(.plain).focused($focus, equals: .filter)
+                .task { if filterAsks { filterAsks = false; focus = .filter } }
                 .frame(width: 104, height: 22)
                 .overlay(alignment: .bottom) { Rule(color: focus == .filter ? Theme.blue : Theme.border) }
                 .onExitCommand(perform: toggleFilter)
@@ -221,6 +223,8 @@ struct PaneHead: View {
 
     private func field(_ hint: String, _ text: Binding<String>, _ which: Field, leave: @escaping () -> Void, submit: @escaping () -> Void) -> some View {
         TextField(hint, text: text).textFieldStyle(.plain).focused($focus, equals: which).onSubmit(submit)
+            // Not from `onAppear`, or from what opens it: asked for while the field is still being put up, the keyboard sometimes never comes.
+            .task { focus = which }
             // While the keyboard is in it, Escape doesn't get to the X.
             .onExitCommand(perform: leave)
             .frame(minWidth: 60, maxWidth: .infinity).frame(height: 22)
@@ -258,7 +262,7 @@ struct PaneHead: View {
 
     private func toggleFilter() {
         // Closed, it filters nothing any more.
-        if filtering { browse.filter = ""; filterOpen = false } else { toggle(line); filterOpen = true; focus = .filter }
+        if filtering { browse.filter = ""; filterOpen = false } else { toggle(line); filterOpen = true; filterAsks = true }
     }
 }
 
