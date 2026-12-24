@@ -1257,7 +1257,21 @@ def make_handler(api):
         server_version = "magnet-automatic"
 
         def log_message(self, fmt, *args):
-            pass
+            """Nothing: http.server's lines repeat the request's words, and they can have a key in them."""
+
+        def send_error(self, code, message=None, explain=None):
+            """For what is no request. http.server's own message repeats its words, in the first line and on the page."""
+            super().send_error(code)
+
+        def parse_request(self):
+            """Whatever is answered, the connection closes until _body() has read the body to its end: what is left of one would be read as
+            the next request, and it can have a key in it. A POST or PUT that doesn't say how long it is may have a body too."""
+            if not super().parse_request():
+                return False
+            self._closes = self.close_connection
+            if self.headers.get_all("Content-Length", ["0"] if self.command == "GET" else []) != ["0"] or "Transfer-Encoding" in self.headers:
+                self.close_connection = True
+            return True
 
         def _json(self, status, obj):
             body = json.dumps(obj, default=str).encode()
@@ -1305,14 +1319,19 @@ def make_handler(api):
             return auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].encode(), api.token.encode())
 
         def _body(self):
-            n = int(self.headers.get("Content-Length") or 0)
+            said = self.headers.get_all("Content-Length", ["0"])
+            if len(said) > 1 or not said[0].strip().isdecimal():
+                raise ValueError("the request doesn't say how long it is")
+            n = int(said[0])
             if n > 1024 * 1024:
-                self.close_connection = True        # as for a wrong token
                 raise ValueError("request too large")
             try:
-                return json.loads(self.rfile.read(n) or b"{}") if n else {}
-            except ValueError:
+                body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            except ValueError:                      # cut off, perhaps: the rest is still to come
                 raise ValueError("the request is no JSON") from None    # json's own words can have a piece of it
+            if n and "Transfer-Encoding" not in self.headers:
+                self.close_connection = self._closes
+            return body
 
         def _route(self, method):
             path, _, query = self.path.partition("?")
@@ -1320,8 +1339,6 @@ def make_handler(api):
             if path == "/healthz":
                 return self._json(200, {"ok": True, "version": VERSION})
             if not self._authed():
-                # Its body stays unread. Read as the next request it would be refused word for word, and it can have a key in it.
-                self.close_connection = True
                 return self._json(401, {"error": "missing or wrong token"})
             try:
                 if method == "GET" and path == "/v1/overview":
