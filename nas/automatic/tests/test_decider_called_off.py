@@ -448,6 +448,25 @@ class RightBeforeItBegins(WhileItWaits.__bases__[0]):
         self.assertEqual((self.begun(), self.row()["state"]), ([], "off"))
         self.assertIn("one of its folders can't go: ", self.row()["said"])
 
+    def test_one_of_two_folders_is_not_there_now(self):
+        """Its volume is away for a while, or somebody took it out by hand: it isn't in the Trash, so the yes is still one that waits."""
+        for where in ("tv-automated", "kids-automated"):
+            for what in (where, f"{where}/{SHOW}"):
+                with self.subTest(what):
+                    self.setUp()
+                    self.two_folders()
+                    self.minute()
+                    place = self.paths.to_disk(f"{Q}/{what}")
+                    os.rename(place, place + ".away")
+                    self.assertEqual((self.begun(), self.row()["state"]), ([], "off"))
+
+    def test_the_yes_that_is_on_its_way_and_not_an_older_one(self):
+        self.two_folders()
+        first, _ = self.trash._items
+        first.update(state="in", folder=f"{Q}/magnet-trash/{SHOW} #1", until=self.now + DAY)
+        self.trash._items.append({**first, "id": 77, "with": 77, "state": "moving", "folder": None, "until": None, "move": None})
+        self.assertEqual([i["id"] for i in self.trash._those(first["from"])], [77])
+
     def test_the_levers_when_one_of_two_folders_was_refused(self):
         for what, do in (("no", lambda: self.week.off(self.row()["id"])), ("take back", lambda: self.week.take_back(self.row()["id"])),
                          ("keep", lambda: self.keeping.act({"folder": self.home, "keep": True})), ("stop", lambda: self.trash.stop(self.home.replace("tv-", "kids-")))):
