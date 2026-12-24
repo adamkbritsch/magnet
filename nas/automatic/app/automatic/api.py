@@ -802,7 +802,8 @@ class API:
         path = dst + content[len(src):]
         shows = sorted({g.get("seriesId") for g in self._grabs_by_hash().get(h, [])} - {None})
         if self.make_room(shows, sum(int(f.get("size") or 0) for f in files if f.get("priority", 1) != 0)):
-            raise NoRoomYet("the Trash makes room for it; it is copied after that")
+            itself = self.auto_copy and self.copy_states().get(h, ("",))[0] == "waiting"
+            raise NoRoomYet("the Trash makes room for it; " + ("it is copied after that" if itself else "try again in a few minutes"))
         cmd = self.match.import_copy(path, order) if order else self.sonarr.import_path(path, h)
         tid = self.store.add_transfer(h, t["name"], cmd["id"])
         self.store.event("transfer", h, f"{t['name']}: copying to the NAS")

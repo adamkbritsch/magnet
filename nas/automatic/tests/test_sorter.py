@@ -834,9 +834,11 @@ class Sorting(unittest.TestCase):
         self.assertEqual((entry["status"], entry["why"].endswith("; the Trash makes room for it"), self.relay.jobs), ("waiting", True, []))
         self.s.tick()
         self.assertEqual((len(asked), "the Trash" in self.store.get("sorter.torrents")[h]["why"]), (2, False), "it asks as long as it waits")
+        coming += [True, False]
+        self.s.tick()
         self.relay._free["/queue/Disk3"] = 200 * GB
         self.s.tick()
-        self.assertEqual((len(asked), len(self.relay.jobs)), (2, 1))
+        self.assertEqual((asked[3:], len(self.relay.jobs)), ([([], 0, "Old Film (2011)")], 1), "it needs no more, now that its copy begins")
 
     def test_a_new_show_asks_for_room_on_any_of_its_categorys_volumes(self):
         asked = []
@@ -847,6 +849,19 @@ class Sorting(unittest.TestCase):
         self.s.tick()
         folders, size, title = asked[-1]
         self.assertEqual((sorted(folders), size, title), ([f"/queue/{v}/TV-Shows" for v in ("Disk2", "Disk3", "Media")], 20 * GB, "Quiet Harbor"))
+
+    def test_a_second_copy_of_a_film_asks_for_room_where_the_first_is(self):
+        """It can go nowhere else, also when all of the category's volumes are full."""
+        loose = self.entry("/queue/Media/Movies", "Old.Film.2011.1080p.BluRay.mkv", False, 8 * GB)
+        for v in self.relay._free:
+            self.relay._free[v] = 55 * GB
+        asked = []
+        self.s.make_room = lambda *a: asked.append(a)
+        h = "a" * 40
+        self.torrent(h, "Old.Film.2011.2160p.WEB-GRP", [("Old.Film.2011.2160p.mkv", 20 * GB)])
+        self.s.replace_when_done(h, loose, "beside")
+        self.s.tick()
+        self.assertEqual(asked, [(["/queue/Media/Movies/Old Film (2011)"], 20 * GB, "Old Film (2011)")])
 
     def test_only_a_copy_that_begins_now_asks_for_room(self):
         """Not Files' question of where something would go."""

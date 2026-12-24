@@ -430,6 +430,9 @@ def safe_folder(name):
     return re.sub(r'[\\/:*?"<>|]+', " ", name).strip().rstrip(".") or "Unknown Show"
 
 
+MAKES_ROOM = "; the Trash makes room for it"
+
+
 class NoRoom(str):
     """Why something isn't copied now: none of these folders' volumes has room for so many bytes."""
 
@@ -869,7 +872,7 @@ class Sorter:
         if cat is None:
             return "refused: it has no category"
         plan = self.plan(t, cat, make=False)
-        if isinstance(plan, str) or cat["kind"] == TV:
+        if cat["kind"] == TV or isinstance(plan, str) and not isinstance(plan, NoRoom):
             return plan                 # TV: its own placement is the lookalike's season folder
         if cat["kind"] == MOVIES and not self._may_hold(together, t, cat):
             return f"refused: {self._another_film(together)}"
@@ -877,6 +880,8 @@ class Sorter:
         if self._free(together) - size < self.floor:
             return NoRoom(f"{together} would drop below {self.floor // 1000 ** 3} GB free "
                           f"({size / 1024 ** 3:.1f} GB to copy)", [together], size)
+        if isinstance(plan, str):
+            return str(plan)            # no room where it would go without the other one: what goes there doesn't help this one
         if together != target and self.relay.stat(target) is not None:
             parent, name = os.path.split(target)
             taken = {e["name"] for e in self._browse(together)}
@@ -1393,8 +1398,11 @@ class Sorter:
                 return
             else:
                 plan = self.plan(t, cat)
-            if isinstance(plan, NoRoom) and self.make_room(plan.folders, plan.size, self._title(t, cat)):
-                plan = f"{plan}; the Trash makes room for it"
+            if isinstance(plan, NoRoom):
+                if self.make_room(plan.folders, plan.size, self._title(t, cat)):
+                    plan += MAKES_ROOM
+            elif (entry.get("why") or "").endswith(MAKES_ROOM):
+                self.make_room([], 0, self._title(t, cat))          # nothing more has to go for it
             if isinstance(plan, str):
                 if plan.startswith("refused"):
                     entry.update(status="refused", why=plan, at=self.now())

@@ -194,6 +194,7 @@ class Mover:
         if short and not self._makes_room(job):
             with self._lock:
                 if job["state"] == "queued":            # the worker hasn't found any meanwhile
+                    job["state"] = "cancelled"          # nor does it when it has it in hand
                     self._jobs.remove(job)
                     self._save(force=True)
                     raise MoveError(short)
@@ -230,12 +231,14 @@ class Mover:
         """cancel (stop it; the partial copy is removed, the original was never
         touched), dismiss (forget a finished one), retry (queue a failed or cancelled
         one again)."""
+        waited = False
         with self._lock:
             job = next((j for j in self._jobs if j["id"] == int(jid)), None)
             if job is None:
                 raise MoveError("no such move")
             if action == "cancel":
                 if job["state"] == "queued":
+                    waited = job["note"] == WAITS
                     self._finish(job, "cancelled")
                 elif job["state"] == "running":
                     job["cancel"] = True
@@ -249,14 +252,19 @@ class Mover:
             elif action == "retry":
                 if job["state"] not in ("failed", "cancelled"):
                     raise MoveError("only a failed or stopped move can go again")
-                got = self.enqueue(job["src"], job["dest_dir"], job["dest_name"],
-                                   overwrite=job.get("overwrite", False), keep=job.get("keep", False))
-                if "job" in got:
-                    self._jobs.remove(job)
-                    self._save(force=True)
-                return got
             else:
                 raise MoveError(f"unknown action: {action}")
+        if action == "retry":                           # without the lock, like all that may ask the Trash
+            got = self.enqueue(job["src"], job["dest_dir"], job["dest_name"],
+                               overwrite=job.get("overwrite", False), keep=job.get("keep", False))
+            if "job" in got:
+                with self._lock:
+                    if job in self._jobs:
+                        self._jobs.remove(job)
+                    self._save(force=True)
+            return got
+        if waited:
+            self._needs_no_room(job)
         return self.view()
 
     def busy(self):
@@ -336,7 +344,13 @@ class Mover:
             with self._lock:
                 if job["state"] == "queued":
                     self._finish(job, "failed", error=why)
+        elif not why:
+            self._needs_no_room(job)
         return not why
+
+    def _needs_no_room(self, job):
+        """The Trash deletes nothing more for it."""
+        self.make_room([], 0, _title(job))
 
     def _makes_room(self, job):
         """Whether the Trash makes room for it, or it fits by now: the Trash says no then too. Never with the lock: the Trash has
