@@ -35,6 +35,8 @@ OWN_UPSCALE = "This is your own upscale. Once it's deleted, it has to be made ag
 TWO_TRACKS = "One of its subtitle files holds more than one language. After Put Back, Plex may show only one of them."
 NO_STOP = "it can't be stopped any more: once it is in the Trash, use Put Back there"
 NOT_WAITING = "nothing of it waits for the Trash"
+AWAY, GONE = "its volume is not there now", "its folder is not there any more"
+UNREAD = "its folder can't be read now"
 
 
 @contextmanager
@@ -94,13 +96,21 @@ class Trash:
             with self.asking():
                 got = do(str(body.get("folder") or "").rstrip("/"), body.get("confirm"))
         except Refused as e:
-            return 409, {"error": str(e)}
+            return 409, {"error": without_paths(str(e))}
+        except OSError as e:
+            self._said(f"{body.get('folder')}: {type(e).__name__}: {e}")
+            return 409, {"error": UNREAD}
         return 200 if got["state"] in ("ask", "called off") else 202, got
 
     def view(self):
         with self._lock:
             items = [_seen(i) for i in self._items]
-        return {"days": DAYS, "off": self._shown_in_plex(sorted({trash_of(r) for r in self._roots()})), "items": items}
+        try:
+            off = without_paths(self._shown_in_plex(sorted({trash_of(r) for r in self._roots()})))
+        except Exception as e:
+            self._said(f"the library folders: {type(e).__name__}: {e}")
+            off = "which library folders there are can't be read now"
+        return {"days": DAYS, "off": off, "items": items}
 
     def items(self):
         with self._lock:
@@ -140,14 +150,17 @@ class Trash:
         plan, lists = self.question(folder)
         if confirm != plan["confirm"]:
             return plan
-        self._items = [i for i in self._items if not (i["from"] in lists and i["state"] == "not moved")]
-        ids = [self._next_id() for _ in lists]
+        ids, had = [self._next_id() for _ in lists], self._items
         new = [{"id": id, "with": ids[0], "title": plan["title"], "from": c, "folder": None, "state": "moving",
                 "list": files, "move": None, "back": None, "at": self.clock(), "until": None, "why": "",
                 "by": by, "reason": why, **self._named(c)}
                for id, (c, files) in zip(ids, lists.items())]
-        self._items += new
-        self._save()                                    # written down first: a restart must not lose one that moves
+        self._items = [i for i in had if not (i["from"] in lists and i["state"] == "not moved")] + new
+        try:
+            self._save()                                # written down first: a restart must not lose one that moves
+        except Exception:
+            self._items = had                           # he is told that it failed, so nothing may go
+            raise
         for item in new:
             try:
                 self._go(item)
@@ -159,6 +172,9 @@ class Trash:
                 item.update(state="not moved", why=str(e))
                 self._save()
                 self._told(item, item["why"])
+            except Exception as e:                      # tick() asks again
+                self._said(f"{item['from']}: {type(e).__name__}: {e}")
+                continue
             self._said(f"{item['from']}: " + (item["why"] or f"on its way to the Trash, {len(item['list'])} files"))
         return {"state": "moving", "title": plan["title"]}
 
@@ -253,6 +269,10 @@ class Trash:
             raise Refused("it is on its way back already")
         if self.removing == folder:
             raise Refused("it is being deleted now")
+        if not self._mounted(folder):
+            raise Refused(AWAY)
+        if gone := self._is_gone(item):
+            raise Refused(gone)
         return item
 
     # -- the worker ------------------------------------------------------------------------
@@ -282,19 +302,31 @@ class Trash:
                 for item in [i for i in self._items if i["folder"]]:
                     self._departs(item)
             for item in list(self._items):
-                if item["state"] in ("moving", "going back"):
-                    self._follow(item)
-                elif item["state"] == "not moved" and self.clock() - item["at"] > TOLD_S:
-                    self._drop(item)
-                elif item["state"] == "in" and date and self.clock() >= item["until"]:
-                    item["state"] = "deleting"
+                with self._alone(item):
+                    if item["state"] in ("moving", "going back"):
+                        self._follow(item)
+                    elif item["state"] == "not moved" and self.clock() - item["at"] > TOLD_S:
+                        self._drop(item)
+                    elif item["state"] in ("in", "stopped") and self._is_gone(item):
+                        pass
+                    elif item["state"] == "in" and date and self.clock() >= item["until"]:
+                        item["state"] = "deleting"
             self._save()
             for h in self.store.get(HOME_KEY) or []:
                 if self.clock() >= h["until"]:
                     self.stays_now(h["folder"])
             due = [i for i in self._items if i["state"] == "deleting"]
         for item in due:
-            self._delete(item)
+            with self._alone(item):
+                self._delete(item)
+
+    @contextmanager
+    def _alone(self, item):
+        """What goes wrong with this one keeps no other one."""
+        try:
+            yield
+        except Exception as e:
+            self._said(f"{item['from']}: {type(e).__name__}: {e}")
 
     def _put_off(self, date):
         """Every date here, as later() has it now."""
@@ -306,7 +338,7 @@ class Trash:
             self.store.update(HOME_KEY, lambda had: [{**h, "until": date(h["until"], HOME_DAYS * DAY)} for h in had or []])
 
     def _follow(self, item):
-        """What became of its move."""
+        """What became of its move. When the mover doesn't say that it is done, or doesn't know it any more, the disk does."""
         back = item["state"] == "going back"
         if not back and item["move"] is None:
             return self._go(item)
@@ -314,24 +346,70 @@ class Trash:
         if job and job["state"] in ("queued", "running"):
             item["why"] = job["note"] or ""
             return
-        moved = bool(job and job["state"] == "moved")
-        why = (job or {}).get("error") or "nobody knows what became of its move"
-        if back:
-            self._is_back(item, moved)
+        place, moved = item["folder"] or f"{trash_of(item['from'])}/{_stay(item)}", bool(job and job["state"] == "moved")
+        why, home = (job or {}).get("error") or "nobody knows what became of its move", None
+        if not moved:
+            if not (self._mounted(place) if back else os.path.isdir(self._disk(os.path.dirname(item["from"])))):
+                item["why"] = AWAY
+                return
+            home, there = self._lies(item["from"]), self._lies(place)
+            moved = home and not there if back else there and not home
+            if not job and home == there:
+                why = "a folder of it is in the Trash, and one is where it was" if home else "it is neither where it was nor in the Trash"
         if back and moved:
-            self._said(f"{item['folder']}: back in {item['from']}")
-            self._told(item, "put back")
-            self._home(item["from"])
-            self._drop(item)
+            self._came_back(item)
         elif back:                                      # he wanted it back, so no timer takes it now
+            self._is_back(item, False)
             self._stop(item, f"it could not be put back: {why}")
-        elif not moved:
+        elif moved:
+            self._arrived(item, place)
+            self._departs(item)
+        elif job or home and not there:
             item.update(state="not moved", why=why, at=self.clock())
             self._said(f"{item['from']}: it did not go to the Trash: {why}")
             self._told(item, why)
         else:
-            self._arrived(item, job["dest"])
-            self._departs(item)
+            item["folder"] = place
+            self._stop(item, why)
+
+    def _came_back(self, item):
+        self._is_back(item, True)
+        self._said(f"{item['folder']}: back in {item['from']}")
+        self._told(item, "put back")
+        self._home(item["from"])
+        self._drop(item)
+
+    # -- the disk --------------------------------------------------------------------------
+    def _lies(self, folder):
+        """Whether it is on the disk. Raises when the disk gives no answer: that is no "no"."""
+        try:
+            os.lstat(self._disk(folder))
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+
+    def _mounted(self, folder):
+        """Whether its volume is there: its trash folder, and a library folder too, as an empty trash folder can lie where no volume is."""
+        bin = trash_of(folder)
+        try:
+            roots = [r for r in self._roots() if trash_of(r) == bin]
+        except Exception:
+            roots = []
+        return os.path.isdir(self._disk(bin)) and (not roots or any(os.path.isdir(self._disk(r)) for r in roots))
+
+    def _is_gone(self, item):
+        """Why nothing is left to do with one that was in the Trash, or "": its folder isn't there, and its volume is. It is dropped
+        then. Somebody took it out himself, or a restart came while it was being deleted or before its way back was written down."""
+        if not self._mounted(item["folder"]) or self._lies(item["folder"]):
+            return ""
+        if not item.get("asked") and self._lies(item["from"]):
+            self._came_back(item)
+            return "it is where it was again"
+        why = "deleted for good" if item.get("asked") else GONE
+        self._said(f"{item['folder']}: {why}")
+        self._told(item, why)
+        self._drop(item)
+        return why
 
     def _arrived(self, item, folder):
         item.update(folder=folder, state="in", why="", at=self.clock(), until=self.clock() + DAYS * DAY)
@@ -376,9 +454,11 @@ class Trash:
             if item["state"] != "deleting":             # put back meanwhile
                 return
             folder = item["folder"]
-            if not os.path.isdir(self._disk(trash_of(folder))):
-                item["why"] = "its volume is not there now"
+            if not self._mounted(folder):
+                item["why"] = AWAY
                 return self._save()
+            if self._is_gone(item):
+                return
             try:
                 self.libraries()                        # streaming() says no when Plex can't be asked
                 watching = self.streaming()
@@ -389,6 +469,8 @@ class Trash:
                 item["why"] = "it is deleted once nobody is watching on Plex"
                 return self._save()
             self.removing = folder
+            item["asked"] = True                        # after a restart: what is gone then, the remover deleted
+            self._save()
         self._said(f"{folder}: deleting {len(item['list'])} files, {_bytes(item['list'])} bytes, for good")
         try:
             # Without what an earlier job for it had deleted before it broke off.
@@ -398,7 +480,8 @@ class Trash:
             self.removing = None
         with self._lock:
             why = "; ".join(got["why"])
-            if got["state"] == "removed" or self._gone(folder):
+            item["asked"] = False
+            if got["state"] == "removed" or self._mounted(folder) and not self._lies(folder):
                 self._said(f"{folder}: deleted for good")
                 self._told(item, "deleted for good")
                 self._drop(item)
@@ -408,17 +491,13 @@ class Trash:
             else:
                 self._stop(item, why)
 
-    def _gone(self, folder):
-        """Its volume is there, and it isn't."""
-        return os.path.isdir(self._disk(trash_of(folder))) and not os.path.lexists(self._disk(folder))
-
     def _stop(self, item, why):
         """Nothing happens to it by itself any more: he looks at it and decides."""
         item.update(state="stopped", why=why)
         self._save()
         self._said(f"{item['folder']}: stopped: {why}")
         self._told(item, why)
-        attention_post(self.store, f"trash-{item['id']}", f"{item['title']} stays in the Trash", why, self.clock)
+        attention_post(self.store, f"trash-{item['id']}", f"{item['title']} stays in the Trash", without_paths(why), self.clock)
 
     def _drop(self, item):
         self._items.remove(item)
@@ -468,7 +547,7 @@ class Trash:
     def _told(self, item, what):
         """For its owner: the title, and no path."""
         name = item["name"] if "name" in item else self._named(item["from"])["name"]        # one from before had none
-        self.store.event("trash", "", f"{name}: {_without_paths(what)}")
+        self.store.event("trash", "", f"{name}: {without_paths(what)}")
 
     def _named(self, folder):
         """What a title is called: as its .nfo has it, or else as its folder is named."""
@@ -500,9 +579,10 @@ def _stay(item):
     return item["title"].encode()[:255 - len(end)].decode(errors="ignore") + end
 
 
-def _without_paths(text):
-    """Each path in it by its last name alone."""
-    return re.sub(r"(^|[:;] )[^:;]*/", r"\1", re.sub(r"'(/[^']*)'", r"\1", text))
+def without_paths(text):
+    """Each path in it by its last name alone: one in quotes, one from the root of the disk, and one that a part of the text begins with."""
+    text = re.sub(r"(?<!\S)/(?:[^/:;]+/)+", "", re.sub(r"'(/[^']*)'", r"\1", text))
+    return re.sub(r"(^|[:;] )[^:;]*/", r"\1", text)
 
 
 def _bytes(files):
@@ -518,7 +598,7 @@ def _question(do, title, lists):
 
 def _seen(item):
     """why: what is the matter with it now. by and reason: who let it go, and why. until: None as long as nobody knows the day."""
-    return {**{k: item[k] for k in ("title", "from", "folder", "state", "at", "why")},
+    return {**{k: item[k] for k in ("title", "from", "folder", "state", "at")}, "why": without_paths(item["why"]),
             "until": item["until"] if (item["until"] or 0) >= SANE else None,
             "by": item.get("by", "you"), "reason": item.get("reason", ""),
             "files": len(item["list"]), "bytes": _bytes(item["list"])}

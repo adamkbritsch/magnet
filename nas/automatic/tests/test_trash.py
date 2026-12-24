@@ -18,7 +18,7 @@ from automatic.nfo.paths import Roots
 from automatic.plex_items import PlexItems
 from automatic.removals import Removals
 from automatic.store import Store
-from automatic.trash import DAYS, Trash
+from automatic.trash import DAYS, Trash, without_paths
 from test_remover import AT, DAY, rm
 
 TV, AUTO, FILMS = "/queue/Disk2/TV-Shows", "/queue/Disk2/tv-automated", "/queue/Disk3/Movies"
@@ -193,11 +193,10 @@ class PutIn(Base):
 
     def test_a_restart_while_the_mover_does_not_answer(self):
         with mock.patch.object(self.mover, "enqueue", side_effect=OSError("no answer")):
-            with self.assertRaises(OSError):
-                self.yes()
+            self.assertEqual(self.yes()[0], 202, "it is written down, and goes when the mover answers")
             self.start()
-            with self.assertRaises(OSError):
-                self.trash.tick()
+            self.trash.tick()
+        self.assertEqual([(i["state"], i["move"]) for i in self.trash.items()], [("moving", None)])
         self.trash.tick()
         self.mover.ends()
         self.trash.tick()
@@ -431,6 +430,239 @@ class CalledOff(Base):
         self.mover.jobs.clear()
         self.assertFalse(self.trash.call_off(SHOW))
         self.assertEqual(self.item()["state"], "moving")
+
+
+class OnTheDisk(Base):
+    """When the mover no longer knows a move, or a folder is gone, the disk says what became of it."""
+    PLACE = f"{BIN}/Quiet Harbor (2019) #1"
+
+    def forgets(self, there=False, home=True):
+        """there, home: whether the title is in the Trash, and where it was."""
+        self.mover.jobs.clear()
+        os.makedirs(self.disk(BIN), exist_ok=True)
+        if there:
+            shutil.copytree(self.disk(SHOW), self.disk(self.PLACE))
+        if not home:
+            shutil.rmtree(self.disk(SHOW))
+        self.start()
+        self.trash.tick()
+
+    def test_it_has_arrived(self):
+        self.yes()
+        self.forgets(there=True, home=False)
+        item = self.item()
+        self.assertEqual((item["state"], item["folder"], item["until"] - self.now), ("in", self.PLACE, DAYS * DAY))
+        self.assertEqual([e["title"] for e in self.trash.departed()["titles"]], ["Quiet Harbor"])
+
+    def test_the_mover_was_told_twice_and_says_that_there_is_no_such_folder(self):
+        """A cut came after the mover heard of it and before the Trash wrote down which move it is."""
+        self.yes()
+        self.mover.ends()
+        item = self.trash._items[0]
+        item["move"] = None
+        self.trash._save()
+        with mock.patch.object(self.mover, "ends"):
+            self.start()
+        self.mover.jobs[2].update(state="refused", error="there is no such folder")
+        self.trash.tick()
+        self.assertEqual((self.item()["state"], self.item()["folder"]), ("in", self.PLACE))
+
+    def test_it_did_not_go(self):
+        self.yes()
+        self.forgets()
+        self.assertEqual((self.item()["state"], self.item()["why"], self.item()["folder"]), ("not moved", "nobody knows what became of its move", None))
+
+    def test_both_places_have_it(self):
+        self.yes()
+        self.forgets(there=True)
+        item = self.item()
+        self.assertEqual((item["state"], item["folder"], item["why"]), ("stopped", self.PLACE, "a folder of it is in the Trash, and one is where it was"))
+        self.assertIn("Quiet Harbor", self.attention())
+        self.runs(400 * DAY)
+        self.trash.tick()
+        self.assertTrue(self.there(self.PLACE), "nothing happens to it by itself")
+
+    def test_no_place_has_it(self):
+        self.yes()
+        self.forgets(home=False)
+        self.assertEqual((self.item()["state"], self.item()["why"]), ("stopped", "it is neither where it was nor in the Trash"))
+        self.trash.tick()
+        self.assertEqual((self.items(), self.store.events()[0]["message"]), ([], "Quiet Harbor: its folder is not there any more"))
+
+    def back(self):
+        self.ask(self.in_the_trash(), "back")
+
+    def test_it_is_home(self):
+        self.back()
+        os.rename(self.disk(self.PLACE), self.disk(SHOW))
+        self.forgets()
+        self.assertEqual((self.items(), self.trash.came_home(), self.trash.departed()["titles"]), ([], [SHOW], []))
+        self.assertEqual(self.store.events()[0]["message"], "Quiet Harbor: put back")
+
+    def test_it_did_not_come_home(self):
+        self.back()
+        self.mover.jobs.clear()
+        self.trash.tick()
+        self.assertEqual((self.item()["state"], self.item()["why"]), ("stopped", "it could not be put back: nobody knows what became of its move"))
+        self.assertEqual(self.trash.came_home(), [])
+
+    def test_while_its_volume_is_away_nobody_can_say(self):
+        for do in (self.yes, self.back):
+            with self.subTest(do.__name__):
+                self.setUp()
+                do()
+                state = self.item()["state"]
+                self.mover.jobs.clear()
+                os.rename(self.disk("/queue/Disk2"), self.disk("/away"))
+                self.trash.tick()
+                self.assertEqual((self.item()["state"], self.item()["why"]), (state, "its volume is not there now"))
+
+    def test_a_folder_he_took_out_of_the_trash_himself(self):
+        """It may be one that waits for him: Delete now, Put Back and the next look all say so and let it go."""
+        gone = "its folder is not there any more"
+        for stopped in (False, True):
+            for do in ("now", "back", ""):
+                with self.subTest(do, stopped=stopped):
+                    self.setUp()
+                    folder = self.in_the_trash()
+                    if stopped:
+                        self.trash._stop(self.trash._items[0], "a.mkv is not as it was")
+                    shutil.rmtree(self.disk(folder))
+                    if do:
+                        self.assertEqual(self.ask(folder, do), (409, {"error": gone}))
+                    else:
+                        self.trash.tick()
+                    self.assertEqual((self.items(), self.attention(), self.mover.forgotten), ([], "", [1]))
+                    self.assertEqual(self.store.events()[0]["message"], f"Quiet Harbor: {gone}")
+                    self.assertEqual(self.trash.came_home(), [])
+
+    def test_a_folder_he_put_back_himself(self):
+        folder = self.in_the_trash()
+        os.rename(self.disk(folder), self.disk(SHOW))
+        self.trash.tick()
+        self.assertEqual((self.items(), self.trash.came_home(), self.store.events()[0]["message"]), ([], [SHOW], "Quiet Harbor: put back"))
+
+    def test_an_empty_folder_in_the_place_of_a_volume_is_none(self):
+        """While a volume isn't mounted, an empty magnet-trash can lie in its place."""
+        folder = self.in_the_trash()
+        self.runs(DAYS * DAY + 60)
+        os.rename(self.disk("/queue/Disk2"), self.disk("/away"))
+        os.makedirs(self.disk(BIN))
+        self.trash.tick()
+        self.assertEqual((self.item()["state"], self.item()["why"], self.mover.forgotten), ("deleting", "its volume is not there now", []))
+        for do in ("now", "back"):
+            self.assertEqual(self.ask(folder, do), (409, {"error": "its volume is not there now"}))
+        shutil.rmtree(self.disk("/queue/Disk2"))
+        os.rename(self.disk("/away"), self.disk("/queue/Disk2"))
+        self.trash.tick()
+        self.assertEqual((self.there(folder), self.items(), self.store.events()[0]["message"]), (False, [], "Quiet Harbor: deleted for good"))
+
+    def test_a_disk_that_gives_no_answer_says_nothing(self):
+        folder, lstat = self.in_the_trash(), os.lstat
+
+        def fails(path, *a, **k):
+            if str(path) == self.disk(folder):
+                raise OSError(5, "Input/output error", path)
+            return lstat(path, *a, **k)
+        with mock.patch("os.lstat", fails):
+            self.trash.tick()
+        self.assertEqual(self.item()["state"], "in")
+
+    def test_what_the_remover_ended_during_a_restart_was_deleted_for_good(self):
+        folder = self.in_the_trash()
+        self.yes(folder, "now")
+
+        def stops(*a):
+            shutil.rmtree(self.disk(folder))
+            raise KeyboardInterrupt
+        with mock.patch.object(self.trash, "remove", stops), self.assertRaises(KeyboardInterrupt):
+            self.trash.tick()
+        self.put(f"{SHOW}/Season 01/a.mkv")             # he has it anew
+        self.start()
+        self.trash.tick()
+        self.assertEqual((self.items(), self.store.events()[0]["message"], self.trash.came_home()), ([], "Quiet Harbor: deleted for good", []))
+
+    def test_a_volume_that_goes_while_the_remover_works(self):
+        folder = self.in_the_trash()
+        self.yes(folder, "now")
+
+        def goes(*a):
+            os.rename(self.disk("/queue/Disk2"), self.disk("/away"))
+            return {"state": "refused", "why": ["there is no such folder"], "removed": []}
+        with mock.patch.object(self.trash, "remove", goes):
+            self.trash.tick()
+        self.assertEqual((self.item()["state"], self.mover.forgotten), ("stopped", []))
+
+    def test_one_the_remover_did_not_delete_and_he_did(self):
+        folder = self.in_the_trash()
+        self.yes(folder, "now")
+        self.up = False
+        self.trash.tick()
+        self.assertEqual(self.item()["state"], "deleting")
+        shutil.rmtree(self.disk(folder))
+        self.trash.tick()
+        self.assertEqual((self.items(), self.store.events()[0]["message"]), ([], "Quiet Harbor: its folder is not there any more"))
+
+
+class EachForItself(Base):
+    """What goes wrong with one title holds up no other."""
+
+    def test_a_move_that_raises(self):
+        film = self.in_the_trash(FILM)
+        self.yes()
+        self.runs(DAYS * DAY + 60)
+        view = self.mover.view
+        with mock.patch.object(self.mover, "view", lambda n: view(n) if n == 1 else (_ for _ in ()).throw(OSError(5, "Input/output error"))):
+            self.trash.tick()
+        self.assertEqual((self.there(film), [(i["from"], i["state"]) for i in self.items()]), (False, [(SHOW, "moving")]))
+        self.assertIn("Input/output error", self.said[-1] + " ".join(self.said))
+
+    def test_a_delete_that_raises(self):
+        for f in (SHOW, FILM):
+            self.in_the_trash(f)
+        self.runs(DAYS * DAY + 60)
+        remove = self.trash.remove
+        with mock.patch.object(self.trash, "remove", lambda folder, files: remove(folder, files) if "Bay" in folder else 1 / 0):
+            self.trash.tick()
+        self.assertEqual([(i["from"], i["state"]) for i in self.items()], [(SHOW, "deleting")])
+
+    def test_a_yes_that_cannot_be_written_down_is_none(self):
+        plan, put = self.ask()[1], self.store.put
+
+        def full(key, value):
+            if key == "trash.items":
+                raise RuntimeError("the disk is full")
+            put(key, value)
+        with mock.patch.object(self.store, "put", full), self.assertRaises(RuntimeError):
+            self.ask(confirm=plan["confirm"])
+        self.trash.tick()
+        self.assertEqual((self.items(), self.mover.asked), ([], []))
+
+
+class NoPaths(Base):
+    """What its owner reads has no path of the disk in it."""
+
+    def test_a_folder_that_cannot_be_read_now(self):
+        plan = self.ask()[1]
+        with mock.patch("automatic.trash.exact_files", side_effect=FileNotFoundError(2, "No such file or directory", self.disk(f"{SHOW}/a.mkv"))):
+            for body in ({"do": "in"}, {"do": "in", "confirm": plan["confirm"]}):
+                self.assertEqual(self.trash.answer("POST", {"folder": SHOW, **body}), (409, {"error": "its folder can't be read now"}))
+        self.assertIn("a.mkv", self.said[-1], "the log says which")
+        self.assertEqual(self.items(), [])
+
+    def test_the_view_when_nothing_answers(self):
+        self.plex = OSError(2, "No such file or directory", "/media/Disk2/TV-Shows")
+        self.assertEqual(self.trash.view()["off"], "Plex does not say which folders it reads: [Errno 2] No such file or directory: TV-Shows")
+        with mock.patch.object(self.trash, "roots", side_effect=OSError(2, "No such file or directory", "/config/a.json")):
+            code, got = self.trash.answer("GET", None)
+        self.assertEqual((code, got["off"]), (200, "which library folders there are can't be read now"))
+
+    def test_a_path_in_the_middle_of_a_sentence(self):
+        for text, plain in (("there is no folder at /queue/Disk2/TV-Shows/Quiet Harbor (2019) now", "there is no folder at Quiet Harbor (2019) now"),
+                            ("/queue/Disk2/a b/new.mkv is in the folder", "new.mkv is in the folder"),
+                            ("OSError: '/queue/a/b.mkv'; Season 01/c.mkv changed", "OSError: b.mkv; c.mkv changed"),
+                            ("nothing to see here", "nothing to see here")):
+            self.assertEqual(without_paths(text), plain)
 
 
 class CameHome(Base):
@@ -884,7 +1116,8 @@ class Told(Base):
         self.mover.ends("failed", f"OSError: [Errno 13] Permission denied: '{SHOW}/Season 01/a.mkv'")
         self.trash.tick()
         self.assertEqual(self.told(), ["Quiet Harbor: OSError: [Errno 13] Permission denied: a.mkv"])
-        self.assertIn(f"'{SHOW}/Season 01/a.mkv'", self.item()["why"], "the Trash itself still says all of it")
+        self.assertIn(f"'{SHOW}/Season 01/a.mkv'", " ".join(self.said), "the log says all of it")
+        self.assertEqual(self.trash.view()["items"][0]["why"], "OSError: [Errno 13] Permission denied: a.mkv")
         folder = self.in_the_trash()
         self.put(f"{folder}/Season 01/new.mkv")
         self.yes(folder, "now")
@@ -892,6 +1125,8 @@ class Told(Base):
         self.put(f"{folder}/Season 01/other.mkv")
         self.trash.tick()
         self.assertEqual(self.told()[2:], ["Quiet Harbor: other.mkv is in the folder and not on the list"])
+        self.assertEqual((self.trash.view()["items"][0]["why"], self.attention()),
+                         ("other.mkv is in the folder and not on the list", "Quiet Harbor (2019) stays in the Trash other.mkv is in the folder and not on the list"))
         self.ask(folder, "back")
         self.mover.ends("refused", "a folder of that name is there again")
         self.trash.tick()

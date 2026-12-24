@@ -8,7 +8,7 @@ import os
 
 from ..library_move import Refused
 from ..sorter import _is_automated_folder
-from ..trash import NO_STOP, yes_of
+from ..trash import NO_STOP, UNREAD, without_paths, yes_of
 
 STATES = {"moving": "running", "not moved": "refused"}      # the Trash's -> what the week knows; any other: it has left
 CHANGED = "its files are other ones now"
@@ -30,7 +30,7 @@ class IntoTheTrash:
             sent = [i for i in items if i["state"] != "not moved"]
             states = ["waiting"] if sent and all(map(self.trash.waits, sent)) else [STATES.get(i["state"], "offloaded") for i in items]
             state = next((s for s in ("waiting", "running", "refused") if s in states), "offloaded")
-            why = [i["why"] for i in items if i["state"] == "not moved"] if state == "refused" else []
+            why = [without_paths(i["why"]) for i in items if i["state"] == "not moved"] if state == "refused" else []
             out += [{"folder": i["from"], "title": i["title"], "state": state, "why": why, "at": i["at"]} for i in items]
         return out
 
@@ -64,10 +64,8 @@ class IntoTheTrash:
         with self.trash.asking():
             try:
                 plan, lists = self.trash.question(folder)
-            except Refused as e:
-                return {**got, "why": [str(e)]}
-            except OSError:
-                return {**got, "why": ["its folder can't be read now"]}
+            except (Refused, OSError) as e:
+                return {**got, "why": [_words(e)]}
             files = [{"path": f"{c}/{f['path']}", "size": f["size"]} for c, fs in lists.items() for f in fs if not f["path"].endswith(".nfo")]
             if why := self._away() or ("" if files else "there is nothing in it") or (self._no(body, plan, lists, files) if yes else ""):
                 return {**got, "why": [why], "files": files}
@@ -75,8 +73,8 @@ class IntoTheTrash:
                 return {**got, "state": "plan", "why": plan["warnings"], "files": files}
             try:
                 sent = self.trash.put_in(folder, plan["confirm"], by=body.get("by", "week"), why=body.get("why", ""))
-            except Refused as e:
-                return {**got, "why": [str(e)], "files": files}
+            except (Refused, OSError) as e:
+                return {**got, "why": [_words(e)], "files": files}
         # Asked again instead of sent: something changed since the look above.
         return {**got, "files": files, **({"state": "waiting"} if sent["state"] == "moving" else {"why": [CHANGED]})}
 
@@ -98,3 +96,7 @@ class IntoTheTrash:
             volumes.setdefault("/".join(r.split("/")[:3]), []).append(r)
         there = [any(os.path.isdir(self.trash.paths.to_disk(r) or "") for r in rs) for rs in volumes.values()]
         return "" if all(there) else AWAY
+
+
+def _words(e):
+    return without_paths(str(e)) if isinstance(e, Refused) else UNREAD
