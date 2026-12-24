@@ -274,6 +274,18 @@ class IntoTheTrash(TrashBase):
         self.watching = False
         self.assertEqual(self.go_on(1)["state"], "moved")
 
+    def test_sonarr_lets_go_of_a_show_before_it_moves_and_has_it_again_only_once_it_is_home(self):
+        real, seen = self.mover._rename, []
+
+        def look(job):
+            seen.append((self.there(job["src"]), self.sonarr.series["monitored"]))
+            real(job)
+        self.mover._rename = look
+        got = self.away()
+        self.assertEqual((seen, self.sonarr.series["monitored"]), ([(True, False)], False))
+        self.back(got)
+        self.assertEqual((seen, self.sonarr.series["monitored"]), ([(True, False)] * 2, True))
+
     def test_drop_never_takes_back_a_move_of_the_trash(self):
         """trash.py follows it by its id."""
         self.watching = True
