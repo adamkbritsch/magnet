@@ -34,7 +34,7 @@ struct NasDialogHost: View {
     }
 
     @ViewBuilder private func dialog(_ asking: NasAsk) -> some View {
-        let close = { model.asking = nil }
+        let close = { model.cancel() }
         switch asking {
         case .trash(let plan): TrashDialog(model: model, plan: plan, onClose: close)
         case .offload(let plan): OffloadDialog(model: model, plan: plan, onClose: close)

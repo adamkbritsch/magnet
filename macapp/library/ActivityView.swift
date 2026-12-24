@@ -187,7 +187,7 @@ struct MessageDialog: View {
             Rule().padding(.top, 18)
             HStack(spacing: 22) {
                 ForEach(message.answers, id: \.self) { words in
-                    PlainAction(words) { answer(words) }.disabled(answering)
+                    PlainAction(words) { answer(words) }.disabled(answering || model.justAsked)
                 }
                 if answering { ProgressView().controlSize(.mini) }
             }

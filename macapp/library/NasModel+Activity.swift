@@ -3,9 +3,9 @@ import Foundation
 extension NasModel {
     // MARK: What the AI wrote
 
-    /// A message nobody has seen yet, while no other dialog is open.
+    /// A message nobody has seen yet, while no other dialog is open or about to.
     var unseen: NasMessage? {
-        guard asking == nil, let message = writing?.message, message.seen == nil, message.id != shownMessage else { return nil }
+        guard asking == nil, wondering == 0, let message = writing?.message, message.seen == nil, message.id != shownMessage else { return nil }
         return message
     }
 

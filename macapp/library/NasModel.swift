@@ -51,8 +51,8 @@ final class NasModel: ObservableObject {
     /// The word chosen in Library, which is still chosen after a title's page.
     @Published var libraryTab = LibraryTab.all
     /// The one dialog that is open.
-    @Published var asking: NasAsk?
-    /// The open question has just taken the place of another. A second click was meant for that one, so it counts for nothing.
+    @Published var asking: NasAsk? { didSet { settle() } }
+    /// The open dialog has only just come. A second click was meant for what was there before, so it agrees to nothing.
     @Published private(set) var justAsked = false
     /// How long that is.
     var settles: Duration = .milliseconds(900)
@@ -77,6 +77,10 @@ final class NasModel: ObservableObject {
     private var unclear: (said: NasSaid, happened: () -> NasSaid?)?
     /// How often something was read, the newest answer of each part that was taken, and how often the Trash's question was asked.
     private var looks = 0, taken: [NasPart: Int] = [:], questions = 0
+    /// How many questions the NAS is being asked now that will open a dialog.
+    @Published var wondering = 0
+    /// The dialogs that opened, the yeses that were given, and the last of those that Cancel stopped.
+    private var dialogs = 0, yeses = 0, stopped = 0
     private var poller: Task<Void, Never>?
     private(set) var watched: Set<NasPart> = []
 
@@ -86,6 +90,20 @@ final class NasModel: ObservableObject {
 
     /// The Trash is there and takes titles. Without it nothing can leave.
     var canLeave: Bool { has.contains(.trash) && trash?.off == "" }
+
+    /// Cancel, or the X. Of several titles, those that haven't been sent yet stay.
+    func cancel() { (stopped, asking) = (yeses, nil) }
+
+    private func settle() {
+        dialogs += 1
+        justAsked = asking != nil && settles > .zero
+        guard justAsked else { return }
+        let mine = dialogs
+        Task {
+            try? await Task.sleep(for: settles)
+            if mine == dialogs { justAsked = false }
+        }
+    }
 
     func title(in path: String) -> NasTitle? {
         titles?.first { $0.folders.contains { path == $0 || path.hasPrefix($0 + "/") } }
@@ -318,6 +336,8 @@ final class NasModel: ObservableObject {
     func askTrash(_ titles: [NasTitle]) async {
         guard let service = service() else { return }
         questions += 1
+        wondering += 1
+        defer { wondering -= 1 }
         let from = asking, mine = questions
         var plan = OffloadPlan(titles: [], questions: [], lines: []), not: [String] = []
         for t in titles {
@@ -343,7 +363,9 @@ final class NasModel: ObservableObject {
         switch asked {
         case .trash(let plan):
             var again = OffloadPlan(titles: [], questions: [], lines: []), going: [String] = [], not: [String] = [], open: [NasTitle] = []
-            for (t, question) in zip(plan.titles, plan.questions) {
+            yeses += 1
+            let mine = yeses
+            for (t, question) in zip(plan.titles, plan.questions) where mine > stopped {
                 do {
                     let got = try await service.trashDo("in", t.id, confirm: question.confirm)
                     if got.state == "ask" {
@@ -393,14 +415,7 @@ final class NasModel: ObservableObject {
 
     /// Closes the dialog the owner's yes was for, or puts the next question in its place; not another that opened since.
     private func finish(_ asked: NasAsk, _ next: NasAsk?) {
-        guard asking == asked else { return }
-        asking = next
-        guard next != nil else { return }
-        justAsked = true
-        Task {
-            try? await Task.sleep(for: settles)
-            justAsked = false
-        }
+        if asking == asked { asking = next }
     }
 
     private func expect(_ t: NasTitle, _ question: NasQuestion) {

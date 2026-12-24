@@ -223,7 +223,7 @@ struct OffloadDialog: View {
             HStack(spacing: 20) {
                 Spacer(minLength: 0)
                 PlainAction("Cancel", action: onClose)
-                if model.canLeave { SolidButton("Offload") { Task { await model.sayYes() } } }
+                if model.canLeave { SolidButton("Offload", ready: !model.justAsked) { Task { await model.sayYes() } } }
             }
             .padding(.top, 14)
         }

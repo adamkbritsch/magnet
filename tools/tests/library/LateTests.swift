@@ -96,8 +96,8 @@ import Foundation
 
     // A second click for a question that has changed.
     (fake, model) = await start([here])
-    model.settles = .milliseconds(150)
     await model.askTrash([here])
+    model.settles = .milliseconds(150)
     fake.trashAnswers = [.ask(confirm: "two", bytes: 9)]
     await model.sayYes()
     let calls = fake.calls
@@ -192,6 +192,63 @@ import Foundation
           == "Sonarr is paused while something plays in Plex. The shows you follow are back when it ends.")
     check("one that doesn't answer", health(sonarr: false, streaming: false, error: "Connection refused").withoutSonarr == "Sonarr isn\u{2019}t answering: Connection refused"
           && health(sonarr: false, streaming: nil).withoutSonarr == "Sonarr isn\u{2019}t answering.")
+
+    // A second click for a question that has just opened, wherever it came from.
+    (fake, model) = await start([here, visitor])
+    model.settles = .milliseconds(150)
+    await model.askTrash([here])
+    let opened = fake.calls
+    await model.sayYes()
+    check("a double click doesn't agree to a question nobody has read", model.justAsked && fake.calls == opened && model.asking != nil)
+    try? await Task.sleep(for: .milliseconds(400))
+    await model.sayYes()
+    check("once it could be read, the yes counts", fake.calls.last == "trash in Example Movie (2020) one", fake.calls.last ?? "")
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: visitor)], asked: [])
+    await model.refresh([.week])
+    fake.forgetCalls()
+    model.offloadAll()
+    await model.sayYes()
+    check("nor to the week's list", model.justAsked && fake.calls.isEmpty && model.asking != nil)
+    model.asking = nil
+    check("with nothing open there is nothing to wait for", !model.justAsked)
+
+    // Cancel while the yes to several is under way.
+    (fake, model) = await start([here, other, visitor])
+    await model.askTrash([here, other, visitor])
+    fake.forgetCalls()
+    fake.holds = ["trash Example Movie (2020)"]
+    var yes = Task { await model.sayYes() }
+    await fake.reached("trash Example Movie (2020)")
+    model.cancel()
+    fake.letGo("trash Example Movie (2020)")
+    await yes.value
+    check("Cancel stops what hasn't gone yet", fake.calls == ["trash in Example Movie (2020) one"], "\(fake.calls)")
+    check("and what went is said", model.said?.text == "Example Movie is on its way to the Trash." && model.asking == nil, model.said?.text ?? "nothing")
+    (fake, model) = await start([here, other])
+    await model.askTrash([here, other])
+    fake.forgetCalls()
+    fake.holds = ["trash Example Movie (2020)"]
+    yes = Task { await model.sayYes() }
+    await fake.reached("trash Example Movie (2020)")
+    model.show(.storage, in: automatic)
+    fake.letGo("trash Example Movie (2020)")
+    await yes.value
+    check("another page doesn't: the yes was given", fake.calls.count == 2, "\(fake.calls)")
+
+    // The AI's message, while the NAS is still being asked something.
+    (fake, model) = await start([here])
+    fake.writingNow = NasWriting(write: true, running: false, next: nil,
+                                 message: NasMessage(id: 4, at: 0, title: "Fewer long ones?", text: ["One."], titles: [], answers: [], seen: nil))
+    await model.refresh([.message])
+    fake.holds = ["trash Example Movie (2020)"]
+    let question = Task { await model.askTrash([here]) }
+    await fake.reached("trash Example Movie (2020)")
+    await model.openUnseen()
+    fake.letGo("trash Example Movie (2020)")
+    await question.value
+    if case .trash? = model.asking { check("a message waits for the question that was asked for", true) } else { check("a message waits for the question that was asked for", false) }
+    model.cancel()
+    check("and comes after it", model.unseen?.id == 4)
 
     // A NAS without the lists isn't asked for what only they need.
     check("without titles only what the page shows is read", NasModel.needs(.following, title: false, has: []) == [.titles]

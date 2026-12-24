@@ -57,6 +57,7 @@ import Foundation
 
     // The store: what can make room now.
     let fake = Fake(), model = NasModel { fake }
+    model.settles = .zero
     fake.volumes = [over(by: 20)]
     fake.titles = [v30, v10, stays]
     fake.weekNow = NasWeek(stage: "ask", leaving: [], asked: [])
@@ -216,12 +217,14 @@ import Foundation
     await model.askDelete(item)
     check("Delete Now only asks", model.asking == .delete(item, .ask(confirm: "one", bytes: 43_000_000_000)) && fake.calls == ["trash now Example Movie (2020) #1"])
     fake.trashAnswers = [.ask(confirm: "two", bytes: 9_000_000_000)]
+    model.settles = .milliseconds(150)
     await model.sayYes()
     check("files that changed are asked about again", model.asking == .delete(item, .ask(confirm: "two", bytes: 9_000_000_000)) && fake.calls.last == "trash now Example Movie (2020) #1 one")
     let asked = fake.calls.count
     await model.sayYes()
     check("a second click right after the question changed agrees to nothing", fake.calls.count == asked && model.asking != nil)
     while model.justAsked { try? await Task.sleep(for: .milliseconds(50)) }
+    model.settles = .zero
     await model.sayYes()
     check("the yes is to what the dialog showed", model.asking == nil && fake.calls.last == "trash now Example Movie (2020) #1 two")
     fake.loses = ["trash now Example Movie (2020) #1 one"]

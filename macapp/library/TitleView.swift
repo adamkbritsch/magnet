@@ -149,7 +149,7 @@ struct TrashDialog: View {
             HStack(spacing: 20) {
                 Spacer(minLength: 0)
                 PlainAction("Cancel", action: onClose)
-                if model.canLeave { SolidButton("Move to Trash", busy: busy || model.justAsked, action: yes) }
+                if model.canLeave { SolidButton("Move to Trash", busy: busy, ready: !model.justAsked, action: yes) }
             }
             .padding(.top, 7)
         }

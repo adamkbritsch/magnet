@@ -88,7 +88,11 @@ extension NasModel {
     /// Delete Now…: what the NAS asks about it opens the dialog.
     func askDelete(_ item: NasTrashed) async {
         guard let service = service(), let folder = item.folder, busy.insert(item.id).inserted else { return }
-        defer { busy.remove(item.id) }
+        wondering += 1
+        defer {
+            busy.remove(item.id)
+            wondering -= 1
+        }
         do {
             let question = try await service.trashDo("now", folder, confirm: nil)
             if asking == nil { asking = .delete(item, question) }

@@ -96,6 +96,7 @@ import Foundation
     fake.weekNow = NasWeek(stage: "ask", leaving: lines, asked: [Made.line(9, of: kept, state: "asked", side: "ask")])
     fake.deciderNow = .choosing("ask", limit: "auto")
     let model = NasModel { fake }
+    model.settles = .zero
     await model.refresh([.titles, .week, .room, .trash, .decider])
 
     check("films with the questions last, and not what is over", model.weekLines(film: true).map(\.id) == [1, 3, 8, 7, 9])

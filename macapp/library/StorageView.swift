@@ -227,7 +227,7 @@ struct DeleteDialog: View {
             ForEach(question.warnings ?? [], id: \.self) { Text($0).font(.system(size: 12.5)).foregroundStyle(Theme.orange).padding(.top, 8) }
             End {
                 PlainAction(StorageButton.cancel.rawValue, action: onClose)
-                SolidButton(StorageButton.delete.rawValue, busy: busy || model.justAsked) {
+                SolidButton(StorageButton.delete.rawValue, busy: busy, ready: !model.justAsked) {
                     busy = true
                     Task { await model.sayYes(); busy = false }
                 }
@@ -269,7 +269,7 @@ struct KeepDialog: View {
                 if let volume, !busy, model.canMakeRoom(volume) {
                     PlainAction(StorageButton.keepAndMakeRoom.rawValue) { Task { await model.keepAndMakeRoom(title) } }
                 }
-                SolidButton(StorageButton.keep.rawValue, busy: busy) {
+                SolidButton(StorageButton.keep.rawValue, busy: busy, ready: !model.justAsked) {
                     Task {
                         await model.move(title, stays: true)
                         if model.asking == .keep(title) { onClose() }

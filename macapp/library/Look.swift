@@ -59,21 +59,24 @@ struct PlainAction: View {
 struct SolidButton: View {
     let title: String
     let busy: Bool
+    /// Not while its dialog has only just opened.
+    let ready: Bool
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: String, busy: Bool = false, action: @escaping () -> Void) {
-        (self.title, self.busy, self.action) = (title, busy, action)
+    init(_ title: String, busy: Bool = false, ready: Bool = true, action: @escaping () -> Void) {
+        (self.title, self.busy, self.ready, self.action) = (title, busy, ready, action)
     }
 
     var body: some View {
-        Button { if !busy { action() } } label: {
+        Button { if !busy, ready { action() } } label: {
             Text(title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).fixedSize()
                 .opacity(busy ? 0 : 1)
                 .overlay { if busy { ProgressView().controlSize(.small) } }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16).frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 6).fill(hovering && !busy ? Theme.hover : Theme.accent))
+                .background(RoundedRectangle(cornerRadius: 6).fill(hovering && !busy && ready ? Theme.hover : Theme.accent))
+                .opacity(ready ? 1 : 0.5)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

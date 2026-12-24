@@ -89,6 +89,7 @@ private final class PictureWindow: NSWindow {
     change(fake)
     Posters.shared.service = { fake }
     let model = NasModel { fake }
+    model.settles = .zero
     await model.refresh(Set(NasPart.allCases))
     return (fake, model)
 }
