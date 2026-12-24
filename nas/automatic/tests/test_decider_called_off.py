@@ -147,6 +147,66 @@ class WhileItWaits(Base):
         self.stream_ends()
         self.assertEqual((seen, self.row()["state"], self.items()), ([True], "gone", ["in"]))
 
+    def test_a_keep_that_is_refused_leaves_the_list_alone(self):
+        """The owner's own move has begun, and the week's list happens to have the title too."""
+        self.listed()
+        self.by_hand()
+        look, seen = self.mover._last_look, []
+
+        def begun(job):
+            with self.assertRaisesRegex(Conflict, "on its way to the Trash"):
+                self.keeping.act({"folder": self.home, "keep": True})
+            seen.append(self.row()["state"])
+            look(job)
+        self.watching = False
+        with mock.patch.object(self.mover, "_last_look", begun):
+            self.mover.tick()
+        self.assertEqual((seen, self.items()), (["listed"], ["moving"]))
+
+    def test_keep_when_it_had_begun_and_waits_again(self):
+        self.listed()
+        self.runs(WEEK_S + 60)
+        self.week.tick()
+        look = self.mover._last_look
+
+        def starts(job):
+            self.week.tick()
+            self.watching = True
+            look(job)
+        with mock.patch.object(self.mover, "_last_look", starts):
+            self.mover.tick()
+        self.assertEqual(self.row()["state"], "going")
+        self.assertTrue(self.keeping.act({"folder": self.home, "keep": True})["kept"])
+        self.assertEqual((self.row()["state"], self.row()["said"], self.items()), ("off", "you are keeping it", []))
+
+    def lines(self, *kinds):
+        return {(e["kind"], e["folder"]) for e in self.store.events() if e["kind"] in kinds}
+
+    def test_each_line_names_the_titles_folder(self):
+        self.by_hand()
+        self.stream_ends()
+        self.assertEqual(self.lines("move", "trash"), {("move", self.home), ("trash", self.home)}, "the one it left")
+        self.trash.put_back(self.trash.view()["items"][0]["folder"])
+        for _ in range(3):
+            self.minute()
+        self.assertTrue(self.there(self.home))
+        self.assertEqual(self.lines("move", "trash"), {("move", self.home), ("trash", self.home)})
+        self.keeping.act({"folder": self.home, "keep": True})
+        for _ in range(3):
+            self.minute()
+        self.assertEqual(self.lines("move", "decider"), {("move", self.home), ("move", self.dest), ("decider", self.home)}, "the new one after a move")
+
+    def test_a_way_back_that_fails_names_the_old_folder(self):
+        """The folder in the Trash is no title's own."""
+        self.by_hand()
+        self.stream_ends()
+        os.makedirs(self.paths.to_disk(self.home))          # something else took its place
+        self.mover.enqueue(self.trash.view()["items"][0]["folder"], "the owner", to="back", journal=self.store.get("library.moves")[-1]["id"])
+        for _ in range(3):
+            self.minute()
+        self.assertEqual(self.store.get("library.moves")[-1]["state"], "refused")
+        self.assertEqual(self.lines("move"), {("move", self.home)})
+
     def test_a_tag(self):
         self.sent()
         self.store.tag_put(GUID, "keeping", "2027-01-01", "", "viewer")

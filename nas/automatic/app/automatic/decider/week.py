@@ -90,7 +90,7 @@ class Week:
     def _end(self, row, state, said):
         self._hold(row)
         self._save(row, state=state, said=said)
-        self.store.event("decider", "", f"{row['title']}: {'not offloaded' if state == 'refused' else 'off the list'}: {said}")
+        self.store.event("decider", "", f"{row['title']}: {'not offloaded' if state == 'refused' else 'off the list'}: {said}", folder=row["folder"])
         return said
 
     def spent(self):

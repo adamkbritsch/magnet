@@ -397,7 +397,8 @@ class LibraryMove:
         name = os.path.basename(job["dest"] or "" if job["to"] == "back" else job["src"]) or job["src"]
         said, files = error or note or "", job["to"] == "files"
         what, done, stopped = WORDS.get(job["to"], ("library move", "{} moved", "{}: a library move stopped"))
-        self.store.event("move", "", f"{name}: {what} {state.replace('_', ' ')}" + (f" -- {said}" if said else ""))
+        its = job["dest"] if job["to"] == "back" or state == "moved" and job["to"] != "trash" else job["src"]       # never one in the Trash
+        self.store.event("move", "", f"{name}: {what} {state.replace('_', ' ')}" + (f" -- {said}" if said else ""), folder=its or "")
         self.log(f"library move {job['id']}: {state}" + (f" -- {said}" if said else ""))
         told, key = ([error] if error and state != "refused" else []) + job["warnings"], f"library-move-{job['id']}"
         titles = {"moved": f"{done.format(name)}, with something to check", "rolled_back": f"{name} was put back where it was"}
