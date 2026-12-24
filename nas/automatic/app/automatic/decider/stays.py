@@ -14,7 +14,8 @@ DAY = 86400
 MONTH, PLAYED, PARTWAY, UNSEEN, YEAR = 30, 90, 183, 183, 365               # days, the last one included
 ARRIVED, SEASON, HOLIDAY, THREE_WEEKS = 27, 92, 42, 21
 CHECKS, TWO_YEARS, COMFORT = 8, 2, 3
-KEEPING, WATCHING, LONGER, PROTECTED, NO = "keeping", "watching", "longer", "protected", "no"
+KEEPING, WATCHING, LONGER, PROTECTED, NO, MOVED = "keeping", "watching", "longer", "protected", "no", "moved"
+HIS = "his"                     # what why() is asked for the owner's own yes to this very title
 
 
 @dataclass(frozen=True)
@@ -105,13 +106,23 @@ def not_known(t, around):
         return Reason("not_known", "its .nfo file can't be read")
 
 
+def _till(until):
+    return f" until {(day := date.fromisoformat(until)).day} {day:%B} {day.year}" if until else ""
+
+
 def tag(t, around):
-    held = [one for one in _held(t, around) if one[1] != LONGER]
+    held = [one for one in _held(t, around) if one[1] not in (LONGER, MOVED)]
     if held:
         until, reason = max(held, key=lambda one: one[0] or "9999")
-        end = f" until {(day := date.fromisoformat(until)).day} {day:%B} {day.year}" if until else ""
         words = {WATCHING: "you are watching it, so it stays", NO: "you said that it stays"}.get(reason, "it stays")
-        return Reason("tag", words + end, asks=all(one == WATCHING for _, one in held))
+        return Reason("tag", words + _till(until), asks=all(one == WATCHING for _, one in held))
+
+
+def moved(t, around):
+    """A plain no to every pick; only the owner's own yes gets past it."""
+    held = [until for until, reason in _held(t, around) if reason == MOVED]
+    if held:
+        return Reason("moved", "you moved it here yourself, so it stays" + _till(held[0]))
 
 
 def playing(t, around):
@@ -261,11 +272,14 @@ def may_ask(title, around):
     return "" if (around.at - since) // DAY < (YEAR if is_kept else THREE_WEEKS) else "kept" if is_kept else "watching it"
 
 
-RULES = (kept, not_known, tag, playing, made_here, unchecked, no_link, unverified, fading, visionary, protected,
+RULES = (kept, not_known, tag, moved, playing, made_here, unchecked, no_link, unverified, fading, visionary, protected,
          month, others_90, comfort, new_season, season_of_year, last_of_kind, own_183, partway, own_arrival_28, kept_longer, played_90)
 
 
 def why(title, around, waits=""):
     """Every Reason it stays; none: it may leave. waits: what the room is for, "A" to "D", once the titles without a reason weren't
-    enough: the rules that give way to that are left out."""
-    return [reason for rule in RULES if (reason := rule(title, around)) and not (waits and waits in reason.gives)]
+    enough: the rules that give way to that are left out. HIS, for the owner's own yes to this title, is A without what he moved here."""
+    rules = RULES
+    if waits == HIS:
+        rules, waits = [rule for rule in RULES if rule is not moved], "A"
+    return [reason for rule in rules if (reason := rule(title, around)) and not (waits and waits in reason.gives)]

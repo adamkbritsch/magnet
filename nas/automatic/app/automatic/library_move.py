@@ -47,6 +47,7 @@ KEPT = 200                      # finished moves remembered: a name can be taken
 STEPS = ("quiet", "snapshot", "rename", "verify", "record", "extras", "old_scan", "pictures", "sonarr",
          "finish")
 BEFORE = STEPS[:3]              # nothing has moved yet: a stop here only puts things back
+TWINS = ("library", "automated")    # the two ways between a library folder and its automated twin
 TRASH = "magnet-trash"          # each volume's folder for what its owner threw away
 WAYS = {"trash": (*BEFORE, "left", "finish"), "back": (*BEFORE, "listed", "playlists", "extras", "pictures", "sonarr", "finish")}
 WORDS = {"files": ("new names for its files", "{}: its files have new names", "{}: a rename stopped"),
@@ -170,7 +171,7 @@ class LibraryMove:
             return self._enqueue(path, by, to, name, files=files)
         if to == "back" and journal is not None:
             return self._enqueue(path, by, to, None, journal=int(journal))
-        if to not in ("library", "automated"):
+        if to not in TWINS:
             raise ValueError('"to" is library or automated')
         return self._enqueue(path, by, to if name is None else "rename", name)
 
@@ -224,6 +225,31 @@ class LibraryMove:
             job = next((j for j in self._jobs if j["id"] == int(jid)), None)
             return {k: job[k] for k in ("id", "state", "step", "src", "dest", "note", "error")} if job else None
 
+    def of(self, what):
+        """The newest move between a library folder and its automated twin with this id, or with this folder at one of its
+        ends: view() with who asked for it, `to`, and where the title is now, `at`: "" when that can't be seen. Or None."""
+        with self._lock:
+            job = max((j for j in self._jobs if j["to"] in TWINS and what in (j["id"], j["src"], j["dest"])),
+                      key=lambda j: (j["state"] != "refused", j["id"]), default=None)
+            if not job:
+                return None
+            got = {**self.view(job["id"]), "to": job["to"], "by": job["by"]}
+        ends = (job["src"], job["dest"]) if got["state"] in ("queued", "refused") else (job["dest"], job["src"])
+        ends = [f for f in (what, *ends) if f in ends and f]    # a folder that is there says it itself
+        return {**got, "at": next((f for f in ends if os.path.isdir(self._disk(f))), "")}
+
+    def drop(self, jid):
+        """Takes back a move between a library folder and its automated twin that has not begun, or was put back to wait:
+        it never runs. False for one that has begun or ended, and for the Trash's, which it follows itself."""
+        with self._lock:
+            job = next((j for j in self._jobs if j["id"] == jid and j["state"] == "queued" and j["to"] in TWINS), None)
+            if job:
+                self.forget(jid)                    # the journal, when it had begun before
+                job["warnings"] = []
+                self._end(job, "refused", "it was taken back")
+                self._save()
+        return bool(job)
+
     def forget(self, jid):
         """The title a move took to the Trash is home or deleted: its journal and picture copies go. They stay when it came
         home without something that is in them."""
@@ -258,18 +284,24 @@ class LibraryMove:
             jobs = sorted((j for j in self._jobs if j["state"] in ("queued", "running")),
                           key=lambda j: j["state"] != "running")
         for job in jobs:
-            if job["state"] == "queued":
+            if job["state"] != "running":
+                why = no = None
                 try:
                     why = self._not_yet(job)
                 except Refused as e:
-                    self._end(job, "refused", str(e))
-                    continue
-                if why:
-                    job["note"] = why
+                    no = str(e)
+                with self._lock:
+                    if job["state"] != "queued":    # drop() took it back since tick() chose it
+                        continue
+                    if no:
+                        self._end(job, "refused", no)
+                    elif why:
+                        job["note"] = why
+                    else:
+                        job.update(state="running", step="quiet", note=None, tries=0)
                     self._save()
+                if no or why:
                     continue
-                job.update(state="running", step="quiet", note=None, tries=0)
-                self._save()
             self._work(job)
             break
         return WAIT_S

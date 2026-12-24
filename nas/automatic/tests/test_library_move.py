@@ -12,7 +12,7 @@ import unittest.mock
 import urllib.error
 import urllib.parse
 
-from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, in_flight
+from automatic.library_move import HOLD_ALARM_S, HOLDER, TRIES, LibraryMove, Refused, Wait, in_flight
 from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.rename import Renamer
 from automatic.nfo.visionary import Visionary
@@ -1516,6 +1516,179 @@ class Restarts(Base):
         self.make().tick()
         self.assertEqual(self.mover.view(jid)["state"], "rolled_back")
         self.assertUntouched()
+
+
+class TakenBack(Base):
+    """A move that hasn't begun can be dropped; one that has goes on."""
+
+    def setUp(self):
+        super().setUp()
+        self.watching = True                        # so it waits
+
+    def ask(self, **kw):
+        return self.mover.enqueue(self.src, "viewer", **kw)["id"]
+
+    def told(self):
+        return [e["message"] for e in self.store.events() if e["kind"] == "move"]
+
+    def assertDropped(self, jid):
+        got = self.mover.view(jid)
+        self.assertEqual((got["state"], got["error"], got["note"]), ("refused", "it was taken back", None))
+        self.assertEqual(self.told(), [f"{SHOW}: library move refused -- it was taken back"])
+        self.assertEqual((self.attention(), self.mover.busy([self.src, self.dest])), ([], ""))
+        self.assertUntouched()
+        self.assertEqual(os.listdir(self.journal) if os.path.isdir(self.journal) else [], [])
+
+    def test_one_that_waits_is_dropped_and_never_runs(self):
+        jid = self.ask()
+        self.mover.tick()
+        self.assertIn("watching", self.mover.view(jid)["note"])
+        self.assertTrue(self.mover.drop(jid))
+        self.watching = False
+        for _ in range(2):
+            self.mover.tick()
+            self.assertDropped(jid)
+            self.make()                             # a restart
+        self.assertFalse([c for c in self.sonarr.calls if c[0] != "GET"])
+        self.assertFalse(self.mover.drop(jid), "it is over")
+        self.assertFalse(self.mover.drop(99))
+
+    def test_one_that_had_begun_and_was_put_back_leaves_nothing_behind(self):
+        self.watching, self.page = False, None      # Visionary never answered: a warning of its own
+        real = self.mover._snapshot
+
+        def late(job):
+            real(job)
+            self.watching = True
+        self.mover._snapshot = late
+        jid = self.ask()
+        self.mover.tick()
+        self.assertEqual((self.mover.view(jid)["state"], len(os.listdir(self.journal)) > 0), ("queued", True))
+        self.assertTrue(self.mover.drop(jid))
+        self.assertDropped(jid)
+
+    def test_one_that_has_begun_goes_on(self):
+        self.watching = False
+        for step in ("_quiet", "_snapshot", "_rename", "_verify", "_sonarr", "_finish"):
+            with self.subTest(step):
+                self.setUp()
+                self.watching, real, said = False, getattr(self.mover, step), []
+
+                def meanwhile(job):
+                    said.append(self.mover.drop(job["id"]))
+                    real(job)
+                setattr(self.mover, step, meanwhile)
+                self.assertEqual((self.move()["state"], said), ("moved", [False]))
+
+    def test_one_on_its_way_back_is_left_alone(self):
+        for step, scans in (("_unwind", True), ("_rollback", False)):
+            with self.subTest(step):
+                self.setUp()
+                self.watching, self.plex.scans, real, said = False, scans, getattr(self.mover, step), []
+
+                def meanwhile(job):
+                    said.append(self.mover.drop(job["id"]))
+                    real(job)
+                setattr(self.mover, step, meanwhile)
+                if scans:
+                    self.mover._last_look = unittest.mock.Mock(side_effect=Wait("someone is watching on Plex"))
+                self.assertEqual((self.move()["state"], said), ("queued" if scans else "rolled_back", [False]))
+                self.assertUntouched()
+
+    def test_dropped_while_the_worker_asks_whether_it_can_begin(self):
+        """tick() has chosen it, and asks Plex, Sonarr and Visionary. Whatever they say, it is over."""
+        film = f"{Q}/movies-automated/{FILM}"
+        for answer in ("", "Plex is scanning", Refused("Plex does not list anything in it")):
+            with self.subTest(str(answer)):
+                self.setUp()
+                self.put(f"movies-automated/{FILM}/{FILM}.mkv")
+
+                def slow(job):
+                    if job["src"] == film:
+                        return ""
+                    self.assertTrue(self.mover.drop(job["id"]))
+                    if isinstance(answer, Refused):
+                        raise answer
+                    return answer
+                self.mover._not_yet, self.mover._work = slow, unittest.mock.Mock()
+                jid = self.ask()
+                self.mover.enqueue(film, "viewer")
+                self.mover.tick()
+                self.assertEqual([c.args[0]["src"] for c in self.mover._work.mock_calls], [film], "the next one has its turn")
+                self.assertDropped(jid)
+                self.make()
+                self.assertDropped(jid)
+
+    def test_dropped_before_the_worker_comes_to_it(self):
+        films = [f"{Q}/movies-automated/{name}" for name in (FILM, "Quiet Bay (2015)")]
+        for f in films:
+            self.put(f"{f[len(Q) + 1:]}/a.mkv")
+
+        def slow(job):
+            if job["src"] != self.src:
+                return ""
+            self.assertTrue(self.mover.drop(self.mover.of(films[0])["id"]))
+            return "Plex is scanning"
+        self.mover._not_yet, self.mover._work = slow, unittest.mock.Mock()
+        jids = [self.ask(), *(self.mover.enqueue(f, "viewer")["id"] for f in films)]
+        self.mover.tick()
+        self.assertEqual([c.args[0]["src"] for c in self.mover._work.mock_calls], [films[1]], "the one after it has its turn")
+        self.assertEqual([self.mover.view(j)["state"] for j in jids], ["queued", "refused", "running"])
+
+    def test_one_refused_at_its_turn_is_still_refused_after_a_restart(self):
+        self.watching = False
+        jid = self.ask()
+        self.plex.items.clear()
+        self.mover.tick()
+        self.assertEqual(self.mover.view(jid)["state"], "refused")
+        self.make()
+        self.assertEqual(self.mover.view(jid)["state"], "refused", "else it would begin after all, and nobody waits for it")
+
+    def test_only_a_move_between_the_two_folders(self):
+        jid = self.ask(name="Example Show Superfan (2016)")
+        self.assertFalse(self.mover.drop(jid))
+        self.assertEqual(self.mover.view(jid)["state"], "queued")
+
+
+class WhereItIs(Base):
+    def of(self, what):
+        got = self.mover.of(what)
+        return got and (got["state"], got["to"], got["by"], got["at"])
+
+    def test_the_newest_move_of_a_folder_and_where_the_title_is_now(self):
+        self.assertIsNone(self.mover.of(self.src))
+        self.watching = True
+        jid = self.mover.enqueue(self.src, "viewer")["id"]
+        for what in (jid, self.src, self.dest):
+            self.assertEqual(self.of(what), ("queued", "library", "viewer", self.src))
+        self.watching = False
+        self.mover.tick()
+        back = self.mover.enqueue(self.dest, "decider", to="automated")["id"]
+        self.assertEqual(self.of(jid), ("moved", "library", "viewer", self.dest))
+        self.assertEqual(self.of(back), ("queued", "automated", "decider", self.dest))
+        self.assertEqual(self.of(self.src), self.of(back), "the newest one")
+        self.assertEqual(self.mover.enqueue(self.src, "another")["id"], back + 1)
+        self.assertEqual(self.of(self.dest), self.of(back), "one that was refused doesn't stand before it")
+
+    def test_a_folder_that_is_there_is_where_the_title_is(self):
+        """Another title may have come into the old folder since."""
+        jid = self.mover.enqueue(self.src, "viewer")["id"]
+        self.go_on(jid)
+        self.put(f"tv-automated/{SHOW}/a.mkv")
+        self.assertEqual([self.of(what)[3] for what in (self.src, self.dest, jid)], [self.src, self.dest, self.dest])
+
+    def test_one_that_failed_is_looked_for_on_the_disk(self):
+        for step, scans, at in (("_record", True, self.dest), ("_verify", False, self.src)):
+            with self.subTest(step):
+                self.setUp()
+                self.plex.scans = scans
+                if scans:
+                    self.mover._record = unittest.mock.Mock(side_effect=KeyError("x"))
+                jid = self.mover.enqueue(self.src, "viewer")["id"]
+                self.go_on(jid)
+                self.assertEqual((self.of(jid)[0], self.of(jid)[3]), ("failed" if scans else "rolled_back", at))
+        shutil.rmtree(self.paths.to_disk(self.src))
+        self.assertEqual(self.of(jid)[3], "", "nobody can see it now")
 
 
 class Upscales(Base):
