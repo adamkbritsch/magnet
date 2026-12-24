@@ -103,6 +103,7 @@ class Trash:
         return 200 if got["state"] in ("ask", "called off") else 202, got
 
     def view(self):
+        """lists: the question of a delete names each file."""
         with self._lock:
             items = [{**_seen(i), **({"why": halves} if (halves := self.halves(i)) else {})} for i in self._items]
         try:
@@ -110,7 +111,7 @@ class Trash:
         except Exception as e:
             self._said(f"the library folders: {type(e).__name__}: {e}")
             off = "which library folders there are can't be read now"
-        return {"days": DAYS, "off": off, "items": items}
+        return {"days": DAYS, "off": off, "lists": True, "items": items}
 
     def items(self):
         with self._lock:
@@ -626,11 +627,13 @@ def _bytes(files):
 
 
 def _question(do, title, lists):
-    """What he is asked. confirm: what his yes sends back, so that it is a yes to these files and to nothing else. The folder's .nfo is
-    written to all the time."""
-    yes = [do, {c: [f for f in fs if f["path"] not in (NFO_MOVIE, NFO_SHOW)] for c, fs in lists.items()}]
+    """What he is asked. confirm: what his yes sends back, so that it is a yes to these files and to nothing else. A title's own .nfo is
+    written to as long as it is in the library, so a change of that is none. A delete is for good: it names each file, that one too."""
+    now = do == "now"
+    yes = [do, {c: [f for f in fs if now or f["path"] not in (NFO_MOVIE, NFO_SHOW)] for c, fs in lists.items()}]
     return {"state": "ask", "title": title, "days": DAYS, "bytes": sum(map(_bytes, lists.values())), "warnings": [],
-            "folders": [{"folder": c, "files": len(fs), "bytes": _bytes(fs)} for c, fs in lists.items()],
+            "folders": [{"folder": c, "files": len(fs), "bytes": _bytes(fs), **({"list": [{"path": f"{c}/{f['path']}", "size": f["size"]} for f in fs]} if now else {})}
+                        for c, fs in lists.items()],
             "confirm": hashlib.sha256(json.dumps(yes, sort_keys=True).encode()).hexdigest()[:32]}
 
 
