@@ -56,7 +56,7 @@ class IntoTheTrash:
     def ask(self, body):
         """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why" and "title" -> it is "waiting". Either can be
         "refused", with why, and then nothing moves. For one that is waiting: with "stop" it is "cancelled", or a ValueError once it has
-        begun, and with "again" it is "refused" when the yes was to something else."""
+        begun, and with "again" it is "refused" when the yes was to something else, or when one of its folders won't go."""
         folder, yes = body["folder"], body.get("confirm") is True
         got = {"folder": folder, "title": os.path.basename(folder), "state": "refused", "why": [], "files": []}
         if body.get("stop"):
@@ -64,7 +64,8 @@ class IntoTheTrash:
                 raise ValueError(NO_STOP)
             return {**got, "state": "cancelled"}
         if body.get("again"):
-            return {**got, "why": [CHANGED]} if self.trash.changed(folder) else {**got, "state": "waiting"}
+            why = CHANGED if self.trash.changed(folder) else self.trash.held_back(folder)
+            return {**got, "why": [why]} if why else {**got, "state": "waiting"}
         with self.trash.asking():
             try:
                 plan, lists = self.trash.question(folder)

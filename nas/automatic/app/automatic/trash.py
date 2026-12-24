@@ -201,8 +201,12 @@ class Trash:
         self._save()
 
     def waits(self, item):
-        """The mover has not begun with this one, has put it off again, or won't take it."""
-        return item["state"] == "moving" and (item["move"] is None or (self.mover.view(item["move"]) or {}).get("state") in ("queued", "refused"))
+        """The mover has not begun with this one, has put it off again, or won't take it. One that it won't take because it is no longer
+        there may be in the Trash already: _follow finds out."""
+        if item["state"] != "moving" or item["move"] is None:
+            return item["state"] == "moving"
+        state = (self.mover.view(item["move"]) or {}).get("state")
+        return state == "queued" or state == "refused" and self.at_home(item)
 
     def halves(self, item):
         """For a title of several folders of which some didn't go: what is in the Trash and until when, and what stayed. Else ""."""
@@ -223,8 +227,9 @@ class Trash:
             return False
 
     def _those(self, folder):
-        """The yes that this folder of a title is on its way with: all of its items."""
-        yes = next((yes_of(i) for i in self._items if i["from"] == folder and i["state"] == "moving"), None)
+        """The yes that this folder of a title is on its way with: all of its items, as long as one of them is on its way."""
+        moving = {yes_of(i) for i in self._items if i["state"] == "moving"}
+        yes = next((yes_of(i) for i in self._items if i["from"] == folder and yes_of(i) in moving), None)
         return [i for i in self._items if yes is not None and yes_of(i) == yes]
 
     def call_off(self, folder):
@@ -299,6 +304,14 @@ class Trash:
                 return True
             except OSError:
                 return False
+
+    def held_back(self, folder):
+        """Why one of several folders of the yes that this one waits with won't go, or ""."""
+        with self._lock:
+            those = self._those(folder)
+            jobs = [self.mover.view(i["move"]) or {} for i in those if i["state"] == "moving" and i["move"] is not None]
+        why = [i["why"] for i in those if i["state"] == "not moved"] + [j["error"] for j in jobs if j.get("state") == "refused"]
+        return f"one of its folders can't go: {without_paths(why[0])}" if why and len(those) > 1 else ""
 
     def put_back(self, folder, confirm=None):
         item = self._in_it(folder)
