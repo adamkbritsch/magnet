@@ -55,6 +55,11 @@ final class LocalServer: @unchecked Sendable {
                 : LocalServer.reply("200 OK", #"{"titles":[],"reading":false}"#, "ETag: \"one\"")
         }
         if first.hasPrefix("PUT /v1/decider/key") { return LocalServer.reply("307 Temporary Redirect", "", "Location: /elsewhere") }
+        if first.hasPrefix("POST /v1/decider/test") { return LocalServer.reply("202 Accepted", #"{"running":true}"#) }
+        if first.hasPrefix("GET /v1/decider ") {
+            return LocalServer.reply("200 OK", #"{"rows":{"on":false,"running":false,"next":null},"choose":{"stage":"off","limit":"off","running":false,"next":null},"#
+                                     + #""connection":null,"tokens":{"month":"2026-12","used":0,"limit":0}}"#)
+        }
         return LocalServer.reply("404 Not Found", #"{"error":"no such endpoint"}"#)
     }
     let client = AutoClient(base: await server.start(), token: "made-up")
@@ -78,6 +83,9 @@ final class LocalServer: @unchecked Sendable {
     } catch {
         check("the key follows no redirect", !server.seen.contains { $0.contains("/elsewhere") }, "\(server.seen.count)")
         check("and isn't in the error", !"\(error) \(error.localizedDescription)".contains("sk-made-up"))
+    }
+    do { check("a test that only says it began is followed by how the AI stands", try await client.testAI() == .off) } catch {
+        check("a test that only says it began is followed by how the AI stands", false, "\(error)")
     }
     _ = try? await client.keep(Made.title("Example Movie"), false)
     check("keep names the folder and the title", server.seen.last.map { $0.hasPrefix("POST /v1/decider/keep") && $0.contains(#""title":"Example Movie""#)

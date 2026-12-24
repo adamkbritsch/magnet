@@ -3,7 +3,8 @@ import Foundation
 /// A NAS that answers what a test, or a picture, sets here. Every title is made up.
 @MainActor
 final class Fake: NasService {
-    nonisolated let base = URL(string: "https://nas.example.com")!
+    nonisolated let base: URL
+    init(at base: URL = URL(string: "https://nas.example.com")!) { self.base = base }
 
     var titles: [NasTitle] = []
     var pages: [String: NasPage] = [:]

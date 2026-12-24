@@ -102,7 +102,11 @@ extension AutoClient: NasService {
 
     func disconnect() async throws -> NasDecider { try decode(NasDecider.self, await request("POST", "v1/decider/disconnect")) }
 
-    func testAI() async throws -> NasDecider { try decode(NasDecider.self, await request("POST", "v1/decider/test")) }
+    /// The NAS only says that the test began.
+    func testAI() async throws -> NasDecider {
+        _ = try await request("POST", "v1/decider/test")
+        return try await decider()
+    }
 
     func setKey(_ key: String, for address: String) async throws -> NasDecider {
         try decode(NasDecider.self, await answer("PUT", "v1/decider/key", body: ["address": address, "key": key], redirects: false).0)
