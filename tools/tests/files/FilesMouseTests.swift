@@ -88,6 +88,13 @@ func testFilesMouse() {
         if typing("Filter") { without.append("filter") }
     }
     click("Clear the filter")
+    click("Type a path")
+    until { typing("Type a path") }
+    s.stores.sourceSearch.active = true
+    until { typing("Search the") }
+    s.stores.sourceSearch.active = false
+    s.settle()
+    check("a search leaves no half typed path behind", !typing("Type a path") && !spoken(s.host).contains { $0.button && $0.text == "Cancel" })
     check("the filter beside a path that is typed leaves the keyboard alone", without.isEmpty, "\(without)")
     without = []
     let taken = ConflictReport(destName: "a.mkv", conflicts: [.init(path: "a.mkv", srcSize: 1, srcMtime: 0, destSize: 2, destMtime: 0)], truncated: false)

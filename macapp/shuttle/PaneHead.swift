@@ -66,6 +66,8 @@ struct PaneHead: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.surface)
         .onChange(of: browse.path) { typing = false; filterOpen = false }
+        // Opened from the menu, they come over a path that is being typed. It isn't still there, with the keyboard, when they close.
+        .onChange(of: search.active || favorites.active) { _, on in if on { typing = false } }
     }
 
     private var heading: some View {

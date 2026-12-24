@@ -221,8 +221,16 @@ import SwiftUI
     FileTags.shared.open(.title(there.path, film: true))
     check("which opens", model.open?.id == guest.id)
     nas.waits = ""
+    nas.refuses = ["keep": "a move of it hasn\u{2019}t ended"]
     let soon = move([there], homes.from)
-    check("but the NAS has to end that move first", soon == "The NAS is still moving Example Two (2021). Try again in a few minutes" && nas.calls.isEmpty && s.relay.moved.count == 1, "\(soon) \(nas.calls)")
+    check("whether that move has ended is for the NAS to say", soon == "Example Two can\u{2019}t move: a move of it hasn\u{2019}t ended" && s.relay.moved.count == 1 && FileTags.sent[guest.id] == there.path, "\(soon) \(nas.calls)")
+    nas.refuses = [:]
+    _ = move([there], homes.from)
+    check("and once it has, the title goes back before the list has followed", nas.calls == ["keep Example Two false"] && s.relay.moved.count == 1 && FileTags.sent[guest.id] == guest.id, "\(nas.calls) \(FileTags.sent)")
+    FileTags.sent = [guest.id: there.path]
+    FileTags.took(there.path, film: true, stays: false)
+    check("sent from where it came to, nothing of the first way is left", FileTags.sent == [there.path: guest.id], "\(FileTags.sent)")
+    FileTags.sent = [guest.id: there.path]
     page(of: owned, NasWay(to: "automated", why: ""))
     let away2 = entry(homes.from + "/Old Example (2014)")
     s.stores.favorites.addPath(owned.id)

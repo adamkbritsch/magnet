@@ -11,6 +11,8 @@ extension FileTags {
     /// The NAS said yes to a title's other home, asked from here or from the title's page.
     static func took(_ folder: String, film: Bool, stays: Bool) {
         let homes = (shared.library?.categories ?? []).filter { $0.kind == (film ? "movies" : "tv") && $0.automated != stays }.flatMap(\.folders).filter { volume($0) == volume(folder) }
+        // The way it came here by is over. Another folder of its name may lie there one day.
+        sent = sent.filter { $0.value != folder || $0.key == folder }
         if homes.count == 1 { sent[folder] = (homes[0] as NSString).appendingPathComponent((folder as NSString).lastPathComponent) }
     }
 
@@ -43,8 +45,8 @@ extension FileTags {
     static func settled(_ way: Way, for e: Entry) async -> Result<Way, Refusal> {
         guard case .keep(let stays) = way else { return .success(way) }
         if !stays, title(at: e.path)?.made == true { return .failure(Refusal(message: "You made \(e.name), so it always stays")) }
-        // Its last move isn't over for the NAS yet. From Visiting it can still come back; the other way has to end first.
-        if listed(e.path) != e.path { return stays ? .success(way) : .failure(Refusal(message: "The NAS is still moving \(e.name). Try again in a few minutes")) }
+        // The NAS's list is behind, so what it would say of a move is about the old folder. The move itself gets the right answer.
+        if listed(e.path) != e.path { return .success(way) }
         guard let why = await FilesHooks.canMoveNasTitle?(e.path) else { return .success(.relay) }
         return why.isEmpty ? .success(way) : .failure(Refusal(message: "\(e.name) can\u{2019}t move: \(why)"))
     }
