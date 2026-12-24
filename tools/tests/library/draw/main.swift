@@ -8,13 +8,21 @@ let only = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
 
 NSApplication.shared.setActivationPolicy(.prohibited)
 
-/// Writes `<name>-light.png` and `<name>-dark.png`. The window is never ordered in.
-@MainActor func draw<V: View>(_ name: String, width: CGFloat = 880, height: CGFloat = 680, @ViewBuilder _ view: () -> V) async {
+/// SwiftUI follows the mouse only in a window that says it is on screen. With a mouse of its own this one says so, and still isn't.
+private final class PictureWindow: NSWindow {
+    var mouse: NSPoint?
+    override var isVisible: Bool { mouse != nil || super.isVisible }
+    override var mouseLocationOutsideOfEventStream: NSPoint { mouse ?? super.mouseLocationOutsideOfEventStream }
+}
+
+/// Writes `<name>-light.png` and `<name>-dark.png`. The window is never ordered in. `mouse`: where the mouse rests, from the top left.
+@MainActor func draw<V: View>(_ name: String, width: CGFloat = 880, height: CGFloat = 680, mouse: CGPoint? = nil, @ViewBuilder _ view: () -> V) async {
     guard only.isEmpty || name.contains(only) else { return }
     for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         let size = NSRect(x: 0, y: 0, width: width, height: height)
-        let window = NSWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = PictureWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.mouse = mouse.map { NSPoint(x: $0.x, y: height - $0.y) }
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: view().frame(width: width, height: height).background(Theme.surface)
             .environment(\.colorScheme, look == "dark" ? .dark : .light))
@@ -22,6 +30,11 @@ NSApplication.shared.setActivationPolicy(.prohibited)
         window.contentView = host
         // Long enough for what a page loads, and for what it animates.
         for _ in 0..<12 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(50)) }
+        if let mouse = window.mouse {
+            host.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: mouse, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+            for _ in 0..<12 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(50)) }
+        }
         let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * 2), pixelsHigh: Int(height * 2), bitsPerSample: 8, samplesPerPixel: 4,
                                        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         picture.size = size.size
