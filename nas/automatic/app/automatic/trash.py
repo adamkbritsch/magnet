@@ -575,7 +575,7 @@ class Trash:
         """For its owner: the title, and no path."""
         name = item["name"] if "name" in item else self._named(item["from"])["name"]        # one from before had none
         name += f", {_place(item['from'])}" if self.halves(item) else ""
-        self.store.event("trash", "", f"{name}: {without_paths(what)}")
+        self.store.event("trash", "", f"{name}: {without_paths(what)}", folder=item["from"])
 
     def _named(self, folder):
         """What a title is called: as its .nfo has it, or else as its folder is named."""

@@ -64,7 +64,7 @@ class Keeping:
                 waits = (self._keep if body["keep"] else self._stop)(guid, title, at, own, going)
             except NotKnown as e:
                 raise Conflict(str(e)) from e
-        self.store.event("decider", "", f"{title}: {'kept' if body['keep'] else 'no longer kept'}")
+        self.store.event("decider", "", f"{title}: {'kept' if body['keep'] else 'no longer kept'}", folder=folder)
         return {"folder": folder, "title": title, "kept": body["keep"], "waits": waits}
 
     def view(self):
