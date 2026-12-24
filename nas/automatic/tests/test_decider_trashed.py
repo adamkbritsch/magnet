@@ -381,8 +381,24 @@ class WithTheWeek(Base):
         self.assertEqual((self.items(), self.kept_by()), ([], ["keep"]))
 
     def test_a_yes_that_goes_through_ends_what_kept_it(self):
+        self.store.tag_put("plex://Quiet Bay", "moved", "2026-01-01", "2099-01-01", "viewer")
+        self.lies_in("Quiet Bay", BAY, tags=(("moved", "2099-01-01"),))
         self.asked()
         self.assertEqual((self.agree()["state"], self.kept_by()), ("going", []))
+
+    def test_what_he_does_while_plex_is_read_holds(self):
+        """At the due time: the list has its facts already when he moves the title to Visiting himself, or plays it."""
+        self.stage = "auto"
+        for does, said in ((lambda: self.store.tag_put("plex://Quiet Bay", "moved", "2026-01-01", "2099-01-01", "viewer"), "it stays now"),
+                           (lambda: self.store.play_add(self.now, guid="plex://Quiet Bay"), "it was played")):
+            with self.subTest(said):
+                self.setUp()
+                self.stage = "auto"
+                self.listed()
+                self.now += WEEK_S + 60
+                fresh, self.week.fresh = self.fresh, lambda: (fresh(), does())[0]
+                self.week.tick()
+                self.assertEqual((self.items(), self.said_of()), ([], ("off", said)))
 
     def test_what_is_in_the_trash_still_fills_its_volume(self):
         self.assertEqual(self.week.holds(), {})

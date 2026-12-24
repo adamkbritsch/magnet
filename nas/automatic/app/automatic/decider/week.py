@@ -270,6 +270,8 @@ class Week:
         t, ask, his = facts.titles.get(row["guid"]), row["side"] == "ask", row["yes"] == "you"
         if not t:
             return self._end(row, "off", "it isn't in Plex any more")
+        if not his and (said := self._touched(row)):    # while Plex was read
+            return self._end(row, "off", said)
         if reasons := [r for r in why(t, around, HIS if his else row["waits"]) if not (ask and r.asks)]:
             return self._end(row, "off", reasons[0].told)
         if his and (said := self._news(row, t, around)):
