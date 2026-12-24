@@ -195,7 +195,7 @@ class Yes(Base):
     def test_the_owners_yes_offloads_right_away_with_those_files(self):
         self.put("Quiet Bay")
         row = self.yes()
-        self.assertEqual(self.offload.asked, [{"folder": row["folder"], "confirm": True, "files": row["files"], "by": "you", "why": "It is long finished."}],
+        self.assertEqual(self.offload.asked, [{"folder": row["folder"], "confirm": True, "files": row["files"], "by": "you", "why": "It is long finished.", "own": False}],
                          "no title: this one doesn't stay")
         self.assertEqual(row["state"], "agreed")
 
@@ -592,7 +592,7 @@ class MayItLeave(Base):
         self.ask()
         self.assertEqual(self.yes("Old Harbour")["state"], "agreed")
         body, = self.offload.asked
-        self.assertEqual(body["title"], "Old Harbour (2019)", "the owner's own yes named it")
+        self.assertEqual((body["title"], body["own"]), ("Old Harbour (2019)", False), "the owner's own yes named it")
         self.assertEqual([t["ended"] for t in self.store.tags()], [NOW])
         self.week.tick()
         self.assertEqual(self.row("Old Harbour")["state"], "agreed")
@@ -607,7 +607,8 @@ class MayItLeave(Base):
         self.assertEqual((self.row()["state"], self.row()["said"]), ("moving", "somebody is watching"))
         self.moved()
         self.assertEqual((self.row()["state"], self.row()["folder"]), ("agreed", self.POOL))
-        self.assertEqual([(b["folder"], b["files"][0]["path"]) for b in self.offload.asked], [(self.POOL, self.POOL + "/a.mkv")])
+        self.assertEqual([(b["folder"], b["files"][0]["path"], b["own"]) for b in self.offload.asked], [(self.POOL, self.POOL + "/a.mkv", True)],
+                         "and it stays known that it came out of the owner's own folder")
 
     def test_a_restart_while_it_is_moved(self):
         self.ask("Quiet Bay")

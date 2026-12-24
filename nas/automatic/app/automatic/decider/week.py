@@ -349,7 +349,8 @@ class Week:
         by, at = row["yes"] or "week", row["agreed"] or self.clock.clock()
         self._save(row, state="agreed", said="", folder=t.folder, files=json.dumps(got["files"]), agreed=at, yes=by)
         named = {"title": got["title"]} if ask else {}
-        got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"], "by": by, "why": row["why"], **named})
+        got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"], "by": by, "why": row["why"],
+                                "own": row["move"] is not None, **named})      # moved out of the owner's own folder first: _let_go()
         if got["state"] == "refused":
             return self._end(row, "refused", "; ".join(got["why"]))
         if by_owner:                                    # not before: a yes that is refused ends nothing
