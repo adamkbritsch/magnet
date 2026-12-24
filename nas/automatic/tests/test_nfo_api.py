@@ -620,13 +620,16 @@ class Startup(unittest.TestCase):
         from automatic.trash import Trash
         px = ("http://127.0.0.1:9", "token")
         for value, move, on in (("", "true", False), ("yes", "true", False), ("true", "", False), ("true", "true", True)):
-            _, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": move, "TRASH": value}, px)
+            ctx, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": move, "TRASH": value, "OWNER_TZ": ""}, px)
             self.assertEqual("trash" in [n for n, _, _ in started], on, (value, move))
             self.assertEqual(isinstance(self.api.trash, Trash), on)
         trash = self.api.trash
         self.assertIs(trash.mover, self.api.library_move)
         self.assertEqual(trash.remove.folder, "/jobs")
         self.assertEqual(trash.libraries, trash.mover.items.folders)
+        self.assertEqual((str(trash.zone), trash.read), ("UTC", ctx.read))
+        self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "TRASH": "true", "OWNER_TZ": "Pacific/Honolulu"}, px)
+        self.assertEqual(str(self.api.trash.zone), "Pacific/Honolulu", "its days are the owner's")
 
     def test_the_library_move_asks_visionary_and_keeps_the_rename_record(self):
         shared = os.path.join(tempfile.mkdtemp(), "magnet", "renames.jsonl")

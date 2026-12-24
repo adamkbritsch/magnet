@@ -9,8 +9,10 @@ his yes. Whatever isn't as it was stops the thirty days for that title, and it w
 import hashlib
 import json
 import os
+import re
 import threading
 import time
+from datetime import datetime, timezone
 
 from .library_move import Refused, exact_files, first_change, trash_of
 from .nfo.paths import overlap
@@ -27,11 +29,13 @@ TWO_TRACKS = "One of its subtitle files holds more than one language. After Put 
 
 
 class Trash:
-    def __init__(self, store, paths, roots, mover, remove, *, libraries, streaming, log=print, clock=time.time):
+    def __init__(self, store, paths, roots, mover, remove, *, libraries, streaming, log=print, clock=time.time,
+                 zone=timezone.utc, read=lambda folder: None):
         """mover: library_move.LibraryMove. remove: removals.Removals. libraries: () -> the folders Plex's libraries read,
-        as Plex calls them."""
+        as Plex calls them. zone: the owner's. read(folder) -> its .nfo's document."""
         self.store, self.paths, self.roots, self.mover, self.remove = store, paths, roots, mover, remove
         self.libraries, self.streaming, self.log, self.clock = libraries, streaming, log, clock
+        self.zone, self.read = zone, read
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._items = list(store.get(ITEMS_KEY) or [])
         self.removing = None                            # the folder the remover has now
@@ -83,7 +87,7 @@ class Trash:
         self._items = [i for i in self._items if not (i["from"] in copies and i["state"] == "not moved")]
         for n, c in enumerate(copies):
             item = {"id": self._next_id(), "title": name, "from": c, "folder": None, "state": "moving", "list": lists[c],
-                    "move": None, "back": None, "at": self.clock(), "until": None, "why": ""}
+                    "move": None, "back": None, "at": self.clock(), "until": None, "why": "", **self._named(c)}
             try:
                 item["move"] = self.mover.enqueue(c, "the owner", to="trash", name=_stay(item), files=lists[c])["id"]
             except Refused as e:
@@ -93,6 +97,8 @@ class Trash:
             self._items.append(item)
             self._save()
             self._said(f"{c}: " + (item["why"] or f"on its way to the Trash, {len(lists[c])} files"))
+            if item["why"]:
+                self._told(item, item["why"])
         return {"state": "moving", "title": name}
 
     def put_back(self, folder, confirm=None):
@@ -167,12 +173,14 @@ class Trash:
         why = (job or {}).get("error") or "nobody knows what became of its move"
         if back and moved:
             self._said(f"{item['folder']}: back in {item['from']}")
+            self._told(item, "put back")
             self._drop(item)
         elif back:                                      # he wanted it back, so no timer takes it now
             self._stop(item, f"it could not be put back: {why}")
         elif not moved:
             item.update(state="not moved", why=why, at=self.clock())
             self._said(f"{item['from']}: it did not go to the Trash: {why}")
+            self._told(item, why)
         else:
             self._arrived(item, job["dest"])
 
@@ -187,6 +195,7 @@ class Trash:
             return self._stop(item, f"{other} is not as it was when you put it in the Trash")
         item["list"] = now
         self._said(f"{folder}: in the Trash for {DAYS} days")
+        self._told(item, f"in the Trash until {self._day(item['until'])}")
 
     def _delete(self, item):
         with self._lock:
@@ -217,6 +226,7 @@ class Trash:
             why = "; ".join(got["why"])
             if got["state"] == "removed" or self._gone(folder):
                 self._said(f"{folder}: deleted for good")
+                self._told(item, "deleted for good")
                 self._drop(item)
             elif got["state"] == "waiting":
                 item["why"] = why
@@ -233,6 +243,7 @@ class Trash:
         item.update(state="stopped", why=why)
         self._save()
         self._said(f"{item['folder']}: stopped: {why}")
+        self._told(item, why)
         attention_post(self.store, f"trash-{item['id']}", f"{item['title']} stays in the Trash", why, self.clock)
 
     def _drop(self, item):
@@ -272,8 +283,30 @@ class Trash:
         self.store.put(ITEMS_KEY, self._items)
 
     def _said(self, what):
+        """For the log: it has the paths."""
         self.log(f"trash: {what}")
-        self.store.event("trash", "", what)
+
+    def _told(self, item, what):
+        """For its owner: the title, and no path."""
+        name = item["name"] if "name" in item else self._named(item["from"])["name"]        # one from before had none
+        self.store.event("trash", "", f"{name}: {_without_paths(what)}")
+
+    def _named(self, folder):
+        """What a title is called: as its .nfo has it, or else as its folder is named."""
+        try:
+            doc = self.read(folder)
+        except Exception:                               # one odd .nfo must not keep a title here
+            doc = None
+        name = os.path.basename(folder)
+        year = re.search(r" \((\d{4})\)", name)
+        if doc and doc.title:
+            return {"name": doc.title, "year": doc.year}
+        return {"name": name[:year.start()], "year": int(year[1])} if year and year.start() else {"name": name, "year": None}
+
+    def _day(self, at):
+        """As the rules for what stays write one ("9 May 2027")."""
+        day = datetime.fromtimestamp(at, self.zone)
+        return f"{day.day} {day:%B} {day.year}"
 
 
 def _stay(item):
@@ -281,6 +314,11 @@ def _stay(item):
     copies of a title on one volume both have a place."""
     end = f" #{item['id']}"
     return item["title"].encode()[:255 - len(end)].decode(errors="ignore") + end
+
+
+def _without_paths(text):
+    """Each path in it by its last name alone."""
+    return re.sub(r"(^|[:;] )[^:;]*/", r"\1", re.sub(r"'(/[^']*)'", r"\1", text))
 
 
 def _bytes(files):

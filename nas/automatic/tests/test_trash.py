@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from types import SimpleNamespace
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from automatic.api import API, make_handler
 from automatic.library_move import Refused
@@ -61,7 +62,7 @@ class Base(unittest.TestCase):
         for d in ("jobs", "state"):
             os.mkdir(os.path.join(self.tmp, d))
         self.now, self.watching, self.up, self.said = AT, False, True, []
-        self.plex = [TV, AUTO, FILMS]
+        self.plex, self.docs = [TV, AUTO, FILMS], {}
         self.store = Store(os.path.join(self.tmp, "s.db"))
         self.mover = Mover(self.disk)
         self.remover = rm.Remover(*(os.path.join(self.tmp, d) for d in ("jobs", "state", "queue")),
@@ -81,7 +82,16 @@ class Base(unittest.TestCase):
         paths = SimpleNamespace(to_disk=self.disk, to_plex=lambda p: p.replace("/queue/", "/media/"))
         self.trash = Trash(self.store, paths, lambda: Roots([FILMS], [TV, AUTO]), self.mover, remove,
                            libraries=self.libraries, streaming=lambda: self.watching, log=self.said.append,
-                           clock=lambda: self.now)
+                           clock=lambda: self.now, zone=ZoneInfo("Pacific/Honolulu"), read=self.read)
+
+    def read(self, folder):
+        """Its .nfo, where it still is."""
+        if not self.there(folder):
+            raise OSError(f"nothing at {folder}")
+        doc = self.docs.get(os.path.basename(folder))
+        if isinstance(doc, Exception):
+            raise doc
+        return doc
 
     def libraries(self):
         """The folders Plex's libraries read, as Plex calls them."""
@@ -580,6 +590,88 @@ class PutBack(Base):
         self.yes(folder, "now")
         self.trash.removing = folder
         self.assertEqual(self.ask(folder, "back")[0], 409)
+
+
+class Told(Base):
+    """What Activity shows of it: the title first, then plain words, and never a path."""
+
+    def told(self):
+        got = [e["message"] for e in reversed(self.store.events()) if e["kind"] == "trash"]
+        self.assertEqual([m for m in got if "/" in m], [])
+        return got
+
+    def test_in_until_a_day_and_then_deleted_for_good(self):
+        self.in_the_trash()
+        self.assertEqual(self.told(), ["Quiet Harbor: in the Trash until 5 May 2027"], "his day: in UTC it is the 6th")
+        self.now += DAYS * DAY
+        self.trash.tick()
+        self.assertEqual(self.told()[1:], ["Quiet Harbor: deleted for good"])
+        for path in (SHOW, f"{BIN}/Quiet Harbor (2019) #1"):
+            self.assertIn(path, " ".join(self.said), "the log keeps the paths")
+
+    def test_put_back(self):
+        self.ask(self.in_the_trash(), "back")
+        self.assertEqual(len(self.told()), 1, "not before it is home")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(self.told()[1:], ["Quiet Harbor: put back"])
+
+    def test_what_goes_wrong_says_why(self):
+        self.yes()
+        self.mover.ends("failed", f"OSError: [Errno 13] Permission denied: '{SHOW}/Season 01/a.mkv'")
+        self.trash.tick()
+        self.assertEqual(self.told(), ["Quiet Harbor: OSError: [Errno 13] Permission denied: a.mkv"])
+        self.assertIn(f"'{SHOW}/Season 01/a.mkv'", self.item()["why"], "the Trash itself still says all of it")
+        folder = self.in_the_trash()
+        self.put(f"{folder}/Season 01/new.mkv")
+        self.yes(folder, "now")
+        os.remove(self.disk(f"{folder}/Season 01/new.mkv"))
+        self.put(f"{folder}/Season 01/other.mkv")
+        self.trash.tick()
+        self.assertEqual(self.told()[2:], ["Quiet Harbor: other.mkv is in the folder and not on the list"])
+        self.ask(folder, "back")
+        self.mover.ends("refused", "a folder of that name is there again")
+        self.trash.tick()
+        self.assertEqual(self.told()[3:], ["Quiet Harbor: it could not be put back: a folder of that name is there again"])
+
+    def test_a_file_that_came_on_the_way_is_named_without_its_folder(self):
+        self.yes()
+        self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E03.mkv")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(self.told(), ["Quiet Harbor: Quiet Harbor - S01E03.mkv is not as it was when you put it in the Trash"])
+
+    def test_one_of_two_copies_that_is_refused(self):
+        twin, enqueue = f"{AUTO}/Quiet Harbor (2019)", self.mover.enqueue
+        self.put(f"{twin}/Season 02/Quiet Harbor - S02E01.mkv")
+
+        def picky(path, *a, **k):
+            if path == twin:
+                raise Refused("not this one")
+            return enqueue(path, *a, **k)
+        self.mover.enqueue = picky
+        self.yes()
+        self.assertEqual(self.told(), ["Quiet Harbor: not this one"])
+
+    def test_the_title_is_the_nfos_from_the_start_to_the_end(self):
+        self.docs["Quiet Harbor (2019)"] = SimpleNamespace(title="Quiet Harbor: The Second Part", year=2019)
+        self.in_the_trash()
+        self.now += DAYS * DAY
+        self.trash.tick()
+        self.assertEqual(self.told(), ["Quiet Harbor: The Second Part: in the Trash until 5 May 2027",
+                                       "Quiet Harbor: The Second Part: deleted for good"])
+
+    def test_an_odd_nfo_and_an_item_from_before_have_the_folders_name(self):
+        self.docs["Quiet Harbor (2019)"] = ValueError("no such document")
+        self.in_the_trash()
+        for i in self.trash._items:
+            del i["name"], i["year"]
+        self.trash._save()
+        self.start()
+        self.ask(f"{BIN}/Quiet Harbor (2019) #1", "back")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(self.told(), ["Quiet Harbor: in the Trash until 5 May 2027", "Quiet Harbor: put back"])
 
 
 class Asked(Base):
