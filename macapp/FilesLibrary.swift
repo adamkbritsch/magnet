@@ -62,6 +62,7 @@ final class FileTagsFeed {
             act: { id, action in try await Self.client().moveAction(id, action) })
         // The folder organizer's review sheet: Automatic's service plans and moves, Files shows it.
         OrganizeReview.service = OrganizeService(
+            there: { try await AutoClient.current()?.organizeThere() ?? false },
             overview: { try Wire.decoder.decode(OrganizeOverview.self, from: await Self.client().organizeJSON()) },
             plan: { try Wire.decoder.decode(OrganizePlan.self, from: await Self.client().organizePlanJSON($0)) },
             approve: { plan, exclude in
@@ -82,8 +83,10 @@ final class FileTagsFeed {
             guard poller == nil else { return }
             poller = Task { [weak self] in
                 while !Task.isCancelled {
+                    // At once: a NAS that is away lets each of them wait its 30 seconds.
+                    async let looked: Void = OrganizeReview.shared.look()
                     await self?.load()
-                    await OrganizeReview.shared.look()
+                    await looked
                     try? await Task.sleep(for: .seconds(20))
                 }
             }

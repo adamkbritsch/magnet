@@ -238,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         filesMenu.addItem(organizeLine)
         let organize = filesMenu.addItem(withTitle: "Organize Films\u{2026}", action: #selector(filesOrganize), keyEquivalent: "")
         organize.target = self
-        MainActor.assumeIsolated { OrganizeReview.shared.showOnceOffered([organizeLine, organize]) }
+        MainActor.assumeIsolated { OrganizeReview.shared.showOnceOffered([organizeLine, organize], in: filesMenu) }
         filesItem.submenu = filesMenu
         mainMenu.addItem(filesItem)
 

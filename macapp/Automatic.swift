@@ -786,6 +786,12 @@ struct AutoClient: Sendable {
         _ = try await request("POST", "v1/moves", body: ["id": id, "action": action])
     }
 
+    /// Whether there is a folder organizer, without the journals its overview reads.
+    func organizeThere() async throws -> Bool {
+        do { _ = try await request("GET", "v1/organize/settings") } catch let error as AutoClientError where error.status == 404 { return false }
+        return true
+    }
+
     /// The folder organizer. Its replies are Files' to read too (`OrganizePlan`, `OrganizeRun`).
     func organizeJSON() async throws -> Data {
         try await request("GET", "v1/organize")

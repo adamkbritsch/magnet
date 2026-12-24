@@ -107,6 +107,8 @@ struct OrganizeOverview: Decodable, Equatable {
 
 /// How the sheet reaches the NAS service.
 struct OrganizeService {
+    /// Whether the NAS has an organizer. Throws when it doesn't answer.
+    var there: @MainActor () async throws -> Bool
     var overview: @MainActor () async throws -> OrganizeOverview
     var plan: @MainActor (String) async throws -> OrganizePlan
     /// The run's id, or nil when every film was left where it is.
@@ -119,7 +121,7 @@ struct OrganizeService {
 }
 
 @MainActor
-final class OrganizeReview: ObservableObject {
+final class OrganizeReview: NSObject, ObservableObject, NSMenuDelegate {
     static let shared = OrganizeReview()
     /// Set once Automatic is set up; until then `open` does nothing.
     static var service: OrganizeService?
@@ -135,14 +137,16 @@ final class OrganizeReview: ObservableObject {
     /// The others that can still be undone, while none is going.
     @Published private(set) var earlier: [OrganizeRun] = []
     @Published private(set) var libraries: [OrganizeOverview.Library] = []
-    /// The NAS answers for the organizer. One that has it switched off, or is away, does not.
+    /// The NAS has an organizer, by what it last said. One that is away for a moment still has it.
     @Published private(set) var offered = false
     /// By library, since a newer plan has the same films under the same ids.
     @Published private var unticked: [String: Set<String>] = [:]
     @Published private var poller: Task<Void, Never>?
 
     private let every: TimeInterval
-    private var menu: AnyCancellable?
+    private var hiding: AnyCancellable?
+    /// The menu, the banner and Files all ask, and a slow answer may come after that to a later question.
+    private var looks = 0, taken = 0
 
     init(every: TimeInterval = 5) { self.every = every }
 
@@ -168,14 +172,20 @@ final class OrganizeReview: ObservableObject {
 
     /// Asks the NAS whether it has an organizer.
     func look() async {
-        let answered = (try? await Self.service?.overview()) != nil
-        if !Task.isCancelled, answered != offered { offered = answered }
+        looks += 1
+        let look = looks
+        guard let there = try? await Self.service?.there(), !Task.isCancelled, look > taken else { return }
+        taken = look
+        if there != offered { offered = there }
     }
 
-    /// Hides `items` for as long as it has none.
-    func showOnceOffered(_ items: [NSMenuItem]) {
-        menu = $offered.sink { on in items.forEach { $0.isHidden = !on } }
+    /// Hides `items` of this menu for as long as it has none, and asks again each time the menu opens.
+    func showOnceOffered(_ items: [NSMenuItem], in menu: NSMenu) {
+        menu.delegate = self
+        hiding = $offered.sink { on in items.forEach { $0.isHidden = !on } }
     }
+
+    func menuWillOpen(_ menu: NSMenu) { Task { await look() } }
 
     // MARK: Ticks
 

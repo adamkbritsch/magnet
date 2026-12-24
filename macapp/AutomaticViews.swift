@@ -182,6 +182,7 @@ struct FilesShowPanel: View {
 
 private struct AutoBanners: View {
     @ObservedObject var model: AutomaticModel
+    @ObservedObject private var review = OrganizeReview.shared
     let showFiles: () -> Void
     let openSettings: () -> Void
     @State private var sending = false
@@ -204,7 +205,7 @@ private struct AutoBanners: View {
             ForEach(organizer) { a in
                 NoticeLine(symbol: a.isOrganizerStop ? "exclamationmark.triangle" : "folder", text: "\(a.title). \(a.detail)",
                            tint: a.isOrganizerStop ? Tint.bad : Tint.warn,
-                           action: a.opensOrganizer
+                           action: a.opensOrganizer && review.offered
                                ? ("Review\u{2026}", { Task { await OrganizeReview.shared.open() } }) : nil)
             }
             if let err = model.error {
@@ -220,6 +221,7 @@ private struct AutoBanners: View {
                 NoticeLine(symbol: "info.circle", text: notice, tint: Tint.busy, action: ("OK", { model.notice = nil }))
             }
         }
+        .task(id: organizer.map(\.key)) { if !organizer.isEmpty { await review.look() } }
     }
 
     private func send() {

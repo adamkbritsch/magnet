@@ -1034,12 +1034,19 @@ MainActor.assumeIsolated {
         var overviews: [OrganizeOverview] = [], plans: [String: OrganizePlan] = [:], runs: [OrganizeRun] = []
         var approved: [String] = [], excluded: [[String]] = [], undone: [String] = [], stopped: [String] = []
         var kept: [String] = []
-        var answer: Result<String?, Error> = .success("r1"), down = false
+        var answer: Result<String?, Error> = .success("r1"), down = false, asked = 0
+        var has = true, slow = false, late: CheckedContinuation<Bool, Never>?
     }
     struct Refusal: LocalizedError { let errorDescription: String? }
     func next<T>(_ list: inout [T]) -> T { list.count > 1 ? list.removeFirst() : list[0] }
     @MainActor func use(_ s: Stub) {
         OrganizeReview.service = OrganizeService(
+            there: {
+                s.asked += 1
+                if s.slow { return await withCheckedContinuation { s.late = $0 } }
+                if s.down { throw Refusal(errorDescription: "Cannot reach the NAS") }
+                return s.has
+            },
             overview: {
                 if s.down { throw Refusal(errorDescription: "Cannot reach the NAS") }
                 return next(&s.overviews)
@@ -1080,21 +1087,40 @@ MainActor.assumeIsolated {
         let menu = Stub(), asked = OrganizeReview(every: 0.02)
         let items = [NSMenuItem.separator(), NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")]
         func hidden() -> [Bool] { items.map(\.isHidden) }
-        asked.showOnceOffered(items)
+        let bar = NSMenu()
+        items.forEach(bar.addItem)
+        asked.showOnceOffered(items, in: bar)
         check("the menu has no organizer before the NAS has answered", hidden() == [true, true])
         await asked.look()
         check("nor without Automatic", hidden() == [true, true])
-        menu.overviews = [over([])]
         use(menu)
         await asked.look()
         check("it has one once the NAS answers, and the line above it", hidden() == [false, false])
         let left = Task { await asked.look() }
-        menu.down = true
+        menu.has = false
         left.cancel()
         await left.value
         check("a question that was called off changes nothing", hidden() == [false, false])
+        (menu.has, menu.down) = (true, true)
         await asked.look()
-        check("it is gone again when the NAS no longer answers", hidden() == [true, true])
+        check("nor does a NAS that doesn\u{2019}t answer for once", hidden() == [false, false])
+        (menu.has, menu.down) = (false, false)
+        await asked.look()
+        check("it is gone again once the NAS says it has none", hidden() == [true, true])
+        menu.slow = true
+        let older = Task { await asked.look() }
+        await settle(asked) { menu.late != nil }
+        (menu.slow, menu.has) = (false, true)
+        await asked.look()
+        menu.late?.resume(returning: false)
+        await older.value
+        check("an older question that is answered later changes nothing", hidden() == [false, false])
+        menu.has = false
+        await asked.look()
+        (menu.has, menu.asked) = (true, 0)
+        bar.delegate?.menuWillOpen?(bar)
+        await settle(asked) { hidden() == [false, false] }
+        check("opening the menu asks too, whatever page is on screen", menu.asked == 1 && hidden() == [false, false], "\(menu.asked) \(hidden())")
 
         let a = Stub()
         a.overviews = [over([plan, second]), over([second], last: run("done", moved: 1))]
