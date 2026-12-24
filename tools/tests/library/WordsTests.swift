@@ -67,6 +67,17 @@ let testNow = Date(timeIntervalSince1970: epoch("2026-12-23"))
     check("one day for all of them", heading(["2026-12-27", "2026-12-27"], "auto") == "Leaving Sunday")
     check("different days, he is asked, or none", [heading(["2026-12-27", "2026-12-28"], "auto"), heading(["2026-12-27"], "ask"), heading([], "auto")] == ["Leaving", "Leaving", "Leaving"])
 
+    // What can be done about a line of the week's list.
+    func levers(_ state: String, by: String = "ai", stays: Bool = false) -> [Lever] { NasWords.levers(Made.line(1, of: movie, state: state, by: by), stays: stays) }
+    check("listed by the AI: Keep", levers("listed") == [.keep])
+    check("put there by hand: off the list", levers("listed", by: "you") == [.takeOff])
+    check("a question about one that stays", levers("asked") == [.letGo, .keepIt])
+    check("listed, with a copy that stays: his yes to that line", levers("listed", stays: true) == [.letGo, .keepIt])
+    check("put there by hand, with a copy that stays", levers("listed", by: "you", stays: true) == [.letGo, .takeOff])
+    check("agreed, not begun", levers("agreed") == [.stop])
+    check("begun", levers("going").isEmpty && levers("moving").isEmpty)
+    allTexts += Lever.allCases.map(\.title)
+
     // The pictures.
     check("the smallest picture that fills its place", [42, 160, 161, 296, 900].map(Posters.size) == [160, 160, 320, 320, 640])
     let fake = Fake(), posters = Posters { fake }
@@ -99,6 +110,14 @@ let testNow = Date(timeIntervalSince1970: epoch("2026-12-23"))
     fake.weekNow = NasWeek(stage: "auto", leaving: [Made.line(1, of: visiting())], asked: [])
     await model.refresh([.week])
     check("what leaves by itself doesn't need him", model.needsHim == 0)
+
+    fake.trashNow = NasTrash(days: 30, off: "no", items: [])
+    fake.titles = [movie]
+    await model.refresh([.trash, .titles])
+    check("without the Trash no lever lets it go", model.levers(Made.line(3, of: movie, state: "asked", side: "ask")) == [.keepIt])
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    await model.refresh([.trash])
+    check("with it one does, and what stays is known by its folder", model.levers(Made.line(3, of: movie)) == [.letGo, .keepIt])
 
     // One call, and what it touched.
     fake.refuses["goal"] = "a goal is between 50 and 95"
