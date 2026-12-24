@@ -151,13 +151,14 @@ def start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow=No
         threading.Thread(target=search.run, args=(ctx,), name="nfo-check", daemon=True).start()
         threading.Thread(target=check.run, args=(ctx,), name="nfo-links", daemon=True).start()
     if renamer:
-        threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
-        if trash_enabled():
+        if trash_enabled():                             # before the mover goes on: it may not have heard of a yes yet
             from .removals import Removals
             from .trash import Trash
             api.trash = Trash(store, paths, roots, api.library_move, Removals("/jobs", log=log),
                               libraries=api.library_move.items.folders, streaming=api.streaming, log=log,
                               zone=owner_clock()[0].zone, read=ctx.read)
+        threading.Thread(target=api.library_move.run, name="library-move", daemon=True).start()
+        if api.trash:
             threading.Thread(target=api.trash.run, name="trash", daemon=True).start()
     if trash_enabled() and not api.trash:
         log("trash: off: it needs LIBRARY_MOVE=true and Plex")
@@ -316,19 +317,30 @@ def make_keeping(decider, fresh, mover):
     return Keeping(decider.store, decider.clock, fresh, lambda: decider.week, mover, log)
 
 
-def make_choose(decider, nfo, fresh):
-    """The weekly job for the list of what may leave, or None. nfo: the .nfo files' context; fresh: make_fresh's. Nothing here can
-    offload a title: the list says which files each one has, and refuses every yes."""
+def make_choose(decider, nfo, fresh, trash=None):
+    """The weekly job for the list of what may leave, or None. nfo: the .nfo files' context; fresh: make_fresh's. trash: trash.Trash,
+    where a yes takes a title; without it the list says which files each one has, and refuses every yes. The list is there while
+    choosing is off too, for what the owner puts on it himself: then no AI is asked and nothing leaves by itself."""
+    store, clock = decider.store, decider.clock
+    if fresh:
+        from .decider.trashed import IntoTheTrash
+        from .decider.week import OnlyPlans, Week
+        decider.week = Week(store, clock, IntoTheTrash(trash) if trash else OnlyPlans(nfo.paths.to_disk), fresh, decider.stage, log, whole=fresh.whole)
     if decider.limit == "off":
         return None
     if not (fresh and decider.goals):
         log("DECIDER_CHOOSE is on, but it needs the .nfo files, Plex and the volumes; nothing is asked")
         return None
     from .decider.sunday import ChooseJob
-    from .decider.week import OnlyPlans, Week
-    store, clock = decider.store, decider.clock
-    decider.week = Week(store, clock, OnlyPlans(nfo.paths.to_disk), fresh, decider.stage, log, whole=fresh.whole)
     return ChooseJob(store, decider.asker, clock, fresh, decider.goals, decider.week, decider.viewer, decider.ready, log, private=decider.private, days=fresh.days)
+
+
+def start_choose(decider, nfo, fresh, trash):
+    """The weekly job looks after its list too. While choosing is off, the list has a thread of its own."""
+    decider.choose = make_choose(decider, nfo, fresh, trash)
+    if decider.choose or decider.week:
+        name, run = ("choose", decider.choose.run) if decider.choose else ("week", decider.week.run)
+        threading.Thread(target=run, name=name, daemon=True).start()
 
 
 def make_writing(decider):
@@ -481,9 +493,7 @@ def main():
         api.decider.keeping = make_keeping(api.decider, fresh, api.library_move)
         if api.decider.keeping:
             threading.Thread(target=api.decider.keeping.run, name="keeping", daemon=True).start()
-        choose = api.decider.choose = make_choose(api.decider, nfo, fresh)
-        if choose:
-            threading.Thread(target=choose.run, name="choose", daemon=True).start()
+        start_choose(api.decider, nfo, fresh, api.trash)
         if make_writing(api.decider):
             threading.Thread(target=api.decider.writing.run, name="message", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))

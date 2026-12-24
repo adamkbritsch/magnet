@@ -16,7 +16,7 @@ import urllib.request
 from datetime import datetime, timezone
 from unittest import mock
 
-from automatic.__main__ import make_choose, make_decider, make_fresh, make_keeping, make_rows, make_tags, make_writing
+from automatic.__main__ import make_choose, make_decider, make_fresh, make_keeping, make_rows, make_tags, make_writing, start_choose
 from automatic.api import API, make_handler
 from automatic.decider import service
 from automatic.decider.ask import NOTICE, Asker
@@ -25,6 +25,8 @@ from automatic.decider.connect import SHARED, KeyFile, load
 from automatic.decider.goal import Goals
 from automatic.decider.known import Known
 from automatic.decider.service import COMPANY, Conflict, Decider
+from automatic.decider.trashed import IntoTheTrash
+from automatic.decider.week import OnlyPlans
 from automatic.decider.writing import Writing
 from automatic.nfo.doc import Link, MovieDoc, Version
 from automatic.nfo.paths import Paths, Roots
@@ -32,6 +34,7 @@ from automatic.nfo.types import Check
 from automatic.nfo.writer import attention_post
 from automatic.plays import Libraries
 from automatic.store import Store
+from automatic.trash import Trash
 from fake_ai import FakeAI
 from test_decider_known import Catalogue
 
@@ -1043,6 +1046,55 @@ class TheChooseJob(unittest.TestCase):
         with self.assertRaises(Conflict):
             job.week.act({"do": "yes", "id": line["id"], "files": line["files"]})
         self.assertTrue(os.path.exists(self.disk + "/movies-automated/Example Film (2019)/Example Film.mkv"))
+
+    def trash(self):
+        """The Trash itself, with a mover that moves nothing yet."""
+        self.sent = []
+        mover = types.SimpleNamespace(enqueue=lambda path, by, **kw: self.sent.append((path, by)) or {"id": 1}, view=lambda n: {"state": "queued", "note": None})
+        return Trash(self.store, self.nfo.paths, self.nfo.roots, mover, None, libraries=lambda: ["/data/disk1/movies-automated"], streaming=lambda: False,
+                     log=self.lines.append, read=self.nfo.read)
+
+    def test_with_choosing_off_only_the_owners_own_lines_go(self):
+        self.decider.limit = "off"
+        self.store.put("decider.stage", "auto")
+        for trash, state in ((None, "refused"), (self.trash(), "going")):
+            self.assertIsNone(make_choose(self.decider, self.nfo, self.fresh(), trash))
+            week = self.decider.week
+            self.assertEqual((week.view()["stage"], week.view()["leaving"]), ("off", week.rows()))
+            line = week.act({"do": "add", "folder": self.folder})
+            try:
+                week.act({"do": "yes", "id": line["id"], "files": line["files"]})
+            except Conflict as e:
+                self.assertEqual(str(e), "nothing can be offloaded here yet")
+            self.assertEqual(week.rows()[-1]["state"], state)
+        self.assertEqual((self.sent, self.lines), ([(self.folder, "the owner")], [f"trash: {self.folder}: on its way to the Trash, 1 files"]))
+        self.assertEqual((self.decider.status()["choose"]["stage"], self.decider.status()["choose"]["running"]), ("off", False))
+        for asks in (self.decider.choose_now, lambda: self.decider.make_room({"path": "/queue/Disk1"})):
+            with self.assertRaisesRegex(Conflict, "switched off"):
+                asks()
+
+    def test_the_trash_stands_behind_the_list_at_every_limit(self):
+        self.decider.goals = object()
+        for limit in ("off", "paper", "ask", "auto"):
+            self.decider.limit = limit
+            make_choose(self.decider, self.nfo, self.fresh())
+            self.assertIsInstance(self.decider.week.offload, OnlyPlans)
+            make_choose(self.decider, self.nfo, self.fresh(), self.trash())
+            self.assertIsInstance(self.decider.week.offload, IntoTheTrash)
+
+    def test_one_thread_looks_after_the_list(self):
+        started = []
+        thread = lambda target, name, daemon: types.SimpleNamespace(start=lambda: started.append((name, target)))      # noqa: E731
+        self.decider.goals = object()
+        with mock.patch("automatic.__main__.threading.Thread", thread):
+            start_choose(self.decider, self.nfo, self.fresh(), None)
+            self.assertEqual(started, [("choose", self.decider.choose.run)], "which looks after the list too")
+            self.decider.limit = "off"
+            start_choose(self.decider, self.nfo, self.fresh(), None)
+            self.assertEqual((started[1:], self.decider.choose), ([("week", self.decider.week.run)], None))
+            self.decider.week = None
+            start_choose(self.decider, self.nfo, self.fresh(nfo=None), None)
+            self.assertEqual((len(started), self.decider.week), (2, None), "without the .nfo files there is no list")
 
     def test_it_is_off_or_lacks_what_it_needs(self):
         self.assertIsNone(self.choose(), "no volumes")

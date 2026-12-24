@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import date
+from unittest import mock
 
 from automatic.decider.clock import OwnerClock
 from automatic.decider.facts import Facts, NotKnown, Unit
@@ -177,7 +178,8 @@ class Yes(Base):
     def test_his_yes_offloads_right_away_with_those_files(self):
         self.put("Quiet Bay")
         row = self.yes()
-        self.assertEqual(self.offload.asked, [{"folder": row["folder"], "confirm": True, "files": row["files"]}], "no title: this one doesn't stay")
+        self.assertEqual(self.offload.asked, [{"folder": row["folder"], "confirm": True, "files": row["files"], "by": "you", "why": "It is long finished."}],
+                         "no title: this one doesn't stay")
         self.assertEqual(row["state"], "agreed")
 
     def test_paper_only_tries_things_out(self):
@@ -397,6 +399,40 @@ class Yes(Base):
         self.store.play_add(self.now + 1, guid="plex://Quiet Bay")
         self.week.tick()
         self.assertEqual(self.row()["state"], "going")
+
+
+class HandedOver(Base):
+    """An offload that begins at once, as the Trash does."""
+
+    def setUp(self):
+        super().setUp()
+        ask = self.offload.ask
+
+        def at_once(body):
+            got = ask(body)
+            if got["state"] == "waiting":
+                got["state"] = "running"
+            return got
+        self.offload.ask = at_once
+
+    def test_it_has_begun_with_his_yes(self):
+        self.put("Quiet Bay")
+        self.assertEqual(self.yes()["state"], "going")
+        with self.assertRaisesRegex(Conflict, "it has begun"):
+            self.yes()
+        self.assertEqual(len(self.offload.asked), 1)
+
+    def test_one_that_is_no_longer_there_is_not_asked_for_again(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.now += WEEK_S + 60
+        self.week.tick()
+        self.assertEqual(self.row()["state"], "going")
+        self.offload.jobs = {}                          # put back, before this list looked again
+        for _ in range(3):
+            self.now += WEEK_S
+            self.week.tick()
+        self.assertEqual((len(self.offload.asked), self.row()["state"], self.row()["said"]), (1, "off", "it isn't in the Trash any more"))
 
 
 class No(Base):
@@ -777,6 +813,104 @@ class ByItself(Base):
         self.now += EARLY_S + 60
         self.week.tick()
         self.assertEqual((self.row()["state"], self.week.spent()), ("agreed", (0, 0)))
+
+    def test_one_that_leaves_by_itself_is_the_weeks(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.now += WEEK_S + 60
+        self.week.tick()
+        self.assertEqual([(b["by"], b["why"]) for b in self.offload.asked], [("week", "It is long finished.")])
+
+    def test_one_with_files_in_another_folder_waits_for_his_yes(self):
+        self.stage = "auto"
+        for name in ("Quiet Bay", "Old Harbour"):
+            folder = self.titles["plex://" + name].folder
+            self.offload.files[folder] = [{"path": f"{f}/a.mkv", "size": GB} for f in (folder, folder.replace("Disk1", "Disk2"))]
+        self.put("Quiet Bay", "Old Harbour", waits="B")
+        self.now += EARLY_S + 60
+        self.week.tick()
+        self.assertEqual((self.offload.asked, self.states()), ([], {"Quiet Bay": "listed", "Old Harbour": "listed"}))
+        self.assertEqual(self.yes()["state"], "agreed")
+        self.now += WEEK_S
+        self.week.tick()
+        self.assertEqual((len(self.offload.asked), self.row("Old Harbour")["state"], self.row("Old Harbour")["said"]), (1, "off", "nobody answered in time"))
+
+    def test_switched_off_while_plex_is_asked(self):
+        self.stage = "auto"
+        self.put("Quiet Bay")
+        self.now += WEEK_S + 60
+        fresh = self.week.fresh
+
+        def off_meanwhile():
+            self.stage = "off"
+            return fresh()
+        self.week.fresh = off_meanwhile
+        self.week.tick()
+        self.assertEqual((self.offload.asked, self.row()["state"]), ([], "listed"))
+        self.week.tick()
+        self.assertEqual((self.offload.asked, self.row()["state"], self.row()["said"]), ([], "off", "the AI was turned off"))
+
+    def test_with_the_ai_off_only_his_own_lines_are_there(self):
+        self.put("Quiet Bay")
+        self.week.add(self.titles["plex://Old Harbour"].folder)
+        t = self.titles["plex://Example Film"]
+        self.week.ask({"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []})
+        self.stage = "off"
+        view = self.week.view()
+        self.assertEqual((view["stage"], [r["title"] for r in view["leaving"]], view["asked"]), ("off", ["Old Harbour"], []))
+        with self.assertRaisesRegex(Conflict, "nothing leaves"):
+            self.yes()
+        self.looks = 0
+        self.week.tick()
+        self.stage = "auto"
+        self.now += EARLY_S + 60
+        self.week.tick()
+        self.assertEqual(self.states(), {"Quiet Bay": "off", "Old Harbour": "agreed", "Example Film": "off"}, "what the AI had listed is over")
+        self.assertEqual([b["folder"] for b in self.offload.asked], [self.titles["plex://Old Harbour"].folder])
+
+    def test_his_own_line_takes_his_yes_at_every_stage(self):
+        for n, (name, stage) in enumerate({"Quiet Bay": "off", "Old Harbour": "paper", "Example Film": "ask"}.items(), 1):
+            self.stage = stage
+            self.week.add(self.titles["plex://" + name].folder)
+            self.week.tick()
+            self.assertEqual((self.row(name)["state"], len(self.offload.asked)), ("listed", n - 1), "it waits for his yes")
+            self.assertEqual(self.yes(name)["state"], "agreed")
+            self.assertEqual((len(self.offload.asked), self.offload.asked[-1]["by"]), (n, "you"))
+
+    def test_a_restart_with_the_ai_on_paper_keeps_his_yes_to_his_own_line_only(self, stage="paper"):
+        self.put("Quiet Bay")
+        self.week.add(self.titles["plex://Old Harbour"].folder)
+        for name in ("Quiet Bay", "Old Harbour"):
+            self.yes(name)
+        self.offload.jobs, self.offload.asked, self.stage = {}, [], stage      # it had not heard of either
+        self.week = self.make()
+        self.week.tick()
+        self.assertEqual(self.states(), {"Quiet Bay": "off", "Old Harbour": "agreed"})
+        self.assertEqual([b["folder"] for b in self.offload.asked], [self.titles["plex://Old Harbour"].folder])
+
+    def test_a_restart_with_the_ai_off_does_so_too(self):
+        self.test_a_restart_with_the_ai_on_paper_keeps_his_yes_to_his_own_line_only("off")
+
+    def test_with_nothing_on_the_list_plex_is_left_alone(self):
+        self.stage, naps = "off", []
+
+        def nap(s):
+            naps.append(s)
+            self.now += s
+            if len(naps) == 5:
+                raise KeyboardInterrupt
+        self.week.add(self.titles["plex://Old Harbour"].folder)
+        self.looks = 0
+        with self.assertRaises(KeyboardInterrupt):
+            self.week.run(nap)
+        self.assertEqual((self.looks, naps), (0, [60] * 5), "nor for his own line, before a day is over")
+
+    def test_its_thread_outlives_a_bad_minute(self):
+        def nap(s):
+            raise KeyboardInterrupt
+        with mock.patch.object(self.week, "tick", side_effect=OSError("Quiet Bay")), self.assertRaises(KeyboardInterrupt):
+            self.week.run(nap)
+        self.assertEqual(self.said, ["decider: the week's list failed (OSError)"], "without the words, which could hold a title")
 
     def test_with_the_decider_off_a_yes_that_was_given_still_ends(self):
         self.put("Quiet Bay", "Old Harbour")

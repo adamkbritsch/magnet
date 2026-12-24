@@ -62,7 +62,7 @@ class Base(unittest.TestCase):
         for d in ("jobs", "state"):
             os.mkdir(os.path.join(self.tmp, d))
         self.now, self.watching, self.up, self.said = AT, False, True, []
-        self.plex, self.docs = [TV, AUTO, FILMS], {}
+        self.plex, self.docs, self.roots = [TV, AUTO, FILMS], {}, Roots([FILMS], [TV, AUTO])
         self.store = Store(os.path.join(self.tmp, "s.db"))
         self.mover = Mover(self.disk)
         self.remover = rm.Remover(*(os.path.join(self.tmp, d) for d in ("jobs", "state", "queue")),
@@ -80,7 +80,7 @@ class Base(unittest.TestCase):
         """The service as it comes up: only what is written down is known."""
         remove = Removals(os.path.join(self.tmp, "jobs"), clock=lambda: self.now, sleep=self.sleep, log=self.said.append)
         paths = SimpleNamespace(to_disk=self.disk, to_plex=lambda p: p.replace("/queue/", "/media/"))
-        self.trash = Trash(self.store, paths, lambda: Roots([FILMS], [TV, AUTO]), self.mover, remove,
+        self.trash = Trash(self.store, paths, lambda: self.roots, self.mover, remove,
                            libraries=self.libraries, streaming=lambda: self.watching, log=self.said.append,
                            clock=lambda: self.now, zone=ZoneInfo("Pacific/Honolulu"), read=self.read)
 
@@ -157,6 +157,7 @@ class PutIn(Base):
         self.put(f"{SHOW}/Season 01/.DS_Store")
         self.assertEqual(self.yes()[0], 202)
         self.assertEqual((self.item()["state"], self.mover.asked), ("moving", [(SHOW, "trash", None)]))
+        self.assertEqual((self.item()["by"], self.item()["reason"]), ("you", ""))
         self.now += 7200                                # it waited for a stream
         self.mover.ends()
         self.trash.tick()
@@ -164,6 +165,36 @@ class PutIn(Base):
         self.assertEqual((item["state"], item["folder"], item["from"]), ("in", f"{BIN}/Quiet Harbor (2019) #1", SHOW))
         self.assertEqual((item["until"] - item["at"], item["at"]), (DAYS * DAY, self.now))
         self.assertEqual((item["files"], item["bytes"]), (4, 302))
+
+    def test_a_restart_before_the_mover_heard_of_his_yes(self):
+        self.put(f"{AUTO}/Quiet Harbor (2019)/Season 02/a.mkv")
+        with mock.patch.object(self.mover, "enqueue", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.yes()
+        self.assertEqual([i["from"] for i in self.store.get("trash.items")], [SHOW, f"{AUTO}/Quiet Harbor (2019)"], "both are written down first")
+        self.start()
+        self.trash.tick()
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(([i["state"] for i in self.items()], len(self.mover.asked)), (["in", "in"], 2))
+
+    def test_a_restart_while_the_mover_does_not_answer(self):
+        with mock.patch.object(self.mover, "enqueue", side_effect=OSError("no answer")):
+            with self.assertRaises(OSError):
+                self.yes()
+            self.start()
+            with self.assertRaises(OSError):
+                self.trash.tick()
+        self.trash.tick()
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual((self.item()["state"], len(self.mover.asked)), ("in", 1))
+
+    def test_what_the_mover_refuses_at_once_leaves_nothing_behind(self):
+        with mock.patch.object(self.mover, "enqueue", side_effect=Refused("not this one")):
+            self.assertEqual((self.yes(), self.items()), ((409, {"error": "not this one"}), []))
+        self.start()
+        self.trash.tick()
+        self.assertEqual((self.items(), self.mover.asked), ([], []))
 
     def test_without_the_right_yes_it_only_asks_again(self):
         _, plan = self.ask()
@@ -639,7 +670,7 @@ class Told(Base):
         self.put(f"{SHOW}/Season 01/Quiet Harbor - S01E03.mkv")
         self.mover.ends()
         self.trash.tick()
-        self.assertEqual(self.told(), ["Quiet Harbor: Quiet Harbor - S01E03.mkv is not as it was when you put it in the Trash"])
+        self.assertEqual(self.told(), ["Quiet Harbor: Quiet Harbor - S01E03.mkv is not as it was when it left for the Trash"])
 
     def test_one_of_two_copies_that_is_refused(self):
         twin, enqueue = f"{AUTO}/Quiet Harbor (2019)", self.mover.enqueue
