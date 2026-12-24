@@ -277,6 +277,14 @@ class ToTheTrash(Whole):
         self.mover.tick()                                   # there is nothing where the second one was to take it from
         self.assertEqual((self.mover.trashed([self.auto]), self.ask_at(True)), ("", "its move to your own folder is queued"))
 
+    def test_an_old_page_shows_the_folder_it_has_left(self):
+        """It lies in Visiting by now, and its move to the Trash waits there."""
+        self.begin()
+        self.watching = True
+        self.trash()
+        self.home = self.own
+        self.assertRefused("on its way to the Trash")
+
     def test_another_ones_place_in_the_trash_is_no_reason(self):
         """What lay in his own folder under this name is in the Trash. This one is on its way there, and he presses it twice."""
         self.begin("own")

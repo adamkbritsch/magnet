@@ -1828,6 +1828,17 @@ class WhereItIs(Base):
         self.assertEqual(self.move()["state"], "moved")
         self.assertEqual(seen, [self.src] * 3 + [self.dest] * 5)
 
+    def test_another_title_that_comes_where_it_goes_while_it_runs(self):
+        """Nothing was renamed yet, so the other one is not it."""
+        seen, real = [], self.mover._quiet
+
+        def meanwhile(job):
+            self.put(f"TV-Shows/{SHOW}/other.mkv")
+            seen.append(self.of(job["id"])[3])
+            real(job)
+        self.mover._quiet = meanwhile
+        self.assertEqual((self.move()["state"], seen), ("failed", [self.src]))
+
 
 class Upscales(Base):
     """Every upscale stays in the manual folders."""
