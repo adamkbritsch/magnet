@@ -1,10 +1,14 @@
 """Connecting an AI, its test, and what a screen can ask (a made-up AI, the real handler on a free port)."""
+import contextlib
+import http.client
 import http.server
+import io
 import json
 import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import tempfile
 import threading
@@ -496,11 +500,11 @@ class TheKey(Service):
     def send(self, address, key, **headers):
         return self.raw(json.dumps({"address": address, "key": key}).encode(), **headers)[:2]
 
-    def raw(self, body, token="tok", method="PUT", **headers):
+    def raw(self, body, token="tok", method="PUT", path="/v1/decider/key", **headers):
         """(status, answer, everything that came back). The connection stays open, and another request follows on it, as an app sends them."""
         head = {"Host": "127.0.0.1", "Authorization": f"Bearer {token}", "Content-Length": str(len(body)), **{k.replace("_", "-"): v for k, v in headers.items()}}
         with socket.create_connection(self.url.removeprefix("http://").split(":"), timeout=10) as s:
-            s.sendall(f"{method} /v1/decider/key HTTP/1.1\r\n".encode() + b"".join(f"{k}: {v}\r\n".encode() for k, v in head.items() if v is not None) + b"\r\n" + body
+            s.sendall(f"{method} {path} HTTP/1.1\r\n".encode() + b"".join(f"{k}: {v}\r\n".encode() for k, v in head.items() if v is not None) + b"\r\n" + body
                       + b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
             got = b""
             try:
@@ -513,9 +517,13 @@ class TheKey(Service):
         return int(head.split()[1]), json.loads(rest[:size]), got.decode()
 
     def nowhere(self, *answers):
-        with open(os.path.join(self.tmp, "automatic.db"), "rb") as f:
-            kept = f.read()
-        self.assertNotIn(self.KEY.encode(), kept)
+        """In no file of the data folder but its own (what is new in the store is in SQLite's -wal file), and in no answer, log line or event."""
+        for name in os.listdir(self.tmp):
+            if os.path.join(self.tmp, name) != self.path:
+                with open(os.path.join(self.tmp, name), "rb") as f:
+                    self.assertNotIn(b"sk-m", f.read(), name)
+        with contextlib.closing(sqlite3.connect(os.path.join(self.tmp, "automatic.db"))) as db:
+            self.assertNotIn("sk-m", "".join(db.iterdump()))
         self.assertNotIn("sk-", "".join(map(str, answers)) + "".join(self.lines) + json.dumps(self.store.events(500)))
 
     def test_it_is_saved_and_the_status_says_only_that_there_is_one(self):
@@ -565,6 +573,48 @@ class TheKey(Service):
             self.nowhere(got[2])
             self.assertEqual((got[2].count("HTTP/1.1 "), "Connection: close" in got[2]), (1, True))
         self.assertFalse(os.path.exists(self.path))
+
+    def test_a_body_that_is_not_read_whole_closes_the_connection(self):
+        body = b"{}" + json.dumps({"address": "https://ai.example.com", "key": self.KEY}).encode()
+        for status, sent in ((404, {"method": "GET"}), (200, {"method": "GET", "path": "/v1/decider"}), (200, {"path": "/healthz"}), (200, {"path": "/healthz", "Content_Length": None}),
+                             (400, {"Content_Length": None}), (400, {"Content_Length": self.KEY}), (400, {"Content_Length": "-5"}), (400, {"Content_Length": "1_0"}), (400, {"Content_Length": ""}),
+                             (400, {"Content_Length": "20"}), (400, {"Content_Length": "2", "Transfer_Encoding": "chunked"}), (400, {"Content_Length": None, "Transfer_Encoding": "chunked"}),
+                             (404, {"method": "GET", "Content_Length": None, "Transfer_Encoding": "chunked"})):
+            got = self.raw(body, **sent)
+            self.assertEqual((got[0], got[2].count("HTTP/1.1 "), "Connection: close" in got[2]), (status, 1, True), sent)
+            self.nowhere(got[2])
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_what_is_no_request_is_refused_without_its_words(self):
+        """A body that comes after a good request can't be told from the next one."""
+        body = json.dumps({"address": "https://ai.example.com", "key": self.KEY}).encode()
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+            for sent, status in ((b"GET /healthz HTTP/1.1\r\n\r\n" + body, 400), (b"PUT /healthz HTTP/1.1\r\nContent-Length: 0\r\n\r\n" + body, 400), (b"sk-made-up", 400), (b"sk-made-up x", 400),
+                                 (b"GET / sk-made-up", 400), (b"GET / HTTP/9.sk-made-up", 400), (b"GET / HTTP/9.9", 505), (b"sk-made-up / HTTP/1.1\r\n", 501), (b"GET /sk-made-up" + b"x" * 70000, 414),
+                                 (b"GET / HTTP/1.1\r\nX: sk-made-up" + b"x" * 70000, 431)):
+                with socket.create_connection(self.url.removeprefix("http://").split(":"), timeout=10) as s:
+                    s.sendall(sent + b"\r\n")
+                    s.shutdown(socket.SHUT_WR)
+                    got = b""
+                    with contextlib.suppress(OSError):
+                        while some := s.recv(65536):
+                            got += some
+                self.assertTrue(f" {status} ".encode() in got or f"Error code: {status}".encode() in got, (sent[:60], got))
+                self.nowhere(got.decode())
+        self.assertEqual(out.getvalue(), "")
+
+    def test_a_hundred_good_requests_stay_on_one_connection(self):
+        conn = http.client.HTTPConnection(self.url.removeprefix("http://"), timeout=10)
+        self.addCleanup(conn.close)
+        conn.connect()
+        sock, head = conn.sock, {"Authorization": "Bearer tok"}
+        good = json.dumps({"address": "https://ai.example.com", "key": self.KEY})
+        for n in range(100):
+            conn.request(*(("GET", "/v1/decider", None, head), ("PUT", "/v1/decider/key", good, head), ("POST", "/v1/decider/disconnect", None, head), ("PUT", "/v1/decider/key", "[]", head))[n % 4])
+            with conn.getresponse() as resp:
+                resp.read()
+                self.assertEqual((resp.status, resp.getheader("Connection"), conn.sock is sock), (400 if n % 4 == 3 else 200, None, True), n)
 
     def test_only_over_tailscale_or_https(self):
         no = (409, {"error": "The key can only be sent over Tailscale."})
