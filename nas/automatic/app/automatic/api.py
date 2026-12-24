@@ -1290,6 +1290,10 @@ def make_handler(api):
         def _key_may_come(self):
             return over_tailnet(self.headers.get("Host"), self.headers.get("X-Forwarded-Proto"))
 
+        def _status(self, now):
+            """The page of the owner's AI, also as the answer to a change of it. keys: whether a key can come the way this was asked."""
+            return self._json(200, {**now, "keys": self._key_may_come()})
+
         def _json(self, status, obj):
             body = json.dumps(obj, default=str).encode()
             self.send_response(status)
@@ -1428,23 +1432,23 @@ def make_handler(api):
                     if d is None:
                         return self._json(404, {"error": "no such endpoint"})
                     if path == "/v1/decider" and method == "GET":
-                        return self._json(200, {**d.status(), "keys": self._key_may_come()})
+                        return self._status(d.status())
                     if path == "/v1/decider/connection" and method == "PUT":
-                        return self._json(200, d.connect(body))
+                        return self._status(d.connect(body))
                     if path == "/v1/decider/key" and method == "PUT":
                         if not self._key_may_come():
                             return self._json(409, {"error": "The key can only be sent over Tailscale."})
-                        return self._json(200, d.set_key(body))
+                        return self._status(d.set_key(body))
                     if path == "/v1/decider/words" and method in ("GET", "PUT"):
                         return self._json(200, d.words() if method == "GET" else d.set_words(body))
                     if path == "/v1/decider/disconnect" and method == "POST":
-                        return self._json(200, d.disconnect())
+                        return self._status(d.disconnect())
                     if path == "/v1/decider/test" and method == "POST":
                         return self._json(202, d.start_test())
                     if path == "/v1/decider/rows" and method == "POST":
                         return self._json(202, d.order_now())
                     if path == "/v1/decider/stage" and method == "PUT":
-                        return self._json(200, d.set_stage(body))
+                        return self._status(d.set_stage(body))
                     if path == "/v1/decider/choose" and method == "POST":
                         return self._json(202, d.choose_now())
                     if path == "/v1/decider/room" and method == "POST":

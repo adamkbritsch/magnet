@@ -547,7 +547,7 @@ class TheKey(Service):
         self.addCleanup(os.umask, old)
         self.connect()
         status, got = self.send(self.ai.url + "/", self.KEY)
-        self.assertEqual((status, got["connection"]["key"], {**got, "keys": True}), (200, True, self.call("GET", "/v1/decider")[1]))
+        self.assertEqual((status, got["connection"]["key"], got), (200, True, self.call("GET", "/v1/decider")[1]))
         self.assertEqual((self.keys.read(self.ai.url), stat.S_IMODE(os.stat(self.path).st_mode)), (self.KEY, 0o600))
         self.assertTrue(self.run_test()["passed"])
         self.assertEqual({headers["authorization"] for _, headers, _ in self.ai.seen}, {f"Bearer {self.KEY}"})
@@ -647,6 +647,15 @@ class TheKey(Service):
             return self.raw(b"", method="GET", path="/v1/decider", **headers)[1]["keys"]
         self.assertEqual([False, False, True, True], [keys(Host="192.168.1.5:8790"), keys(Host="nas.local:8790"), keys(Host=f"{SHARED[5]}:8790"),
                                                       keys(Host="nas.example.com", X_Forwarded_Proto="https")])
+
+    def test_each_answer_that_is_the_status_says_it_too(self):
+        """An app that takes the answer to a change for the new status must not lose the field for the key."""
+        self.connect()
+        for method, path, body in (("PUT", "connection", {"style": "openai", "address": self.ai.url, "model": "made-up-2", "tokens_month": 0}),
+                                   ("PUT", "key", {"address": self.ai.url, "key": self.KEY}), ("PUT", "stage", {"stage": "off"}), ("POST", "disconnect", {})):
+            status, got = self.call(method, f"/v1/decider/{path}", body)
+            self.assertEqual((status, got), (200, self.call("GET", "/v1/decider")[1]), path)
+            self.assertTrue(got["keys"])
 
     def test_a_file_that_cannot_be_written_is_said(self):
         with mock.patch.object(self.keys, "save", side_effect=OSError("no space")):
