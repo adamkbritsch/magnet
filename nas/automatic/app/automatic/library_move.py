@@ -161,6 +161,7 @@ class LibraryMove:
         self.items = PlexItems(plex)
         self.pictures = Pictures(self.items, sleep)
         self.hold = AutoEmptyHold(plex, holds_dir, HOLDER, clock)
+        self.trash = lambda: None                       # the trash.Trash, which is made after this
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._jobs = list(store.get(JOBS_KEY, []) or [])
 
@@ -332,7 +333,7 @@ class LibraryMove:
                 except Refused as e:
                     no = str(e)
                 with self._lock:
-                    if job["state"] != "queued":    # drop() took it back since tick() chose it
+                    if job["state"] != "queued":    # taken back since tick() chose it, by drop() or call_off()
                         continue
                     if no:
                         self._end(job, "refused", no)
@@ -532,7 +533,7 @@ class LibraryMove:
         return self.visionary.busy(job["src"], self._changed(job))
 
     def _not_yet(self, job):
-        """Why the move waits, or "". Raises Refused."""
+        """Why the move waits, or "". Raises Refused. It holds no lock, for the Trash asks the mover while it has its own."""
         self._still_possible(job)
         try:
             why = self._busy(job)
@@ -541,7 +542,10 @@ class LibraryMove:
             if job["to"] not in WAYS and self._series(job) and not self._sonarr_path(job):
                 raise Refused("Sonarr does not have the folder it would go to")
             self._find(job)
-            return self._upscaler(job)
+            if why := self._upscaler(job):
+                return why
+            trash = self.trash() if job["to"] == "trash" else None
+            return trash.ask_again(job["src"]) if trash else ""     # last, for what it hears may be a minute old
         except Refused:
             raise
         except Exception as e:                      # it waits, and holds up no other move

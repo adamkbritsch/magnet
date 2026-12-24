@@ -633,6 +633,11 @@ class Startup(unittest.TestCase):
         self.assertEqual(trash.remove.folder, "/jobs")
         self.assertEqual(trash.libraries, trash.mover.items.folders)
         self.assertEqual((str(trash.zone), trash.read), ("UTC", ctx.read))
+        self.assertIs(self.api.library_move.trash(), trash, "right before it begins it asks the Trash")
+        self.api.decider = None
+        self.assertIsNone(trash.week(), "and the Trash the week's list, which comes up later")
+        self.api.decider = types.SimpleNamespace(week="the list")
+        self.assertEqual(trash.week(), "the list")
         self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": "true", "TRASH": "true", "OWNER_TZ": "Pacific/Honolulu"}, px)
         self.assertEqual(str(self.api.trash.zone), "Pacific/Honolulu", "its days are the owner's")
 
