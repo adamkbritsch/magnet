@@ -968,8 +968,10 @@ class NfoWriter:
             return                              # a film's sample or extra: not one of its versions
         folder = _base(_dir(path))
         body = row["body"]
-        by_hand = body.get("reason") == queue.MANUAL        # a title done over: its links stay as they are
-        infohash = "" if by_hand else (body.get("infohash") or self._expected(path) or "").lower()
+        by_hand, st = body.get("reason") == queue.MANUAL, os.stat(disk)     # by_hand: a title done over
+        was = next((e for e in _all_entries(o.doc) if (e.file, e.size) == (rel, st.st_size)), None) if by_hand else None
+        # Its links stay as they are. But a copy that has just landed gets its own here: this row stands for its arrival's too.
+        infohash = "" if was else (body.get("infohash") or self._expected(path) or "").lower()
         if infohash:
             # The magnet is recorded now: it must not wait on Plex, and the seedbox copy may go.
             self._original_link(o, infohash, body, None, now)
@@ -998,16 +1000,17 @@ class NfoWriter:
                         o.split = streams.folders       # Plex keeps it elsewhere too (A23's guard)
             else:
                 self.store.event("nfo_no_plex", infohash, path)
-            self._note_name_only(path, o, not plex_used, by_hand)
+            # By hand, that second look comes once too, like an arrival's.
+            self._note_name_only(path, o, not plex_used and not (by_hand and row["hash"].startswith("plex:")), by_hand)
+            if was and not plex_used:
+                return                          # its name alone says less than its entry does
         d = describe(_base(path), folder, streams, "show" if is_show else "movie",
                      release_name=body.get("release") or None)
-        st = os.stat(disk)
         quality = _quality_from(d, plex_used and _used_streams(d), streams)
         made = MadeFrom(release=d.made_from[0], by=d.made_from[1]) if d.made_from else None
         doc = o.doc
-        if by_hand:     # a record named its source, which no description can: without it no link fits, and one is looked for
-            made = next((e.made_from for e in _all_entries(doc) if (e.file, e.size) == (rel, st.st_size)
-                         and e.made_from and e.made_from.release), made)
+        if was and was.made_from and was.made_from.release:
+            made = was.made_from    # a record named its source, which no description can: without it no link fits, and one is looked for
         if is_show:
             entry = Episode(key="", on_nas=True, file=rel, size=st.st_size, mtime=_iso_utc(st.st_mtime),
                             quality=quality, release=d.release_name, made_from=made)
