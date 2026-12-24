@@ -27,21 +27,21 @@ Up to 440 GB may leave this week.
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-2 | A Fox in the Ledger | 1965 | film | comedy, crime | 17 GB | A | 3 years | viewer | 2x | 13 months | 23 | 79 |
-5 | The Brass Meridian | 1968 | film | adventure, history | 29 GB | A | 2 years | viewer | 2x | 15 months | 22 | 81 |
-1 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-13 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-6 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-10 | The Salt Cartographer | 1994 | film | adventure | 31 GB | A | 3 years | viewer | 2x | 16 months | 24 | 80 |
-8 | Emperors of the Delta | 2010 | show | history, drama | 470 GB | A | 14 months | viewer | 3 of 60 | 13 months | 27 | 97 | stopped at 5%, 13 months ago
-12 | Bright Engines | 2018 | film | action, science fiction | 44 GB | A | 2 years | viewer | 2x | 14 months | 25 | 83 |
-4 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-3 | Mister Halloway's Map | 2009 | film | comedy, adventure | 19 GB | A | 4 years | viewer | 2x | 14 months | 25 | 84 |
-7 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-11 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
-9 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
-14 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+2 | A Fox in the Ledger | 1965 | film | comedy, crime | 17 GB | A | 3 years | viewer | 2x | 13 months | 23 |
+5 | The Brass Meridian | 1968 | film | adventure, history | 29 GB | A | 2 years | viewer | 2x | 15 months | 22 |
+1 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 |
+13 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 |
+6 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 |
+10 | The Salt Cartographer | 1994 | film | adventure | 31 GB | A | 3 years | viewer | 2x | 16 months | 24 |
+8 | Emperors of the Delta | 2010 | show | history, drama | 470 GB | A | 14 months | viewer | 3 of 60 | 13 months | 27 | stopped at 5%, 13 months ago
+12 | Bright Engines | 2018 | film | action, science fiction | 44 GB | A | 2 years | viewer | 2x | 14 months | 25 |
+4 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 |
+3 | Mister Halloway's Map | 2009 | film | comedy, adventure | 19 GB | A | 4 years | viewer | 2x | 14 months | 25 |
+7 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 |
+11 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 |
+9 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 |
+14 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 |
 
 # Your form
 
@@ -53,4 +53,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

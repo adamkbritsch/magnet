@@ -237,11 +237,11 @@ class TheCells(unittest.TestCase):
         row = self.cells(film(genres=("science fiction", "fantasy", "drama", "crime"), added=ago(500)))
         self.assertEqual([row[c] for c in columns("May go") if c != "id"],
                          ["Example Film", 2019, "film", "science fiction, fantasy, drama", 30, "A", "16 months", "viewer", "1x", "8 months",
-                          row["keep"], 95, ""])
+                          row["keep"], ""])
 
     def test_a_show(self):
         row = self.cells(show(seen=2, units={"S01": unit(97), "S02": unit(91)}))
-        self.assertEqual([row[c] for c in ("kind", "played", "way back", "note")], ["show", "2 of 8", 91, "stopped at 25%, 8 months ago"])
+        self.assertEqual([row[c] for c in ("kind", "played", "note")], ["show", "2 of 8", "stopped at 25%, 8 months ago"])
         self.assertEqual((again := self.cells(show(seen=8, times=16, last=400)))["played"], "8 of 8, 2x")
         self.assertEqual(again["note"], "", "seen to its end")
 

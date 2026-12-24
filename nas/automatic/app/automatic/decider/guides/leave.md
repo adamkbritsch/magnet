@@ -1,6 +1,6 @@
 # Letting titles go, and keeping them longer
 
-"May go" lists titles that nothing protects. They can come back later, but that takes time. Ask the same question about each one: if the viewer looked for it next month and it was gone, how much would that annoy them?
+"May go" lists titles that nothing protects. What leaves goes to the Trash and is deleted for good 30 days later. Ask the same question about each one: if the viewer looked for it next month and it was gone, how much would that annoy them?
 
 `keep` is Magnet's first answer, from 0 (nobody would notice) to 100 (they would look for it). Start with the lowest. Move a title up or down only because of a fact in its row.
 
@@ -20,7 +20,7 @@ A title can't be in `keep_longer` and in `let_go`. When you hesitate between the
 - The weaker of two that are alike.
 - The bigger one, when two would be missed equally little.
 
-A lower `way back` than the others speaks for keeping a title: it is harder to get again. One big title nobody cares about is a better choice than five small ones they love.
+One big title nobody cares about is a better choice than five small ones they love.
 
 ## How many
 

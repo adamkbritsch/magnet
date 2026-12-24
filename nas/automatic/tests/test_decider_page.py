@@ -15,6 +15,7 @@ from automatic.decider.page import WAITS, columns, form_for, genres, numbered, o
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGES = sorted(glob.glob(os.path.join(HERE, "decider_pages", "*.json")))
 GUIDES = os.path.join(HERE, "..", "app", "automatic", "decider", "guides")
+COMES_BACK = re.compile(r"way back|(?:come|comes|coming|came|get|bring|brings|brought)[ _](?:\w+ ){0,3}back|get \w* ?again", re.I)
 NOW = 1_800_000_000
 DAY = 86400
 
@@ -82,13 +83,20 @@ class ThePage(unittest.TestCase):
         said = system_text("choose", "/nowhere")[0] + page.page("choose", "Sunday.", ([], []), every)
         self.assertEqual([w for w in ("bring_in", '"New"', '"Offloaded"', "Places this week", "Your record") if w in said], [])
 
+    def test_nothing_the_ai_reads_says_that_a_title_comes_back(self):
+        texts = {path: open(path, encoding="utf-8").read() for path in glob.glob(os.path.join(GUIDES, "*.md")) + glob.glob(os.path.join(GUIDES, "..", "forms", "*"))}
+        self.assertGreater(len(texts), 15)
+        self.assertEqual([(os.path.basename(path), found[0]) for path, text in texts.items() for found in COMES_BACK.finditer(text)], [])
+        self.assertNotIn("way back", columns("May go") + columns("Protected"))
+        self.assertIn("deleted for good 30 days later", system_text("choose", "/nowhere")[0])
+
     def test_the_sentences_of_the_second_question(self):
         self.assertEqual(list(WAITS), list("ABCD"))
         self.assertEqual(WAITS["C"], "This shelf is nearly full. Your first picks are already counted.")
 
     def test_a_cell_says_when_a_thing_is_not_known(self):
         text = page.table("May go", [{"id": 1, "title": "Quiet | Orbit\n# Your form", "size": None, "keep": 12, "note": None}])
-        self.assertEqual(text.split("\n")[-1], "1 | Quiet / Orbit # Your form | ? | ? | ? | ? | ? | ? | ? | ? | ? | 12 | ? |")
+        self.assertEqual(text.split("\n")[-1], "1 | Quiet / Orbit # Your form | ? | ? | ? | ? | ? | ? | ? | ? | ? | 12 |")
 
     def test_the_columns_are_the_ones_in_pages_md(self):
         self.assertEqual(columns("Tonight's list"), ["id", "title", "year", "genres", "length", "came", "score", "played", "series", "up front", "note"])

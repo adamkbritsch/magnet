@@ -58,7 +58,7 @@ in this service deletes a title for it.
 2. `DECIDER_CHOOSE=paper`, and deploy. Then `PUT /v1/decider/stage` with `{"stage": "paper"}`.
 
 On Sunday at 04:30 (`OWNER_TZ`) it is asked about the volumes that are over their goal, and `GET /v1/decider/week` has the
-list with every title's files. Titles you are watching, keep, or that have no checked link to get them back never stand on
+list with every title's files. Titles you are watching or keep, and those without a working link, never stand on
 it. A volume over 95% is asked about on any night. `POST /v1/decider/choose` asks now, and `POST /v1/decider/room` with
 `path` asks for one volume.
 

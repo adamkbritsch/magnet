@@ -26,16 +26,16 @@ This shelf is nearly full. Your first picks are already counted.
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-2 | Sister Lightning | 2012 | film | action | 52 GB | C | 10 weeks | you | 0 | never | 30 | 98 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+2 | Sister Lightning | 2012 | film | action | 52 GB | C | 10 weeks | you | 0 | never | 30 |
 
 # Protected
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | rule
-1 | Bridgehead North | 2011 | show | war, history | 118 GB | C | 2 weeks | you | 0 of 10 | never | 29 | 97 | you brought it in 2 weeks ago; without it there isn't enough room
-4 | Three Mules to Carrizo | 1956 | film | western | 22 GB | C | 2 years | viewer | 2x | 14 months | 20 | 82 | the last western here
-5 | The Brass Meridian | 1968 | film | adventure, history | 29 GB | C | 3 years | viewer | 4x | 5 months | 22 | 81 | a comfort title: 4 times
-3 | Crown of Salt | 2000 | film | adventure | 36 GB | C | 3 years | viewer | 1x | 26 months | 14 | 95 | part 2 of 3; the other parts stay
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | rule
+1 | Bridgehead North | 2011 | show | war, history | 118 GB | C | 2 weeks | you | 0 of 10 | never | 29 | you brought it in 2 weeks ago; without it there isn't enough room
+4 | Three Mules to Carrizo | 1956 | film | western | 22 GB | C | 2 years | viewer | 2x | 14 months | 20 | the last western here
+5 | The Brass Meridian | 1968 | film | adventure, history | 29 GB | C | 3 years | viewer | 4x | 5 months | 22 | a comfort title: 4 times
+3 | Crown of Salt | 2000 | film | adventure | 36 GB | C | 3 years | viewer | 1x | 26 months | 14 | part 2 of 3; the other parts stay
 
 # Your form
 
@@ -46,4 +46,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - `let_go` may also hold ids from "Protected": as few as the room needs.
 - Any of them may be empty: [].
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

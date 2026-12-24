@@ -68,7 +68,7 @@ class Plans:
         if body.get("confirm"):
             raise AssertionError("nothing may leave from here")
         folder, no = body["folder"], body["folder"].split("/")[-1] in self.no
-        return {"folder": folder, "title": folder.split("/")[-1], "state": "refused" if no else "plan", "why": ["it has no way back"] if no else [],
+        return {"folder": folder, "title": folder.split("/")[-1], "state": "refused" if no else "plan", "why": ["it has no working link"] if no else [],
                 "files": [{"path": folder + "/a.mkv", "size": self.sizes.get(folder, 30 * GB)}]}
 
 

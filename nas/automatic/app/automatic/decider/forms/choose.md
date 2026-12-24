@@ -10,5 +10,5 @@ Answer with one JSON object in this shape, and nothing around it:
 - `ask_about`: one id from "Staying", or none. The viewer decides.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.
 - Codes for `ask_about`: own_words, long_unplayed, finished, stopped_watching, frees_much.

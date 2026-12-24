@@ -54,7 +54,6 @@
     "played": "0",
     "last played": "never",
     "keep": "7",
-    "way back": "97",
     "note": ""
    },
    {
@@ -70,7 +69,6 @@
     "played": "0",
     "last played": "never",
     "keep": "9",
-    "way back": "96",
     "note": ""
    }
   ],
@@ -240,7 +238,6 @@
          "weaker_of_two",
          "low_keep",
          "out_of_season",
-         "easy_to_get_back",
          "frees_much"
         ]
        }

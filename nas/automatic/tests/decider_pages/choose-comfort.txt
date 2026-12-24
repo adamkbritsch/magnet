@@ -37,17 +37,17 @@ Up to 220 GB may leave this week.
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-10 | Sister Lightning | 2012 | film | action | 52 GB | A | 9 weeks | you | 0 | never | 30 | 98 |
-4 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-6 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-2 | The Velvet Index | 2022 | film | drama | 44 GB | A | 8 weeks | you | 0 | never | 29 | 97 |
-5 | Harrow Street | 1978 | film | crime | 35 GB | A | 11 months | viewer | 1x | 11 months | 25 | 94 | like Cinder Road, also here, keep 63
-1 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-11 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
-9 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-7 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-3 | Outpost Merrin | 2017 | show | science fiction | 110 GB | A | 10 weeks | you | 0 of 20 | never | 33 | 97 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+10 | Sister Lightning | 2012 | film | action | 52 GB | A | 9 weeks | you | 0 | never | 30 |
+4 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 |
+6 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 |
+2 | The Velvet Index | 2022 | film | drama | 44 GB | A | 8 weeks | you | 0 | never | 29 |
+5 | Harrow Street | 1978 | film | crime | 35 GB | A | 11 months | viewer | 1x | 11 months | 25 | like Cinder Road, also here, keep 63
+1 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 |
+11 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 |
+9 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 |
+7 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 |
+3 | Outpost Merrin | 2017 | show | science fiction | 110 GB | A | 10 weeks | you | 0 of 20 | never | 33 |
 
 # Staying
 
@@ -66,5 +66,5 @@ Answer with one JSON object in this shape, and nothing around it:
 - `ask_about`: one id from "Staying", or none. The viewer decides.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.
 - Codes for `ask_about`: own_words, long_unplayed, finished, stopped_watching, frees_much.

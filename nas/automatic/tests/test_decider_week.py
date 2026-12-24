@@ -141,9 +141,9 @@ class Listing(Base):
 
     def test_what_the_offload_refuses_is_said_and_not_listed(self):
         folder = self.titles["plex://Quiet Bay"].folder
-        self.offload.no[folder] = "no link brings back all of it"
+        self.offload.no[folder] = "no working link"
         self.put("Quiet Bay")
-        self.assertEqual((self.row()["state"], self.row()["said"]), ("refused", "no link brings back all of it"))
+        self.assertEqual((self.row()["state"], self.row()["said"]), ("refused", "no working link"))
 
     def test_a_title_that_is_on_the_list_keeps_its_line(self):
         self.put("Quiet Bay")

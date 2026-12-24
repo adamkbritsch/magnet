@@ -37,7 +37,6 @@
     "played": "1x",
     "last played": "6 days",
     "keep": "21",
-    "way back": "96",
     "rule": "the viewer played it 6 days ago"
    },
    {
@@ -53,7 +52,6 @@
     "played": "1x",
     "last played": "8 weeks",
     "keep": "17",
-    "way back": "95",
     "rule": "the viewer played it 8 weeks ago"
    },
    {
@@ -69,7 +67,6 @@
     "played": "1x",
     "last played": "9 weeks",
     "keep": "15",
-    "way back": "95",
     "rule": "the viewer played it 9 weeks ago"
    },
    {
@@ -85,7 +82,6 @@
     "played": "1x",
     "last played": "10 weeks",
     "keep": "24",
-    "way back": "95",
     "rule": "the viewer played it 10 weeks ago; without it there isn't enough room"
    }
   ]
@@ -151,7 +147,6 @@
          "weaker_of_two",
          "low_keep",
          "out_of_season",
-         "easy_to_get_back",
          "frees_much"
         ]
        }

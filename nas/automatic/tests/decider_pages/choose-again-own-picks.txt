@@ -26,11 +26,11 @@ This room is for your own picks. Your first picks are already counted.
 
 # Protected
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | rule
-4 | Quiet Orbit | 2019 | film | science fiction | 28 GB | A | 3 weeks | you | 1x | 6 days | 21 | 96 | the viewer played it 6 days ago
-1 | Vale of Tin | 1997 | film | drama | 14 GB | A | 7 months | viewer | 1x | 8 weeks | 17 | 95 | the viewer played it 8 weeks ago
-3 | Grey Harvest | 2013 | film | drama | 12 GB | A | 6 months | viewer | 1x | 9 weeks | 15 | 95 | the viewer played it 9 weeks ago
-2 | Cinder Road | 2003 | film | crime | 62 GB | A | 11 weeks | you | 1x | 10 weeks | 24 | 95 | the viewer played it 10 weeks ago; without it there isn't enough room
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | rule
+4 | Quiet Orbit | 2019 | film | science fiction | 28 GB | A | 3 weeks | you | 1x | 6 days | 21 | the viewer played it 6 days ago
+1 | Vale of Tin | 1997 | film | drama | 14 GB | A | 7 months | viewer | 1x | 8 weeks | 17 | the viewer played it 8 weeks ago
+3 | Grey Harvest | 2013 | film | drama | 12 GB | A | 6 months | viewer | 1x | 9 weeks | 15 | the viewer played it 9 weeks ago
+2 | Cinder Road | 2003 | film | crime | 62 GB | A | 11 weeks | you | 1x | 10 weeks | 24 | the viewer played it 10 weeks ago; without it there isn't enough room
 
 # Your form
 
@@ -41,4 +41,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - `let_go` may also hold ids from "Protected": as few as the room needs.
 - Any of them may be empty: [].
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

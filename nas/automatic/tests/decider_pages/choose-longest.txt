@@ -28,45 +28,45 @@ Up to 500 GB may leave this week.
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-4 | Pewter Line | 1964 | film | romance | 47 GB | A | 10 months | viewer | 1x | 4 months | 48 | 95 |
-24 | Cobble Line | 1984 | film | romance | 26 GB | A | 10 months | viewer | 1x | 7 months | 40 | 92 |
-5 | Cold Ledger | 2020 | show | crime, drama | 92 GB | C | 7 months | viewer | 2 of 8 | 6 months | 12 | 98 | stopped at 25%, 6 months ago
-30 | Pewter Season | 1967 | film | comedy | 33 GB | A | 9 months | viewer | 1x | 4 months | 53 | 92 |
-15 | Canal House | 2004 | film | comedy | 43 GB | A | 7 months | viewer | 1x | 4 months | 46 | 94 |
-10 | Heron Crossing | 1987 | film | thriller | 17 GB | A | 10 months | viewer | 1x | 7 months | 43 | 92 |
-37 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
-7 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
-18 | Heron House | 1996 | film | history | 33 GB | A | 12 months | viewer | 1x | 8 months | 44 | 93 |
-33 | Tarn Company | 1963 | film | thriller | 22 GB | A | 8 months | viewer | 1x | 6 months | 53 | 90 |
-21 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-16 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-34 | Pewter Papers | 2011 | film | romance | 37 GB | A | 15 months | viewer | 1x | 8 months | 50 | 96 |
-2 | Pewter Hill | 2019 | film | history | 42 GB | A | 10 months | viewer | 1x | 4 months | 40 | 91 |
-8 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-29 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-12 | Tarn Papers | 1967 | film | romance | 45 GB | A | 12 months | viewer | 1x | 6 months | 43 | 95 |
-14 | Ember Winter | 1980 | film | comedy | 27 GB | A | 16 months | viewer | 1x | 9 months | 50 | 97 |
-26 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
-19 | Canal Letters | 1983 | film | history | 18 GB | A | 5 months | viewer | 1x | 4 months | 42 | 91 |
-35 | Heron Hill | 1982 | film | action | 38 GB | A | 11 months | viewer | 1x | 8 months | 39 | 95 |
-6 | Gravel Hill | 1963 | film | drama | 51 GB | A | 12 months | viewer | 1x | 5 months | 42 | 94 |
-32 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-17 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
-38 | Quarry Affair | 1988 | film | history | 51 GB | A | 12 months | viewer | 1x | 6 months | 42 | 90 |
-20 | Beacon Affair | 1990 | film | thriller | 29 GB | A | 11 months | viewer | 1x | 8 months | 51 | 94 |
-23 | Saffron Road | 1975 | film | history | 21 GB | A | 7 months | viewer | 1x | 6 months | 54 | 94 |
-31 | Juniper Garden | 1999 | film | thriller | 17 GB | A | 9 months | viewer | 1x | 4 months | 53 | 91 |
-9 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
-13 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
-27 | Quarry Winter | 1979 | film | thriller | 24 GB | A | 12 months | viewer | 1x | 6 months | 52 | 95 |
-11 | Linden Line | 2009 | film | comedy | 45 GB | A | 13 months | viewer | 1x | 5 months | 49 | 90 |
-25 | Marlow Winter | 2007 | film | comedy | 23 GB | A | 14 months | viewer | 1x | 7 months | 48 | 91 |
-36 | Marlow Papers | 1974 | film | comedy | 28 GB | A | 8 months | viewer | 1x | 4 months | 47 | 93 |
-28 | Beacon Garden | 2002 | film | thriller | 24 GB | A | 6 months | viewer | 1x | 4 months | 44 | 97 |
-1 | Quarry Crossing | 2006 | film | action | 48 GB | A | 17 months | viewer | 1x | 9 months | 47 | 96 |
-3 | Saffron Report | 1970 | film | drama | 53 GB | A | 6 months | viewer | 1x | 4 months | 54 | 92 |
-22 | Gravel Letters | 1976 | film | drama | 42 GB | A | 9 months | viewer | 1x | 5 months | 48 | 93 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+4 | Pewter Line | 1964 | film | romance | 47 GB | A | 10 months | viewer | 1x | 4 months | 48 |
+24 | Cobble Line | 1984 | film | romance | 26 GB | A | 10 months | viewer | 1x | 7 months | 40 |
+5 | Cold Ledger | 2020 | show | crime, drama | 92 GB | C | 7 months | viewer | 2 of 8 | 6 months | 12 | stopped at 25%, 6 months ago
+30 | Pewter Season | 1967 | film | comedy | 33 GB | A | 9 months | viewer | 1x | 4 months | 53 |
+15 | Canal House | 2004 | film | comedy | 43 GB | A | 7 months | viewer | 1x | 4 months | 46 |
+10 | Heron Crossing | 1987 | film | thriller | 17 GB | A | 10 months | viewer | 1x | 7 months | 43 |
+37 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 |
+7 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 |
+18 | Heron House | 1996 | film | history | 33 GB | A | 12 months | viewer | 1x | 8 months | 44 |
+33 | Tarn Company | 1963 | film | thriller | 22 GB | A | 8 months | viewer | 1x | 6 months | 53 |
+21 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 |
+16 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 |
+34 | Pewter Papers | 2011 | film | romance | 37 GB | A | 15 months | viewer | 1x | 8 months | 50 |
+2 | Pewter Hill | 2019 | film | history | 42 GB | A | 10 months | viewer | 1x | 4 months | 40 |
+8 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 |
+29 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 |
+12 | Tarn Papers | 1967 | film | romance | 45 GB | A | 12 months | viewer | 1x | 6 months | 43 |
+14 | Ember Winter | 1980 | film | comedy | 27 GB | A | 16 months | viewer | 1x | 9 months | 50 |
+26 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 |
+19 | Canal Letters | 1983 | film | history | 18 GB | A | 5 months | viewer | 1x | 4 months | 42 |
+35 | Heron Hill | 1982 | film | action | 38 GB | A | 11 months | viewer | 1x | 8 months | 39 |
+6 | Gravel Hill | 1963 | film | drama | 51 GB | A | 12 months | viewer | 1x | 5 months | 42 |
+32 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 |
+17 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 |
+38 | Quarry Affair | 1988 | film | history | 51 GB | A | 12 months | viewer | 1x | 6 months | 42 |
+20 | Beacon Affair | 1990 | film | thriller | 29 GB | A | 11 months | viewer | 1x | 8 months | 51 |
+23 | Saffron Road | 1975 | film | history | 21 GB | A | 7 months | viewer | 1x | 6 months | 54 |
+31 | Juniper Garden | 1999 | film | thriller | 17 GB | A | 9 months | viewer | 1x | 4 months | 53 |
+9 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 |
+13 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 |
+27 | Quarry Winter | 1979 | film | thriller | 24 GB | A | 12 months | viewer | 1x | 6 months | 52 |
+11 | Linden Line | 2009 | film | comedy | 45 GB | A | 13 months | viewer | 1x | 5 months | 49 |
+25 | Marlow Winter | 2007 | film | comedy | 23 GB | A | 14 months | viewer | 1x | 7 months | 48 |
+36 | Marlow Papers | 1974 | film | comedy | 28 GB | A | 8 months | viewer | 1x | 4 months | 47 |
+28 | Beacon Garden | 2002 | film | thriller | 24 GB | A | 6 months | viewer | 1x | 4 months | 44 |
+1 | Quarry Crossing | 2006 | film | action | 48 GB | A | 17 months | viewer | 1x | 9 months | 47 |
+3 | Saffron Report | 1970 | film | drama | 53 GB | A | 6 months | viewer | 1x | 4 months | 54 |
+22 | Gravel Letters | 1976 | film | drama | 42 GB | A | 9 months | viewer | 1x | 5 months | 48 |
 
 # Your form
 
@@ -78,4 +78,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

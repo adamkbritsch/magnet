@@ -192,6 +192,14 @@ class Why(unittest.TestCase):
         self.assertEqual(self.codes(title(units={"S01": unit(), "S02": unit(number=45, covered=False)})), ["no_link"])
         self.assertEqual(self.codes(title(units={"a.mkv": unit(made=True, links=[], covered=False, number=0)})), ["made_here"])
 
+    def test_no_reason_says_that_a_title_comes_back(self):
+        weak = link(*range(1, 9), match="source-unverified")
+        t = title(units={"a.mkv": unit(made=True), "b.mkv": unit(number=None), "c.mkv": unit(number=45, covered=False), "d.mkv": unit(links=[weak])})
+        said = {r.code: r.text for r in why(t, Around(NOW, date(2027, 4, 20)))}
+        self.assertEqual(said, {"made_here": "it was made here, so no other copy is like it", "unchecked": "its links were not checked yet",
+                                "no_link": "no working link", "unverified": "its links are not verified",
+                                "fading": "its links lost more than half of the people who share them"})
+
     def test_links_nobody_could_verify(self):
         weak = link(40, match="source-unverified")
         self.assertEqual(self.codes(title(units={"a.mkv": unit(links=[weak])})), ["unverified"])

@@ -47,7 +47,6 @@
     "played": "0",
     "last played": "never",
     "keep": "30",
-    "way back": "98",
     "note": ""
    },
    {
@@ -63,7 +62,6 @@
     "played": "1x",
     "last played": "7 months",
     "keep": 45,
-    "way back": 91,
     "note": null
    },
    {
@@ -79,7 +77,6 @@
     "played": "1x",
     "last played": "6 months",
     "keep": 55,
-    "way back": 91,
     "note": null
    },
    {
@@ -95,7 +92,6 @@
     "played": "0",
     "last played": "never",
     "keep": "29",
-    "way back": "97",
     "note": ""
    },
    {
@@ -111,7 +107,6 @@
     "played": "1x",
     "last played": "11 months",
     "keep": "25",
-    "way back": "94",
     "note": "like Cinder Road, also here, keep 63"
    },
    {
@@ -127,7 +122,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 53,
-    "way back": 96,
     "note": null
    },
    {
@@ -143,7 +137,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 49,
-    "way back": 90,
     "note": null
    },
    {
@@ -159,7 +152,6 @@
     "played": "1x",
     "last played": "5 months",
     "keep": 49,
-    "way back": 91,
     "note": null
    },
    {
@@ -175,7 +167,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 50,
-    "way back": 90,
     "note": null
    },
    {
@@ -191,7 +182,6 @@
     "played": "0 of 20",
     "last played": "never",
     "keep": "33",
-    "way back": "97",
     "note": ""
    }
   ],
@@ -366,7 +356,6 @@
          "weaker_of_two",
          "low_keep",
          "out_of_season",
-         "easy_to_get_back",
          "frees_much"
         ]
        }

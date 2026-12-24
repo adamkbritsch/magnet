@@ -26,15 +26,15 @@ This room is for new episodes of shows that are here. Your first picks are alrea
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-2 | Harrow Street | 1978 | film | crime | 35 GB | A | 11 months | viewer | 1x | 11 months | 44 | 94 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+2 | Harrow Street | 1978 | film | crime | 35 GB | A | 11 months | viewer | 1x | 11 months | 44 |
 
 # Protected
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | rule
-4 | Low Harbour Radio | 2019 | show | comedy | 60 GB | A | 2 months | viewer | 0 of 20 | never | 40 | 96 | the viewer added it 2 months ago and hasn't seen it yet
-1 | Moss and Iron | 2008 | film | drama, history | 47 GB | A | 12 days | viewer | 0 | never | 21 | 90 | the viewer added it 12 days ago
-3 | Cinder Road | 2003 | film | crime | 41 GB | A | 8 weeks | you | 1x | 7 weeks | 24 | 95 | the viewer played it 7 weeks ago
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | rule
+4 | Low Harbour Radio | 2019 | show | comedy | 60 GB | A | 2 months | viewer | 0 of 20 | never | 40 | the viewer added it 2 months ago and hasn't seen it yet
+1 | Moss and Iron | 2008 | film | drama, history | 47 GB | A | 12 days | viewer | 0 | never | 21 | the viewer added it 12 days ago
+3 | Cinder Road | 2003 | film | crime | 41 GB | A | 8 weeks | you | 1x | 7 weeks | 24 | the viewer played it 7 weeks ago
 
 # Your form
 
@@ -45,4 +45,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - `let_go` may also hold ids from "Protected": as few as the room needs.
 - Any of them may be empty: [].
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

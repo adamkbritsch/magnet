@@ -37,7 +37,6 @@
     "played": "0",
     "last played": "never",
     "keep": "30",
-    "way back": "98",
     "note": ""
    }
   ],
@@ -55,7 +54,6 @@
     "played": "0 of 10",
     "last played": "never",
     "keep": "29",
-    "way back": "97",
     "rule": "you brought it in 2 weeks ago; without it there isn't enough room"
    },
    {
@@ -71,7 +69,6 @@
     "played": "2x",
     "last played": "14 months",
     "keep": "20",
-    "way back": "82",
     "rule": "the last western here"
    },
    {
@@ -87,7 +84,6 @@
     "played": "4x",
     "last played": "5 months",
     "keep": "22",
-    "way back": "81",
     "rule": "a comfort title: 4 times"
    },
    {
@@ -103,7 +99,6 @@
     "played": "1x",
     "last played": "26 months",
     "keep": "14",
-    "way back": "95",
     "rule": "part 2 of 3; the other parts stay"
    }
   ]
@@ -171,7 +166,6 @@
          "weaker_of_two",
          "low_keep",
          "out_of_season",
-         "easy_to_get_back",
          "frees_much"
         ]
        }

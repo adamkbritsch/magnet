@@ -58,8 +58,8 @@ and 6 decades), then at most 40 titles: title, year, kind, genres, played. No id
 It asks only what may leave the viewer's library. Nothing on it names a title that could come, and no answer can.
 - `# Room`: shelf, full, goal, free for arrivals, must leave. Under it one line made by the service: "Up to 500 GB may leave this
   week."
-- `# May go`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, keep, way back, note.
-- `# Protected`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, keep, way back, rule.
+- `# May go`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, keep, note.
+- `# Protected`: id, title, year, kind, genres, size, shelf, here, put here by, played, last played, keep, rule.
   Only on the second question (see below).
 - `# Staying`: id, title, year, kind, genres, size, shelf, here, stays because, played, last played, keep, note. Only the
   titles the viewer may be asked about this week, and only while a shelf needs room.
@@ -70,7 +70,7 @@ What the columns hold:
 - `played`: a film's finished plays ("2x", or "0"). A show's episodes: "34 of 62", and when they were played again
   "62 of 62, 3x" (plays divided by episodes).
 - `length`: "101 min", or for a show "3 seasons, 45 min".
-- `keep`: the keep score (master plan L3, section 2). `way back`: the big number.
+- `keep`: the keep score (master plan L3, section 2).
 - `stays because`: "watching it" or "kept".
 - `rule`: the words of the rule from the table below. Two rules are joined with "; ", and a note that says something else
   comes last.
@@ -96,7 +96,7 @@ A = the viewer asked for it, by hand or in their own words. B = new episodes of 
 
 | Code | It speaks for a title that would leave | Its words (`rule`) | Gives way to |
 |---|---|---|---|
-| `month` | The viewer added it to Visiting, or brought it back, at most 30 days ago | the viewer added it 12 days ago | A, B |
+| `month` | The viewer added it to Visiting at most 30 days ago | the viewer added it 12 days ago | A, B |
 | `others_90` | Someone else in the house played it in the last 90 days | someone else in the house played it lately | A, B |
 | `set` | Its set stays: other parts of it are here and may not go | part 2 of 3; the other parts stay | A, B, C |
 | `comfort` | Played 3 times or more, the last time within a year | a comfort title: 4 times | A, B, C |
@@ -110,7 +110,7 @@ A = the viewer asked for it, by hand or in their own words. B = new episodes of 
 | `played_90` | The viewer played it in the last 90 days | the viewer played it 5 weeks ago | A, B, C, D |
 
 What never gives way isn't in the table, and such a title is on no list: it stays (in the viewer's own folders, or tagged because
-they are watching it), somebody is watching it now, its way back isn't sure (no link, unchecked, unverified, fading, made here),
+they are watching it), somebody is watching it now, its links aren't sure (none that works, unchecked, unverified, fading), it was made here,
 Visionary works on it, or its facts can't be read.
 
 - **The first question** has only titles without a rule in "May go".
