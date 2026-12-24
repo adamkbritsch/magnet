@@ -27,8 +27,8 @@ extension FakeRelay {
 
 /// The categories the made-up folders are in, and where three of the torrents' copies stand.
 @MainActor func stockCategories() {
-    let films = FileTags.Category(name: "Movies", kind: "movies", folders: ["/queue/Media/Movies", "/queue/Second/Movies"], removeAfter: false, label: "Movies - Staying")
-    let shows = FileTags.Category(name: "TV", kind: "tv", folders: ["/queue/Media/TV-Shows", "/queue/Second/TV-Shows"], removeAfter: false, label: "TV - Staying")
+    let films = FileTags.Category(name: "Movies", kind: "movies", folders: ["/queue/Media/Movies", "/queue/Second/Movies"], removeAfter: false, label: "Movies\u{00A0}- Staying")
+    let shows = FileTags.Category(name: "TV", kind: "tv", folders: ["/queue/Media/TV-Shows", "/queue/Second/TV-Shows"], removeAfter: false, label: "TV\u{00A0}- Staying")
     let clips = FileTags.Category(name: "Videos", kind: "custom", folders: ["/queue/Media/Archive"], removeAfter: false)
     FileTags.shared.setLibrary(.init(categories: [films, shows, clips], shows: [], automatic: "TV", free: [:], copies: [
         "a": .init(status: "copying", why: nil), "b": .init(status: "done", why: nil), "c": .init(status: "failed", why: "the seedbox closed the connection")]))

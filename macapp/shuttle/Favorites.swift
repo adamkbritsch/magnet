@@ -149,149 +149,84 @@ final class FavoritesStore: ObservableObject {
         contains(entry.path) ? remove(entry.path) : add(entry)
     }
 
-    var statusText: String {
-        if items.isEmpty { return "No favorites on \(scopeLabel) yet." }
-        return "\(items.count) favorite\(items.count == 1 ? "" : "s") on \(scopeLabel)."
-    }
+    var statusText: String { items.isEmpty ? "" : FilesWords.count(items.count, "favorite") }
 }
 
-
-/// One location, as a row.
-///
-/// Extracted from `SearchResultsList` so a favorite and a search hit are the same
-/// two lines in the same geometry — they answer the same question ("where is
-/// this?") and reading differently would imply they were different kinds of thing.
-struct LocationRow: View {
-    let entry: Entry
-    /// Favorites carry no size, deliberately; see `Favorite.entry`.
-    var showSize = true
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: entry.symbol)
-                .font(.system(size: 11.5))
-                .foregroundStyle(entry.isDir ? ShuttleTheme.folderGold : ShuttleTheme.fileGrey)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.name)
-                    .font(.system(size: 12.5, weight: .medium))
-                    // Middle, because the tail of a release name carries the codec
-                    // and group — the part you are scanning for.
-                    .lineLimit(1).truncationMode(.middle)
-                Text(Self.parentPath(entry))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    // Head, because the tail identifies the folder and the
-                    // /queue/<volume> prefix is the disposable part.
-                    .lineLimit(1).truncationMode(.head)
-            }
-            Spacer(minLength: 6)
-            if showSize {
-                Text(entry.sizeLabel)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 1)
-    }
-
-    static func parentPath(_ entry: Entry) -> String {
-        let p = (entry.path as NSString).deletingLastPathComponent
-        return p.isEmpty ? "/" : p
-    }
-}
-
-
-/// The saved list. A plain `List`, not `FileTable`, for the same reason
-/// `SearchResultsList` is: these rows come from all over the tree, so every one of
-/// the five things FileTable derives from `browse.path` would be describing the
-/// wrong folder — including the delete gate.
-struct FavoritesList: View {
-    let items: [Favorite]
-    let onPick: (Favorite) -> Void
-    let onRemove: (Favorite) -> Void
+/// Things from all over a place: each with the folder it is in, and a click goes there. Search and the favorites
+/// show the same rows, because they answer the same question.
+struct LocationList: View {
+    let entries: [Entry]
+    let root: String
+    let left: Bool
+    /// Favorites are kept without one.
+    var sizes = true
+    let onPick: (Entry) -> Void
+    var onRemove: ((Entry) -> Void)?
+    @State private var hovered: String?
 
     var body: some View {
-        List(items) { fav in
-            LocationRow(entry: fav.entry, showSize: false)
-                .contentShape(Rectangle())
-                // Single click, matching the tree and the search results: the list
-                // is navigation-only, so select-then-open would be ceremony over a
-                // choice that carries no other meaning.
-                .onTapGesture { onPick(fav) }
-                .contextMenu {
-                    Button("Go to Enclosing Folder") { onPick(fav) }
-                    Button("Copy Path") {
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.setString(fav.path, forType: .string)
-                    }
-                    Divider()
-                    Button("Remove from Favorites", role: .destructive) { onRemove(fav) }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(entries) { entry in
+                    row(entry)
+                    Rule(color: Ink.soft)
                 }
-                .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+            }
+            .padding(FilesLayout.insets(left: left))
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(ShuttleTheme.listFill)
     }
+
+    private func row(_ entry: Entry) -> some View {
+        let folder = FilesWords.place((entry.path as NSString).deletingLastPathComponent, root: root)
+        return Button { onPick(entry) } label: {
+            HStack(spacing: FileColumns.gap) {
+                NameCell(entry).foregroundStyle(hovered == entry.id ? Theme.orange : Color.primary)
+                Text(folder).lineLimit(1)
+                    // The folder it is in is the last part, so the beginning gives way.
+                    .truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
+                if sizes { Text(entry.sizeLabel).monospacedDigit().lineLimit(1).frame(width: FileColumns.ideal["Size"], alignment: .trailing) }
+            }
+            .font(.system(size: 11.5)).foregroundStyle(Ink.dim)
+            .frame(height: FileColumns.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 ? entry.id : hovered == entry.id ? nil : hovered }
+        .help(entry.name + "\nin " + folder)
+        .contextMenu {
+            Button("Go to Enclosing Folder") { onPick(entry) }
+            Button("Copy Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.path, forType: .string)
+            }
+            if let onRemove {
+                Divider()
+                Button("Remove from Favorites", role: .destructive) { onRemove(entry) }
+            }
+        }
+    }
 }
 
-
-/// The favorites half of the pane, including its empty state.
-///
-/// Observes the store directly for the same reason `SearchPane` does: SwiftUI
-/// treats an unchanged class reference as unchanged, so a parent holding this as a
-/// plain property would never re-render when only the contents changed.
+/// Observes the store itself, for the same reason `SearchPane` does.
 struct FavoritesPane: View {
     @ObservedObject var favorites: FavoritesStore
+    let left: Bool
     let onPick: (Favorite) -> Void
 
     var body: some View {
         if favorites.items.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "star")
-                    .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(Color.secondary.opacity(0.7))
-                // maxWidth is load-bearing, not styling. `fixedSize(vertical:)`
-                // means "give me my ideal height at whatever width I am offered",
-                // and during sizing a container can offer a very narrow width --
-                // at which point a long string wraps to dozens of lines, reports a
-                // huge ideal height, and that height propagates up as a MINIMUM.
-                // This pane lives in an NSSplitView inside a window with
-                // fullSizeContentView, so that minimum grew the window past the
-                // screen and pushed it off the bottom. Bounding the width bounds
-                // the wrap, and therefore the height.
-                Text("No favorites yet. Right-click a folder and choose "
-                     + "Add to Favorites, or press ⌘D.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 260)
-                    .padding(.horizontal, 18)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PaneNote("No favorites yet.", "Right-click a folder and choose Add to Favorites, or press \u{2318}D.")
         } else {
-            FavoritesList(items: favorites.sorted,
-                          onPick: onPick,
-                          onRemove: { favorites.remove($0.path) })
+            LocationList(entries: favorites.sorted.map(\.entry), root: PaneHead.top(of: favorites.backend), left: left, sizes: false,
+                         onPick: { e in if let f = favorites.items.first(where: { $0.path == e.path }) { onPick(f) } },
+                         onRemove: { favorites.remove($0.path) })
         }
     }
 }
 
-
-/// Same geometry and voice as `ListStatusLine` and `SearchStatusLine`.
 struct FavoritesStatusLine: View {
     @ObservedObject var favorites: FavoritesStore
-
-    var body: some View {
-        HStack {
-            Text(favorites.statusText)
-                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-        }
-        .padding(.horizontal, 10)
-        .frame(height: ShuttleTheme.statusLineHeight)
-    }
+    let left: Bool
+    var body: some View { PaneFooter(text: favorites.statusText, left: left) }
 }

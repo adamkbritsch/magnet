@@ -115,138 +115,48 @@ final class SearchStore: ObservableObject {
         generation &+= 1        // abandon anything in flight
     }
 
-    /// What the status line says. Mirrors `ListStatusLine`'s voice: state the
-    /// limit rather than quietly implying the first page is everything.
+    /// What the line under the results says.
     var statusText: String {
-        if running { return "Searching \(scopeLabel)…" }
+        if running { return "Searching \(scopeLabel)\u{2026}" }
         if let error { return error }
-        guard ran else { return "" }
-        if timedOut {
-            return "Search timed out — \(total.formatted()) matches found so far"
-        }
-        if total == 0 { return "No matches." }
-        if truncated {
-            return "\(total.formatted()) matches (showing first \(results.count))"
-        }
-        return "\(total.formatted()) match\(total == 1 ? "" : "es")."
+        return ran ? FilesWords.found(total, shown: results.count, cutShort: timedOut) : ""
     }
 }
 
-/// The results list. A plain `List`, not `FileTable`.
+/// The results, or what there is instead of them.
 ///
-/// `FileTable` derives five separate things from `browse.path` — the synthesised
-/// `..` row, the New Folder/Rename/Delete gate, the background menu, the empty
-/// state, and selection resolution. Results come from all over the tree, so every
-/// one of those would be describing the wrong folder. The gate is the dangerous
-/// one: it would enable Delete on a result using the depth of whatever folder the
-/// pane happened to be showing.
-struct SearchResultsList: View {
-    let results: [Entry]
-    let onPick: (Entry) -> Void
-
-    var body: some View {
-        List(results) { entry in
-            row(entry)
-                .contentShape(Rectangle())
-                // Single click picks, matching the tree's single-click navigation.
-                // The list is find-only, so a select-then-open dance would be
-                // ceremony over a choice that carries no other meaning.
-                .onTapGesture { onPick(entry) }
-                .contextMenu {
-                    Button("Go to Enclosing Folder") { onPick(entry) }
-                    Button("Copy Path") {
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.setString(entry.path, forType: .string)
-                    }
-                }
-                .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(ShuttleTheme.listFill)
-    }
-
-    /// Shared with the favorites list, so a search hit and a saved location are
-    /// the same two lines in the same geometry.
-    private func row(_ entry: Entry) -> some View { LocationRow(entry: entry) }
-}
-
-/// The status line while searching. Same geometry and voice as `ListStatusLine`,
-/// which describes one folder and cannot describe a whole-tree result set.
+/// Not `FileTable`: that derives five separate things from `browse.path` — the synthesised `..` row, the New
+/// Folder/Rename/Delete gate, the background menu, the empty state, and selection resolution. Results come from all
+/// over the tree, so every one of those would be describing the wrong folder. The gate is the dangerous one: it
+/// would enable Delete on a result using the depth of whatever folder the pane happened to be showing.
 ///
-/// Takes the store, not a String: SwiftUI treats an unchanged class REFERENCE as
-/// "nothing changed", so a parent holding the store as a plain property never
-/// re-renders when only its contents change. Anything that must track the search
-/// has to observe it directly.
-struct SearchStatusLine: View {
-    @ObservedObject var search: SearchStore
-
-    var body: some View {
-        HStack {
-            Text(search.statusText)
-                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-        }
-        .padding(.horizontal, 10)
-        .frame(height: ShuttleTheme.statusLineHeight)
-    }
-}
-
-/// The whole search half of the pane: every empty state plus the results.
-///
-/// Observes the store for the same reason as above — this is what makes results
-/// appear when they arrive, and the spinner stop when they do.
+/// Takes the store, not its values: SwiftUI treats an unchanged class REFERENCE as "nothing changed", so a parent
+/// holding the store as a plain property never re-renders when only its contents change.
 struct SearchPane: View {
     @ObservedObject var search: SearchStore
+    let left: Bool
     let onPick: (Entry) -> Void
 
     var body: some View {
         if search.running && search.results.isEmpty {
-            VStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Searching \(search.scopeLabel)…")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PaneNote("Searching \(search.scopeLabel)\u{2026}")
         } else if !search.canRun {
-            centered("Type at least \(SearchStore.minQuery) characters, then press Return",
-                     symbol: "magnifyingglass")
+            PaneNote("Type at least \(SearchStore.minQuery) characters, then press Return.")
         } else if search.results.isEmpty, let error = search.error {
-            centered(error, symbol: "exclamationmark.triangle", tint: .orange)
+            PaneNote(error, needsOwner: true)
         } else if search.results.isEmpty, search.ran {
-            centered(search.timedOut
-                     ? "The search timed out before it finished. Press Return to try again — the second one is usually faster."
-                     : "No matches for “\(search.trimmed)”",
-                     symbol: "magnifyingglass")
+            search.timedOut ? PaneNote("The search took too long.", "Press Return to try again: the second one is usually faster.")
+                : PaneNote("Nothing has \u{201C}\(search.trimmed)\u{201D} in its name.")
         } else if search.results.isEmpty {
-            centered("Press Return to search \(search.scopeLabel)",
-                     symbol: "magnifyingglass")
+            PaneNote("Press Return to search \(search.scopeLabel).")
         } else {
-            SearchResultsList(results: search.results, onPick: onPick)
+            LocationList(entries: search.results, root: PaneHead.top(of: search.backend), left: left, onPick: onPick)
         }
     }
+}
 
-    private func centered(_ text: String, symbol: String,
-                          tint: Color = .secondary) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(tint == .orange
-                                 ? Theme.orange : Color.secondary.opacity(0.7))
-            Text(text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(4)
-                // See the note in FavoritesPane: unbounded `fixedSize` text inside
-                // a split pane can report an enormous ideal height and grow the
-                // window. These strings are short enough that it never showed, which
-                // is luck rather than safety.
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 260)
-                .padding(.horizontal, 18)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
+struct SearchStatusLine: View {
+    @ObservedObject var search: SearchStore
+    let left: Bool
+    var body: some View { PaneFooter(text: search.statusText, left: left) }
 }

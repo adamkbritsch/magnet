@@ -6,6 +6,8 @@ struct BrowsePane: View {
     @ObservedObject var browse: BrowseStore
     let left: Bool
     var connected: Bool = true
+    /// How far each running transfer is, by what it copies.
+    var copying: [String: Int] = [:]
     var onAddToQueue: ([Entry]) -> Void = { _ in }
     var destinationName: String = ""
     var onRename: (Entry) -> Void = { _ in }
@@ -49,13 +51,12 @@ struct BrowsePane: View {
                 Rule()
             }
             content
-            Divider().overlay(ShuttleTheme.hairline)
             if let search, searchActive {
-                SearchStatusLine(search: search)
+                SearchStatusLine(search: search, left: left)
             } else if let favorites, favoritesActive {
-                FavoritesStatusLine(favorites: favorites)
+                FavoritesStatusLine(favorites: favorites, left: left)
             } else {
-                ListStatusLine(browse: browse, connected: connected)
+                ListStatusLine(browse: browse, connected: connected, left: left)
             }
         }
         .background(Theme.surface)
@@ -64,14 +65,18 @@ struct BrowsePane: View {
     @ViewBuilder
     private var content: some View {
         if let search, searchActive {
-            SearchPane(search: search, onPick: onPickResult)
+            SearchPane(search: search, left: left, onPick: onPickResult)
         } else if let favorites, favoritesActive {
-            FavoritesPane(favorites: favorites, onPick: onPickFavorite)
+            FavoritesPane(favorites: favorites, left: left, onPick: onPickFavorite)
         } else if let error = browse.error, browse.entries.isEmpty {
-            failure(error)
+            // A failed listing must offer a way out.
+            PaneNote(error, needsOwner: true, actions: [("Try Again", { Task { await browse.reload() } })]
+                + (browse.canGoUp ? [("Enclosing Folder", { Task { await browse.goUp() } })] : []))
         } else {
             ZStack(alignment: .top) {
                 FileTable(browse: browse,
+                          left: left,
+                          copying: copying,
                           paneKey: browse.mode == .seedbox ? "source" : "dest",
                           onAddToQueue: onAddToQueue,
                           destinationName: destinationName,
@@ -93,50 +98,12 @@ struct BrowsePane: View {
                           onDropPaths: onDropPaths)
                 if browse.loading && browse.entries.isEmpty {
                     ProgressView().controlSize(.small)
-                        .frame(maxWidth: .infinity).padding(.top, 24)
+                        .frame(maxWidth: .infinity).padding(.top, FileColumns.head + 24)
                 }
             }
         }
     }
 
-    /// A failed listing must offer a way out. Without this the pane was a dead end:
-    /// the only recovery was the menu bar or relaunching.
-    private func failure(_ text: String) -> some View {
-        VStack(spacing: 9) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(Theme.orange)
-            Text(text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 18)
-            HStack(spacing: 8) {
-                Button("Try Again") { Task { await browse.reload() } }
-                if browse.canGoUp {
-                    Button("Go Up") { Task { await browse.goUp() } }
-                }
-            }
-            .controlSize(.small)
-            .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func centered(_ text: String, symbol: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text(text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 18)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
 }
 
 /// The destination pane's footer: what will happen, and the button that does it.

@@ -27,7 +27,14 @@ NSApplication.shared.setActivationPolicy(.prohibited)
 
 MainActor.assumeIsolated {
     draw("files")
-    draw("files-narrow", width: 700, height: 640)
+    draw("files-narrow", width: 700, height: 640) { $0.stores.seedbox.selection = ["/seedbox/downloads/Movies/Placeholder.2023.1080p.WEB-DL.H264.mkv"] }
     draw("files-trees") { toggle($0, 2, FilesLayout.tree); toggle($0, 3, FilesLayout.tree); $0.stores.dest.filter = "example" }
-    draw("files-search", right: "/queue") { $0.stores.search.active = true; $0.stores.sourceFavorites.active = true }
+    draw("files-search") { s in
+        s.stores.sourceFavorites.add(Entry(name: "Example.Movie.2018.2160p.WEB-DL.DV.H265", path: "/seedbox/downloads/Movies/Example.Movie.2018.2160p.WEB-DL.DV.H265", isDir: true, size: nil, mtime: nil))
+        s.stores.sourceFavorites.add(Entry(name: "Audiobooks", path: "/seedbox/downloads/Audiobooks", isDir: true, size: nil, mtime: nil))
+        s.stores.sourceFavorites.active = true
+        (s.stores.search.active, s.stores.search.query) = (true, "example")
+        wait { await s.stores.search.run() }
+    }
+    draw("files-empty", right: "/queue/Media/Odd") { $0.stores.seedbox.filter = "nothing" }
 }

@@ -83,6 +83,12 @@ enum FilesWords {
         return "The first \(shown.formatted(english)) of \(total.formatted(english))"
     }
 
+    /// What a search found. `cutShort`: it stopped before it had been everywhere.
+    static func found(_ total: Int, shown: Int, cutShort: Bool = false) -> String {
+        if cutShort { return "\(total) found before it took too long" }
+        return total == 0 ? "Nothing found" : total > shown ? cut(shown: shown, of: total) : "\(total) found"
+    }
+
     static func chosen(_ items: [Entry]) -> String { "\(items.count) selected" + (sum(items).map { ", " + size($0) } ?? "") }
 
     /// What they take together; nil when one is a folder, whose size a list doesn't tell.

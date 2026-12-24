@@ -641,9 +641,9 @@ final class BrowseStore: ObservableObject {
     var selectedEntries: [Entry] { visibleEntries.filter { selection.contains($0.path) } }
 
     // Status-line inputs. Client-side, which is what FileZilla does too.
-    var dirCount: Int { entries.filter(\.isDir).count }
-    var fileCount: Int { entries.filter { !$0.isDir }.count }
-    var byteTotal: Int64 { entries.reduce(0) { $0 + ($1.isDir ? 0 : ($1.size ?? 0)) } }
+    var dirCount: Int { visibleEntries.filter(\.isDir).count }
+    var fileCount: Int { visibleEntries.filter { !$0.isDir }.count }
+    var byteTotal: Int64 { visibleEntries.reduce(0) { $0 + ($1.isDir ? 0 : ($1.size ?? 0)) } }
 
     /// Bumped by every reload, so an answer that arrives after a newer request
     /// started can be dropped instead of published.

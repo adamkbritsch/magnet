@@ -58,6 +58,9 @@ struct NaturalName: Comparable {
 /// directories pinned above files and a ".." row pinned above everything.
 struct FileTable: View {
     @ObservedObject var browse: BrowseStore
+    let left: Bool
+    /// How far each running transfer is, by what it copies.
+    var copying: [String: Int] = [:]
     /// Distinguishes the two panes' persisted column layouts.
     let paneKey: String
     /// Source pane only: queue these for transfer. Empty on the destination side.
@@ -100,6 +103,7 @@ struct FileTable: View {
     @State private var dropTargeted = false
     @State private var customization = TableColumnCustomization<Entry>()
     @State private var loadedCustomization = false
+    @State private var narrow = false
     @ObservedObject private var tags = FileTags.shared
 
     private var defaultsKey: String { "shuttle.table.columns.\(paneKey)" }
@@ -140,54 +144,35 @@ struct FileTable: View {
     var body: some View {
         VStack(spacing: 0) {
             Table(of: Entry.self, selection: $browse.selection,
-                  sortOrder: $sortOrder, columnCustomization: $customization) {
-                TableColumn("Filename", sortUsing: KeyPathComparator(\Entry.sortName)) { e in
-                    HStack(spacing: 6) {
-                        Image(systemName: isParent(e) ? "arrow.turn.left.up" : e.symbol)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(isParent(e)
-                                             ? Color.secondary
-                                             : (e.isDir ? ShuttleTheme.folderGold : ShuttleTheme.fileGrey))
-                        Text(e.name)
-                            .font(.system(size: 12.5,
-                                          design: isParent(e) ? .monospaced : .default))
-                            .lineLimit(1)
-                            // Middle rather than tail: on a release name the tail
-                            // carries the codec and group, which is exactly the part
-                            // you are scanning for.
-                            .truncationMode(.middle)
-                    }
+                  sortOrder: $sortOrder, columnCustomization: shownColumns) {
+                TableColumn("Name", sortUsing: KeyPathComparator(\Entry.sortName)) { e in
+                    NameCell(e).help(isParent(e) ? "Enclosing folder" : tip(e))
                 }
-                .width(min: 140, ideal: 300)
+                .width(min: least("Name"), ideal: ideal("Name"))
                 // Permanently first and visible, like FileZilla's `fixed` column flag.
                 .disabledCustomizationBehavior([.visibility, .reorder])
                 .customizationID("name")
 
-                TableColumn("Filesize", sortUsing: KeyPathComparator(\Entry.sortSize)) { e in
-                    Text(e.sizeLabel)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .width(min: 62, ideal: 78, max: 160)
-                .alignment(.trailing)
-                .customizationID("size")
+                TableColumn("Size", sortUsing: KeyPathComparator(\Entry.sortSize)) { e in small(e.sizeLabel, .trailing) }
+                    .width(min: least("Size"), ideal: ideal("Size"), max: 100)
+                    .alignment(.trailing)
+                    .customizationID("size")
 
                 TableColumn("Category") { e in categoryCell(e) }
-                    .width(min: CategoryPill.narrowest(tags.library?.categories.map(\.shown) ?? []), ideal: 120, max: 320)
+                    .width(min: CategoryMark.narrowest(tags.library?.categories ?? []), ideal: ideal("Category"), max: 260)
                     .customizationID("category")
 
-                TableColumn("Filetype", sortUsing: KeyPathComparator(\Entry.sortKind)) { e in
-                    Text(e.kindLabel).font(.system(size: 11.5)).lineLimit(1)
-                }
-                .width(min: 70, ideal: 120)
-                // Hidden by default: it is what lets a pane stay usable at 330pt.
-                .defaultVisibility(.hidden)
-                .customizationID("kind")
+                TableColumn("Type", sortUsing: KeyPathComparator(\Entry.sortKind)) { e in small(e.kindLabel, .leading) }
+                    .width(min: least("Type"), ideal: ideal("Type"), max: 260)
+                    // Hidden by default: it is what lets a pane stay usable at 330pt.
+                    .defaultVisibility(.hidden)
+                    .customizationID("kind")
 
-                TableColumn("Last modified", sortUsing: KeyPathComparator(\Entry.sortDate)) { e in
-                    Text(FilesWords.changed(e.mtime)).font(.system(size: 11.5, design: .monospaced)).lineLimit(1)
+                TableColumn("Changed", sortUsing: KeyPathComparator(\Entry.sortDate)) { e in
+                    small(FilesWords.changed(e.mtime), .trailing).help(isParent(e) ? "" : tip(e))
                 }
-                .width(min: 112, ideal: 132)
+                .width(min: least("Changed"), ideal: ideal("Changed"), max: 120)
+                .alignment(.trailing)
                 .customizationID("modified")
             } rows: {
                 // Every row but ".." can be dragged to the other pane. Dragging one of
@@ -204,13 +189,18 @@ struct FileTable: View {
             // without it the pane reads as one clean surface. Hover and selection
             // carry row tracking on their own.
             .background(TableRowScroller(row: revealRow))
+            .background(ColumnFit(key: "shuttle.table.widths.\(paneKey)", columns: (anyCategory ? 1 : 0) + (narrow ? 0 : 2)))
             .tableStyle(.inset(alternatesRowBackgrounds: false))
+            .environment(\.defaultMinListRowHeight, FileColumns.row)
             .scrollContentBackground(.hidden)
+            // The rows' text stands under the heading's; the list has some room of its own beside it.
+            .padding(.leading, FilesLayout.insets(left: left).leading - FileColumns.side)
+            .padding(.trailing, FilesLayout.insets(left: left).trailing - FileColumns.side)
+            .overlay(alignment: .top) { Rule().padding(.top, FileColumns.head - 1).allowsHitTesting(false) }
             .background(ShuttleTheme.listFill)
+            .onGeometryChange(for: Bool.self) { $0.size.width < FileColumns.narrow } action: { narrow = $0 }
             .overlay {
-                if browse.entries.isEmpty && !browse.loading {
-                    emptyState
-                }
+                if browse.visibleEntries.isEmpty && !browse.loading { nothing }
             }
             .contextMenu(forSelectionType: String.self) { paths in
                 // Right-clicking a row outside the selection passes just that row,
@@ -294,22 +284,42 @@ struct FileTable: View {
         rows.filter { !isParent($0) && paths.contains($0.path) }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 7) {
-            Image(systemName: "folder")
-                .font(.system(size: 24, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text("This folder is empty")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            if browse.mode == .destinations {
-                Text("Send something here from the left")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-            }
+    @ViewBuilder private var nothing: some View {
+        if !browse.entries.isEmpty {
+            PaneNote("Nothing here has \u{201C}\(browse.filter.trimmingCharacters(in: .whitespaces))\u{201D} in its name.")
+        } else {
+            PaneNote("This folder is empty.", browse.mode == .destinations ? "Send something here from the left." : "")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.001))
+    }
+
+    // MARK: - The columns
+
+    private func least(_ column: String) -> CGFloat { FileColumns.least[column] ?? 0 }
+    private func ideal(_ column: String) -> CGFloat { FileColumns.ideal[column] ?? 0 }
+
+    private func small(_ text: String, _ side: Alignment) -> some View {
+        Text(text).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1).frame(maxWidth: .infinity, alignment: side)
+    }
+
+    private func tip(_ e: Entry) -> String {
+        e.name + (e.mtime == nil ? "" : "\nChanged " + FilesWords.changedInFull(e.mtime))
+    }
+
+    private var anyCategory: Bool { browse.entries.contains { tags.tag(for: $0, on: browse.kind) != nil } }
+
+    /// The owner's choice of columns. Where nothing was chosen, Category is left out while no row has one, and the date
+    /// in a narrow side; that isn't the owner's choice, so it isn't kept.
+    private var shownColumns: Binding<TableColumnCustomization<Entry>> {
+        let without = [anyCategory ? nil : "category", narrow ? "modified" : nil].compactMap { $0 }.filter { customization[visibility: $0] == .automatic }
+        return Binding(get: {
+            var c = customization
+            for id in without { c[visibility: id] = .hidden }
+            return c
+        }, set: { new in
+            var c = new
+            for id in without where c[visibility: id] == .hidden { c[visibility: id] = .automatic }
+            customization = c
+        })
     }
 
     /// The parent folder's name carrying this file's extension, or nil when there
@@ -450,11 +460,9 @@ struct FileTable: View {
     @ViewBuilder
     private func categoryCell(_ e: Entry) -> some View {
         if let tag = tags.tag(for: e, on: browse.kind) {
-            CategoryCell(status: tag.status) {
-                CategoryPill(tag: tag)
-                    .help(origin(tag))
-                    .contextMenu { tagMenu(e, tag) }
-            }
+            CategoryMark(tag: tag, percent: copying[e.path])
+                .help(CategoryMark.whole(tag) + "\n" + origin(tag))
+                .contextMenu { tagMenu(e, tag) }
         }
     }
 
@@ -612,21 +620,63 @@ struct FileTable: View {
     }
 }
 
+// MARK: - Under a list, and in its place
+
+/// The last line of a side.
+struct PaneFooter: View {
+    let text: String
+    let left: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rule()
+            Text(text).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Ink.dim).lineLimit(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(FilesLayout.insets(left: left))
+        }
+        .frame(height: FilesLayout.footer)
+    }
+}
+
+/// What a side says when it has no rows to show, and what can be done about it.
+struct PaneNote: View {
+    let text: String
+    let more: String
+    let needsOwner: Bool
+    let actions: [(title: String, run: () -> Void)]
+
+    init(_ text: String, _ more: String = "", needsOwner: Bool = false, actions: [(title: String, run: () -> Void)] = []) {
+        (self.text, self.more, self.needsOwner, self.actions) = (text, more, needsOwner, actions)
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            Text(text).font(.system(size: 12.5)).foregroundStyle(needsOwner ? Theme.orange : Ink.dim)
+            if !more.isEmpty { Text(more).font(.system(size: 12)).foregroundStyle(Ink.faint) }
+            if !actions.isEmpty {
+                HStack(spacing: 18) { ForEach(actions.indices, id: \.self) { i in PlainAction(actions[i].title, action: actions[i].run) } }.padding(.top, 5)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .lineLimit(5)
+        // The width is what bounds the height: while the split is being sized a text can be offered next to none, and
+        // would then ask for a height that grows the window past the screen.
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 260)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 // MARK: - Status line
 
 /// What the list holds, or what is chosen in it.
 struct ListStatusLine: View {
     @ObservedObject var browse: BrowseStore
     let connected: Bool
+    let left: Bool
 
-    var body: some View {
-        HStack {
-            Text(text).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-        }
-        .padding(.horizontal, 10)
-        .frame(height: ShuttleTheme.statusLineHeight)
-    }
+    var body: some View { PaneFooter(text: text, left: left) }
 
     var text: String {
         guard connected else { return "Not connected." }
@@ -646,10 +696,6 @@ struct ListStatusLine: View {
 /// work on its rows — so selecting a search result would highlight something the
 /// user cannot see whenever the folder is longer than the pane. This reaches the
 /// `NSTableView` underneath and scrolls it.
-///
-/// Walks UP from its own backing view and searches each ancestor's subtree, so it
-/// finds the table it is attached to rather than whichever one happens to be first
-/// in the window — there are three (two panes and the transfer list).
 private struct TableRowScroller: NSViewRepresentable {
     let row: Int?
 
@@ -663,7 +709,7 @@ private struct TableRowScroller: NSViewRepresentable {
         // Next runloop turn: the reveal is set as the new listing publishes, and the
         // table has not laid out its rows yet at this point.
         DispatchQueue.main.async {
-            guard let table = Self.table(near: view), row < table.numberOfRows else { return }
+            guard let table = NSTableView.near(view), row < table.numberOfRows else { return }
             Self.centre(table, on: row)
         }
     }
@@ -690,24 +736,5 @@ private struct TableRowScroller: NSViewRepresentable {
         y = min(max(0, y), limit)
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         table.enclosingScrollView?.reflectScrolledClipView(clip)
-    }
-
-    private static func table(near view: NSView) -> NSTableView? {
-        var node: NSView? = view
-        var hops = 0
-        while let current = node, hops < 8 {
-            if let found = descendant(of: current) { return found }
-            node = current.superview
-            hops += 1
-        }
-        return nil
-    }
-
-    private static func descendant(of view: NSView) -> NSTableView? {
-        if let t = view as? NSTableView { return t }
-        for sub in view.subviews {
-            if let t = descendant(of: sub) { return t }
-        }
-        return nil
     }
 }

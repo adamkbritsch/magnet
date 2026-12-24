@@ -1319,28 +1319,6 @@ MainActor.assumeIsolated {
     check("and says neither where its show is not known, nor does the folder they share",
           automatic("Sky.Hook.S01E01.1080p") == "TV" && tags.tag(for: e("/seedbox/downloads/tv-sonarr"), on: .seedbox)?.label == "TV",
           automatic("Sky.Hook.S01E01.1080p") ?? "none")
-
-    // As a table draws them: its cells start at one line.
-    @MainActor func pill(_ name: String) -> CategoryPill {
-        CategoryPill(tag: .init(label: name, kind: "movies", category: nil, place: "", inherited: false, automatic: false,
-                                show: nil, showName: nil, showFolder: nil, status: nil))
-    }
-    @MainActor func size(_ view: some View, _ width: CGFloat) -> CGSize {
-        NSHostingController(rootView: view.lineLimit(1)).sizeThatFits(in: CGSize(width: width, height: 1000))
-    }
-    let long = "Movies\u{00A0}- Visiting"
-    let line = size(pill(long), 400).height
-    let two = size(pill(long), 76).height
-    check("a name with room is one line, without room two", line == 16 && two > 20 && two < 34, "\(line) \(two)")
-    @MainActor func cell(_ width: CGFloat) -> CGFloat { size(CategoryCell(status: "Copying to the NAS") { pill(long) }, width).height }
-    check("a copy's status stands beside the name where both fit", cell(200) == line, "\(cell(200))")
-    check("else under it, the name still on one line", cell(120) > line + 8 && cell(120) < two + 8, "\(cell(120))")
-    check("and under both its lines in the narrowest column", cell(76) > two + 8, "\(cell(76)) \(two)")
-    let word = "Documentaries"
-    check("the narrowest column holds the longest word of any category whole",
-          CategoryPill.narrowest([long, word]) >= size(pill(word), 400).width && CategoryPill.narrowest([long]) == 76
-              && CategoryPill.narrowest(["movies-automated"]) < size(pill("movies-automated"), 400).width,
-          "\(CategoryPill.narrowest([long, word])) \(size(pill(word), 400).width) \(CategoryPill.narrowest(["movies-automated"]))")
 }
 
 MainActor.assumeIsolated { testFilesWords() }
@@ -1376,6 +1354,7 @@ MainActor.assumeIsolated {
 // MARK: - The look
 
 MainActor.assumeIsolated { testFilesLook() }
+MainActor.assumeIsolated { testFilesList() }
 
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

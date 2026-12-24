@@ -28,7 +28,7 @@ struct Entry: Decodable, Identifiable, Equatable {
     var id: String { path }
     // The symbol lives on the model, not in the view — the house convention, so the
     // icon and the label can never disagree.
-    var symbol: String { isDir ? "folder.fill" : "doc.fill" }
+    var symbol: String { isDir ? "folder.fill" : "doc" }
 
     /// The tree carries only paths and names, so it synthesises an Entry to hand to
     /// the enqueue callback. Decodable's implicit memberwise init is not accessible

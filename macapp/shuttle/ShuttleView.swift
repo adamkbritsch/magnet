@@ -535,6 +535,11 @@ struct ShuttleView: View {
                          queue: TransfersPane(store: store, local: local, tab: $tab, selected: $selectedTransfer))
     }
 
+    /// How far each running transfer is, by what it copies.
+    private var copying: [String: Int] {
+        Dictionary(store.active.filter { $0.kind == .running && $0.bytesTotal > 0 }.map { ($0.src, Int($0.percent)) }, uniquingKeysWith: { $1 })
+    }
+
     private func side(_ browse: BrowseStore, tree: TreeStore, search: SearchStore, key: String) -> SplitNode {
         let favs = favoritesFor(browse), left = browse !== dest
         return FilesLayout.side(
@@ -553,6 +558,7 @@ struct ShuttleView: View {
                               onDownloadToMac: { downloadToMac([$0], from: browse) }),
             list: BrowsePane(browse: browse, left: left,
                              connected: true,
+                             copying: copying,
                              onAddToQueue: { enqueue($0) },
                              destinationName: destinationLabel,
                              onRename: { beginRename($0, in: browse, tree: tree) },

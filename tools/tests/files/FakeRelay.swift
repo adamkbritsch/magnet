@@ -52,6 +52,11 @@ final class FakeRelay {
                     ["name": i.name, "path": asked + "/" + i.name, "is_dir": i.size == nil, "size": i.size as Any? ?? NSNull(), "mtime": i.mtime as Any? ?? NSNull()]
                 }
                 body = ["path": asked, "parent": NSNull(), "entries": entries, "total": entries.count, "offset": 0, "limit": 5000, "truncated": false]
+            case "/v1/search":
+                let q = url?.queryItems?.first { $0.name == "q" }?.value?.lowercased() ?? ""
+                let hits = self.folders.sorted { $0.key < $1.key }.flatMap { f in f.value.filter { f.key.hasPrefix("/queue") && $0.name.lowercased().contains(q) }.map { (f.key, $0) } }
+                let entries = hits.map { ["name": $1.name, "path": $0 + "/" + $1.name, "is_dir": $1.size == nil, "size": $1.size as Any? ?? NSNull(), "mtime": NSNull()] }
+                body = ["query": q, "entries": entries, "total": entries.count, "limit": 500, "truncated": false, "timed_out": false, "elapsed_ms": 1]
             case "/v1/browse": code = "404 Not Found"; body = ["error": "No such folder"]
             default: code = "404 Not Found"
             }

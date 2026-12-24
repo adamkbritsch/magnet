@@ -635,18 +635,40 @@ final class FileTags: ObservableObject {
 
 // MARK: - The cell
 
-/// The Category column's pill: tinted by kind, dimmed when inherited, with a bell on a
-/// followed show. Right-click it for what can be done.
-struct CategoryPill: View {
+/// A row's mark: a square in its category's colour, and one thing in words: how its copy to the NAS is going, else the
+/// category's name. A bell follows on a show that is followed. Right-click it for what can be done.
+struct CategoryMark: View {
     let tag: FileTags.Tag
+    /// How far a transfer of this row is, while one runs.
+    var percent: Int?
+    /// On a chosen row the ground is blue itself.
+    @Environment(\.backgroundProminence) private var ground
+
+    private static let square: CGFloat = 8, gap: CGFloat = 6, bell: CGFloat = 13
+
+    static func text(_ tag: FileTags.Tag, percent: Int?) -> (words: String, needsOwner: Bool) {
+        if let percent { return ("Copying \(percent)%", false) }
+        guard let status = tag.status else { return (tag.label, false) }
+        for (begins, words, needs) in [("Copying", "Copying", false), ("Waiting", "Waiting", false), ("Not copied", "Not copied", true),
+                                       ("Copy failed", "Copy failed", true), ("Refused", "Refused", false)] where status.hasPrefix(begins) {
+            return (words, needs)
+        }
+        return (status, false)
+    }
+
+    /// What the mark leaves out: the category's name, and why.
+    static func whole(_ tag: FileTags.Tag) -> String { [tag.label, tag.status].compactMap { $0 }.joined(separator: ". ") }
 
     /// The column's least width: every word of these names whole, beside a followed show's bell.
-    static func narrowest(_ names: [String]) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-        // A name may also go on after a dash of its own ("movies-automated").
-        let words = names.flatMap { $0.replacingOccurrences(of: "-", with: "- ").split(separator: " ") }
-        let widest = words.map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return max(76, ceil(widest) + 24)
+    static func narrowest(_ categories: [FileTags.Category]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 11.5)
+        func widest(_ words: String) -> CGFloat {
+            // A name may also go on after a dash of its own ("movies-automated").
+            words.replacingOccurrences(of: "-", with: "- ").split(separator: " ")
+                .map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        }
+        let names = categories.map { widest($0.shown) + ($0.kind == "tv" ? bell : 0) }
+        return ceil(square + gap + (names + [widest("Copying copied")]).max()!) + 1
     }
 
     private var tint: Color {
@@ -659,51 +681,23 @@ struct CategoryPill: View {
     }
 
     var body: some View {
-        HStack(spacing: 3) {
-            if tag.show?.following == true {
-                Image(systemName: "bell.fill").font(.system(size: 7.5, weight: .semibold))
+        let (words, needs) = Self.text(tag, percent: percent), following = tag.show?.following == true
+        HStack(alignment: .firstTextBaseline, spacing: Self.gap) {
+            Rectangle().fill(tint).frame(width: Self.square, height: Self.square)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                // A name the column is too narrow for goes on in a second line (a table gives its cells one line
+                // unless they say otherwise).
+                Text(words).font(.system(size: 11.5)).monospacedDigit().lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(ground == .increased ? Color.primary : needs ? Theme.orange : Ink.dim)
+                if following { Image(systemName: "bell.fill").font(.system(size: 8)).foregroundStyle(Ink.dim) }
             }
-            // A name the column is too narrow for goes on in a second line, never cut (a table
-            // gives its cells one line unless they say otherwise).
-            Text(tag.label).font(.system(size: 10.5, weight: .semibold))
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 6).padding(.vertical, 1)
-        .frame(minHeight: 16)
-        .layoutPriority(1)
-        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tint.opacity(0.16)))
-        .opacity(tag.inherited ? 0.45 : 1)
-    }
-}
-
-/// A row's category, and where its copy stands.
-struct CategoryCell<Pill: View>: View {
-    let status: String?
-    @ViewBuilder let pill: Pill
-
-    var body: some View {
-        if let status {
-            // Beside the whole name when some of it can be read there, else under it.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    pill.fixedSize()
-                    words(status).frame(minWidth: 40, idealWidth: 40, maxWidth: .infinity, alignment: .leading)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    pill
-                    words(status)
-                }
-            }
-        } else {
-            pill
-        }
-    }
-
-    private func words(_ status: String) -> some View {
-        Text(status).font(.system(size: 10.5)).foregroundStyle(.secondary)
-            .lineLimit(1).truncationMode(.tail).help(status)
+        .opacity(tag.inherited ? 0.55 : 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words == tag.label ? words : "\(words), \(tag.label)")
+        .accessibilityValue(following ? "Following" : "")
     }
 }
 
