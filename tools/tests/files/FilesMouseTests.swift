@@ -76,6 +76,20 @@ func testFilesMouse() {
         click(shut)
     }
     check("the keyboard is in the search, the path and the filter as soon as they are open", without.isEmpty, "\(without)")
+    // From one to the next as well: the one that had the keyboard is on its way out then, and could take it along.
+    without = []
+    let next = Array(repeating: ("Filter this folder", "Type a path", "Type a path", ["Cancel", "Clear the filter"]), count: 8)
+        + Array(repeating: [("Filter this folder", "Search the Seedbox", "Search the", ["Close search", "Clear the filter"]), ("Type a path", "Search the Seedbox", "Search the", ["Close search"]),
+                            ("Type a path", "Filter this folder", "Filter", ["Clear the filter"]), ("Search the Seedbox", "Filter this folder", "Filter", ["Clear the filter"])], count: 2).joined()
+    for (from, to, hint, shut) in next {
+        click(from)
+        until { s.window.firstResponder is NSTextView }
+        click(to)
+        until { typing(hint) }
+        if !typing(hint) { without.append("\(from) > \(to)") }
+        shut.forEach(click)
+    }
+    check("and in the next one when one of them was open already", without.isEmpty, "\(without)")
     without = []
     click("Filter this folder")
     until { typing("Filter") }

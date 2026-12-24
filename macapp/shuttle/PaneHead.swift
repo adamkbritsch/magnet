@@ -213,7 +213,7 @@ struct PaneHead: View {
     private var filter: some View {
         HStack(spacing: 7) {
             TextField("Filter", text: $browse.filter).textFieldStyle(.plain).focused($focus, equals: .filter)
-                .task { if filterAsks { filterAsks = false; focus = .filter } }
+                .task { if filterAsks { filterAsks = false; await ask(for: .filter) } }
                 .frame(width: 104, height: 22)
                 .overlay(alignment: .bottom) { Rule(color: focus == .filter ? Theme.blue : Theme.border) }
                 .onExitCommand(perform: toggleFilter)
@@ -226,11 +226,20 @@ struct PaneHead: View {
     private func field(_ hint: String, _ text: Binding<String>, _ which: Field, leave: @escaping () -> Void, submit: @escaping () -> Void) -> some View {
         TextField(hint, text: text).textFieldStyle(.plain).focused($focus, equals: which).onSubmit(submit)
             // Not from `onAppear`, or from what opens it: asked for while the field is still being put up, the keyboard sometimes never comes.
-            .task { focus = which }
+            .task { await ask(for: which) }
             // While the keyboard is in it, Escape doesn't get to the X.
             .onExitCommand(perform: leave)
             .frame(minWidth: 60, maxWidth: .infinity).frame(height: 22)
             .overlay(alignment: .bottom) { Rule(color: focus == which ? Theme.blue : Theme.border) }
+    }
+
+    /// Asks until it has the keyboard: a field that had it and is just closing can take it along when it goes, after this one asked.
+    private func ask(for which: Field) async {
+        for _ in 1...20 {
+            focus = which
+            try? await Task.sleep(for: .milliseconds(25))
+            if focus == which || Task.isCancelled { return }
+        }
     }
 
     /// The X at the end of the line. Escape does the same, wherever the keyboard is.
