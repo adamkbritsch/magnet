@@ -35,6 +35,7 @@ class Base(unittest.TestCase):
         for d in ("Movies", "TV-Shows"):
             os.makedirs(os.path.join(self.disk, d))
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.paths = Paths({"/queue/Disk2": self.disk}, {}, LibraryMap(f"{self.disk}/TV-Shows>/tv>/data/tv"))
         self.roots = lambda: Roots([MOVIES], [TV])
         self.hooks = NfoHooks(self.store, self.roots, self.paths, lambda m: None)

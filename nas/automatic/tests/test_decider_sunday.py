@@ -83,6 +83,7 @@ class Night(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.addCleanup(self.store.close)
         save(self.store, Connection("c1", "openai", "http://127.0.0.1:9", "made-up-1", True))
         self.ai, self.plans, self.lines, self.why_not, self.stage, self.words = AI(self), Plans(), [], "", "paper", ["2027-01-01: \"ships\""]
         self.around, self.expected, self.volumes, self.looks = {}, [], [volume(over=50)], 0

@@ -185,6 +185,10 @@ class Store:
             self._columns("plays", PLAY_COLUMNS)
             self._columns("titles", {"imdb": "TEXT NOT NULL DEFAULT ''"})
 
+    def close(self):
+        with self._lock:
+            self._db.close()
+
     def _columns(self, table, columns):
         """Adds the columns an older database lacks. An older service still works on it: its INSERTs name theirs."""
         have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}

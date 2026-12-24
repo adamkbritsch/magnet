@@ -42,6 +42,7 @@ class Disks(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         self.store, self.lines = Store(os.path.join(tmp, "automatic.db")), []
+        self.addCleanup(self.store.close)
         self.disks = {ONE: (1, 1000, 50), TWO: (2, 1000, 200), THREE: (3, 2000, 1000)}      # device, size, free
         self.goals = self.make([THREE, ONE, TWO])
 

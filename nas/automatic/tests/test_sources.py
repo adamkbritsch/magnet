@@ -142,6 +142,7 @@ class Sync(unittest.TestCase):
     def setUp(self):
         self.fake = FakeProwlarr()
         self.store = Store(os.path.join(tempfile.mkdtemp(), "s.db"))
+        self.addCleanup(self.store.close)
         self.sync = SourceSync(Prowlarr(self.fake.url, "k"), self.store, log=lambda m: None)
 
     def tearDown(self):
@@ -200,6 +201,7 @@ class SafetyFixes(unittest.TestCase):
     def setUp(self):
         self.fake = FakeProwlarr()
         self.store = Store(os.path.join(tempfile.mkdtemp(), "s.db"))
+        self.addCleanup(self.store.close)
         self.sync = SourceSync(Prowlarr(self.fake.url, "k"), self.store, log=lambda m: None)
 
     def tearDown(self):

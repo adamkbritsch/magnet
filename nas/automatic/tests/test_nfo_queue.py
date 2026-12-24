@@ -22,6 +22,7 @@ def arrival_for(size, mtime, name="Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-
 class QueueTests(unittest.TestCase):
     def setUp(self):
         self.store = Store(os.path.join(tempfile.mkdtemp(), "s.db"))
+        self.addCleanup(self.store.close)
 
     def test_a_retry_adds_nothing_but_a_replaced_file_does(self):
         self.assertTrue(self.store.nfo_enqueue(*arrival_for(size=1, mtime=1)))
@@ -108,6 +109,7 @@ class QueueTests(unittest.TestCase):
 class IndexTests(unittest.TestCase):
     def setUp(self):
         self.store = Store(os.path.join(tempfile.mkdtemp(), "s.db"))
+        self.addCleanup(self.store.close)
 
     def test_items_index_upserts_and_filters_by_kind(self):
         self.store.nfo_index(f"{MOVIE}/movie.nfo", "movie", None, "", 100, 1.0)

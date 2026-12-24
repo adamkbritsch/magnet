@@ -39,6 +39,7 @@ class Asking(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store, self.keys, self.lines = Store(os.path.join(self.tmp, "automatic.db")), KeyFile(self.tmp), []
+        self.addCleanup(self.store.close)
         self.ai = FakeAI("openai", good=json.dumps(GOOD))
         self.addCleanup(self.ai.close)
         self.now = datetime(2027, 4, 20, 10, 30, tzinfo=timezone.utc).timestamp()

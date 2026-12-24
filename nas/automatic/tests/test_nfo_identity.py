@@ -31,6 +31,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.paths = Paths({"/queue/Disk2": os.path.join(self.tmp, "Disk2")}, {}, None)
         self.now, self.lib, self.series, self.moving = 1_800_000_000.0, FakeLibrary(), {}, ""
         self.w = NfoWriter(self.store, lambda: Roots([MOVIES, MOVIES_A], [TV]), self.lib, None, lambda m: None,

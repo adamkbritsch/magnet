@@ -39,6 +39,7 @@ class OrganizeBase(unittest.TestCase):
         for n in ("Movies", "movies-automated", "TV-Shows"):
             os.makedirs(os.path.join(d, n))
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.paths = Paths({Q: d}, {f"{d}/Movies": "/media/Movies", f"{d}/movies-automated": "/media/movies-automated"})
         self.roots = lambda: Roots([ROOT, AUTO], [f"{Q}/TV-Shows"])
         self.plex = FilmPlex(self.paths)

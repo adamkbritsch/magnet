@@ -37,6 +37,7 @@ class Harness(unittest.TestCase):
         with open(os.path.join(self.tmp, "secrets.json"), "w") as f:
             json.dump({"qb_username": "admin", "qb_password": FakeQBit.PASSWORD}, f)
         self.store = Store(os.path.join(self.tmp, "c.db"))
+        self.addCleanup(self.store.close)
         self.qbit = QBit(self.qb.url, os.path.join(self.tmp, "secrets.json"))
         self.sonarr = Sonarr(self.sn.url, "k")
         self.gate = Gate(self.qbit, self.sonarr, self.store, "tv-sonarr", "sonarr", "gatepass", 100 * GB, log=lambda m: None)

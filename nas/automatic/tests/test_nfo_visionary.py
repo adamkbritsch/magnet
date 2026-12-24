@@ -31,6 +31,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.now, self.calls, self.answer = 1_800_000_000.0, [], page()
         self.key = os.path.join(self.tmp, "visionary-look")
         self.enter("k\n")

@@ -76,6 +76,7 @@ class ProbeCheckTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "secrets.json"), "w") as f:
             json.dump({"qb_username": "admin", "qb_password": QB.PASSWORD}, f)
         self.store = Store(os.path.join(self.tmp, "c.db"))
+        self.addCleanup(self.store.close)
         self.qbit = QBit(self.qb.url, os.path.join(self.tmp, "secrets.json"))
         self.now = [1_000_000.0]
         self.head = FakeHead()

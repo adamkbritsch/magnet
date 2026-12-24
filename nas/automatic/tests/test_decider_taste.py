@@ -16,6 +16,7 @@ class Taste(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.genres = {}
 
     def play(self, title, days=3, reached=1.0, section="2", account="1", season=None, episode=None, year=2019, genres=("Science Fiction",),

@@ -286,6 +286,7 @@ class Base(unittest.TestCase):
         self.holds = os.path.join(self.tmp, "holds")
         self.journal = os.path.join(self.tmp, "journal")
         self.store = Store(os.path.join(self.tmp, "s.db"))
+        self.addCleanup(self.store.close)
         self.paths = Paths({Q: d}, {f"{d}/Movies": "/media/movies", f"{d}/movies-automated": "/media/movies-automated"},
                            LibraryMap(f"{d}/TV-Shows>/tv1>/media/tv|{d}/tv-automated>/tv1-automated>/media/tv-automated"))
         self.roots = lambda: Roots([f"{Q}/Movies", f"{Q}/movies-automated"], [f"{Q}/TV-Shows", f"{Q}/tv-automated"])

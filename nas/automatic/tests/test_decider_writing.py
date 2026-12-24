@@ -58,6 +58,7 @@ class Case(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
+        self.addCleanup(self.store.close)
         save(self.store, Connection("c1", "openai", "http://127.0.0.1:9", "made-up-1", True))
         self.ai, self.lines, self.why_not, self.words, self.plex = AI(self), [], "", [], True
         self.settled, self.question, self.stage, self.plex_asked = True, False, "off", 0
