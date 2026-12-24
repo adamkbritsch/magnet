@@ -50,10 +50,11 @@ import SwiftUI
     reached = true
 
     // MARK: Whether it can go, which the NAS knows
+    let nowhere = FakeRelay().store().nasBackend
     func settled(_ t: NasTitle, _ c: FileTags.Category) -> String {
         var got = ""
         wait {
-            switch await FileTags.settled(FileTags.way(for: entry(t.id), to: c), for: entry(t.id)) {
+            switch await FileTags.settled(FileTags.way(for: entry(t.id), to: c), for: entry(t.id), on: nowhere) {
             case .success(let way): got = "\(way)"
             case .failure(let no): got = no.message
             }
@@ -100,7 +101,7 @@ import SwiftUI
           asked == "It moves to Disk3\u{2019}s Movies folder, on the same volume, so nothing is copied. It stays for good from then on.", asked)
     func home(_ items: [Entry], _ to: String = "/queue/Disk3/Movies") -> FileTags.Home {
         var got = FileTags.Home()
-        wait { got = await FileTags.home(items, into: to) }
+        wait { got = await FileTags.home(items, into: to, on: nowhere) }
         return got
     }
     let note = FilesAsk.move([entry(guest.id)], to: "/queue/Disk3/Movies", from: "/queue/Disk3/movies-automated", sameVolume: true, home: home([entry(guest.id)]))
@@ -172,8 +173,17 @@ import SwiftUI
     check("the lists wait until the NAS has moved it, not longer than told", !arrives())
     relay.folders[homes.to] = [film]
     check("another one of that name isn't it, while its own is still there", !arrives())
+    func back() -> FileTags.Way? {
+        var way: FileTags.Way?
+        FileTags.sent = [guest.id: homes.to + "/" + film.name]
+        wait { way = try? await FileTags.settled(.keep(false), for: entry(homes.to + "/" + film.name), on: backend).get() }
+        FileTags.sent = [:]
+        return way
+    }
+    check("so sending that one on isn't about the title", back() == .relay, "\(String(describing: back()))")
     relay.folders[homes.from] = []
     check("then it is there", arrives())
+    check("and sending it on is", back() == .keep(false), "\(String(describing: back()))")
     let before = relay.answers.count
     check("and nobody looks any more once it was sent back", !arrives(while: { false }) && relay.answers.count == before)
 

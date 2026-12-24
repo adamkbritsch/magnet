@@ -333,7 +333,7 @@ struct MoveToFolderSheet: View {
         }
         .task(id: goes) {
             guard backend.kind == .nas, let goes, goes != origin else { return }
-            let says = await FileTags.home(items, into: goes)
+            let says = await FileTags.home(items, into: goes, on: backend)
             if !Task.isCancelled { home = (goes, says) }
         }
     }

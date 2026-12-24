@@ -902,7 +902,7 @@ struct ShuttleView: View {
         case .nas:
             guard let folder = FileTags.sameVolume(c, as: e.path) else { return }
             Task {
-                switch await FileTags.settled(FileTags.way(for: e, to: c), for: e) {
+                switch await FileTags.settled(FileTags.way(for: e, to: c), for: e, on: pane.backend) {
                 case .failure(let no):
                     store.show(no.message, isError: true)
                     return
@@ -1384,7 +1384,7 @@ struct ShuttleView: View {
         // The NAS's reasons too come before anything has moved.
         var ways: [FileTags.Way] = []
         for item in items {
-            switch await FileTags.settled(FileTags.way(for: item, into: folder), for: item) {
+            switch await FileTags.settled(FileTags.way(for: item, into: folder), for: item, on: pane.backend) {
             case .success(let way): ways.append(way)
             case .failure(let no):
                 store.show(no.message, isError: true)

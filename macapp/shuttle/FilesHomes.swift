@@ -42,11 +42,13 @@ extension FileTags {
     }
 
     /// The way once the NAS was asked. One that moves no titles leaves it to the relay, and a title that can't go now has its reason.
-    static func settled(_ way: Way, for e: Entry) async -> Result<Way, Refusal> {
+    static func settled(_ way: Way, for e: Entry, on backend: FileBackend) async -> Result<Way, Refusal> {
         guard case .keep(let stays) = way else { return .success(way) }
         if !stays, title(at: e.path)?.made == true { return .failure(Refusal(message: "You made \(e.name), so it always stays")) }
         // The NAS's list is behind, so what it would say of a move is about the old folder. The move itself gets the right answer.
-        if listed(e.path) != e.path { return .success(way) }
+        // Unless its own folder is still where the list has it: then this is another one, whose name kept the title from moving in.
+        let was = listed(e.path)
+        if was != e.path { return .success(await has((was as NSString).lastPathComponent, in: (was as NSString).deletingLastPathComponent, on: backend) == true ? .relay : way) }
         guard let why = await FilesHooks.canMoveNasTitle?(e.path) else { return .success(.relay) }
         return why.isEmpty ? .success(way) : .failure(Refusal(message: "\(e.name) can\u{2019}t move: \(why)"))
     }
@@ -54,10 +56,10 @@ extension FileTags {
     /// What a move into a folder says about their homes, when it is true of all of them, or why the NAS doesn't move them there.
     struct Home: Equatable { var says = "", can = true }
 
-    static func home(_ items: [Entry], into folder: String) async -> Home {
+    static func home(_ items: [Entry], into folder: String, on backend: FileBackend) async -> Home {
         var ways: Set<Way> = []
         for e in items {
-            switch await settled(way(for: e, into: folder), for: e) {
+            switch await settled(way(for: e, into: folder), for: e, on: backend) {
             case .success(let way): ways.insert(way)
             case .failure(let no): return Home(says: no.message, can: false)
             }
@@ -83,16 +85,18 @@ extension FileTags {
     /// Whether it has come, and has left where it was: another one of its name could be there already.
     static func arrives(_ name: String, in folder: String, from old: String, on backend: FileBackend,
                         after pauses: [Double] = [1, 2, 3, 5, 10, 20, 40] + Array(repeating: 60, count: 10) + Array(repeating: 300, count: 70), while going: () -> Bool) async -> Bool {
-        func has(_ folder: String) async -> Bool? {
-            guard case .listing(let now) = await backend.browse(folder, limit: 5000) else { return nil }
-            return now.entries.contains { $0.name == name }
-        }
         for pause in pauses {
             try? await Task.sleep(for: .seconds(pause))
             guard going() else { return false }
-            if await has(folder) == true, await has(old) == false { return true }
+            if await has(name, in: folder, on: backend) == true, await has(name, in: old, on: backend) == false { return true }
         }
         return false
+    }
+
+    /// Whether a folder holds something of that name, or nil when it can't be read.
+    private static func has(_ name: String, in folder: String, on backend: FileBackend) async -> Bool? {
+        guard case .listing(let now) = await backend.browse(folder, limit: 5000) else { return nil }
+        return now.entries.contains { $0.name == name }
     }
 
     // MARK: Its page
