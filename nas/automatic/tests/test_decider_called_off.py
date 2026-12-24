@@ -36,7 +36,7 @@ class Base(real.WithTheTrash.__bases__[0]):
         self.trash = Trash(self.store, self.paths, self.roots, self.mover, None, libraries=self.mover.items.folders,
                            streaming=lambda: self.watching, log=self.log.append, clock=lambda: self.now)
         self.week = Week(self.store, clock, IntoTheTrash(self.trash), self.fresh, lambda: self.stage, self.log.append)
-        self.keeping = Keeping(self.store, clock, self.fresh, lambda: self.week, self.mover, self.log.append)
+        self.keeping = Keeping(self.store, clock, self.fresh, lambda: self.week, self.mover, self.log.append, self.trash)
 
     def fresh(self):
         tags = tuple((t["reason"], t["until"]) for t in self.store.tags() if not t["ended"])
@@ -118,6 +118,34 @@ class WhileItWaits(Base):
         self.stream_ends()
         self.assertEqual((self.row()["state"], self.row()["said"], self.items()), ("off", "you are keeping it", []))
         self.assertTrue(self.there(self.dest), "it went to his own folder instead")
+
+    def by_hand(self):
+        """The owner's own Move to Trash, while somebody watches: no line of the week's list has it."""
+        self.watching = True
+        self.trash.put_in(self.home, self.trash.question(self.home)[0]["confirm"], by="you")
+        self.minute()
+        self.assertEqual((self.items(), self.there(self.home)), (["moving"], True))
+
+    def test_keep_after_the_owners_own_move_to_trash(self):
+        self.by_hand()
+        self.assertTrue(self.keeping.act({"folder": self.home, "keep": True})["kept"])
+        self.stream_ends()
+        self.assertEqual((self.items(), self.there(self.home), self.there(self.dest)), ([], False, True))
+
+    def test_keep_when_the_move_has_begun(self):
+        """It is refused, and nothing is taken back halfway: the line and the Trash go on as they were."""
+        self.sent()
+        before, real, seen = self.store.tags(), self.mover._left, []
+
+        def left(job):
+            if not seen:
+                with self.assertRaisesRegex(Conflict, "on its way to the Trash"):
+                    self.keeping.act({"folder": self.home, "keep": True})
+                seen.append(self.store.tags() == before)
+            real(job)
+        self.mover._left = left
+        self.stream_ends()
+        self.assertEqual((seen, self.row()["state"], self.items()), ([True], "gone", ["in"]))
 
     def test_a_tag(self):
         self.sent()

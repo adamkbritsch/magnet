@@ -46,6 +46,7 @@ class Main(unittest.TestCase):
         made = self.main(trash)
         self.assertIs(trash, made["make_decider"].call_args.args[-1])
         self.assertIs(trash, made["start_choose"].call_args.args[-1])
+        self.assertIs(trash, made["make_keeping"].call_args.args[-1])
 
     def test_without_a_trash_they_are_told_so(self):
         made = self.main(None)
