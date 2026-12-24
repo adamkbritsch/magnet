@@ -51,7 +51,6 @@
     "played": "2 of 8",
     "last played": "6 months",
     "keep": "12",
-    "way back": "98",
     "note": "stopped at 25%, 6 months ago"
    },
    {
@@ -67,7 +66,6 @@
     "played": "?",
     "last played": "?",
     "keep": "?",
-    "way back": "90",
     "note": ""
    },
    {
@@ -83,7 +81,6 @@
     "played": "1x",
     "last played": "7 months",
     "keep": 45,
-    "way back": 92,
     "note": null
    },
    {
@@ -99,7 +96,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 53,
-    "way back": 96,
     "note": null
    },
    {
@@ -115,7 +111,6 @@
     "played": "1x",
     "last played": "6 months",
     "keep": 55,
-    "way back": 91,
     "note": null
    },
    {
@@ -131,7 +126,6 @@
     "played": "0",
     "last played": "never",
     "keep": "9",
-    "way back": "96",
     "note": ""
    },
    {
@@ -147,7 +141,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 49,
-    "way back": 90,
     "note": null
    },
    {
@@ -163,7 +156,6 @@
     "played": "?",
     "last played": "?",
     "keep": "?",
-    "way back": "?",
     "note": ""
    },
    {
@@ -179,7 +171,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 50,
-    "way back": 90,
     "note": null
    },
    {
@@ -195,7 +186,6 @@
     "played": "0",
     "last played": "never",
     "keep": "7",
-    "way back": "97",
     "note": ""
    },
    {
@@ -211,7 +201,6 @@
     "played": "1x",
     "last played": "5 months",
     "keep": 49,
-    "way back": 91,
     "note": null
    },
    {
@@ -227,7 +216,6 @@
     "played": "1x",
     "last played": "8 months",
     "keep": 48,
-    "way back": 97,
     "note": null
    },
    {
@@ -243,7 +231,6 @@
     "played": "1x",
     "last played": "7 months",
     "keep": 45,
-    "way back": 91,
     "note": null
    },
    {
@@ -259,7 +246,6 @@
     "played": "1x",
     "last played": "8 months",
     "keep": 48,
-    "way back": 92,
     "note": null
    },
    {
@@ -275,7 +261,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 48,
-    "way back": 95,
     "note": null
    }
   ]
@@ -425,7 +410,6 @@
          "weaker_of_two",
          "low_keep",
          "out_of_season",
-         "easy_to_get_back",
          "frees_much"
         ]
        }

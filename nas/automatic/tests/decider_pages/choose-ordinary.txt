@@ -28,23 +28,23 @@ Up to 500 GB may leave this week.
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-6 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
-9 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-11 | Juniper Garden | 1999 | film | thriller | 17 GB | A | 9 months | viewer | 1x | 4 months | 53 | 91 |
-1 | Pewter Line | 1964 | film | romance | 47 GB | A | 10 months | viewer | 1x | 4 months | 48 | 95 |
-16 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-7 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
-14 | Cold Ledger | 2020 | show | crime, drama | 92 GB | C | 7 months | viewer | 2 of 8 | 6 months | 12 | 98 | stopped at 25%, 6 months ago
-10 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 | 96 |
-13 | A Fox in the Ledger | 1965 | film | comedy, crime | 17 GB | A | 14 months | viewer | 1x | 9 months | 36 | 93 |
-2 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
-8 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-5 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
-3 | Quarry Crossing | 2006 | film | action | 48 GB | A | 17 months | viewer | 1x | 9 months | 47 | 96 |
-4 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-12 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-15 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+6 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 |
+9 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 |
+11 | Juniper Garden | 1999 | film | thriller | 17 GB | A | 9 months | viewer | 1x | 4 months | 53 |
+1 | Pewter Line | 1964 | film | romance | 47 GB | A | 10 months | viewer | 1x | 4 months | 48 |
+16 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 |
+7 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 |
+14 | Cold Ledger | 2020 | show | crime, drama | 92 GB | C | 7 months | viewer | 2 of 8 | 6 months | 12 | stopped at 25%, 6 months ago
+10 | Winter at Corvane | 1987 | film | drama | 36 GB | A | 8 weeks | you | 0 | never | 9 |
+13 | A Fox in the Ledger | 1965 | film | comedy, crime | 17 GB | A | 14 months | viewer | 1x | 9 months | 36 |
+2 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 |
+8 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 |
+5 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 |
+3 | Quarry Crossing | 2006 | film | action | 48 GB | A | 17 months | viewer | 1x | 9 months | 47 |
+4 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 |
+12 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 |
+15 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 |
 
 # Your form
 
@@ -56,4 +56,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

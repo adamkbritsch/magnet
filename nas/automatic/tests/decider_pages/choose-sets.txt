@@ -29,21 +29,21 @@ Up to 500 GB may leave this week.
 
 # May go
 
-id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | way back | note
-2 | Crown of Reeds | 1998 | film | adventure | 34 GB | C | 3 years | viewer | 1x | 26 months | 16 | 95 | part 1 of 3; all parts may go
-5 | Crown of Salt | 2000 | film | adventure | 36 GB | C | 3 years | viewer | 1x | 26 months | 14 | 95 | part 2 of 3; all parts may go
-1 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 | 92 |
-13 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 | 96 |
-6 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 | 91 |
-10 | Cold Ledger | 2020 | show | crime, drama | 92 GB | C | 7 months | viewer | 2 of 8 | 6 months | 12 | 98 | stopped at 25%, 6 months ago
-8 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 | 90 |
-12 | Crown of Ash | 2003 | film | adventure | 37 GB | C | 3 years | viewer | 1x | 25 months | 17 | 95 | part 3 of 3; all parts may go
-4 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 | 90 |
-3 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 | 97 |
-7 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 | 91 |
-11 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 | 97 |
-9 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 | 91 |
-14 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 | 92 |
+id | title | year | kind | genres | size | shelf | here | put here by | played | last played | keep | note
+2 | Crown of Reeds | 1998 | film | adventure | 34 GB | C | 3 years | viewer | 1x | 26 months | 16 | part 1 of 3; all parts may go
+5 | Crown of Salt | 2000 | film | adventure | 36 GB | C | 3 years | viewer | 1x | 26 months | 14 | part 2 of 3; all parts may go
+1 | Heron Company | 1991 | film | history | 35 GB | A | 12 months | viewer | 1x | 7 months | 45 |
+13 | Saffron Crossing | 1966 | film | history | 51 GB | A | 8 months | viewer | 1x | 4 months | 53 |
+6 | Ember Road | 1997 | film | comedy | 38 GB | A | 9 months | viewer | 1x | 6 months | 55 |
+10 | Cold Ledger | 2020 | show | crime, drama | 92 GB | C | 7 months | viewer | 2 of 8 | 6 months | 12 | stopped at 25%, 6 months ago
+8 | Gravel Affair | 1987 | film | romance | 16 GB | A | 6 months | viewer | 1x | 4 months | 49 |
+12 | Crown of Ash | 2003 | film | adventure | 37 GB | C | 3 years | viewer | 1x | 25 months | 17 | part 3 of 3; all parts may go
+4 | Saffron Line | 1965 | film | history | 26 GB | A | 5 months | viewer | 1x | 4 months | 50 |
+3 | Eleven Quiet Dogs | 2015 | film | drama | 48 GB | A | 9 weeks | you | 0 | never | 7 |
+7 | Juniper Season | 1997 | film | romance | 18 GB | A | 9 months | viewer | 1x | 5 months | 49 |
+11 | Cobble Winter | 1977 | film | drama | 31 GB | A | 16 months | viewer | 1x | 8 months | 48 |
+9 | Saffron House | 1964 | film | drama | 38 GB | A | 9 months | viewer | 1x | 7 months | 45 |
+14 | Thistle Hill | 1966 | film | drama | 38 GB | A | 11 months | viewer | 1x | 8 months | 48 |
 
 # Your form
 
@@ -55,4 +55,4 @@ Answer with one JSON object in this shape, and nothing around it:
 - `let_go`: ids from "May go", the easiest to miss first. Up to 20. Everything on it may leave this week, so a title you would rather keep isn't on it.
 - Any of them may be empty: [].
 - Codes for `keep_longer`: own_words, time_of_year, played_again.
-- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, easy_to_get_back, frees_much.
+- Codes for `let_go`: own_words, never_played, finished (and nobody played it again), dropped, weaker_of_two, low_keep, out_of_season, frees_much.

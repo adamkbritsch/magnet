@@ -44,7 +44,6 @@
     "played": "2x",
     "last played": "13 months",
     "keep": "23",
-    "way back": "79",
     "note": ""
    },
    {
@@ -60,7 +59,6 @@
     "played": "2x",
     "last played": "15 months",
     "keep": "22",
-    "way back": "81",
     "note": ""
    },
    {
@@ -76,7 +74,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 53,
-    "way back": 96,
     "note": null
    },
    {
@@ -92,7 +89,6 @@
     "played": "1x",
     "last played": "5 months",
     "keep": 49,
-    "way back": 91,
     "note": null
    },
    {
@@ -108,7 +104,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 50,
-    "way back": 90,
     "note": null
    },
    {
@@ -124,7 +119,6 @@
     "played": "2x",
     "last played": "16 months",
     "keep": "24",
-    "way back": "80",
     "note": ""
    },
    {
@@ -140,7 +134,6 @@
     "played": "3 of 60",
     "last played": "13 months",
     "keep": "27",
-    "way back": "97",
     "note": "stopped at 5%, 13 months ago"
    },
    {
@@ -156,7 +149,6 @@
     "played": "2x",
     "last played": "14 months",
     "keep": "25",
-    "way back": "83",
     "note": ""
    },
    {
@@ -172,7 +164,6 @@
     "played": "1x",
     "last played": "7 months",
     "keep": 45,
-    "way back": 91,
     "note": null
    },
    {
@@ -188,7 +179,6 @@
     "played": "2x",
     "last played": "14 months",
     "keep": "25",
-    "way back": "84",
     "note": ""
    },
    {
@@ -204,7 +194,6 @@
     "played": "1x",
     "last played": "6 months",
     "keep": 55,
-    "way back": 91,
     "note": null
    },
    {
@@ -220,7 +209,6 @@
     "played": "1x",
     "last played": "7 months",
     "keep": 45,
-    "way back": 92,
     "note": null
    },
    {
@@ -236,7 +224,6 @@
     "played": "1x",
     "last played": "4 months",
     "keep": 49,
-    "way back": 90,
     "note": null
    },
    {
@@ -252,7 +239,6 @@
     "played": "1x",
     "last played": "8 months",
     "keep": 48,
-    "way back": 97,
     "note": null
    }
   ]
@@ -400,7 +386,6 @@
          "weaker_of_two",
          "low_keep",
          "out_of_season",
-         "easy_to_get_back",
          "frees_much"
         ]
        }

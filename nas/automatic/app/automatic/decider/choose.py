@@ -38,7 +38,7 @@ def _row(t, around, shelf, reasons):
     return {"title": one_line(t.title, TITLE), "year": t.year, "kind": KINDS[t.kind], "genres": ", ".join(genres(t.genres)) or None,
             "size": t.bytes and max(1, round(t.bytes / GB)), "shelf": shelf, "here": age(t.added, around.at),
             "put here by": "you" if t.guid in around.arrivals and t.guid not in around.back else "viewer", "played": t.played,
-            "last played": age(t.own_last, around.at), "keep": points, "way back": min(u.number for u in t.units.values()), "note": note,
+            "last played": age(t.own_last, around.at), "keep": points, "note": note,
             "rule": "; ".join([r.text for r in reasons] + [note] * bool(note)),
             "guid": t.guid, "folder": t.folder, "bytes": t.bytes, "units": len(t.units), "codes": [r.code for r in reasons], "last": t.last or 0}
 

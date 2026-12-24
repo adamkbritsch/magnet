@@ -129,7 +129,7 @@ def _downloaded(t):
 
 def made_here(t, around):
     if _made(t):
-        return Reason("made_here", "it was made here, and no download brings it back")
+        return Reason("made_here", "it was made here, so no other copy is like it")
 
 
 def unchecked(t, around):
@@ -139,12 +139,12 @@ def unchecked(t, around):
 
 def no_link(t, around):
     if any(u.number is not None and not u.covered for u in _downloaded(t)):
-        return Reason("no_link", "no link brings back all of it")
+        return Reason("no_link", "no working link")
 
 
 def unverified(t, around):
     if any(u.links and all(ln.match == "source-unverified" for ln in u.links) for u in _downloaded(t)):
-        return Reason("unverified", "it isn't known whether its links are as good as what is here")
+        return Reason("unverified", "its links are not verified")
 
 
 def _fades(unit):
