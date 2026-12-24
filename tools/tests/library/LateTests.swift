@@ -73,8 +73,18 @@ import Foundation
     fake.letGo("trash Example Movie (2020)")
     await slow.value
     if case .trash(let plan)? = open { check("the question asked last is the one that opens", plan.titles == [other] && model.asking == open) } else { check("the question asked last is the one that opens", false) }
-    model.asking = .keep(visitor)
-    await model.askTrash([here])
+    model.asking = nil
+    fake.holds = ["trash Example Movie (2020)", "trash Another Example (2020)"]
+    let one = Task { await model.askTrash([here]) }
+    await fake.reached("trash Example Movie (2020)")
+    let two = Task { await model.askTrash([other]) }
+    await fake.reached("trash Another Example (2020)")
+    fake.letGo("trash Example Movie (2020)")
+    await one.value
+    let early = model.asking
+    fake.letGo("trash Another Example (2020)")
+    await two.value
+    if case .trash(let plan)? = model.asking { check("also when the older one is answered first", early == nil && plan.titles == [other]) } else { check("also when the older one is answered first", false) }
     model.asking = nil
     fake.holds = ["trash Example Movie (2020)"]
     let late = Task { await model.askTrash([here]) }
@@ -114,9 +124,11 @@ import Foundation
     fake.titles = [Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22"))]
     await model.refresh([.titles])
     check("until the list says, and then there is Undo", model.said?.text == "Example Movie is moving to Visiting. It stays there for at least a month." && model.said?.undo == here.id)
+    (fake, model) = await start([here])
     fake.loses = ["keep"]
     await model.move(here, stays: false)
     model.said = NasSaid(text: "Something else", undo: nil, stays: false, bad: false)
+    fake.titles = [Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22"))]
     await model.refresh([.titles])
     check("what was said since stays", model.said?.text == "Something else")
 
