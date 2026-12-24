@@ -100,7 +100,7 @@ class Nfo:
 
     def rename(self, body):
         """By hand, whether or not new films get their names: this film's files are named as their .nfo describes them,
-        or with "undo" its last rename is undone. The library move does it, with all its checks."""
+        or with "undo" its last rename is undone (with a video's path, that file's). The library move does it, with all its checks."""
         path = str((body or {}).get("path") or "")
         if body.get("undo") is True:
             return self.renamer.undo(path)

@@ -122,10 +122,16 @@ class Renamer:
                        f"{why[0].upper()}{why[1:]}. None of them does until renaming is switched on again.")
         return True
 
-    def undo(self, folder):
-        """The names of this folder's last rename back, as a rename of its own. Returns {"id": it}."""
-        folder = str(folder).rstrip("/")
-        last = next((j for j in self.mover.names(folder) if j["state"] == "moved"), None)
+    def undo(self, path):
+        """The names of this folder's last rename back, as a rename of its own; or, with the path of one of its videos, that file's
+        name alone. Returns {"id": it}."""
+        path = str(path).rstrip("/")
+        folder, _, file = path.rpartition("/")
+        last = next((j["name"] for j in self.mover.names(path) if j["state"] == "moved"), None)
+        if last:
+            folder = path
+        else:
+            last = next(({old: new} for j in self.mover.names(folder) if j["state"] == "moved" for old, new in j["name"].items() if new == file), None)
         if not last:
             raise ValueError("no rename of files in this folder is remembered")
-        return self.mover.enqueue_names(folder, {new: old for old, new in last["name"].items()}, OWNER)
+        return self.mover.enqueue_names(folder, {new: old for old, new in last.items()}, OWNER)

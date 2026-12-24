@@ -138,6 +138,15 @@ class Offers(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.r.undo("/queue/Disk2/Movies/Another Film (2001)")
 
+    def test_undo_takes_one_video_too_whatever_was_renamed_beside_it_since(self):
+        self.mover.jobs = [{"id": 3, "state": "moved", "src": FOLDER, "by": OWNER, "name": {"c.mkv": "d.mkv"}},
+                           {"id": 2, "state": "failed", "src": FOLDER, "by": OWNER, "name": {"x.mkv": PLAIN}},
+                           {"id": 1, "state": "moved", "src": FOLDER, "by": OWNER, "name": {SCENE: PLAIN, "a.mkv": "b.mkv"}}]
+        self.r.undo(f"{FOLDER}/{PLAIN}")
+        self.assertEqual(self.mover.asked, [(FOLDER, {PLAIN: SCENE}, OWNER)])
+        with self.assertRaises(ValueError):
+            self.r.undo(f"{FOLDER}/{SCENE}")                # no rename gave a file this name
+
 
 if __name__ == "__main__":
     unittest.main()
