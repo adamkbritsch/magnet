@@ -2,25 +2,37 @@
 puts a title into Visiting, the automated folder, and a tag holds it there for thirty days.
 
 Both only ask the library move, which has its own checks and waits for a quiet moment. Neither deletes anything. What was asked last is
-what happens: a move the other way that hasn't begun is taken back, and one that has is followed by the move that undoes it."""
+what happens: a move the other way that hasn't begun is taken back, and one that has, or that somebody else asked for too, is followed by
+the move that undoes it.
+
+What he asked for is written down first, as "new", and stays so until its tags are as it says: a restart in between is made good by the
+next tick()."""
 import threading
 import time
 from datetime import timedelta
 
+from ..library_move import UNFINISHED
 from .facts import NotKnown
 from .service import Conflict
 from .stays import DAY, KEEPING, MOVED, NO
 
 WAITING, TICK_S = "decider.keep", 60
 VISIT = timedelta(days=30)
+OURS = ("viewer", "decider")        # who asks the mover for him: these levers, and the week's list, which has let go of it by then
 MOVER_OFF = "moving titles to your own folder is switched off; it stays all the same"
 QUEUED = {"library": "its move to your own folder is queued", "automated": "its move to the automated folder is queued"}
-AFTER = "a move to the automated folder ends first; then it comes back to your own folder"
+FIRST = {"automated": "a move to the automated folder ends first; then it comes back to your own folder",
+         "library": "a move to your own folder ends first; then it goes back to the automated folder"}
 
 
 def _own(job):
     """Whether the title of this move lies in the owner's own folder now."""
     return job["at"] == job["src" if job["to"] == "automated" else "dest"]
+
+
+def _going(job):
+    """This move while it hasn't ended, else None."""
+    return job if job and job["state"] in ("queued", "running") else None
 
 
 class Keeping:
@@ -38,9 +50,14 @@ class Keeping:
             raise ValueError("keep needs folder, and keep: true or false")
         guid, title, *lies = self._title(folder)
         with self._lock:
-            job = self._job(folder)
+            job = self._of_it(folder)
             at, own = (job["at"], _own(job)) if job and job["at"] else lies
-            waits = (self._keep if body["keep"] else self._stop)(guid, title, at, own, job if job and job["state"] in ("queued", "running") else None)
+            if body["keep"] and self.mover and (said := self.mover.trashed([folder, at])):
+                raise Conflict(said)
+            try:
+                waits = (self._keep if body["keep"] else self._stop)(guid, title, at, own, _going(job))
+            except NotKnown as e:
+                raise Conflict(str(e)) from e
         self.store.event("decider", "", f"{title}: {'kept' if body['keep'] else 'no longer kept'}")
         return {"folder": folder, "title": title, "kept": body["keep"], "waits": waits}
 
@@ -48,24 +65,38 @@ class Keeping:
         """What is kept by its tag alone, and what its move waits for."""
         return {"waiting": [{k: row[k] for k in ("folder", "title", "waits")} for row in self._rows().values() if row.get("keep", True)]}
 
+    # -- which title it is -----------------------------------------------------------------
     def _title(self, folder):
         """(guid, name, its folder, whether that is the owner's own). While a move that was asked for here goes on, Plex can show the title in
         both folders, and just after it in the old one, as the page he presses it on can: either folder of the move will do."""
-        job = self._job(folder)
-        ends = {f for f in (folder, *((job["src"], job["dest"]) if job else ())) if f}
         for guid, row in self._rows().items():
-            if job and job["at"] and row["folder"] in ends:
+            job = self._job(row["move"])
+            if job and job["at"] and self._means(job, folder):
                 return guid, row["title"], job["at"], _own(job)
         try:
-            titles = {t.folder: t for t in self.fresh()[0].titles.values() if t.folder in ends}
+            titles = {t.folder: t for t in self.fresh()[0].titles.values() if t.folder}
         except NotKnown as e:
             raise Conflict(str(e)) from e
-        if not titles:
-            if self.mover and (said := self.mover.busy([folder])):
+        job = self._of_it(folder)
+        t = next((titles[f] for f in (folder, *((job["src"], job["dest"]) if job else ())) if f in titles and (f == folder or self._means(job, f))), None)
+        if not t:
+            if self.mover and (said := self.mover.trashed([folder]) or self.mover.busy([folder])):
                 raise Conflict(said)
             raise ValueError("no title of this library has that folder")
-        t = titles.get(folder) or next(iter(titles.values()))
         return t.guid, t.title, t.folder, not t.pool
+
+    def _means(self, job, folder):
+        """Whether this folder is that of the move's own title: it lies there, or it did and nothing lies there now. Two titles can have one
+        folder name: the folder where one was refused is the other's, and so is one that is there again since it left."""
+        if folder not in (job["src"], job["dest"]) or (job["state"], folder) == ("refused", job["dest"]):
+            return False
+        its, there = self._job(job["id"]) or job, self._job(folder) or job      # its own place, and what the folder itself says
+        return folder == its["at"] or folder != there["at"]
+
+    def _of_it(self, folder):
+        """The newest move of the title in this folder, or None."""
+        job = self._job(folder)
+        return self._job(job["id"]) if job and self._means(job, folder) else None
 
     # -- the two levers: each gives what the title still waits for, or "" ------------------
     def _keep(self, guid, title, at, own, going):
@@ -74,40 +105,53 @@ class Keeping:
         old = self._rows().get(guid)
         if own and not going and (self.mover or not old):   # with the mover off, one it has queued still waits there
             return self._home(guid, at)
-        self.store.tag_put(guid, KEEPING, self.clock.now().date().isoformat(), "", "viewer")
-        if not going and not (old and old["move"]):
-            waits = self._move(guid, at, title)
-        else:
-            self._save(guid, row := {"tried": 0, "waits": MOVER_OFF, **(old or {}), "folder": at, "title": title, "keep": True,
-                                     "move": going["id"] if going else old["move"]})
-            waits = self._look(guid, row)
-        self._over(guid, MOVED)
-        return waits
+        row = {"tried": 0, "waits": MOVER_OFF, **(old or {}), "folder": at, "title": title, "keep": True, "new": True,
+               "move": going["id"] if going else old["move"] if old else 0}
+        self._save(guid, row)
+        return self._look(guid, row)
 
     def _stop(self, guid, title, at, own, going):
-        if going and going["to"] == "library" and self._took_back(going):
-            going = None
         if not (going and going["to"] == "automated"):
-            if self.mover and (said := self.mover.busy([at])):
-                raise Conflict(said)
-            going = None
+            if self.mover and (said := self.mover.busy([at], but=going and going["id"])):
+                raise Conflict(said)                        # asked before anything is taken back
+            if going and self._took_back(going):
+                going = None
+            elif going and not self._follows(guid, going):
+                raise Conflict(UNFINISHED)
         if own and not self.mover:
             raise Conflict("it can't be moved out of your own folder now")
-        today, row = self.clock.now().date(), None
-        self.store.tag_put(guid, MOVED, today.isoformat(), (today + VISIT).isoformat(), "viewer")
-        self._lies(guid, at)
-        if own or going:                                    # the tag and this row come first: a restart now ends both, or finds the move
-            row = {"folder": at, "title": title, "keep": False, "move": going["id"] if going else 0, "tried": 0, "waits": ""}
+        if not own and not going:                           # it is in Visiting. The row goes last: until then it follows what was asked before
+            self._visit(guid, at)
+            self._over(guid, KEEPING, NO)
+            old = self._rows().get(guid) or {}              # with the mover off, a way home it has queued goes when it is on again
+            self._save(guid, {**old, "keep": False} if old.get("move") and not self.mover else None)
+            return ""
+        row = {"folder": at, "title": title, "keep": False, "new": True, "move": going["id"] if going else 0, "tried": 0, "waits": ""}
         self._save(guid, row)
-        if own and not going:
-            job = self.mover.view(self.mover.enqueue(at, by="viewer", to="automated")["id"])
-            if job["state"] == "refused":
-                self._over(guid, MOVED)
-                self._save(guid, None)
-                raise Conflict(job["error"])
-            self._save(guid, row := {**row, "move": job["id"]})
-        self._over(guid, KEEPING, NO)
-        return self._look(guid, row) if row else ""
+        self._visit(guid, at)                               # before the move: nothing gets to Visiting without it
+        if not going and (said := self._leave(guid, row, at)):
+            raise Conflict(said)
+        return self._look(guid, self._rows()[guid])
+
+    def _follows(self, guid, going):
+        """Whether the way back can follow his own way home, which somebody else asked for too: while it waits, or when he said so before."""
+        row = self._rows().get(guid) or {}
+        return row.get("move") == going["id"] and (not row.get("keep", True) or (self._job(going["id"]) or going)["state"] == "queued")
+
+    def _leave(self, guid, row, folder):
+        """Out of his own folder. Why not, or ""; then it stays there, and needs no tag."""
+        job = self.mover.view(self.mover.enqueue(folder, by="viewer", to="automated")["id"])
+        if job["state"] == "refused":
+            self._home(guid, folder)
+            return job["error"]
+        self._save(guid, {**row, "folder": folder, "move": job["id"]})
+        return ""
+
+    def _visit(self, guid, folder):
+        """It may lie in Visiting for thirty days from today."""
+        today = self.clock.now().date()
+        self.store.tag_put(guid, MOVED, today.isoformat(), (today + VISIT).isoformat(), "viewer")
+        self._lies(guid, folder)
 
     def _home(self, guid, folder):
         """It lies in the owner's own folder, and needs no tag."""
@@ -135,11 +179,11 @@ class Keeping:
         self.store.update(WAITING, lambda rows: {**{g: r for g, r in (rows or {}).items() if g != guid}, **({guid: row} if row else {})})
 
     def _job(self, what):
-        return self.mover.of(what) if self.mover else None
+        return self.mover.of(what) if self.mover and what else None
 
     def _took_back(self, job):
-        """Only a move that was asked for here, or by the week's list, which has let go of it. Another's goes on."""
-        return job["by"] in ("viewer", "decider") and self.mover.drop(job["id"])
+        """Only a move that was asked for here, or by the week's list, which has let go of it. One that another asked for too goes on."""
+        return self.mover.drop(job["id"], by=OURS)
 
     def _move(self, guid, folder, title):
         job = self.mover and self.mover.view(self.mover.enqueue(folder, by="viewer", to="library")["id"])
@@ -153,10 +197,10 @@ class Keeping:
         for guid in self._rows():
             try:
                 with self._lock:
-                    row = self._rows().get(guid)            # he may have pressed the other one meanwhile
-                    held = {t["reason"] for t in self.store.tags() if t["guid"] == guid and not t["ended"]}
+                    row, today = self._rows().get(guid), self.clock.now().date().isoformat()    # he may have pressed the other one meanwhile
+                    held = {t["reason"] for t in self.store.tags() if t["guid"] == guid and not t["ended"] and not "" < t["until"] < today}
                     if row:
-                        self._look(guid, row) if (KEEPING if row.get("keep", True) else MOVED) in held else self._save(guid, None)
+                        self._look(guid, row) if row.get("new") or (KEEPING if row.get("keep", True) else MOVED) in held else self._save(guid, None)
             except NotKnown:
                 pass                                        # the next minute
             except Exception as e:                          # one title must not keep the others; its words could hold a name
@@ -164,19 +208,24 @@ class Keeping:
 
     def _look(self, guid, row):
         """The next step to what was asked last, and what it waits for."""
+        keep, new = row.get("keep", True), row.get("new")
+        if keep and new:
+            self.store.tag_put(guid, KEEPING, self.clock.now().date().isoformat(), "", "viewer")
+            self._over(guid, MOVED)
         if not self.mover:
-            return self._says(guid, row, MOVER_OFF)
-        keep = row.get("keep", True)
+            return self._says(guid, row, MOVER_OFF) if keep else row["waits"]
         job = self._job(row["move"] or row["folder"]) if row["move"] or not keep else None
-        going = job and job["state"] in ("queued", "running")
         if not keep:
-            return self._visits(guid, row, job, going)
-        if going and job["to"] == "automated":
-            if not self._took_back(job):
-                return self._says(guid, row, AFTER)
-            job, going = self._job(job["id"]), False
+            return self._visits(guid, row, job)
+        if new and not row["move"]:
+            return self._move(guid, row["folder"], row["title"])
+        going = _going(job)
+        if going and going["to"] == "automated":
+            if not self._took_back(going):
+                return self._says(guid, row, FIRST["automated"])
+            job, going = self._job(going["id"]), None
         if going:
-            return self._says(guid, row, job["note"] or QUEUED["library"])
+            return self._says(guid, row, going["note"] or QUEUED["library"])
         if job and (_own(job) or not job["at"] and (job["to"], job["state"]) == ("library", "moved")):
             return self._home(guid, job["dest"] if job["to"] == "library" else job["src"])
         if job and job["to"] == "automated" and job["at"]:  # it went there after all: back at once
@@ -190,25 +239,40 @@ class Keeping:
         if t and t.folder:                                  # it lies in their own folder already
             return self._home(guid, t.folder)
         waits = "it lies in more than one folder" if t else "it isn't in Plex any more"
-        self._save(guid, {**row, "tried": self.clock.clock(), "waits": waits})
+        self._says(guid, {**row, "tried": self.clock.clock()}, waits)
         return waits
 
-    def _visits(self, guid, row, job, going):
+    def _visits(self, guid, row, job):
         """Its tag stays as long as it is on its way to Visiting, or there."""
-        if going:
-            return self._says(guid, row, job["note"] or QUEUED[job["to"]])
-        if job and not job["at"]:                           # its volume can't be seen now
+        going = _going(job)
+        if job:
+            at, own = job["at"], _own(job) and not going
+        elif row["move"]:                                   # the mover has forgotten it: Plex knows where the title lies
+            t = self.fresh()[0].titles.get(guid)
+            at, own = (t.folder, bool(t.folder) and not t.pool) if t else ("", False)
+        else:                                               # it was never asked for
+            at, own = row["folder"], True
+        if own and job and job["to"] == "library" and job["id"] == row["move"]:     # the other move had to end first
+            return "" if self._leave(guid, row, at) else self._look(guid, self._rows()[guid])
+        if own:                                             # it never went
+            return self._home(guid, at)
+        if job and not at and not going:                    # its volume can't be seen now
             return row["waits"]
-        if _own(job) if job else not row["move"]:           # it never went
-            self._over(guid, MOVED)
-        elif job:
-            self._lies(guid, job["at"])
+        if row.get("new"):
+            self._visit(guid, at or row["folder"])
+            self._over(guid, KEEPING, NO)
+        if going:
+            return self._says(guid, {**row, "move": going["id"]}, FIRST["library"] if going["to"] == "library" else going["note"] or QUEUED["automated"])
+        if at:
+            self._lies(guid, at)
         self._save(guid, None)
         return ""
 
     def _says(self, guid, row, waits):
-        if waits != row["waits"]:
-            self._save(guid, {**row, "waits": waits})
+        """Kept in its row, which isn't new any more."""
+        row = {**{k: v for k, v in row.items() if k != "new"}, "waits": waits}
+        if row != self._rows().get(guid):
+            self._save(guid, row)
         return waits
 
     def run(self, nap=time.sleep):
