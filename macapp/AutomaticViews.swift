@@ -35,7 +35,7 @@ struct FilesAutoStrip: View {
                 .frame(height: 35)
                 .background(Theme.chrome)
                 Divider().overlay(Theme.hairline)
-                AutoBanners(model: model, openSettings: openSettings)
+                AutoBanners(model: model, showFiles: { nas.show(nil, in: model) }, openSettings: openSettings)
             }
             .onChange(of: watched, initial: true) { _, parts in nas.watch(parts) }
             .onChange(of: model.filesPane) { _, _ in nas.said = nil }
@@ -43,15 +43,12 @@ struct FilesAutoStrip: View {
     }
 
     /// What the NAS is asked about while this is on screen.
-    private var watched: Set<NasPart> { model.active ? NasModel.needs(model.filesPane, title: nas.open != nil) : [] }
+    private var watched: Set<NasPart> { model.active ? NasModel.needs(model.filesPane, title: nas.open != nil, has: nas.has) : [] }
 
     private func tab(_ pane: AutoPane?, title: String, symbol: String) -> some View {
         StripTab(title: title, symbol: symbol, needs: needs(pane), on: model.filesPane == pane && nas.open == nil) {
             // A show's page opened beside the files stays; one opened over a page closes.
-            if pane != nil || model.filesPane != nil || nas.open != nil { model.closeShow() }
-            nas.open = nil
-            model.filesPane = pane
-            if pane == .activity { Task { await model.loadActivity() } }
+            if pane != nil || model.filesPane != nil || nas.open != nil { nas.show(pane, in: model) }
         }
     }
 
@@ -86,6 +83,9 @@ struct FilesAutoCover: View {
     @ObservedObject var model: AutomaticModel
     @ObservedObject var nas: NasModel
     let openAISettings: () -> Void
+    @ObservedObject private var presence = ShuttlePresence.shared
+
+    private var covers: Bool { model.configured && (model.filesPane != nil || nas.open != nil || nas.asking != nil) }
 
     var body: some View {
         if model.configured {
@@ -97,10 +97,17 @@ struct FilesAutoCover: View {
                     layer(under: model.openShowID != nil) { TitleView(model: nas, automatic: model, open: open).id(open.id) }
                 }
                 if model.filesPane != nil || nas.open != nil, let id = model.openShowID {
-                    layer(under: false) { AutoShowPage(model: model, showID: id, back: back) }
+                    layer(under: false) { AutoShowPage(model: model, showID: id, back: back, toActivity: toActivity) }
                 }
                 NasDialogHost(model: nas)
             }
+            // Hidden behind the browser it stays as it is, but Escape and Return are the browser's then.
+            .disabled(!presence.visible)
+            .onChange(of: covers, initial: true) { _, on in
+                presence.covered = on
+                if on, presence.visible { releaseKeyboard() }
+            }
+            .onChange(of: nas.asking != nil) { _, on in if on, presence.visible { releaseKeyboard() } }
         }
     }
 
@@ -109,13 +116,15 @@ struct FilesAutoCover: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.surface)
             .opacity(under ? 0 : 1)
-            .disabled(under)
+            .disabled(under || nas.asking != nil)
             .accessibilityHidden(under || nas.asking != nil)
     }
 
+    private func toActivity() { nas.show(.activity, in: model) }
+
     /// Where a show's page goes back to.
     private var back: String {
-        if let open = nas.open { return nas.titles?.first { $0.id == open.id }?.title ?? "Back" }
+        if let open = nas.open { return nas.title(from: open.id)?.title ?? "Back" }
         return model.filesPane == .following ? model.followingTab.title : model.filesPane?.title ?? "Close"
     }
 
@@ -133,6 +142,10 @@ struct FilesAutoCover: View {
                 }
                 .padding(.horizontal, 24).padding(.vertical, 12)
                 Rule()
+                if let why = model.health?.withoutSonarr {
+                    let paused = model.health?.streaming == true
+                    NoticeLine(symbol: paused ? "pause.circle" : "exclamationmark.triangle", text: why, tint: paused ? Tint.warn : Tint.bad)
+                }
                 switch model.followingTab {
                 case .following: AutoFollowingView(model: model)
                 case .upcoming: AutoComingUpView(model: model)
@@ -153,7 +166,7 @@ struct FilesShowPanel: View {
         if model.configured, model.filesPane == nil, nas.open == nil, let id = model.openShowID {
             HStack(spacing: 0) {
                 Divider().overlay(Theme.hairline)
-                AutoShowPage(model: model, showID: id, compact: true)
+                AutoShowPage(model: model, showID: id, compact: true, toActivity: { nas.show(.activity, in: model) })
                     .frame(width: 440)
                     .frame(maxHeight: .infinity)
                     .background(Theme.surface)
@@ -163,43 +176,9 @@ struct FilesShowPanel: View {
     }
 }
 
-private struct AutoHealthLine: View {
-    @ObservedObject var model: AutomaticModel
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if model.paused {
-                dot("Paused", Tint.warn, help: "Nothing new is searched for, started or copied")
-            }
-            if let h = model.health {
-                dot(h.sonarr ? "Sonarr" : (h.streaming == true ? "Sonarr paused for Plex" : "Sonarr not answering"),
-                    h.sonarr ? Tint.ok : (h.streaming == true ? Tint.warn : Tint.bad),
-                    help: h.sonarrError ?? "")
-                dot(h.seedboxBlocked ? "Seedbox refused the sign-in" : (h.seedboxLogin ? "Seedbox" : "Seedbox sign-in needed"),
-                    h.seedboxLogin && !h.seedboxBlocked ? Tint.ok : Tint.warn, help: h.seedboxError ?? "")
-                if let free = h.freeBytes {
-                    Text("\(AutoFormat.bytes(free)) free" + (h.quotaBytes.map { " of \(AutoFormat.bytes($0))" } ?? ""))
-                        .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                        .help(h.quotaBytes == nil ? "qBittorrent's figure; set the seedbox plan's size in Settings "
-                              + "\u{2192} Automatic for the real room" : "On the seedbox plan")
-                }
-            } else if model.error != nil {
-                dot("NAS unreachable", Tint.bad, help: model.error ?? "")
-            }
-        }
-    }
-
-    private func dot(_ text: String, _ color: Color, help: String) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
-        }
-        .help(help)
-    }
-}
-
 private struct AutoBanners: View {
     @ObservedObject var model: AutomaticModel
+    let showFiles: () -> Void
     let openSettings: () -> Void
     @State private var sending = false
     @State private var sendError: String?
@@ -216,7 +195,7 @@ private struct AutoBanners: View {
             }
             ForEach(copies.prefix(3)) { a in
                 NoticeLine(symbol: "exclamationmark.triangle", text: "\(a.title). \(a.detail)", tint: Tint.bad,
-                           action: ("Show", { model.closeShow(); model.filesPane = nil }))
+                           action: ("Show", showFiles))
             }
             ForEach(organizer) { a in
                 NoticeLine(symbol: a.isOrganizerStop ? "exclamationmark.triangle" : "folder", text: "\(a.title). \(a.detail)",
@@ -370,7 +349,10 @@ private struct AutoFollowingView: View {
                 if searchingNow {
                     results
                 } else if let shows = model.overview?.following {
-                    if shows.isEmpty {
+                    // Without Sonarr the list is empty too, and the line above says why.
+                    if shows.isEmpty, model.health?.sonarr == false {
+                        EmptyView()
+                    } else if shows.isEmpty {
                         AutoEmpty(symbol: "tv", title: "Not following anything yet",
                                   message: "Search to follow a show, or look in Suggestions for the ones you have been picking in the browser.")
                     } else {
@@ -521,11 +503,9 @@ private struct AutoComingUpView: View {
             VStack(alignment: .leading, spacing: 18) {
                 AutoHeader(title: "Coming Up", subtitle: "The last three days and the next four weeks of the shows you follow.")
                 let eps = (model.overview?.upcoming ?? []).sorted { ($0.airDate ?? .distantFuture) < ($1.airDate ?? .distantFuture) }
-                if model.overview != nil && eps.isEmpty {
+                if model.overview != nil, eps.isEmpty, model.health?.sonarr != false {
                     AutoEmpty(symbol: "calendar", title: "Nothing scheduled",
-                              message: model.health?.sonarr == false
-                                ? (model.health?.sonarrError ?? "Sonarr is not answering.")
-                                : "None of the shows you follow has an episode in the next four weeks.")
+                              message: "None of the shows you follow has an episode in the next four weeks.")
                 }
                 ForEach(groups(eps), id: \.0) { day, items in
                     VStack(alignment: .leading, spacing: 0) {
@@ -1074,6 +1054,7 @@ private struct AutoShowPage: View {
     var back: String?
     /// Laid out for the panel beside Files rather than a whole pane.
     var compact = false
+    let toActivity: () -> Void
     @State private var confirmUnfollow = false
     @State private var opened: Set<Int>?
 
@@ -1259,7 +1240,7 @@ private struct AutoShowPage: View {
             HStack {
                 Text("Recent activity").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Button("All Activity") { model.closeShow(); model.filesPane = .activity }
+                Button("All Activity", action: toActivity)
                     .buttonStyle(.link).font(.system(size: 11))
             }
             VStack(alignment: .leading, spacing: 0) {

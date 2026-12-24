@@ -386,7 +386,8 @@ struct PosterView: View {
     /// nil: as wide as its place.
     let width: CGFloat?
     @ObservedObject private var posters = Posters.shared
-    @State private var image: NSImage?
+    /// The last picture that came, and whose it is: this view may show another title by now.
+    @State private var got: (key: String, image: NSImage)?
     @State private var place: CGFloat = 0
     @Environment(\.displayScale) private var scale
 
@@ -400,7 +401,7 @@ struct PosterView: View {
             .aspectRatio(2 / 3, contentMode: .fit)
             .frame(width: width)
             .overlay {
-                if let shown = image ?? posters.kept(key, pixels: pixels) {
+                if let shown = got.flatMap({ $0.key == key ? $0.image : nil }) ?? posters.kept(key, pixels: pixels) {
                     Image(nsImage: shown).resizable().aspectRatio(contentMode: .fill)
                 } else if (width ?? place) >= 60 {
                     Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint).multilineTextAlignment(.center).padding(8)
@@ -410,7 +411,8 @@ struct PosterView: View {
             .background(GeometryReader { g in Color.clear.onAppear { place = g.size.width }.onChange(of: g.size.width) { _, w in place = w } })
             .task(id: "\(key) \(Posters.size(pixels))") {
                 guard pixels > 0 else { return }
-                image = await posters.image(key, pixels: pixels)
+                let key = key
+                if let image = await posters.image(key, pixels: pixels), !Task.isCancelled { got = (key, image) }
             }
             .accessibilityHidden(true)
     }

@@ -10,8 +10,9 @@ final class Posters: ObservableObject {
     var service: () -> NasService?
     private let cache = NSCache<NSString, NSImage>()
     private var asking: [String: Task<NSImage?, Never>] = [:]
-    /// Pictures the NAS said it doesn't have.
-    private var missing: Set<String> = []
+    /// Pictures the NAS said it doesn't have, and when. It is asked again after ten minutes.
+    private var missing: [String: Date] = [:]
+    var now = { Date() }
     private var free = 6
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
@@ -29,7 +30,7 @@ final class Posters: ObservableObject {
 
     func image(_ key: String, pixels: Int) async -> NSImage? {
         let name = name(key, pixels)
-        if key.isEmpty || missing.contains(key) { return nil }
+        if key.isEmpty || missing[key].map({ now().timeIntervalSince($0) < 600 }) == true { return nil }
         if let kept = kept(key, pixels: pixels) { return kept }
         if let asked = asking[name] { return await asked.value }
         let task = Task { await fetch(key, Self.size(pixels)) }
@@ -40,14 +41,15 @@ final class Posters: ObservableObject {
         return image
     }
 
+    /// Six at a time. The one asked for last goes first: those before it may have been scrolled past.
     private func fetch(_ key: String, _ width: Int) async -> NSImage? {
         if free > 0 { free -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
-        defer { if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() } }
+        defer { if waiting.isEmpty { free += 1 } else { waiting.removeLast().resume() } }
         do {
             guard let data = try await service()?.picture(key, width: width) else { return nil }
             return NSImage(data: data)
         } catch {
-            if (error as? AutoClientError)?.status == 404 { missing.insert(key) }
+            if (error as? AutoClientError)?.status == 404 { missing[key] = now() }
             return nil
         }
     }

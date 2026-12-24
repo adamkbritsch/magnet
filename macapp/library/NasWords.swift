@@ -109,3 +109,12 @@ enum NasWords {
         return (points == 0 ? "Just over your goal" : "\(count(points, "point")) over your goal", true)
     }
 }
+
+extension AutoHealth {
+    /// Why nothing that Sonarr knows is there now; nil while it answers. It is off while Plex plays, and then follows no show.
+    var withoutSonarr: String? {
+        if sonarr { return nil }
+        if streaming == true { return "Sonarr is paused while something plays in Plex. The shows you follow are back when it ends." }
+        return "Sonarr isn\u{2019}t answering" + ((sonarrError ?? "").isEmpty ? "." : ": \(sonarrError!)")
+    }
+}

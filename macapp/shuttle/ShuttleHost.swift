@@ -63,6 +63,8 @@ final class ShuttleStores: ObservableObject {
 final class ShuttlePresence: ObservableObject {
     static let shared = ShuttlePresence()
     @Published var visible = false
+    /// One of Automatic's pages, or a dialog of theirs, lies over the panes.
+    var covered = false
 }
 
 /// Whether a Shuttle keyboard command may act right now.
@@ -70,13 +72,13 @@ final class ShuttlePresence: ObservableObject {
 /// Shuttle's commands are main-menu key equivalents, and a key equivalent is offered
 /// to the menu before the focused view sees the key -- so as a separate app, ⌘⌫ in a
 /// text field cancelled a transfer and ⌘↩ queued one. In one window with a browser and
-/// qBittorrent that is worse, so every command needs Shuttle on screen, no sheet up,
-/// and the keyboard not in qBittorrent's pane. `editingKey` is for keys a text field
+/// qBittorrent that is worse, so every command needs Shuttle on screen, no sheet up, no
+/// page over the panes, and the keyboard not in qBittorrent's pane. `editingKey` is for keys a text field
 /// uses itself (⌘⌫ deletes to the start of the line, ⌘↑ goes to the top, ⌘↩ submits):
 /// those also stand aside whenever a text field has the keyboard.
 @MainActor
 func shuttleKeysAllowed(editingKey: Bool) -> Bool {
-    guard ShuttlePresence.shared.visible,
+    guard ShuttlePresence.shared.visible, !ShuttlePresence.shared.covered,
           let window = NSApp.mainWindow ?? NSApp.keyWindow,
           window.attachedSheet == nil else { return false }
     let responder = window.firstResponder
@@ -87,6 +89,18 @@ func shuttleKeysAllowed(editingKey: Bool) -> Bool {
     }
     if editingKey, responder is NSText { return false }
     return true
+}
+
+/// Takes the keyboard from what has just been hidden or covered, unless it is in qBittorrent's pane.
+@MainActor
+func releaseKeyboard() {
+    guard let window = NSApp.mainWindow ?? NSApp.keyWindow else { return }
+    var view = window.firstResponder as? NSView
+    while let current = view {
+        if current is QBClickThroughWebView { return }
+        view = current.superview
+    }
+    window.makeFirstResponder(nil)
 }
 
 /// Shuttle's settings and layout, copied once from the standalone app's own defaults

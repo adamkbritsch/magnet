@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 
 /// The day the tests are on, and the owner's clock.
@@ -93,12 +94,69 @@ let testNow = Date(timeIntervalSince1970: epoch("2026-12-23"))
     check("no key, no question", none == nil && fake.reads["picture"] == 1)
     let missing = await posters.image("cd34", pixels: 100)
     check("one that isn't there is no picture", missing == nil && posters.kept("cd34", pixels: 100) == nil)
+    fake.pictures["cd34"] = dot
+    _ = await posters.image("cd34", pixels: 100)
+    check("and isn't asked for again at once", fake.picked.filter { $0 == "cd34" }.count == 1)
+    posters.now = { Date(timeIntervalSinceNow: 700) }
+    check("but later it is, as the NAS may have it by then", await posters.image("cd34", pixels: 100) != nil)
+    fake.holds = ["picture"]
+    let first = (0..<6).map { i in Task { await posters.image("far\(i)", pixels: 100) } }
+    for _ in 0..<200 where fake.picked.filter({ $0.hasPrefix("far") }).count < 6 { await Task.yield() }
+    let gone = Task { await posters.image("gone", pixels: 100) }
+    for _ in 0..<20 { await Task.yield() }
+    let seen = Task { await posters.image("seen", pixels: 100) }
+    for _ in 0..<20 { await Task.yield() }
+    fake.letGo("picture")
+    for task in first + [gone, seen] { _ = await task.value }
+    check("what is on screen now comes before what was scrolled past", fake.picked.suffix(2) == ["seen", "gone"], "\(fake.picked)")
+
+    // A picture that comes when its place already shows another title.
+    func colour(_ c: NSColor) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 3, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for x in 0..<2 { for y in 0..<3 { rep.setColor(c, atX: x, y: y) } }
+        return rep.representation(using: .png, properties: [:])!
+    }
+    let red = Made.title("Example Movie", poster: "red"), blue = Made.title("Another Example", poster: "blue"), bare = Made.title("Without One")
+    fake.pictures["red"] = colour(NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1))
+    fake.pictures["blue"] = colour(NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1))
+    let service = Posters.shared.service
+    Posters.shared.service = { fake }
+    defer { Posters.shared.service = service }
+    let host = NSHostingView(rootView: PosterView(red, name: red.title, width: 40))
+    host.frame = NSRect(x: 0, y: 0, width: 40, height: 60)
+    let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    func shown() -> String {
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let c = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
+        return c.redComponent > 0.7 && c.blueComponent < 0.4 ? "red" : c.blueComponent > 0.7 && c.redComponent < 0.4 ? "blue" : "none"
+    }
+    func settle(_ done: () -> Bool = { false }) async {
+        for _ in 0..<30 where !done() {
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    await settle { shown() == "red" }
+    check("a title shows its picture", shown() == "red")
+    fake.holds = ["picture blue"]
+    host.rootView = PosterView(blue, name: blue.title, width: 40)
+    await settle()
+    check("another title in its place never shows the last one's", shown() == "none", shown())
+    host.rootView = PosterView(bare, name: bare.title, width: 40)
+    await settle()
+    fake.letGo("picture blue")
+    await settle()
+    check("nor one that comes late", shown() == "none", shown())
 
     // The strip.
     let all: Set<NasPart> = [.titles, .room, .week]
     check("every page, with everything there", AutoPane.offered(all) == [.library, .departures, .storage, .activity, .following])
     check("an older NAS has only today's", AutoPane.offered([]) == [.activity, .following])
-    check("every page reads what the strip needs", AutoPane.allCases.allSatisfy { NasModel.needs($0, title: false).isSuperset(of: NasModel.needs(nil, title: false)) })
+    check("every page reads what the strip needs", AutoPane.allCases.allSatisfy { NasModel.needs($0, title: false, has: all).isSuperset(of: NasModel.needs(nil, title: false, has: all)) })
     check("the week alone makes no page", AutoPane.offered([.week]) == [.activity, .following])
     let model = NasModel { fake }
     fake.titles = [movie, visiting()]

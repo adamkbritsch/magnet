@@ -1,0 +1,187 @@
+import Foundation
+
+/// What comes late, twice, or not at all between the app and the NAS.
+@MainActor func lateTests() async {
+    let here = Made.title("Example Movie"), other = Made.title("Another Example"), visitor = Made.title("Example Show", year: 2019, film: false, stays: false)
+    func start(_ titles: [NasTitle]) async -> (Fake, NasModel) {
+        let fake = Fake(), model = NasModel { fake }
+        fake.titles = titles
+        model.settles = .zero
+        await model.refresh([.titles, .week, .room, .trash])
+        fake.forgetCalls()
+        return (fake, model)
+    }
+    func item(_ t: NasTitle, _ state: String, why: String = "", at: Double = 5) -> NasTrashed {
+        NasTrashed(title: "\(t.title) (2020)", from: t.id, folder: nil, state: state, at: at, until: nil, why: why, bytes: 43)
+    }
+
+    // Two titles of the same name and year.
+    var fake: Fake, model: NasModel
+    let twin = Made.title("Example Movie", volume: "/queue/Disk2")
+    (fake, model) = await start([twin, here])
+    await model.move(here, stays: false)
+    let moved = Made.title("Example Movie", stays: false)
+    await model.undo()
+    check("Undo is about the title that moved, not one of the same name", fake.kept?.id == here.id, fake.kept?.id ?? "")
+    await model.move(here, stays: false)
+    fake.titles = [twin]
+    await model.refresh([.titles])
+    check("one on its way is in no folder, and that isn't the other one", model.title(from: here.id) == nil)
+    fake.titles = [twin, moved]
+    await model.refresh([.titles])
+    check("then it is known by its new folder", model.title(from: here.id)?.id == moved.id && model.title(from: twin.id)?.id == twin.id)
+    await model.undo()
+    check("and Undo goes there", fake.kept?.id == moved.id)
+    fake.titles = [here, twin]
+    await model.refresh([.titles])
+    check("back again it is itself", model.title(from: here.id)?.id == here.id && model.title(from: moved.id)?.id == here.id)
+    fake.titles = [twin]
+    await model.refresh([.titles])
+    check("a title that is gone isn't the other one of its name", model.title(from: here.id) == nil)
+    let both = Made.title("In Two Places", folders: ["/queue/Disk3/Movies/In Two Places (2020)", "/queue/Disk2/Movies/In Two Places (2020)"])
+    (fake, model) = await start([both])
+    fake.titles = [Made.title("In Two Places", folders: [both.folders[1]])]
+    await model.refresh([.titles])
+    check("a title that lost its first folder is still the same", model.title(from: both.id)?.id == both.folders[1])
+
+    // A move to the Trash that fails after the yes.
+    (fake, model) = await start([here, other])
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item(other, "not moved", why: "a file is open", at: 1)])
+    await model.askTrash([here])
+    await model.sayYes()
+    check("an old failure of another title isn't news", model.said?.text == "Example Movie is on its way to the Trash.")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item(here, "not moved", why: "a file is open")])
+    await model.refresh([.trash])
+    check("one that fails later is said, with why", model.said == .no("Example Movie didn\u{2019}t go to the Trash: a file is open."), model.said?.text ?? "nothing")
+    model.said = nil
+    await model.refresh([.trash])
+    check("once", model.said == nil)
+    await model.askTrash([here])
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item(here, "moving", at: 9)])
+    await model.sayYes()
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item(here, "in", at: 9)])
+    await model.refresh([.trash])
+    check("one that arrives needs no other word", model.said?.text == "Example Movie is on its way to the Trash.")
+
+    // Two questions at once.
+    (fake, model) = await start([here, other])
+    fake.holds = ["trash Example Movie (2020)"]
+    let slow = Task { await model.askTrash([here]) }
+    await fake.reached("trash Example Movie (2020)")
+    await model.askTrash([other])
+    let open = model.asking
+    fake.letGo("trash Example Movie (2020)")
+    await slow.value
+    if case .trash(let plan)? = open { check("the question asked last is the one that opens", plan.titles == [other] && model.asking == open) } else { check("the question asked last is the one that opens", false) }
+    model.asking = .keep(visitor)
+    await model.askTrash([here])
+    model.asking = nil
+    fake.holds = ["trash Example Movie (2020)"]
+    let late = Task { await model.askTrash([here]) }
+    await fake.reached("trash Example Movie (2020)")
+    model.asking = .keep(visitor)
+    fake.letGo("trash Example Movie (2020)")
+    await late.value
+    check("a question never takes the place of a dialog that opened meanwhile", model.asking == .keep(visitor))
+
+    // A second click for a question that has changed.
+    (fake, model) = await start([here])
+    model.settles = .milliseconds(150)
+    await model.askTrash([here])
+    fake.trashAnswers = [.ask(confirm: "two", bytes: 9)]
+    await model.sayYes()
+    let calls = fake.calls
+    await model.sayYes()
+    check("a second click right after the question changed agrees to nothing", model.justAsked && fake.calls == calls && model.asking != nil)
+    try? await Task.sleep(for: .milliseconds(400))
+    await model.sayYes()
+    check("a moment later it does", !model.justAsked && fake.calls.last == "trash in Example Movie (2020) two")
+
+    // An answer that gets lost.
+    (fake, model) = await start([here])
+    fake.loses = ["trash in Example Movie (2020) one"]
+    await model.askTrash([here])
+    await model.sayYes()
+    let unclear = "The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie is on its way to the Trash."
+    check("a yes without an answer is neither", model.said == .no(unclear), model.said?.text ?? "nothing")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [item(here, "moving")])
+    await model.refresh([.trash])
+    check("until the Trash's list says", model.said == NasSaid(text: "Example Movie is on its way to the Trash.", undo: nil, stays: false, bad: false))
+    (fake, model) = await start([here])
+    fake.loses = ["keep"]
+    await model.move(here, stays: false)
+    check("nor is a move", model.said == .no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie moved."), model.said?.text ?? "nothing")
+    fake.titles = [Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22"))]
+    await model.refresh([.titles])
+    check("until the list says, and then there is Undo", model.said?.text == "Example Movie is moving to Visiting. It stays there for at least a month." && model.said?.undo == here.id)
+    fake.loses = ["keep"]
+    await model.move(here, stays: false)
+    model.said = NasSaid(text: "Something else", undo: nil, stays: false, bad: false)
+    await model.refresh([.titles])
+    check("what was said since stays", model.said?.text == "Something else")
+
+    // A read that fails after an action.
+    (fake, model) = await start([here])
+    fake.fails = ["room"]
+    await model.move(here, stays: false)
+    check("a read that fails doesn\u{2019}t take the place of what happened", model.said?.undo == here.id)
+    fake.fails = []
+    await model.refresh([.room])
+    check("nor does its end", model.said?.undo == here.id)
+    fake.fails = ["room"]
+    await model.refresh([.room])
+    model.said = nil
+    check("both are gone together", model.said == nil)
+
+    // An older answer after a newer one.
+    (fake, model) = await start([here, visitor])
+    fake.holds = ["titles"]
+    let poll = Task { await model.refresh([.titles]) }
+    await fake.reached("titles")
+    fake.holds = []
+    fake.waits = "its move is queued"
+    fake.titles = [Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22")), visitor]
+    await model.move(here, stays: false)
+    let said = model.said
+    fake.letGo("titles")
+    await poll.value
+    check("an older list doesn\u{2019}t come back over a newer one", model.titles?.first?.moved == true && model.said == said && said?.undo == here.id, model.said?.text ?? "nothing")
+
+    // Something is being asked already.
+    (fake, model) = await start([here, other])
+    fake.holds = ["keep Example Movie"]
+    let first = Task { await model.move(here, stays: false) }
+    await fake.reached("keep Example Movie")
+    await model.askTrash([here])
+    check("a title that is busy says so", model.said == .no("Example Movie is busy now. Try again in a moment.") && model.asking == nil)
+    fake.letGo("keep Example Movie")
+    await first.value
+
+    // Several that are refused.
+    fake.refuses = ["trash in Example Movie (2020)": "it is playing now", "trash in Another Example (2020)": "it is being copied"]
+    await model.askTrash([here, other])
+    check("every refusal is named", model.said?.text == "Example Movie can\u{2019}t leave: it is playing now\nAnother Example can\u{2019}t leave: it is being copied")
+
+    // Another page of the strip.
+    let automatic = AutomaticModel()
+    automatic.filesPane = .activity
+    automatic.openShow(7)
+    (model.open, model.asking) = (NasOpen(id: here.id, back: "Activity"), .keep(visitor))
+    model.show(.activity, in: automatic)
+    check("what was open over the last page closes, also when the page is the same", automatic.filesPane == .activity && automatic.openShowID == nil
+          && model.open == nil && model.asking == nil && model.said == nil)
+
+    // Sonarr is off while Plex plays, and then follows nothing.
+    func health(sonarr: Bool, streaming: Bool?, error: String? = nil) -> AutoHealth {
+        AutoHealth(seedboxLogin: true, seedboxBlocked: false, seedboxError: nil, streaming: streaming, lastPoll: nil, sonarr: sonarr, sonarrError: error, freeBytes: nil, quotaBytes: nil)
+    }
+    check("nothing to say about a Sonarr that answers", health(sonarr: true, streaming: true).withoutSonarr == nil)
+    check("one that is paused", health(sonarr: false, streaming: true, error: "Connection refused").withoutSonarr
+          == "Sonarr is paused while something plays in Plex. The shows you follow are back when it ends.")
+    check("one that doesn't answer", health(sonarr: false, streaming: false, error: "Connection refused").withoutSonarr == "Sonarr isn\u{2019}t answering: Connection refused"
+          && health(sonarr: false, streaming: nil).withoutSonarr == "Sonarr isn\u{2019}t answering.")
+
+    // A NAS without the lists isn't asked for what only they need.
+    check("without titles only what the page shows is read", NasModel.needs(.following, title: false, has: []) == [.titles]
+          && NasModel.needs(nil, title: false, has: [.trash]) == [.titles] && NasModel.needs(.activity, title: false, has: []) == [.titles, .decider, .trash, .message])
+}

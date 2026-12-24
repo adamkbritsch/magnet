@@ -35,7 +35,16 @@ final class NasModel: ObservableObject {
     /// What this NAS can answer. A page that needs a part it doesn't have isn't shown.
     @Published private(set) var has: Set<NasPart> = []
 
-    @Published var said: NasSaid?
+    /// What an action came to. Where there is nothing of that kind to say: why a part couldn't be read.
+    var said: NasSaid? {
+        get { did ?? unread.values.sorted().first.map(NasSaid.no) }
+        set {
+            did = newValue
+            if newValue == nil, !unread.isEmpty { unread = [:] }
+        }
+    }
+    @Published private var did: NasSaid?
+    @Published private var unread: [NasPart: String] = [:]
     /// The titles something is being asked about, by id.
     @Published var busy: Set<String> = []
     @Published var open: NasOpen?
@@ -43,6 +52,12 @@ final class NasModel: ObservableObject {
     @Published var libraryTab = LibraryTab.all
     /// The one dialog that is open.
     @Published var asking: NasAsk?
+    /// The open question has just taken the place of another. A second click was meant for that one, so it counts for nothing.
+    @Published private(set) var justAsked = false
+    /// How long that is.
+    var settles: Duration = .milliseconds(900)
+    /// How long until a page that couldn't be read is asked for again.
+    var again: Duration = .seconds(20)
 
     let service: () -> NasService?
     private var tag: String?
@@ -51,8 +66,17 @@ final class NasModel: ObservableObject {
     /// The title of the last move, which Undo is about, and those whose move the owner took back.
     private var lastMoved: NasTitle?
     private var takenBack: [NasTitle] = []
+    /// Where titles went whose folder is gone, by their old ids, and those that are in no folder now.
+    private var went: [String: String] = [:]
+    private var lost: [NasTitle] = []
+    /// The titles the owner said yes for and that haven't arrived in the Trash yet, by folder.
+    private var sent: [String: String] = [:]
+    /// An action whose answer got lost: what was said then, and what there is to say once a list shows that it happened.
+    private var unclear: (said: NasSaid, happened: () -> NasSaid?)?
+    /// How often something was read, the newest answer of each part that was taken, and how often the Trash's question was asked.
+    private var looks = 0, taken: [NasPart: Int] = [:], questions = 0
     private var poller: Task<Void, Never>?
-    private var watched: Set<NasPart> = []
+    private(set) var watched: Set<NasPart> = []
 
     init(service: @escaping () -> NasService? = { AutoClient.current() }) {
         self.service = service
@@ -63,6 +87,13 @@ final class NasModel: ObservableObject {
 
     func title(in path: String) -> NasTitle? {
         titles?.first { $0.folders.contains { path == $0 || path.hasPrefix($0 + "/") } }
+    }
+
+    /// The title that had this id once, wherever it lies by now. Another one of the same name isn't it.
+    func title(from id: String) -> NasTitle? {
+        guard let titles else { return nil }
+        if let t = titles.first(where: { $0.id == id }) ?? titles.first(where: { $0.folders.contains(id) }) { return t }
+        return went[id].flatMap(title(from:))
     }
 
     func line(of t: NasTitle) -> NasLine? {
@@ -77,11 +108,21 @@ final class NasModel: ObservableObject {
         }.count
     }
 
+    /// Another page of the strip: what was open over the last one closes.
+    func show(_ pane: AutoPane?, in automatic: AutomaticModel) {
+        automatic.closeShow()
+        (open, asking, said) = (nil, nil, nil)
+        automatic.filesPane = pane
+        if pane == .activity { Task { await automatic.loadActivity() } }
+    }
+
     // MARK: Reading
 
-    /// What has to be read while this page is on screen; nil is Files. The strip needs the first four everywhere.
-    static func needs(_ pane: AutoPane?, title: Bool) -> Set<NasPart> {
-        var parts: Set<NasPart> = [.titles, .week, .trash, .message]
+    /// What has to be read while this page is on screen; nil is Files. The strip needs the first four everywhere, and a NAS
+    /// without the titles has none of the pages that show the others.
+    static func needs(_ pane: AutoPane?, title: Bool, has: Set<NasPart>) -> Set<NasPart> {
+        var parts: Set<NasPart> = has.contains(.titles) || pane == .activity ? [.titles, .trash, .message] : [.titles]
+        if has.contains(.titles) { parts.insert(.week) }
         if title { parts.formUnion([.room]) }
         switch pane {
         case .library: parts.formUnion([.room, .departed])
@@ -114,37 +155,97 @@ final class NasModel: ObservableObject {
     }
 
     private func read(_ part: NasPart, from service: NasService) async {
+        looks += 1
+        let look = looks
         do {
-            switch part {
-            case .titles:
-                if let (list, tag) = try await service.titles(since: titles == nil ? nil : tag), !list.reading {
-                    take(list.titles)
-                    self.tag = tag
-                }
-            case .room:
-                let room = try await service.room()
-                if !room.reading { volumes = room.volumes }
-            case .week: week = try await service.week()
-            case .trash: trash = try await service.trash()
-            case .departed: gone = try await service.departed()
-            case .decider: decider = try await service.decider()
-            case .message: writing = try await service.message()
-            }
-            has.insert(part)
-            if let last = told.removeValue(forKey: part), said == .no(last) { said = nil }
+            let take = try await ask(part, service)
+            guard newest(part, look) else { return }
+            take()
+            if !has.contains(part) { has.insert(part) }
+            (told[part], unread[part]) = (nil, nil)
+            clearUp()
         } catch is CancellationError {
         } catch let error as AutoClientError where error.status == 404 {
+            guard newest(part, look) else { return }
             has.remove(part)
+            (told[part], unread[part]) = (nil, nil)
         } catch {
-            guard told[part] != error.localizedDescription else { return }
+            guard newest(part, look), told[part] != error.localizedDescription else { return }
             told[part] = error.localizedDescription
-            said = .no(error.localizedDescription)
+            unread[part] = error.localizedDescription
         }
     }
 
-    /// A new list. A title the owner sent to Visiting whose mark is gone while it still lies in the owner's own
-    /// folder didn't make it.
-    private func take(_ new: [NasTitle]) {
+    /// Whether nothing newer has been taken: a slow answer may come after that of a later look.
+    private func newest(_ part: NasPart, _ look: Int) -> Bool {
+        guard look > taken[part, default: 0] else { return false }
+        taken[part] = look
+        return true
+    }
+
+    /// Asks for a part. What it answers is only taken by calling what this gives back.
+    private func ask(_ part: NasPart, _ service: NasService) async throws -> () -> Void {
+        switch part {
+        case .titles:
+            guard let (list, tag) = try await service.titles(since: titles == nil ? nil : tag), !list.reading else { return {} }
+            return { (self.titles, self.tag) = (self.follow(list.titles), tag) }
+        case .room:
+            let room = try await service.room()
+            return { if !room.reading { self.volumes = room.volumes } }
+        case .week: return { [now = try await service.week()] in self.week = now }
+        case .trash: return { [now = try await service.trash()] in self.arrived(now) }
+        case .departed: return { [now = try await service.departed()] in self.gone = now }
+        case .decider: return { [now = try await service.decider()] in self.decider = now }
+        case .message: return { [now = try await service.message()] in self.writing = now }
+        }
+    }
+
+    /// The Trash's new list. A title on its way there that didn't make it is said once.
+    private func arrived(_ new: NasTrash) {
+        let old = Set((trash?.items ?? []).filter { $0.state == "not moved" }.map(\.id))
+        var not: [String] = []
+        for item in new.items where item.state != "moving" && !old.contains(item.id) {
+            guard let title = sent.removeValue(forKey: item.from), item.state == "not moved" else { continue }
+            not.append("\(title) didn\u{2019}t go to the Trash" + (item.why.isEmpty ? "." : ": \(item.why)."))
+        }
+        if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
+        trash = new
+    }
+
+    /// Whether the action whose answer got lost has happened after all. Nothing any more once something else was said.
+    private func clearUp() {
+        guard let last = unclear else { return }
+        if did != last.said { unclear = nil } else if let now = last.happened() { (did, unclear) = (now, nil) }
+    }
+
+    private func isLost(_ error: Error) -> Bool { (error as? AutoClientError)?.status == nil }
+
+    private func leaveOpen(_ what: String, _ happened: @escaping () -> NasSaid?) -> NasSaid {
+        let said = NasSaid.no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether \(what).")
+        unclear = (said, happened)
+        return said
+    }
+
+    /// Which title of a new list is which of the last one, by their folders. Only one that has just come can be one that has gone.
+    private func trace(_ new: [NasTitle]) {
+        let before = Set((titles ?? []).flatMap(\.folders)), ids = Set(new.map(\.id)), now = Set(new.flatMap(\.folders))
+        for old in titles ?? [] where !ids.contains(old.id) {
+            if now.isDisjoint(with: old.folders) { lost.append(old) } else if let same = new.first(where: { !Set($0.folders).isDisjoint(with: old.folders) }) { went[old.id] = same.id }
+        }
+        var came = new.filter { before.isDisjoint(with: $0.folders) }
+        lost.removeAll { old in
+            if ids.contains(old.id) { return true }
+            guard let i = came.firstIndex(where: old.same) else { return false }
+            went[old.id] = came.remove(at: i).id
+            return true
+        }
+        for id in ids { went[id] = nil }
+    }
+
+    /// Follows the titles into a new list. One the owner sent to Visiting whose mark is gone while it still lies in the owner's
+    /// own folder didn't make it.
+    private func follow(_ new: [NasTitle]) -> [NasTitle] {
+        trace(new)
         for old in titles ?? [] where old.stays && old.moved {
             guard let now = new.first(where: { $0.id == old.id }), now.stays, !now.moved else { continue }
             if takenBack.contains(where: old.same) {
@@ -153,7 +254,7 @@ final class NasModel: ObservableObject {
                 said = NasSaid(text: "\(old.title) didn\u{2019}t move to Visiting. It still stays.", undo: nil, stays: true, bad: true)
             }
         }
-        titles = new
+        return new
     }
 
     /// One change, and then the parts it touched again. `no`: what didn't happen, said when it is refused.
@@ -161,7 +262,8 @@ final class NasModel: ObservableObject {
     func change(_ parts: Set<NasPart>, no: String, _ call: (NasService) async throws -> Void) async -> Bool {
         guard let service = service() else { return false }
         do { try await call(service) } catch {
-            said = .no("\(no): \(error.localizedDescription)")
+            said = .no("\(no)\(isLost(error) ? ", as far as Magnet knows" : ""): \(error.localizedDescription)")
+            if isLost(error) { await refresh(parts) }
             return false
         }
         await refresh(parts)
@@ -171,65 +273,95 @@ final class NasModel: ObservableObject {
     // MARK: Staying and Visiting
 
     func move(_ t: NasTitle, stays: Bool) async {
-        guard let service = service(), busy.insert(t.id).inserted else { return }
+        guard let service = service() else { return }
+        guard busy.insert(t.id).inserted else { return said = isBusy(t) }
         defer { busy.remove(t.id) }
-        do {
-            let waits = try await service.keep(t, stays)
+        func moved(_ waits: String) -> NasSaid {
             if stays { takenBack.append(t) } else { takenBack.removeAll(where: t.same) }
             lastMoved = t
             let text = stays ? "\(t.title) stays from now on" + (waits.isEmpty ? "." : ": \(waits).")
                 : "\(t.title) \(waits.isEmpty ? "moved" : "is moving") to Visiting. It stays there for at least a month."
-            said = NasSaid(text: text, undo: t.id, stays: !stays, bad: false)
-            await refresh(has.intersection([.titles, .room, .week]))
+            return NasSaid(text: text, undo: t.id, stays: !stays, bad: false)
+        }
+        do {
+            said = moved(try await service.keep(t, stays))
+        } catch where isLost(error) {
+            said = leaveOpen("\(t.title) moved") {
+                guard let now = self.title(from: t.id) else { return nil }
+                if stays { return now.stays && !now.moved || now.keep?.why == "keeping" ? moved("") : nil }
+                return now.moved || !now.stays ? moved(now.stays ? "it waits" : "") : nil
+            }
         } catch {
             said = NasSaid(text: "\(t.title) can\u{2019}t move: \(error.localizedDescription)", undo: nil, stays: t.stays, bad: true)
+            return
         }
+        await refresh(has.intersection([.titles, .room, .week]))
     }
+
+    private func isBusy(_ t: NasTitle) -> NasSaid { .no("\(t.title) is busy now. Try again in a moment.") }
 
     /// The last move the other way, wherever the title lies by now.
     func undo() async {
         guard let said, let undo = said.undo, let last = lastMoved, last.id == undo else { return }
-        await move(titles?.first(where: last.same) ?? last, stays: said.stays)
+        await move(title(from: last.id) ?? last, stays: said.stays)
     }
 
     // MARK: The Trash
 
-    /// Asks the NAS about each title, and then the owner about all of them at once.
+    /// Asks the NAS about each title, and then the owner about all of them at once. The question takes the place of the dialog
+    /// it was asked from, but not of one that opened meanwhile; and of two that are asked for, only the last one opens.
     func askTrash(_ titles: [NasTitle]) async {
         guard let service = service() else { return }
-        var plan = OffloadPlan(titles: [], questions: [], lines: [])
-        for t in titles where busy.insert(t.id).inserted {
+        questions += 1
+        let from = asking, mine = questions
+        var plan = OffloadPlan(titles: [], questions: [], lines: []), not: [String] = []
+        for t in titles {
+            guard busy.insert(t.id).inserted else {
+                not.append(isBusy(t).text)
+                continue
+            }
             defer { busy.remove(t.id) }
             do {
                 plan.questions.append(try await service.trashDo("in", t.id, confirm: nil))
                 plan.titles.append(t)
             } catch {
-                said = .no("\(t.title) can\u{2019}t leave: \(error.localizedDescription)")
+                not.append("\(t.title) can\u{2019}t leave: \(error.localizedDescription)")
             }
         }
-        if !plan.titles.isEmpty { asking = .trash(plan) }
+        if !not.isEmpty { said = .no(not.joined(separator: "\n")) }
+        if !plan.titles.isEmpty, mine == questions, asking == from { asking = .trash(plan) }
     }
 
     /// The owner's yes to exactly what the open dialog shows. Whatever changed since is asked again.
     func sayYes() async {
-        guard let service = service(), let asked = asking else { return }
+        guard let service = service(), let asked = asking, !justAsked else { return }
         switch asked {
         case .trash(let plan):
-            var again = OffloadPlan(titles: [], questions: [], lines: []), going: [String] = [], not: [String] = []
+            var again = OffloadPlan(titles: [], questions: [], lines: []), going: [String] = [], not: [String] = [], open: [NasTitle] = []
             for (t, question) in zip(plan.titles, plan.questions) {
                 do {
                     let got = try await service.trashDo("in", t.id, confirm: question.confirm)
                     if got.state == "ask" {
                         again.titles.append(t)
                         again.questions.append(got)
-                    } else { going.append(t.title) }
+                    } else {
+                        going.append(t.title)
+                        expect(t, question)
+                    }
+                } catch where isLost(error) {
+                    open.append(t)
+                    expect(t, question)
                 } catch { not.append("\(t.title) can\u{2019}t leave: \(error.localizedDescription)") }
             }
             finish(asked, again.titles.isEmpty ? nil : .trash(again))
-            if let no = not.first { said = .no(no) } else if let first = going.first {
-                said = NasSaid(text: going.count == 1 ? "\(first) is on its way to the Trash." : "\(going.count) titles are on their way to the Trash.",
-                               undo: nil, stays: false, bad: false)
-            }
+            if !not.isEmpty {
+                said = .no((not + (open.isEmpty ? [] : [leaveOpen(onTheWay(open.map(\.title))) { nil }.text])).joined(separator: "\n"))
+            } else if !open.isEmpty {
+                said = leaveOpen(onTheWay(open.map(\.title))) {
+                    let there = Set((self.trash?.items ?? []).filter { $0.state != "not moved" }.map(\.from))
+                    return open.allSatisfy { !there.isDisjoint(with: $0.folders) } ? self.left(going + open.map(\.title)) : nil
+                }
+            } else if !going.isEmpty { said = left(going) }
             await refresh(has.intersection([.titles, .room, .week, .trash, .departed]))
         case .delete(let item, let question):
             do {
@@ -250,8 +382,25 @@ final class NasModel: ObservableObject {
 
     /// Closes the dialog the owner's yes was for, or puts the next question in its place; not another that opened since.
     private func finish(_ asked: NasAsk, _ next: NasAsk?) {
-        if asking == asked { asking = next }
+        guard asking == asked else { return }
+        asking = next
+        guard next != nil else { return }
+        justAsked = true
+        Task {
+            try? await Task.sleep(for: settles)
+            justAsked = false
+        }
     }
+
+    private func expect(_ t: NasTitle, _ question: NasQuestion) {
+        for folder in question.folders?.map(\.folder) ?? t.folders { sent[folder] = t.title }
+    }
+
+    private func onTheWay(_ titles: [String]) -> String {
+        titles.count == 1 ? "\(titles[0]) is on its way to the Trash" : "\(titles.count) titles are on their way to the Trash"
+    }
+
+    private func left(_ titles: [String]) -> NasSaid { NasSaid(text: onTheWay(titles) + ".", undo: nil, stays: false, bad: false) }
 }
 
 extension AutoPane {

@@ -102,6 +102,13 @@ import SwiftUI
     }
     let question = NasQuestion.ask(confirm: "one", bytes: 43, warnings: ["This is your own upscale. Once it's deleted, it has to be made again."])
     check("one in two folders", minds(inTwoFolders, question).first == "It\u{2019}s in 2 folders, and every copy goes.")
+    func named(_ folders: [String]) -> NasQuestion {
+        NasQuestion(state: "ask", title: "Example Movie (2020)", bytes: 43, warnings: nil, confirm: "one", folders: folders.map { .init(folder: $0, bytes: 1) })
+    }
+    check("the NAS's own folders count", minds(inTwoFolders, named(inTwoFolders.folders)) == ["It\u{2019}s in 2 folders, and every copy goes."])
+    check("a folder the list doesn't have with it is named", minds(movie, named(movie.folders + ["/queue/Disk2/Movies/Example Movie (2020)"]))
+          == ["It\u{2019}s in 2 folders, and every copy goes.", "This folder has the same name and goes too: Disk2/Movies/Example Movie (2020)."])
+    check("so is a copy that stays", minds(inTwoFolders, named([inTwoFolders.folders[0]])) == ["Its copy in \(inTwoFolders.folders[1].dropFirst(7)) stays."])
     check("then what the NAS warns of", minds(inTwoFolders, question).last == question.warnings?.last && minds(inTwoFolders, question).count == 2)
     check("one the owner is watching, first", minds(visiting(NasKeep(why: "watching", until: "2027-04-29")), question).first == "You\u{2019}re still watching it.")
     check("an ordinary one", minds(movie, .ask(confirm: "one", bytes: 43)).isEmpty)
@@ -177,18 +184,20 @@ import SwiftUI
 
     // Where the title of an open page is now.
     let open = NasOpen(id: movie.id, back: "Library")
-    check("the open title", model.title(of: open, last: nil)?.id == movie.id)
+    fake.titles = [movie, series.title]
+    await model.refresh([.titles])
+    check("the open title", model.title(from: open.id)?.id == movie.id)
     let there = Made.title("Example Movie", stays: false, keep: NasKeep(why: "moved", until: "2027-01-22"))
     fake.titles = [there]
     await model.refresh([.titles])
-    check("one that moved is found in its new folder", model.title(of: open, last: movie)?.id == there.id)
+    check("one that moved is found in its new folder", model.title(from: open.id)?.id == there.id)
     let twin = Made.title("Example Movie", volume: "/queue/Disk2")
     fake.titles = [twin, there]
     await model.refresh([.titles])
-    check("its own folder comes before another title of that name", model.title(of: open, last: there)?.id == there.id)
+    check("its own folder comes before another title of that name", model.title(from: open.id)?.id == there.id)
     fake.titles = []
     await model.refresh([.titles])
-    check("one that left is in the list no more", model.titles != nil && model.title(of: open, last: there) == nil)
+    check("one that left is in the list no more", model.titles != nil && model.title(from: open.id) == nil)
 
     // The page itself, in a window that is never on screen.
     let live = NasModel { fake }
@@ -227,6 +236,21 @@ import SwiftUI
     await settle { reads() == 4 }
     await settle()
     check("a title that moved keeps its page", reads() == 4 && live.open == open)
+    fake.fails = ["page"]
+    live.again = .milliseconds(50)
+    live.watch([.titles])
+    fake.titles = [Made.title("Example Movie", stays: false, last: epoch("2026-12-24"))]
+    await live.refresh([.titles])
+    await settle { reads() >= 7 }
+    let tried = reads()
+    check("a page that couldn't be read tries again by itself", tried >= 7, "\(tried)")
+    fake.fails = []
+    await settle { reads() > tried }
+    await settle()
+    let after = reads()
+    await settle()
+    check("until it can be read", after > tried && reads() == after)
+    live.watch([])
     fake.titles = []
     fake.reading = true
     await live.refresh([.titles])

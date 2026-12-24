@@ -6,8 +6,6 @@ struct TitleView: View {
     @ObservedObject var automatic: AutomaticModel
     let open: NasOpen
     @State private var page: NasPage?
-    /// How the page knew its title last: one that moved lies in another folder by now.
-    @State private var last: NasTitle?
     /// Why the page couldn't be read.
     @State private var failed: String?
     @State private var tries = 0
@@ -15,7 +13,7 @@ struct TitleView: View {
 
     private struct Reading: Equatable { let title: NasTitle?, tries: Int }
 
-    private var listed: NasTitle? { model.title(of: open, last: last) }
+    private var listed: NasTitle? { model.title(from: open.id) }
 
     var body: some View {
         let title = page?.title ?? listed
@@ -34,7 +32,14 @@ struct TitleView: View {
         }
         .task(id: Reading(title: listed, tries: tries)) { await read() }
         .onChange(of: listed, initial: true) { _, now in
-            if let now { last = now } else if model.titles != nil, model.open == open { model.open = nil }
+            if now == nil, model.titles != nil, model.open == open { model.open = nil }
+        }
+        // A page that couldn't be read tries again by itself, while it is on screen.
+        .task(id: failed) {
+            while failed != nil, !Task.isCancelled {
+                try? await Task.sleep(for: model.again)
+                if !Task.isCancelled, !model.watched.isEmpty { tries += 1 }
+            }
         }
     }
 
@@ -44,7 +49,6 @@ struct TitleView: View {
             let new = try await service.page(listed?.id ?? open.id)
             guard !Task.isCancelled else { return }
             (page, failed) = (new, nil)
-            if last == nil { last = new.title }
         } catch {
             if !Task.isCancelled, !(error is CancellationError) { failed = error.localizedDescription }
         }
@@ -145,7 +149,7 @@ struct TrashDialog: View {
             HStack(spacing: 20) {
                 Spacer(minLength: 0)
                 PlainAction("Cancel", action: onClose)
-                if model.canLeave { SolidButton("Move to Trash", busy: busy, action: yes) }
+                if model.canLeave { SolidButton("Move to Trash", busy: busy || model.justAsked, action: yes) }
             }
             .padding(.top, 7)
         }

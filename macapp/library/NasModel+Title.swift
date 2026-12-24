@@ -49,10 +49,4 @@ extension NasModel {
             said = NasSaid(text: NasWords.again(t), undo: nil, stays: t.stays, bad: false)
         }
     }
-
-    /// The title of an open page as the list has it now, which may be in another folder than when the page opened.
-    /// `last`: how the page knew it last.
-    func title(of open: NasOpen, last: NasTitle?) -> NasTitle? {
-        titles?.first { $0.id == last?.id ?? open.id } ?? titles?.first { last?.same(as: $0) ?? $0.folders.contains(open.id) }
-    }
 }

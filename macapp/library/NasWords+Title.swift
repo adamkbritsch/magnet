@@ -137,9 +137,13 @@ extension NasWords {
         "\(titles.count == 1 ? "Its" : "Their") files changed just now, so here is the question again."
     }
 
-    /// What to mind before a yes to this title.
+    /// What to mind before a yes to this title. The NAS says which folders the yes is for; those the list has may be others.
     static func minds(_ t: NasTitle, _ q: NasQuestion) -> [String] {
-        (t.keep?.why == "watching" ? ["You\u{2019}re still watching it."] : [])
-            + (t.folders.count > 1 ? ["It\u{2019}s in \(t.folders.count) folders, and every copy goes."] : []) + (q.warnings ?? [])
+        func place(_ folder: String) -> String { folder.split(separator: "/").dropFirst().joined(separator: "/") }
+        let goes = q.folders?.map(\.folder) ?? t.folders, stays = t.folders.filter { !goes.contains($0) }
+        return (t.keep?.why == "watching" ? ["You\u{2019}re still watching it."] : [])
+            + (goes.count > 1 ? [stays.isEmpty ? "It\u{2019}s in \(goes.count) folders, and every copy goes." : "\(goes.count) of its folders go."] : [])
+            + goes.filter { !t.folders.contains($0) }.map { "This folder has the same name and goes too: \(place($0))." }
+            + stays.map { "Its copy in \(place($0)) stays." } + (q.warnings ?? [])
     }
 }

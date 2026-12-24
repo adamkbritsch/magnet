@@ -30,6 +30,8 @@ final class Fake: NasService {
     private(set) var connects: [[String: Any]] = []
     /// The title the last keep was about, in the folder it named.
     private(set) var kept: NasTitle?
+    /// The pictures that were asked for, in order.
+    private(set) var picked: [String] = []
     /// How often each answer was read.
     private(set) var reads: [String: Int] = [:]
     func forgetCalls() { calls = [] }
@@ -40,6 +42,25 @@ final class Fake: NasService {
     var fails: Set<String> = []
     /// Changes it says no to, by the beginning of the call ("keep", "yes 2"), and why.
     var refuses: [String: String] = [:]
+    /// Changes that happen, but whose answer gets lost.
+    var loses: Set<String> = []
+    /// Reads and changes that wait until `letGo`, by what they are.
+    private var held: [String: [CheckedContinuation<Void, Never>]] = [:]
+    var holds: Set<String> = []
+
+    func letGo(_ what: String) {
+        holds.remove(what)
+        held.removeValue(forKey: what)?.forEach { $0.resume() }
+    }
+
+    /// Waits until something is held there.
+    func reached(_ what: String) async { while held[what]?.isEmpty != false { await Task.yield() } }
+
+    private func wait(_ what: String) async { if holds.contains(what) { await withCheckedContinuation { held[what, default: []].append($0) } } }
+
+    private func lose(_ call: String) throws {
+        if loses.contains(where: { call == $0 || call.hasPrefix($0 + " ") }) { throw AutoClientError(message: "The NAS did not answer in time.") }
+    }
 
     private func read(_ what: String) throws {
         reads[what, default: 0] += 1
@@ -56,7 +77,9 @@ final class Fake: NasService {
 
     func titles(since tag: String?) async throws -> (list: NasTitles, tag: String?)? {
         try read("titles")
-        return (NasTitles(titles: titles, reading: reading), nil)
+        let now = NasTitles(titles: titles, reading: reading)
+        await wait("titles")
+        return (now, nil)
     }
 
     func page(_ id: String) async throws -> NasPage {
@@ -80,6 +103,8 @@ final class Fake: NasService {
     func keep(_ t: NasTitle, _ keep: Bool) async throws -> String {
         kept = t
         try change("keep \(t.title) \(keep)")
+        await wait("keep \(t.title)")
+        try lose("keep \(t.title)")
         return waits
     }
 
@@ -89,7 +114,10 @@ final class Fake: NasService {
 
     func trashDo(_ what: String, _ folder: String, confirm: String?) async throws -> NasQuestion {
         let name = (folder as NSString).lastPathComponent
-        try change(["trash", what, name, confirm].compactMap { $0 }.joined(separator: " "))
+        let call = ["trash", what, name, confirm].compactMap { $0 }.joined(separator: " ")
+        try change(call)
+        await wait("trash \(name)")
+        try lose(call)
         if !trashAnswers.isEmpty { return trashAnswers.removeFirst() }
         return confirm == nil && what != "back" ? .ask(confirm: "one", bytes: 43_000_000_000, title: name)
             : NasQuestion(state: what == "in" ? "moving" : what == "now" ? "deleting" : "going back", title: name, bytes: nil,
@@ -113,6 +141,9 @@ final class Fake: NasService {
 
     func picture(_ key: String, width: Int) async throws -> Data {
         try read("picture")
+        picked.append(key)
+        await wait("picture")
+        await wait("picture \(key)")
         guard let data = pictures[key] else { throw AutoClientError(message: "no such picture", status: 404) }
         return data
     }

@@ -135,6 +135,10 @@ struct NasQuestion: Codable, Hashable {
     let bytes: Int64?
     let warnings: [String]?
     let confirm: String?
+    /// Every folder the yes is for: the NAS takes all that have the title's name.
+    var folders: [Folder]? = nil
+
+    struct Folder: Codable, Hashable { let folder: String, bytes: Int64? }
 }
 
 struct NasGone: Codable, Hashable { let title: String, year: Int?, kind: String, at: Double, by: String, why: String }

@@ -622,13 +622,7 @@ private struct FilesTriggers: ViewModifier {
         store.setVisible(on)
         automatic.setActive(on)
         FileTagsFeed.shared.setActive(on)
-        guard resign, let window = NSApp.mainWindow ?? NSApp.keyWindow else { return }
-        var view = window.firstResponder as? NSView
-        while let current = view {
-            if current is QBClickThroughWebView { return }
-            view = current.superview
-        }
-        window.makeFirstResponder(nil)
+        if resign { releaseKeyboard() }
     }
 }
 

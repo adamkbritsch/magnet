@@ -139,6 +139,7 @@ import Foundation
     await model.refresh([.trash])
     check("with it, it can", model.canLeave)
 
+    model.settles = .zero
     fake.forgetCalls()
     await model.askTrash([movie])
     check("asking moves nothing", fake.calls == ["trash in Example Movie (2020)"])
@@ -148,6 +149,7 @@ import Foundation
     if case .trash(let plan)? = model.asking {
         check("a second question replaces the first", plan.questions.map(\.confirm) == ["two"] && plan.bytes == 9)
     } else { check("a second question replaces the first", false, "\(String(describing: model.asking))") }
+    while model.justAsked { await Task.yield() }
     await model.sayYes()
     check("the owner's yes to that one closes the dialog", model.asking == nil && fake.calls.last == "trash in Example Movie (2020) two")
     check("and says where it goes", model.said?.text == "Example Movie is on its way to the Trash.")

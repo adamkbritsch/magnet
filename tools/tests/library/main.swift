@@ -11,6 +11,7 @@ var failures = 0
 var allTexts: [String] = []
 
 await storeTests()
+await lateTests()
 await clientTests()
 await wordsTests()
 await libraryTests()
