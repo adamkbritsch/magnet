@@ -13,6 +13,8 @@ final class Fake: NasService {
     var weekNow = NasWeek(stage: "off", leaving: [], asked: [])
     var trashNow = NasTrash(days: 30, off: "", items: [])
     var goneNow: [NasGone] = []
+    var arrivalsNow: [ArrItem] = []
+    var broughtBack: [(path: String, by: String)] = []
     var deciderNow = NasDecider.off
     var writingNow = NasWriting(write: true, running: false, next: nil, message: nil)
     var taste = ""
@@ -135,6 +137,11 @@ final class Fake: NasService {
     }
 
     func departed() async throws -> [NasGone] { try read("departed"); return goneNow }
+    func arrivals() async throws -> [ArrItem] { try read("arrivals"); return arrivalsNow }
+    func bringBack(_ path: String, _ by: String) async throws -> ArrRow {
+        try change("bring back \(path) \(by)"); broughtBack.append((path, by))
+        return ArrRow(at: 1_766_531_100, by: by, state: "arriving")
+    }
     func decider() async throws -> NasDecider { try read("decider"); return deciderNow }
     func setStage(_ stage: String) async throws {
         try change("stage \(stage)")

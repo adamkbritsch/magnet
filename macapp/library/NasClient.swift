@@ -17,6 +17,10 @@ protocol NasService: Sendable {
     /// `what`: in, back or now. Without `confirm`, "in" and "now" only answer with their question.
     func trashDo(_ what: String, _ folder: String, confirm: String?) async throws -> NasQuestion
     func departed() async throws -> [NasGone]
+    /// The titles that left that still have enough left of their links to return.
+    func arrivals() async throws -> [ArrItem]
+    /// Puts one back. The NAS does this once, however it is asked, and repeats the mark it left the first time.
+    func bringBack(_ path: String, _ by: String) async throws -> ArrRow
     func decider() async throws -> NasDecider
     func setStage(_ stage: String) async throws
     func message() async throws -> NasWriting
@@ -77,6 +81,16 @@ extension AutoClient: NasService {
     func departed() async throws -> [NasGone] {
         struct Gone: Decodable { let titles: [NasGone] }
         return try decode(Gone.self, await request("GET", "v1/departed")).titles
+    }
+
+    func arrivals() async throws -> [ArrItem] {
+        struct Held: Decodable { let items: [ArrItem] }
+        return try decode(Held.self, await request("GET", "v1/nfo/offloaded/last-legs")).items
+    }
+
+    func bringBack(_ path: String, _ by: String) async throws -> ArrRow {
+        struct Made: Decodable { let row: ArrRow }
+        return try decode(Made.self, await request("POST", "v1/nfo/bring-back", body: ["path": path, "by": by], timeout: 90)).row
     }
 
     func decider() async throws -> NasDecider { try decode(NasDecider.self, await request("GET", "v1/decider")) }
