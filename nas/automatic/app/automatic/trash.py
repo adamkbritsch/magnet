@@ -1,10 +1,11 @@
 """The Trash: a title its owner doesn't want any more leaves Plex, waits thirty days in its volume's magnet-trash folder, and
 is then deleted for good by the remover. Until then he can put it back or have it deleted now.
 
-Only the owner puts a title in: nothing here picks one, and no timer does. His yes covers what the question named, every
-copy of the title with its exact files, so it carries the question's own checksum; when anything has changed since, he is
-asked again. The library mover does the moving (streams first, its journal, its way back). What is deleted is the list from
-his yes. Whatever isn't as it was stops the thirty days for that title, and it waits for him.
+Nothing here picks a title, and no timer here puts one in. The owner does, and so does the week's list (decider/week.py):
+with his yes to a line, or without one at its stage "auto" only. A yes covers what the question named, every copy of the
+title with its exact files, so it carries the question's own checksum; when anything has changed since, it is asked again.
+The library mover does the moving (streams first, its journal, its way back). What is deleted is the list from that yes.
+Whatever isn't as it was stops the thirty days for that title, and it waits for the owner.
 """
 import hashlib
 import json
@@ -12,6 +13,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from .library_move import Refused, exact_files, first_change, trash_of
@@ -40,8 +42,21 @@ class Trash:
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._items = list(store.get(ITEMS_KEY) or [])
         self.removing = None                            # the folder the remover has now
+        for item in self._items:                        # a restart came before the mover heard of these
+            if item["state"] == "moving" and item["move"] is None:
+                try:
+                    self._go(item)
+                except Exception as e:                  # tick() asks again
+                    log(f"trash: {item['from']}: {type(e).__name__}: {e}")
 
     # -- asking ----------------------------------------------------------------------------
+    @contextmanager
+    def asking(self):
+        """Nothing else happens in the Trash between two questions, and its worker looks right after."""
+        with self._lock:
+            yield
+        self._wake.set()
+
     def answer(self, method, body):
         """(status, answer) for /v1/trash."""
         if method == "GET":
@@ -52,11 +67,10 @@ class Trash:
         if not do:
             return 400, {"error": '"do" is in, back or now'}
         try:
-            with self._lock:
+            with self.asking():
                 got = do(str(body.get("folder") or "").rstrip("/"), body.get("confirm"))
         except Refused as e:
             return 409, {"error": str(e)}
-        self._wake.set()
         return 200 if got.get("state") == "ask" else 202, got
 
     def view(self):
@@ -64,14 +78,17 @@ class Trash:
             items = [_seen(i) for i in self._items]
         return {"days": DAYS, "off": self._shown_in_plex(sorted({trash_of(r) for r in self._roots()})), "items": items}
 
+    def items(self):
+        with self._lock:
+            return [dict(i) for i in self._items]
+
     def departed(self):
         """What has left through it, the newest first, also what it has deleted since."""
         return {"titles": [{k: e[k] for k in ("title", "year", "kind", "at", "by", "why")}
                            for e in reversed(self.store.get(DEPARTED_KEY) or [])]}
 
-    def put_in(self, folder, confirm=None, by="you", why=""):
-        """Without his yes to exactly this: what he is asked. With it: the moves begin. by: "you", or "week" for one that
-        leaves by itself. why: in words, "" when he only said so."""
+    def question(self, folder):
+        """(what is asked before this title goes, {each of its folders: its exact files}). Refused when it can't go."""
         kind = next((k for k in (self.roots().tv, self.roots().movies) if os.path.dirname(folder) in k), None)
         name = os.path.basename(folder)
         if not kind or name in ("", ".", ".."):
@@ -84,30 +101,45 @@ class Trash:
         if shown := self._shown_in_plex([trash_of(c) for c in copies]):
             raise Refused(shown)
         lists = {c: self._list(c) for c in copies}
-        plan = _question("in", name, lists)
+        files = [(c, f) for c in copies for f in lists[c]]
+        tracks = any(f["path"].lower().endswith(".idx") and idx_tracks(self._disk(f"{c}/{f['path']}")) > 1
+                     for c, f in files)
+        warnings = [OWN_UPSCALE] * any(is_visionary_master(f["path"]) for _, f in files) + [TWO_TRACKS] * tracks
+        return {**_question("in", name, lists), "warnings": warnings}, lists
+
+    def put_in(self, folder, confirm=None, by="you", why=""):
+        """Without a yes to exactly this: what is asked. With it: the moves begin. by: "you", or "week" for one that leaves
+        by itself. why: in words, "" when he only said so."""
+        plan, lists = self.question(folder)
         if confirm != plan["confirm"]:
-            files = [(c, f) for c in copies for f in lists[c]]
-            tracks = any(f["path"].lower().endswith(".idx") and idx_tracks(self._disk(f"{c}/{f['path']}")) > 1
-                         for c, f in files)
-            return {**plan, "warnings": [OWN_UPSCALE] * any(is_visionary_master(f["path"]) for _, f in files)
-                    + [TWO_TRACKS] * tracks}
-        self._items = [i for i in self._items if not (i["from"] in copies and i["state"] == "not moved")]
-        for n, c in enumerate(copies):
-            item = {"id": self._next_id(), "title": name, "from": c, "folder": None, "state": "moving", "list": lists[c],
-                    "move": None, "back": None, "at": self.clock(), "until": None, "why": "",
-                    "by": by, "reason": why, **self._named(c)}
+            return plan
+        self._items = [i for i in self._items if not (i["from"] in lists and i["state"] == "not moved")]
+        ids = [self._next_id() for _ in lists]
+        new = [{"id": id, "with": ids[0], "title": plan["title"], "from": c, "folder": None, "state": "moving",
+                "list": files, "move": None, "back": None, "at": self.clock(), "until": None, "why": "",
+                "by": by, "reason": why, **self._named(c)}
+               for id, (c, files) in zip(ids, lists.items())]
+        self._items += new
+        self._save()                                    # written down first: a restart must not lose one that moves
+        for item in new:
             try:
-                item["move"] = self.mover.enqueue(c, "the owner", to="trash", name=_stay(item), files=lists[c])["id"]
+                self._go(item)
             except Refused as e:
-                if not n:
+                if item is new[0]:
+                    self._items = [i for i in self._items if i["id"] not in ids]
+                    self._save()
                     raise
                 item.update(state="not moved", why=str(e))
-            self._items.append(item)
-            self._save()
-            self._said(f"{c}: " + (item["why"] or f"on its way to the Trash, {len(lists[c])} files"))
-            if item["why"]:
+                self._save()
                 self._told(item, item["why"])
-        return {"state": "moving", "title": name}
+            self._said(f"{item['from']}: " + (item["why"] or f"on its way to the Trash, {len(item['list'])} files"))
+        return {"state": "moving", "title": plan["title"]}
+
+    def _go(self, item):
+        """Asks the mover, which knows each stay by its name: asked twice, it is still one move."""
+        by = "the owner" if item["by"] == "you" else "the week's list"
+        item["move"] = self.mover.enqueue(item["from"], by, to="trash", name=_stay(item), files=item["list"])["id"]
+        self._save()
 
     def put_back(self, folder, confirm=None):
         item = self._in_it(folder)
@@ -177,6 +209,8 @@ class Trash:
     def _follow(self, item):
         """What became of its move."""
         back = item["state"] == "going back"
+        if not back and item["move"] is None:
+            return self._go(item)
         job = self.mover.view(item["back"] if back else item["move"])
         if job and job["state"] in ("queued", "running"):
             item["why"] = job["note"] or ""
@@ -207,7 +241,7 @@ class Trash:
             return self._stop(item, str(e))
         other = first_change(item["list"], now)
         if other:
-            return self._stop(item, f"{other} is not as it was when you put it in the Trash")
+            return self._stop(item, f"{other} is not as it was when it left for the Trash")
         item["list"] = now
         self._said(f"{folder}: in the Trash for {DAYS} days")
         self._told(item, f"in the Trash until {self._day(item['until'])}")
@@ -378,5 +412,7 @@ def _question(do, title, lists):
 
 
 def _seen(item):
+    """why: what is the matter with it now. by and reason: who let it go, and why."""
     return {**{k: item[k] for k in ("title", "from", "folder", "state", "at", "until", "why")},
+            "by": item.get("by", "you"), "reason": item.get("reason", ""),
             "files": len(item["list"]), "bytes": _bytes(item["list"])}

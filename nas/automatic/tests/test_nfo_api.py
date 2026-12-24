@@ -587,6 +587,8 @@ class Startup(unittest.TestCase):
 
             def start(self):
                 started.append((self.name, self.target, self.args))
+                with_trash[self.name] = api.trash is not None
+        with_trash = self.with_trash = {}
         relay = types.SimpleNamespace(call=lambda *a, **k: {"active": self.jobs})
         sorter = types.SimpleNamespace(relay_map={}, plex_map={}, relay=relay, nfo=None, torrent_for=lambda s: None,
                                        will_replace=lambda paths: "a replace" if paths == [MOVIES + "/Quiet Bay (2015)"] else "",
@@ -623,6 +625,7 @@ class Startup(unittest.TestCase):
             ctx, started = self._started({"NFO_WRITE": "true", "LIBRARY_MOVE": move, "TRASH": value, "OWNER_TZ": ""}, px)
             self.assertEqual("trash" in [n for n, _, _ in started], on, (value, move))
             self.assertEqual(isinstance(self.api.trash, Trash), on)
+        self.assertTrue(self.with_trash["library-move"], "it tells the mover first what a restart kept from it")
         trash = self.api.trash
         self.assertIs(trash.mover, self.api.library_move)
         self.assertEqual(trash.remove.folder, "/jobs")

@@ -7,7 +7,9 @@ import sys
 import unittest
 import urllib.error
 import urllib.parse
+from unittest import mock
 
+from automatic.decider import trashed
 from automatic.library_move import HOLDER, TRIES, Wait, exact_files
 from automatic.nfo.paths import Roots
 from automatic.nfo.writer import SKIP_KEY
@@ -1100,6 +1102,62 @@ class WithTheTrash(TrashBase):
         self.trash.tick()
         self.assertEqual((self.there(self.bin), self.trash.view()["items"], self.kept()), (False, [], []))
         self.assertTrue(self.there(self.film))
+
+    def week_says_yes(self):
+        """The week's yes while somebody is watching: (whether the title is still there, what the week hears of it), as a function."""
+        self.ask("back", self.bin)
+        self.minute()
+        door = trashed.IntoTheTrash(self.trash)
+        plan = door.ask({"folder": self.home})
+        self.watching = True
+        got = door.ask({"folder": self.home, "confirm": True, "files": plan["files"], "title": plan["title"], "by": "you", "why": ""})
+        self.assertEqual(got["state"], "running", got["why"])
+        self.minute()
+        return lambda: (self.there(self.home), [(r["state"], r["why"]) for r in door.rows()])
+
+    def minute(self):
+        self.now += 600
+        self.mover.tick()
+        self.trash.tick()
+
+    def test_the_weeks_yes_waits_for_the_end_of_a_stream(self):
+        heard = self.week_says_yes()
+        self.assertEqual(heard(), (True, [("running", [])]))
+        self.assertIn("watching", self.trash.view()["items"][0]["why"])
+        self.watching = False
+        self.minute()
+        self.assertEqual(heard(), (False, [("offloaded", [])]))
+
+    def test_a_file_that_comes_while_the_weeks_yes_waits(self):
+        heard = self.week_says_yes()
+        with open(self.paths.to_disk(self.home) + "/late.mkv", "w") as f:
+            f.write("x")
+        self.watching = False
+        self.minute()
+        there, ((state, why),) = heard()
+        self.assertEqual((there, state), (True, "refused"))
+        self.assertIn("late.mkv", why[0])
+
+    def test_a_restart_just_after_the_mover_heard_of_his_yes(self):
+        self.ask("back", self.bin)
+        self.mover.tick()
+        self.trash.tick()
+        plan, enqueue = self.ask("in", self.home), self.mover.enqueue
+
+        def stops(*a, **k):
+            enqueue(*a, **k)
+            raise KeyboardInterrupt
+        with mock.patch.object(self.mover, "enqueue", stops), self.assertRaises(KeyboardInterrupt):
+            self.ask("in", self.home, plan["confirm"])
+        t = self.trash
+        self.trash = Trash(t.store, t.paths, t.roots, t.mover, t.remove, libraries=t.libraries, streaming=t.streaming, log=t.log, clock=t.clock)
+        self.mover.tick()                                           # it may move before the Trash looks
+        self.trash.tick()
+        self.assertEqual([(i["state"], i["folder"]) for i in self.trash.view()["items"]], [("in", f"{BIN}/{SHOW} #2")])
+        self.ask("back", f"{BIN}/{SHOW} #2")
+        self.mover.tick()
+        self.trash.tick()
+        self.assertEqual((self.there(self.home), self.trash.view()["items"]), (True, []))
 
     def test_put_back_and_put_in_again(self):
         self.ask("back", self.bin)
