@@ -132,7 +132,7 @@ private struct LibraryWall: View {
     @ViewBuilder private func part(_ heading: String, _ titles: [NasTitle], _ gone: [NasGone]) -> some View {
         if !titles.isEmpty || !gone.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                PageHeading(title: heading)
+                PageHeading(title: heading, note: NasWords.freed(gone))
                 Rule()
                 if gone.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 22, alignment: .top)], alignment: .leading, spacing: 24) {
@@ -260,7 +260,9 @@ private struct GoneRow: View {
                     .font(.system(size: 12))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Its place stays empty when the NAS doesn't know it.
+                    Text(gone.bytes.map(NasWords.bytes) ?? "").font(.system(size: 12)).foregroundStyle(Ink.dim).monospacedDigit().frame(width: 62, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
             }

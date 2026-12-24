@@ -81,7 +81,7 @@ private final class PictureWindow: NSWindow {
         NasTrashed(title: "Old Example (1998)", from: gone.id, folder: "/queue/Disk2/.trash/1/Old Example (1998)", state: "in", at: now - 5 * day, until: now + 25 * day, why: "", bytes: 43_000_000_000),
         NasTrashed(title: "Stuck Sample (2004)", from: "/queue/Media/Movies/Stuck Sample (2004)", folder: "/queue/Media/.trash/2/Stuck Sample (2004)", state: "stopped", at: now - 2 * day, until: nil, why: "Its folder has files that weren\u{2019}t there before", bytes: 12_000_000_000)])
     fake.goneNow = [NasGone(title: "Old Example", year: 1998, kind: "movie", at: now - 5 * day, by: "you", why: ""),
-                    NasGone(title: "Sample Season", year: 2015, kind: "show", at: now - 12 * day, by: "week", why: "You finished it in March")]
+                    NasGone(title: "Sample Season", year: 2015, kind: "show", at: now - 12 * day, by: "week", why: "You finished it in March", bytes: 86_000_000_000)]
     fake.deciderNow = NasDecider(rows: .init(on: true, running: false, next: nil), choose: .init(stage: "ask", limit: "auto", running: false, next: iso(4)),
                                  connection: .init(style: "openai", address: "http://ai.local:11434/v1", model: "example-model", home: true, key: false,
                                                    test: .init(running: false, passed: true, at: now - 3 * day, steps: nil)),

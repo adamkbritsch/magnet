@@ -123,7 +123,21 @@ import SwiftUI
               && Set(blocks.map(\.minX)).count == 1 && blocks.allSatisfy { abs($0.maxX - (width - 24)) <= 1 }, "\(list.fields)")
         silent("among what left", list)
     }
-    let list = await SeenPage(LibraryView(model: model))
+    var list = await SeenPage(LibraryView(model: model))
+    let plain = list.fields.filter { $0.width > 100 }
+    check("without a size there is nothing in its place", !list.words.contains { $0.contains("GB") }, "\(list.words)")
+    let known = NasGone(title: "Placeholder", year: 2001, kind: "movie", at: now - 8 * day, by: "you", why: "", bytes: 43_000_000_000),
+        series = NasGone(title: "Example Show", year: 2016, kind: "show", at: now - 9 * day, by: "week", why: "You finished it in March", bytes: 186_000_000_000)
+    fake.goneNow = [old, known, series]
+    await model.refresh([.departed])
+    list = await SeenPage(LibraryView(model: model))
+    let gb = list.spoken.filter { $0.words.contains("43 GB") }
+    check("a known size is in its row, and the fields stay where they were", gb.count == 1 && list.fields.filter { $0.width > 100 }.count == 3
+          && list.fields.filter { $0.width > 100 }.allSatisfy { $0.minX == plain[0].minX && $0.width == plain[0].width }, "\(list.words), \(list.fields)")
+    check("the heading has the sum where every size is known", list.words.filter { $0 == "186 GB" }.count == 1 && list.words.filter { $0.contains("186 GB") }.count == 2 && list.words.filter { $0.contains("43 GB") }.count == 1, "\(list.words)")
+    fake.goneNow = [old, season]
+    await model.refresh([.departed])
+    list = await SeenPage(LibraryView(model: model))
     let row = list.spoken.first { $0.button && $0.words.contains("Old Example") }
     check("its row opens its page", row?.press() == true && model.open == NasOpen(id: NasWords.id(old), back: "Library", gone: old), "\(list.words), \(String(describing: model.open))")
 

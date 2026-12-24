@@ -52,6 +52,12 @@ extension NasWords {
         gone.why.isEmpty ? gone.by == "you" ? "You moved it to the Trash" : "It was on the week\u{2019}s list" : gone.why
     }
 
+    /// What they took up together; "" unless the size of each is known.
+    static func freed(_ gone: [NasGone]) -> String {
+        let sizes = gone.compactMap(\.bytes)
+        return sizes.isEmpty || sizes.count < gone.count ? "" : bytes(sizes.reduce(0, +))
+    }
+
     /// No folder begins like this, so that no title's id is the same.
     static func id(_ gone: NasGone) -> String { "gone \(gone.kind) \(gone.title) \(gone.year ?? 0) \(gone.at)" }
 }

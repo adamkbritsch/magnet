@@ -161,7 +161,11 @@ struct NasQuestion: Codable, Hashable {
     }
 }
 
-struct NasGone: Codable, Hashable { let title: String, year: Int?, kind: String, at: Double, by: String, why: String }
+struct NasGone: Codable, Hashable {
+    let title: String, year: Int?, kind: String, at: Double, by: String, why: String
+    /// nil when the NAS didn't keep it.
+    var bytes: Int64?
+}
 
 /// What the AI wrote to the owner.
 struct NasMessage: Codable, Hashable, Identifiable {

@@ -43,6 +43,11 @@ import Foundation
     check("its page says so too", gone.map { NasWords.offloaded($0, now: testNow, calendar: testCalendar) } == ["Offloaded on December 13.", "Offloaded on November 2, 2025."])
     func why(_ by: String, _ why: String) -> String { NasWords.because(NasGone(title: "Old Example", year: nil, kind: "movie", at: 0, by: by, why: why)) }
     check("and why, also when the NAS has no words for it", [why("week", "You finished it in March"), why("you", ""), why("week", "")] == ["You finished it in March", "You moved it to the Trash", "It was on the week\u{2019}s list"])
+    func sized(_ bytes: Int64?...) -> [NasGone] { bytes.map { NasGone(title: "Old Example", year: nil, kind: "movie", at: 0, by: "you", why: "", bytes: $0) } }
+    check("how much they freed together", NasWords.freed(sized(43_000_000_000, 8_400_000_000)) == "51 GB")
+    check("only when each size is known", NasWords.freed(sized(43_000_000_000, nil)) == "" && NasWords.freed(sized(nil)) == "" && NasWords.freed([]) == "")
+    let answer = #"[{"title":"Old Example","year":null,"kind":"movie","at":1800000120.0,"by":"you","why":""},{"title":"Old Example","year":1998,"kind":"movie","at":1800000120.0,"by":"you","why":"","bytes":null},{"title":"Old Example","year":1998,"kind":"movie","at":1800000120.0,"by":"you","why":"","bytes":43000000000}]"#
+    check("a NAS that doesn't know the size yet can be read", (try? JSONDecoder().decode([NasGone].self, from: Data(answer.utf8)))?.map(\.bytes) == [nil, nil, 43_000_000_000])
     check("find looks there too", LibraryLists.gone(gone, find: "SEASON") == [gone[1]] && LibraryLists.gone(gone, find: "") == gone)
 
     // The texts.
