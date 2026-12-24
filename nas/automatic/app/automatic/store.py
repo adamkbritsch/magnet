@@ -299,9 +299,13 @@ class Store:
 
 
     # -- the .nfo queue: producers add rows, only the writer acts on them --------------
-    def nfo_enqueue(self, target, kind, hash, body, due=0):
+    def nfo_enqueue(self, target, kind, hash, body, due=0, over=False):
+        """over: a row like it that is done makes way for this one; one still to do is enough."""
         now = time.time()
         with self._lock:
+            if over:
+                self._db.execute("DELETE FROM nfo_queue WHERE target=? AND kind=? AND hash=? "
+                                 "AND state NOT IN ('queued','waiting')", (target, kind, hash))
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO nfo_queue (target, kind, hash, body, due, created, updated) "
                 "VALUES (?,?,?,?,?,?,?)", (target, kind, hash, json.dumps(body), due, now, now))

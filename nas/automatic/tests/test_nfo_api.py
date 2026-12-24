@@ -304,6 +304,31 @@ class Endpoints(unittest.TestCase):
         for n in (1, 0):            # a second pass: the same file once more, and only once
             self.assertEqual(self.call("POST", "/v1/nfo/process", {"paths": [film], "reason": "again"}), (200, {"queued": n}))
 
+    def test_by_hand_a_title_is_done_over_each_time_it_is_asked(self):
+        film = self.file(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        ask = lambda reason="manual": self.call("POST", "/v1/nfo/process", {"paths": [film], "reason": reason})[1]["queued"]
+        self.assertEqual((ask(), ask()), (1, 0), "two clicks in a row are one job")
+        self.writer.tick()
+        self.assertEqual(self.rows(), [("process", "written")])
+        self.assertEqual((ask(), ask()), (1, 0), "one that is done doesn't stand in the way")
+        self.assertEqual(self.rows(), [("process", "queued")])
+        row = lambda: self.store._rows("SELECT id FROM nfo_queue")[0]["id"]
+        for state, n in (("waiting", 0), ("failed", 1), ("written", 1)):
+            self.store.nfo_mark([row()], state)
+            self.assertEqual(ask(), n, state)
+
+    def test_only_by_hand_is_a_title_done_over(self):
+        film = self.file(f"{MOVIES}/Quiet Bay (2015)/{FILM}")
+        ask = lambda reason: self.call("POST", "/v1/nfo/process", {"paths": [film], "reason": reason})[1]["queued"]
+        for state in ("written", "failed"):
+            for reason in ("watcher", "backfill", "again"):
+                with self.subTest(reason, state=state):
+                    self.store._exec("DELETE FROM nfo_queue")
+                    self.assertEqual(ask(reason), 1)
+                    self.store._exec("UPDATE nfo_queue SET state=?", (state,))
+                    self.assertEqual(ask(reason), 0)
+                    self.assertEqual(self.rows(), [("process", state)])
+
     # -- known records -------------------------------------------------------------------
     def row(self, h, name, nas_path, **kw):
         return dict({"infohash": h * 40, "name": name, "nas_path": nas_path, "sources": ["sorter"],
