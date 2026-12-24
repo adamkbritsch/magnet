@@ -463,8 +463,10 @@ class Disconnecting(Service):
 
     def test_with_none_connected_a_key_that_is_there_goes_all_the_same(self):
         self.keys.save(self.ai.url, "sk-made-up")
+        with mock.patch("os.replace"):              # a kill in the middle of the next save
+            self.keys.save(self.ai.url, "sk-made-up")
         self.assertEqual(self.off()[0], 200)
-        self.assertEqual(self.keys.read(self.ai.url), "")
+        self.assertEqual((self.keys.read(self.ai.url), [name for name in os.listdir(self.tmp) if "key" in name]), ("", []))
 
     def test_a_test_that_runs_asks_nothing_more(self):
         self.connect()
