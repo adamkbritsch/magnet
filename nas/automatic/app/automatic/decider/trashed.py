@@ -43,6 +43,12 @@ class IntoTheTrash:
                 out[volume] = out.get(volume, 0) + sum(f["size"] for f in i["list"])
         return out
 
+    def came_home(self):
+        return self.trash.came_home()
+
+    def stays_now(self, folder):
+        self.trash.stays_now(folder)
+
     def ask(self, body):
         """{"folder"} -> its plan. With "confirm" and the plan's "files", and "by", "why" and "title" -> it is "waiting". Either can be
         "refused", with why, and then nothing moves. For one that is waiting: with "stop" it is "cancelled", or a ValueError once it has

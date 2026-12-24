@@ -2,11 +2,11 @@
 import os
 import shutil
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from unittest import mock
 
 from automatic.decider.clock import OwnerClock
-from automatic.decider.facts import Facts
+from automatic.decider.facts import Facts, NotKnown
 from automatic.decider.service import Conflict
 from automatic.decider.stays import Around
 from automatic.decider.trashed import IntoTheTrash
@@ -508,6 +508,127 @@ class WithTheWeek(Base):
         self.assertEqual(self.agree()["state"], "agreed")
         self.minute()
         self.assertEqual((self.row()["state"], self.item()["by"], self.item()["reason"]), ("gone", "you", ""))
+
+
+class ComesHome(Base):
+    """Put Back is a no: the title stays as long as after one, whoever had sent it to the Trash."""
+
+    def tags(self):
+        return [(t["guid"], t["reason"], t["until"], t["by"]) for t in self.store.tags() if not t["ended"]]
+
+    def as_after_a_no(self, name="Quiet Bay"):
+        self.assertEqual(self.tags(), [("plex://" + name, "no", (date.fromtimestamp(self.now) + timedelta(days=56)).isoformat(), "viewer")])
+
+    def home(self):
+        self.ask(self.item()["folder"], "back")
+        self.mover.ends()
+        self.trash.tick()
+        self.assertEqual(self.items(), [])
+
+    def by_itself(self):
+        self.stage = "auto"
+        self.listed()
+        self.minute(WEEK_S + 60)
+        self.minute()
+        self.assertEqual(self.row()["state"], "gone")
+
+    def test_one_the_week_had_sent(self):
+        self.by_itself()
+        self.home()
+        self.assertEqual(self.tags(), [])
+        self.titles.clear()                             # Plex doesn't show it yet, and needn't
+        self.week.tick()
+        self.as_after_a_no()
+        self.week.tick()
+        self.assertEqual(self.trash.came_home(), [])
+
+    def test_a_restart_in_between(self):
+        self.by_itself()
+        self.home()
+        self.up_again()
+        self.week.tick()
+        self.as_after_a_no()
+
+    def test_a_restart_before_the_trash_wrote_that_it_is_home(self):
+        self.by_itself()
+        self.ask(self.item()["folder"], "back")
+        self.mover.ends()
+        with mock.patch.object(self.trash, "_drop", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.trash.tick()
+        self.up_again()
+        self.trash.tick()
+        self.week.tick()
+        self.as_after_a_no()
+
+    def test_one_he_had_sent_himself(self):
+        self.yes(HARBOUR)
+        self.mover.ends()
+        self.trash.tick()
+        self.home()
+        self.week.tick()
+        self.as_after_a_no("Old Harbour")
+
+    def test_plex_may_not_show_it_yet(self):
+        self.yes(HARBOUR)
+        self.mover.ends()
+        self.trash.tick()
+        self.home()
+        harbour, looks, fresh = self.titles.pop("plex://Old Harbour"), [], self.fresh
+        self.week.fresh = lambda: looks.append(self.now) or fresh()
+        for _ in range(5):
+            self.minute()
+        self.assertEqual((len(looks), self.tags()), (1, []), "it isn't asked every minute")
+        self.titles[harbour.guid] = harbour
+        with self.subTest("the AI picks it before the next look"):
+            self.assertEqual(self.week.put([{"guid": harbour.guid, "folder": HARBOUR, "title": "Old Harbour", "units": 1, "why": "x", "codes": []}]), [])
+            self.assertEqual((self.week.rows(), self.trash.came_home()), ([], []))
+            self.as_after_a_no("Old Harbour")
+        self.store.tag_end(harbour.guid, "no", self.now)
+        self.trash._home(HARBOUR)
+        with self.subTest("the AI asks about it"):
+            self.week.ask({"guid": harbour.guid, "folder": HARBOUR, "title": "Old Harbour", "units": 1, "why": "x", "codes": []})
+            self.assertEqual(self.week.rows(), [])
+            self.as_after_a_no("Old Harbour")
+        self.store.tag_end(harbour.guid, "no", self.now)
+        self.trash._home(HARBOUR)
+        self.minute(DAY)
+        self.as_after_a_no("Old Harbour")
+
+    def test_plex_gives_no_answer(self):
+        self.yes(HARBOUR)
+        self.mover.ends()
+        self.trash.tick()
+        self.home()
+        fresh, self.week.fresh = self.fresh, mock.Mock(side_effect=NotKnown("Plex gave no answer"))
+        self.listed()
+        self.minute()
+        self.minute()
+        self.assertEqual((self.tags(), [m for m in self.said if m.startswith("decider")]), ([], ["decider: the week's list waits: Plex gave no answer"]))
+        self.week.fresh = fresh
+        self.minute()
+        self.as_after_a_no("Old Harbour")
+
+    def test_a_no_for_good_stays_one(self):
+        self.by_itself()
+        self.store.tag_put("plex://Quiet Bay", "no", "2027-01-01", "", "viewer")
+        self.home()
+        self.week.tick()
+        self.assertEqual(self.tags(), [("plex://Quiet Bay", "no", "", "viewer")])
+
+    def test_one_that_he_stops_on_its_way(self):
+        """Move to Trash, and he changes his mind before it begins."""
+        self.put(f"{TWIN}/a.mkv")
+        self.yes(BAY)
+        self.assertEqual(self.ask(TWIN, "stop")[0], 200)
+        self.week.tick()
+        self.as_after_a_no()
+
+    def test_what_does_not_come_home_gets_none(self):
+        self.by_itself()
+        self.ask(self.item()["folder"], "back")
+        self.mover.ends("refused", "a file is open")
+        self.minute()
+        self.assertEqual((self.item()["state"], self.tags(), self.trash.came_home()), ("stopped", [], []))
 
 
 if __name__ == "__main__":

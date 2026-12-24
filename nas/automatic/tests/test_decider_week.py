@@ -49,6 +49,9 @@ class Offload:
     def rows(self):
         return list(self.jobs.values())
 
+    def came_home(self):
+        return []
+
 
 class Base(unittest.TestCase):
     def setUp(self):

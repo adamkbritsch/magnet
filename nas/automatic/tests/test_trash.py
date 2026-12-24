@@ -427,6 +427,33 @@ class CalledOff(Base):
         self.assertEqual(self.item()["state"], "moving")
 
 
+class CameHome(Base):
+    def test_each_folder_until_somebody_saw_to_it(self):
+        self.put(f"{AUTO}/Quiet Harbor (2019)/b.mkv")
+        self.yes()
+        self.mover.ends()
+        self.trash.tick()
+        for item in self.items():
+            self.assertEqual(self.ask(item["folder"], "back")[0], 202)
+        self.assertEqual(self.trash.came_home(), [])
+        self.mover.ends()
+        self.trash.tick()
+        self.start()
+        self.assertEqual(self.trash.came_home(), [SHOW, f"{AUTO}/Quiet Harbor (2019)"])
+        self.trash.stays_now(SHOW)
+        self.trash.stays_now(SHOW)
+        self.start()
+        self.assertEqual(self.trash.came_home(), [f"{AUTO}/Quiet Harbor (2019)"])
+
+    def test_nobody_asks_for_ever(self):
+        self.yes()
+        self.ask(SHOW, "stop")
+        self.assertEqual(self.trash.came_home(), [SHOW])
+        self.now += 56 * DAY
+        self.trash.tick()
+        self.assertEqual(self.trash.came_home(), [])
+
+
 class Leaves(Base):
     def test_a_volume_that_is_away_is_waited_for(self):
         folder = self.in_the_trash()

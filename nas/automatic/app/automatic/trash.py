@@ -23,8 +23,9 @@ from .nfo.release import is_visionary_master
 from .nfo.subtitles import idx_tracks
 from .nfo.writer import attention_clear, attention_post
 
-ITEMS_KEY, ID_KEY, DEPARTED_KEY = "trash.items", "trash.id", "trash.departed"
+ITEMS_KEY, ID_KEY, DEPARTED_KEY, HOME_KEY = "trash.items", "trash.id", "trash.departed", "trash.home"
 DAYS, DAY = 30, 86400
+HOME_DAYS = 56                  # how long a no keeps a title (decider/week.py): after that nobody needs to know that it came home
 DEPARTED = 500                  # titles that have left, as many as are remembered
 TOLD_S = 2 * DAY                # how long a move into it that didn't work is shown
 EVERY_S = 60
@@ -169,13 +170,28 @@ class Trash:
         return True
 
     def stop(self, folder, confirm=None):
-        """His own word for it. folder: the title's own, as "from" has it."""
-        there = [i for i in self._items if i["from"] == folder and i["state"] != "not moved"]
+        """His own word for it, and as good as Put Back. folder: the title's own, as "from" has it."""
+        there, those = [i for i in self._items if i["from"] == folder and i["state"] != "not moved"], self._those(folder)
         if not there:
             raise Refused(NOT_WAITING)
         if not self.call_off(folder):
             raise Refused(NO_STOP)
+        for i in those:
+            self._home(i["from"])
         return {"state": "called off", "title": there[-1]["title"]}
+
+    # -- what is home again ----------------------------------------------------------------
+    def came_home(self):
+        """The folders of titles he had put back, until stays_now(). The week gives them the tag of a no: it knows titles, and the
+        Trash knows folders alone."""
+        return [h["folder"] for h in self.store.get(HOME_KEY) or []]
+
+    def stays_now(self, folder):
+        self.store.update(HOME_KEY, lambda had: [h for h in had or [] if h["folder"] != folder])
+
+    def _home(self, folder):
+        until = self.clock() + HOME_DAYS * DAY
+        self.store.update(HOME_KEY, lambda had: [*(h for h in had or [] if h["folder"] != folder), {"folder": folder, "until": until}])
 
     def changed(self, folder):
         """Whether the title that this folder waits with isn't what the yes was to any more: another file, or one more folder of it. What
@@ -251,6 +267,9 @@ class Trash:
                 elif item["state"] == "in" and self.clock() >= item["until"]:
                     item["state"] = "deleting"
             self._save()
+            for h in self.store.get(HOME_KEY) or []:
+                if self.clock() >= h["until"]:
+                    self.stays_now(h["folder"])
             due = [i for i in self._items if i["state"] == "deleting"]
         for item in due:
             self._delete(item)
@@ -271,6 +290,7 @@ class Trash:
         if back and moved:
             self._said(f"{item['folder']}: back in {item['from']}")
             self._told(item, "put back")
+            self._home(item["from"])
             self._drop(item)
         elif back:                                      # he wanted it back, so no timer takes it now
             self._stop(item, f"it could not be put back: {why}")

@@ -67,6 +67,9 @@ class Plans:
     def holds(self, listed):
         return self.trash
 
+    def came_home(self):
+        return []
+
     def ask(self, body):
         if body.get("confirm"):
             raise AssertionError("nothing may leave from here")
