@@ -60,7 +60,7 @@ class Case(unittest.TestCase):
         self.store = Store(os.path.join(self.tmp, "automatic.db"))
         save(self.store, Connection("c1", "openai", "http://127.0.0.1:9", "made-up-1", True))
         self.ai, self.lines, self.why_not, self.words, self.plex = AI(self), [], "", [], True
-        self.settled, self.question, self.stage = True, False, "off"
+        self.settled, self.question, self.stage, self.plex_asked = True, False, "off", 0
         self.choose = types.SimpleNamespace(settled=lambda: self.settled, week=types.SimpleNamespace(asks=lambda: self.question, stage=lambda: self.stage))
         self.plays, self.titles = [], {}
         self.stood({"films": [(100 + n, f"Drama {n}") for n in range(40)] + [(200 + n, f"Crime {n}") for n in range(40)]})
@@ -78,7 +78,11 @@ class Case(unittest.TestCase):
                 raise OSError("nobody there")
             return self.plays, known.played(self.titles)
         return Writing(self.store, Asker(self.store, KeyFile(self.tmp), clock, self.lines.append, send=self.ai.send), clock, lambda: (self.words, ["Films: 3."], [], {}),
-                       played, lambda: self.why_not, known, self.lines.append, choose=self.choose if choose else None, rng=random.Random(4))
+                       played, self.ready, known, self.lines.append, choose=self.choose if choose else None, rng=random.Random(4))
+
+    def ready(self, ask=True):
+        self.plex_asked += ask
+        return self.why_not
 
     def stood(self, rows, night="2027-03-01"):
         self.store.put(STOOD, {**(self.store.get(STOOD) or {}), night: {name: [[n, f"tt{n}", title, 2001] for n, title in some] for name, some in rows.items()}})
@@ -277,6 +281,28 @@ class Next(Case):
         self.at("2027-03-10", "12:00")
         self.why_not = "Plex doesn't answer"
         self.assertEqual(self.next(), "2027-03-14T04:05:00+00:00")
+
+    def test_no_view_waits_for_plex(self):
+        self.turn()
+        asked, self.plex = self.plex_asked, False
+        for body in ({"do": "seen", "id": self.message()["id"]}, {"do": "close", "id": self.message()["id"]}):
+            self.assertIn("next", self.job.act(body))
+        self.job.allow({"write": False})
+        self.assertEqual((self.job.allow({"write": True})["next"], self.next(), self.plex_asked), (*["2027-03-21T04:05:00+00:00"] * 2, asked))
+
+    def test_before_plex_was_asked_there_is_none_and_the_next_look_asks_it_once(self):
+        self.at("2027-03-10", "12:00")
+        self.why_not = "Plex wasn't asked yet"
+        self.assertEqual((self.next(), self.plex_asked), (None, 0))
+        self.turn()
+        self.assertEqual(self.plex_asked, 1)
+        self.why_not = ""
+        self.turn()
+        self.assertEqual((self.next(), self.plex_asked), ("2027-03-14T04:05:00+00:00", 1))
+        self.job.allow({"write": False})
+        self.why_not = "Plex wasn't asked yet"
+        self.turn()
+        self.assertEqual(self.plex_asked, 1, "it writes nothing")
 
     def test_after_two_closed_ones_it_is_the_fourth_sunday(self):
         for night in ("2027-03-14", "2027-03-21"):

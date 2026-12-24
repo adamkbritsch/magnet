@@ -31,6 +31,7 @@ MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that th
 REQUESTS_A_NIGHT, NIGHTS = 8, 30                # what the month's figure counts with
 NOT_TAKEN = (400, 422)
 NO_ANSWER = "Plex doesn't answer"               # the one reason of ready() that can be over by the night
+NOT_ASKED = "Plex wasn't asked yet"             # since the start, by anyone
 YEAR_S = 365 * 86400
 SHAPES = [{"shape": shape, "temperature": temperature, "limit": limit} for shape in ("json_schema", "json_object")
           for temperature in (True, False) for limit in ("max_tokens", "max_completion_tokens")]
@@ -83,13 +84,14 @@ class Decider:
         self.testing = ""               # the id of the connection whose test is running
         self._lock = threading.Lock()
         self._rests = {}                # {job: (until, why)}, after a fault
+        self._plex = NOT_ASKED          # what it last said of its libraries: {name: number}, or why it said nothing
 
     def _test_of(self, conn):
         test = self.store.get(TEST) or {}
         return test if test.get("connection") == conn.id else {}
 
-    def ready(self):
-        """"" when a job may ask the AI, or why not."""
+    def ready(self, ask=True):
+        """"" when a job may ask the AI, or why not. ask: False where nobody should wait for Plex; its last answer counts then."""
         conn = load(self.store)
         if conn is None:
             return "no AI is connected"
@@ -102,11 +104,16 @@ class Decider:
             return "no time zone is set"
         if not self.libraries.names:
             return "no library is named"
-        try:
-            known = self.libraries.sections()
-        except Exception:               # whatever Plex's client raises: the job can't run without it
-            return NO_ANSWER
-        return next((f"Plex has no library called {name}" for name in self.libraries.names if name not in known), "")
+        plex = self._plex
+        if ask:
+            try:
+                plex = self.libraries.sections()
+            except Exception:           # whatever Plex's client raises: the job can't run without it
+                plex = NO_ANSWER
+            self._plex = plex
+        if isinstance(plex, str):
+            return plex
+        return next((f"Plex has no library called {name}" for name in self.libraries.names if name not in plex), "")
 
     def question(self, job, part, system, page, form, check, versions=None):
         """(the checked answer, "") or (None, why there is none), for any job. check(text) -> (kept | None, [why, ...]).
