@@ -19,7 +19,7 @@ from ..library_move import _listing
 from .choose import AGAIN, WEEK
 from .facts import NotKnown
 from .service import Conflict
-from .stays import DAY, LONGER, NO, sundays, why
+from .stays import DAY, HIS, LONGER, MOVED, NO, sundays, why
 
 WEEK_S, EARLY_S = sundays(1), DAY       # EARLY_S: what makes room for something that waits leaves time for the owner's no
 NO_DAYS, UNITS, SHOWN_S = 7 * AGAIN, 50, 7 * AGAIN * DAY
@@ -158,7 +158,7 @@ class Week:
         t = next((t for t in facts.titles.values() if t.folder == folder), None)
         if not t:
             raise ValueError("no title of this library has that folder")
-        if reasons := why(t, around, "A"):
+        if reasons := why(t, around, HIS):
             raise Conflict(reasons[0].told)
         with self._lock:
             if any(r["guid"] == t.guid for r in self._open()):
@@ -243,7 +243,7 @@ class Week:
         t = t and self.whole(t)
         if not t or not t.units:
             return self._end(row, "off", "its .nfo file can't be read" if t else "it isn't in Plex any more")
-        if reasons := [r for r in why(t, around, "A") if not r.asks]:
+        if reasons := [r for r in why(t, around, HIS) if not r.asks]:
             return self._end(row, "off", reasons[0].told)
         if not t.pool and not self.move:
             return "it can't be moved out of your own folder now"
@@ -262,7 +262,7 @@ class Week:
         t, ask, his = facts.titles.get(row["guid"]), row["side"] == "ask", row["yes"] == "you"
         if not t:
             return self._end(row, "off", "it isn't in Plex any more")
-        if reasons := [r for r in why(t, around, "A" if his else row["waits"]) if not (ask and r.asks)]:
+        if reasons := [r for r in why(t, around, HIS if his else row["waits"]) if not (ask and r.asks)]:
             return self._end(row, "off", reasons[0].told)
         if his and (said := self._news(row, t, around)):
             return said
@@ -279,6 +279,8 @@ class Week:
         # Saved first: after a restart tick() asks once more.
         by = row["yes"] or "week"
         self._save(row, state="agreed", said="", folder=t.folder, files=json.dumps(got["files"]), agreed=self.clock.clock(), yes=by)
+        if his:                                         # what he moved to Visiting himself stays until this yes
+            self.store.tag_end(row["guid"], MOVED, self.clock.clock())
         named = {"title": got["title"]} if ask else {}
         got = self.offload.ask({"folder": t.folder, "confirm": True, "files": got["files"], "by": by, "why": row["why"], **named})
         if got["state"] == "refused":
@@ -386,9 +388,9 @@ class Week:
         return None
 
     def _tags(self, row):
-        """The tags that keep it now; one that only the AI set gives way."""
-        today = self.clock.now().date().isoformat()
-        return [t for t in self.store.tags() if t["guid"] == row["guid"] and not t["ended"] and t["reason"] != LONGER
+        """The tags that keep it now; one that only the AI set gives way, and what he moved here waits for his yes to a line he added."""
+        today, known = self.clock.now().date().isoformat(), row["state"] == "listed" and MOVED in json.loads(row["codes"])
+        return [t for t in self.store.tags() if t["guid"] == row["guid"] and not t["ended"] and t["reason"] != LONGER and not (known and t["reason"] == MOVED)
                 and (not t["until"] or t["until"] >= today)]
 
     def _touched(self, row):
