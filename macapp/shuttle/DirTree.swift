@@ -163,17 +163,21 @@ struct DirTreeView: View {
             let here = browse.path == path
             HStack(spacing: 6) {
                 if mayExpand {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: 10, height: 21)
-                        .contentShape(Rectangle())
-                        .onTapGesture { tree.toggle(path) }
+                    Button { tree.toggle(path) } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .frame(width: 10, height: 21)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel((isOpen ? "Close " : "Open ") + name)
                 } else {
                     Color.clear.frame(width: 10, height: 1)
                 }
-                Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(Theme.accent).accessibilityHidden(true)
                 Text(name).font(.system(size: 12, weight: here ? .semibold : .regular)).lineLimit(1).truncationMode(.middle)
+                    .accessibilityAddTraits(here ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { Task { await browse.go(to: path) } }
                 Spacer(minLength: 2)
             }
             .foregroundStyle(hovered == path ? Theme.orange : here ? Color.primary : Ink.dim)

@@ -253,6 +253,8 @@ struct ChromeButton: View {
         .disabled(!enabled)
         .onHover { hovering = $0 }
         .help(help)
+        // Its name for VoiceOver, without the shortcut behind it.
+        .accessibilityLabel(help.components(separatedBy: " (")[0])
     }
 }
 

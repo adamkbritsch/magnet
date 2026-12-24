@@ -259,11 +259,6 @@ struct VerifyResult: Decodable, Equatable {
     let filesMatch: Bool
     let bytesMatch: Bool
 
-    var summary: String {
-        guard let sf = src.files, let df = dest.files else { return "Could not walk both sides" }
-        let b = dest.bytes.map { humanBytes($0) } ?? "?"
-        return "\(df) of \(sf) files  ·  \(b)  ·  \(filesMatch && bytesMatch ? "match" : "MISMATCH")"
-    }
     var ok: Bool { filesMatch && bytesMatch }
 }
 

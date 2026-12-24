@@ -343,6 +343,7 @@ struct RootView: View {
         let openSettings = { settingsTab = .automatic; showSettings = true }
         return FilesChrome(strip: AnyView(FilesAutoStrip(model: automatic, nas: nas, openSettings: openSettings)),
                            cover: AnyView(FilesAutoCover(model: automatic, nas: nas, openAISettings: { settingsTab = .ai; showSettings = true })),
+                           covers: automatic.configured && (automatic.filesPane != nil || nas.open != nil),
                            side: AnyView(FilesShowPanel(model: automatic, nas: nas)),
                            corner: AnyView(TorrentHistoryButton()))
     }

@@ -45,5 +45,11 @@ MainActor.assumeIsolated {
         (s.stores.search.active, s.stores.search.query) = (true, "example")
         wait { await s.stores.search.run() }
     }
+    draw("files-away") { s in
+        s.relay.away = true
+        wait { await s.stores.store.refreshStatus() }
+    }
+    draw("files-said") { $0.stores.store.show("Placeholder.2023.1080p.WEB-DL.H264.mkv is queued", isError: false) }
+    draw("files-said-failed") { $0.stores.store.show("Can\u{2019}t rename Placeholder.2023.1080p.WEB-DL.H264.mkv: that name is taken", isError: true) }
     draw("files-empty", right: "/queue/Media/Odd") { $0.stores.seedbox.filter = "nothing" }
 }

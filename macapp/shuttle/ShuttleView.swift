@@ -430,7 +430,7 @@ struct ShuttleView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .shuttleResetLayout)) { _ in
             SplitTreeHandle.forgetLayout(keys: FilesLayout.keys)
-            for k in ["shuttle.table.columns.source", "shuttle.table.columns.dest"] {
+            for k in ["columns", "widths"].flatMap({ ["shuttle.table.\($0).source", "shuttle.table.\($0).dest"] }) {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             store.show("Layout reset — relaunch to apply", isError: false)
@@ -443,6 +443,8 @@ struct ShuttleView: View {
             chrome.side
         }
     }
+
+    private var answers: Bool { if case .live = store.status { true } else { false } }
 
     private var panes: some View {
         ZStack(alignment: .bottom) {
@@ -462,7 +464,7 @@ struct ShuttleView: View {
             // divider. SwiftUI's HSplitView/VSplitView cannot do this: they have
             // no autosave name, no divider binding, and no holding-priority
             // equivalent, so nothing about their geometry survives a relaunch.
-            SplitTree(root: splitLayout, hitSlop: ShuttleTheme.dividerHitSlop, handle: splits)
+            SplitTree(root: splitLayout, hitSlop: ShuttleTheme.dividerHitSlop, handle: splits, covered: chrome.covers || !answers)
 
             statusOverlay
 
@@ -470,20 +472,7 @@ struct ShuttleView: View {
             // tree stays mounted for the same reason as above.
             chrome.cover
 
-            if let toast = store.toast {
-                Text(toast.text)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(
-                        Capsule().fill(toast.isError
-                                       ? Theme.red
-                                       : Theme.green)
-                    )
-                    .padding(.bottom, 22)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            if let toast = store.toast { ToastLine(toast: toast).padding(.bottom, 22).transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
         .animation(.easeInOut(duration: 0.2), value: store.toast)
     }
@@ -498,7 +487,7 @@ struct ShuttleView: View {
         case .probing:
             centered {
                 ProgressView().controlSize(.small)
-                Text("Reaching the relay…").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("Reaching the relay\u{2026}").font(.system(size: 12.5)).foregroundStyle(Ink.dim)
             }
             .background(Theme.surface)
         case .offline(let reason):
@@ -1663,6 +1652,21 @@ private struct TopBar: View {
     }
 }
 
+/// What just happened, or why it didn't, for a moment.
+struct ToastLine: View {
+    let toast: Toast
+
+    var body: some View {
+        Text(toast.text)
+            .font(.system(size: 12.5)).foregroundStyle(toast.isError ? Theme.orange : Color.primary)
+            .lineLimit(2)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.popup).shadow(color: .black.opacity(0.25), radius: 10, y: 3))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
+            .padding(.horizontal, 24)
+    }
+}
+
 private struct OfflineView: View {
     let reason: RelayStore.Reason
     let base: String
@@ -1673,29 +1677,21 @@ private struct OfflineView: View {
     let onSettings: () -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: reason == .unauthorized
-                  ? "key.slash" : "antenna.radiowaves.left.and.right.slash")
-                .font(.system(size: 38, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text(reason == .unauthorized ? "The relay rejected the token" : "Can't reach the relay")
-                .font(.system(size: 17, weight: .semibold))
+        VStack(spacing: 0) {
+            Text(reason == .unauthorized ? "The relay rejected the token" : "Can\u{2019}t reach the relay")
+                .font(.system(size: 19, weight: .bold)).accessibilityAddTraits(.isHeader)
             Text(detail)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 420)
-            Text(base)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
-            HStack(spacing: 10) {
-                Button("Try Again", action: onRetry)
-                    .keyboardShortcut(visible ? .defaultAction : nil)
-                Button("Files Settings…", action: onSettings)
+                .font(.system(size: 12.5)).lineSpacing(2).foregroundStyle(Ink.dim)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420).padding(.top, 8)
+            if !base.isEmpty { Text(base).font(.system(size: 11.5)).foregroundStyle(Ink.dim).textSelection(.enabled).padding(.top, 8) }
+            HStack(spacing: 20) {
+                PlainAction("Files Settings\u{2026}", action: onSettings)
+                SolidButton("Try Again", action: onRetry).keyboardShortcut(visible ? .defaultAction : nil)
             }
-            .padding(.top, 4)
+            .padding(.top, 18)
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1935,6 +1931,8 @@ private struct SeedboxFollow: ViewModifier {
 struct FilesChrome {
     var strip = AnyView(EmptyView())
     var cover = AnyView(EmptyView())
+    /// `cover` is a whole page, and nothing of the lists shows. Not for a question, which lies over them and leaves them in sight.
+    var covers = false
     var side = AnyView(EmptyView())
     /// At the far right of the bar, after Settings: the window's top-right corner.
     var corner = AnyView(EmptyView())

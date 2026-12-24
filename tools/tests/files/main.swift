@@ -1358,6 +1358,7 @@ MainActor.assumeIsolated { testFilesList() }
 MainActor.assumeIsolated { testFilesSend() }
 MainActor.assumeIsolated { testFilesJobs() }
 MainActor.assumeIsolated { testFilesAsk() }
+MainActor.assumeIsolated { testFilesCover() }
 
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

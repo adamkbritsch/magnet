@@ -73,7 +73,7 @@ import SwiftUI
     var frame: NSRect { node.accessibilityFrame?() ?? .zero }
 }
 
-/// What VoiceOver finds in a view, in order. SwiftUI makes it only for whom it takes for one.
+/// What VoiceOver finds in a view, in order; a button without a name has no text. SwiftUI makes it only for whom it takes for one.
 @MainActor func spoken(_ view: NSView) -> [Spoken] {
     let on = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
     if NSApp.accessibilityAttributeValue(on) as? Bool != true {
@@ -87,7 +87,9 @@ import SwiftUI
         let title: String? = node.accessibilityTitle?() ?? nil, value: Any? = node.accessibilityValue?() ?? nil, below: [Any]? = node.accessibilityChildren?() ?? nil
         let button = role == .button || role == .menuButton || role == .popUpButton
         let text = [label, title, value as? String].compactMap { $0 }.first { !$0.isEmpty }
-        return (text.map { [Spoken(text: $0, button: button, node: node)] } ?? []) + (button ? [] : (below ?? []).flatMap { all($0 as AnyObject, depth + 1) })
+        // A scroll bar's own parts have no name and nobody hears them.
+        let bar = view.window != nil && node.accessibilityParent?() is NSScroller
+        return (text.map { [Spoken(text: $0, button: button, node: node)] } ?? (button && !bar ? [Spoken(text: "", button: true, node: node)] : [])) + (button ? [] : (below ?? []).flatMap { all($0 as AnyObject, depth + 1) })
     }
     return all(view, 0)
 }
@@ -132,15 +134,26 @@ final class Question {
 
     /// With the keyboard in the first field, if there is one.
     func type(_ characters: String, _ code: UInt16) {
-        func field(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(field).first }
-        if let f = field(host) { window.makeFirstResponder(f) }
-        for kind in [NSEvent.EventType.keyDown, .keyUp] {
-            NSApp.postEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                             context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!, atStart: false)
-            // Taken from the app's queue, so that it is the app's current event: a field passes Return and Escape on by that.
-            guard let event = NSApp.nextEvent(matching: [.keyDown, .keyUp], until: Date().addingTimeInterval(1), inMode: .default, dequeue: true) else { return }
-            window.sendEvent(event)
-        }
+        key(characters, code, in: host)
         settle()
+    }
+}
+
+/// A key as a real one arrives, with the keyboard in the first field there is, or in the one with this hint.
+@MainActor func key(_ characters: String, _ code: UInt16, in view: NSView, field hint: String? = nil) {
+    guard let window = view.window else { return }
+    func field(_ v: NSView) -> NSTextField? {
+        if let f = v as? NSTextField, f.isEditable, hint == nil || f.placeholderString == hint { return f }
+        return v.subviews.lazy.compactMap(field).first
+    }
+    if let f = field(view) { window.makeFirstResponder(f) }
+    let end = Date().addingTimeInterval(0.1)
+    while Date() < end { view.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+    for kind in [NSEvent.EventType.keyDown, .keyUp] {
+        NSApp.postEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!, atStart: false)
+        // Taken from the app's queue, so that it is the app's current event: a field passes Return and Escape on by that.
+        guard let event = NSApp.nextEvent(matching: [.keyDown, .keyUp], until: Date().addingTimeInterval(1), inMode: .default, dequeue: true) else { return }
+        window.sendEvent(event)
     }
 }

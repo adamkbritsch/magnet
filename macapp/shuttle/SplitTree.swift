@@ -615,6 +615,8 @@ struct SplitTree: NSViewRepresentable {
     let root: SplitNode
     var hitSlop: CGFloat = 3
     var handle: SplitTreeHandle? = nil
+    /// Something opaque lies over all of it. It keeps its place and its dividers, but neither Tab nor VoiceOver gets there.
+    var covered = false
 
     final class Coordinator {
         var controller: NSViewController?
@@ -644,6 +646,7 @@ struct SplitTree: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         var fresh: [AnyView] = []
         SplitBuilder.leaves(of: root, into: &fresh)
+        if nsView.isHidden != covered { nsView.isHidden = covered }
         // Same count and same underlying concrete view types every pass, so
         // AnyView does not invalidate the panes' own @State.
         guard fresh.count == context.coordinator.hosts.count else { return }

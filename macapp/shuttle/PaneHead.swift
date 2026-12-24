@@ -75,7 +75,7 @@ struct PaneHead: View {
                 } label: {
                     HStack(spacing: 6) {
                         title
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.dim).accessibilityHidden(true)
                     }
                 }
                 .menuStyle(.button).buttonStyle(PlainStyle(resting: .primary)).menuIndicator(.hidden).fixedSize()
@@ -104,17 +104,17 @@ struct PaneHead: View {
             path
             if filtering { filter } else if !browse.recentDirs.isEmpty { recent }
         case .typing:
-            field("Type a path and press Return", $draft, .path) { go(to: draft) }
+            field("Type a path and press Return", $draft, .path, leave: { typing = false }) { go(to: draft) }
             close("Cancel") { typing = false }
             if filtering { filter }
         case .search:
-            field("Search \(scope)", $draft, .search) {
+            field("Search \(scope)", $draft, .search, leave: closeSearch) {
                 search.query = draft
                 Task { await search.run() }
             }
             .onAppear { draft = search.query; focus = .search }
             if search.running { ProgressView().controlSize(.mini) }
-            close("Close search") { search.clear(); toggle(.search) }
+            close("Close search", action: closeSearch)
         case .favorites:
             Text("Favorites").fontWeight(.medium)
             Spacer(minLength: 0)
@@ -187,7 +187,7 @@ struct PaneHead: View {
         } label: {
             HStack(spacing: 3) {
                 Text(name).fontWeight(last ? .medium : .regular).lineLimit(1).fixedSize()
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .medium))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .medium)).accessibilityHidden(true)
             }
         }
         .menuStyle(.button).buttonStyle(PlainStyle(resting: last ? .primary : Ink.dim)).menuIndicator(.hidden).fixedSize()
@@ -219,8 +219,10 @@ struct PaneHead: View {
 
     // MARK: Its parts
 
-    private func field(_ hint: String, _ text: Binding<String>, _ which: Field, submit: @escaping () -> Void) -> some View {
+    private func field(_ hint: String, _ text: Binding<String>, _ which: Field, leave: @escaping () -> Void, submit: @escaping () -> Void) -> some View {
         TextField(hint, text: text).textFieldStyle(.plain).focused($focus, equals: which).onSubmit(submit)
+            // While the keyboard is in it, Escape doesn't get to the X.
+            .onExitCommand(perform: leave)
             .frame(minWidth: 60, maxWidth: .infinity).frame(height: 22)
             .overlay(alignment: .bottom) { Rule(color: focus == which ? Theme.blue : Theme.border) }
     }
@@ -247,6 +249,11 @@ struct PaneHead: View {
     private func toggle(_ what: PaneLine) {
         typing = false
         (line == what ? PaneLine.path : what).show(search: search, favorites: favorites)
+    }
+
+    private func closeSearch() {
+        search.clear()
+        toggle(.search)
     }
 
     private func toggleFilter() {
