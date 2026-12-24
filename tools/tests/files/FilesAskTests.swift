@@ -24,6 +24,11 @@ func testFilesAsk() {
     check("where they are, when that is one place", FilesAsk.place([film, film]) == "Media / Movies" && FilesAsk.place([film, far]) == "")
     d = FilesAsk.delete([film, far], stat: stat(2, 9_000_000_000), where: FilesAsk.place([film, far]), note: nil)
     check("things from two folders aren\u{2019}t said to be in one", d.text == "2 files, 9.0 GB. " + sure || d.text == "2 files, 9 GB. " + sure, d.text)
+    let mine = Entry(name: "Notes.txt", path: "/tmp/Notes.txt", isDir: false, size: 1, mtime: nil)
+    d = FilesAsk.delete([mine], stat: stat(1, 8000, dir: false), where: "", note: nil)
+    check("on this Mac it only goes to the Trash", d.text == "8 KB. It goes to the Trash.", d.text)
+    d = FilesAsk.delete([mine, mine], stat: stat(2, 8000, dir: false), where: "", note: nil)
+    check("several too", d.text == "2 files, 8 KB. They go to the Trash.", d.text)
     check("the top of a side has a name too", FilesWords.spot("/seedbox") == "the seedbox" && FilesWords.spot("/queue") == "the NAS"
           && FilesWords.spot("/queue/Media") == "Media" && FilesWords.spot("/") == "this Mac", FilesWords.spot("/"))
 
@@ -46,6 +51,24 @@ func testFilesAsk() {
     check("several are", clash(3) == "3 files in Media / Movies have the same names.", clash(3))
     check("and when not all were looked at, at least so many", clash(500, cut: true) == "At least 500 files in Media / Movies have the same names."
           && clash(1, cut: true) == "At least 1 file in Media / Movies has the same name.", clash(1, cut: true))
+
+    let inside = Conflict(path: "Season 1/E01.mkv", srcSize: 2, srcMtime: 2, destSize: 1, destMtime: 1)
+    let part = FilesAsk.clash(.init(destName: "Some Show", conflicts: [inside], truncated: false), where: "Media / TV-Shows")
+    check("one file of a folder is said to be one", part == "1 file in Media / TV-Shows has the same name.", part)
+    check("then each answer is about those files, not about the whole folder",
+          ConflictAction.skip.label(inside: true) == "Leave those as they are and send the rest" && ConflictAction.skip.label(inside: false) == "Leave what is there and skip the new one"
+          && ConflictAction.overwrite.label(inside: true) == "Replace each one" && ConflictAction.rename.label(inside: true) == "Keep both, the new folder gets another name")
+    check("and no answer says that nothing is sent when the rest is", !ConflictAction.skip.detail(inside: true).contains("nothing"), ConflictAction.skip.detail(inside: true))
+    check("a folder on this Mac is asked about the same way", ConflictReport(destName: "a", conflicts: [one], truncated: false, folder: true).inside
+          && !ConflictReport(destName: one.path, conflicts: [one], truncated: false).inside)
+    let heard = spoken(Question(ConflictSheet(report: .init(destName: "Some Show", conflicts: [inside], truncated: false), sourceName: "Some Show", place: "Media", onCancel: {}, onConfirm: { _, _, _ in })).host).map(\.text)
+    check("the dialog says so", heard.contains("Leave those as they are and send the rest"), "\(heard)")
+
+    // A copy sent under another name whose name is taken there too.
+    let waits = PendingConflict(src: "/seedbox/downloads/Movies/a.mkv", destDir: "/queue/Media/Movies", report: .init(destName: "b.mkv", conflicts: [one], truncated: false),
+                                remaining: [], destName: "b.mkv")
+    check("whatever is answered, it keeps the name it was given", waits.name(.overwrite, "") == "b.mkv" && waits.name(.skip, "") == "b.mkv" && waits.name(.rename, "c.mkv") == "c.mkv")
+    check("one without a name of its own goes under its old one", PendingConflict(src: "a", destDir: "b", report: waits.report, remaining: []).name(.overwrite, "") == nil)
 
     // MARK: The way out
     var closed = 0, sent = 0
@@ -107,6 +130,19 @@ func testFilesAsk() {
     check("Delete never comes up where Cancel stood", deleting(nil).minX == deleting(stat(48, 31_300_000_000)).minX && deleting(nil).minX > 0, "\(deleting(nil))")
     func naming(_ name: String) -> NSRect { cancel(NewFolderSheet(place: "Media", name: .constant(name), onCancel: {}, onConfirm: { _ in })) }
     check("where only a name is missing, Cancel stands at the edge", naming("").minX > naming("New").minX, "\(naming("")) \(naming("New"))")
+
+    func onto(_ name: String) -> [Spoken] {
+        Question(MoveClashSheet(name: film.name, place: "Media", rename: .constant(name), onCancel: {}, onOverwrite: {}, onRename: {})).buttons
+    }
+    let taken = onto(film.name), fresh = onto("Another.mkv")
+    let stands = [taken, fresh].map { b in b.first { $0.text == "Replace" }?.frame ?? .zero }
+    check("Replace stays in its place, away from the others", stands[0] == stands[1] && stands[0].minX < 60 && stands[0].width > 0, "\(stands)")
+    check("the other answer comes once there is another name", taken.last?.text == "Cancel" && fresh.last?.text == "Move In As\u{2026}", "\(taken.map(\.text))")
+    func over(_ target: Entry) -> String {
+        spoken(Question(ReplaceSheet(target: target, source: target, targetStat: stat(3, 1), sourceStat: nil, onCancel: {}, onConfirm: {})).host).map(\.text).joined(separator: " ")
+    }
+    check("a folder over one of the same name leaves its other files", over(folder).contains("Nothing is deleted afterwards."), over(folder))
+    check("a file over its own is just that", over(film).contains("written over the old one") && !over(film).contains("Nothing is deleted"), over(film))
 
     // MARK: The keyboard
     var escaped = 0, returned = 0

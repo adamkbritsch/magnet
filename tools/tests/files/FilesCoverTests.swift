@@ -54,6 +54,23 @@ func testFilesCover() {
     s.settle()
     check("and gone to by pressing it", s.stores.dest.path == "/queue/Second", s.stores.dest.path)
 
+    // MARK: The folders
+    let f = Stage { $0.stockTransfers() }
+    check("closed folders aren't read", f.stores.sourceTree.children.isEmpty && f.stores.destTree.children.isEmpty, "\(f.stores.sourceTree.children.keys)")
+    let tops = f.relay.folders
+    (f.relay.folders["/queue"], f.relay.folders["/seedbox"]) = (nil, nil)
+    for key in [FilesLayout.keys[2], FilesLayout.keys[3]] { f.stores.splits.toggle(key, pane: FilesLayout.tree, animated: false) }
+    f.settle()
+    let again = spoken(f.host).filter { $0.button && $0.text == "Try Again" }
+    check("folders that couldn't be read can be asked for again", again.count == 2, "\(spoken(f.host).map(\.text))")
+    f.relay.folders = tops
+    again.last?.press()
+    f.settle()
+    check("and then they are there", spoken(f.host).contains { $0.button && $0.text == "Second" } && spoken(f.host).filter { $0.text == "Try Again" }.count == 1)
+    NotificationCenter.default.post(name: .shuttleRefresh, object: nil)
+    f.settle(1)
+    check("Refresh asks for them too", !spoken(f.host).contains { $0.text == "Try Again" } && f.stores.sourceTree.isLoaded("/seedbox"))
+
     // MARK: Escape, while typing
     let k = Stage { $0.stockTransfers() }, escape: (String?) -> Void = { key("\u{1B}", 53, in: k.host, field: $0); k.settle() }
     k.stores.search.active = true
@@ -61,6 +78,12 @@ func testFilesCover() {
     let fields = k.views(NSTextField.self).filter(\.isEditable).map { $0.placeholderString ?? "" }
     escape(fields.first)
     check("Escape closes the search from its field", fields.count == 1 && !k.stores.search.active, "\(fields)")
+    k.stores.search.query = "example"
+    wait { await k.stores.search.run() }
+    k.stores.search.active = true
+    k.settle()
+    escape(nil)
+    check("but keeps what it found, which may have taken a while", !k.stores.search.active && !k.stores.search.results.isEmpty)
     spoken(k.host).last { $0.text == "Type a path" }?.press()
     k.settle()
     let typed = k.views(NSTextField.self).filter(\.isEditable)

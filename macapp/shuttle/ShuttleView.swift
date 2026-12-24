@@ -296,14 +296,14 @@ struct ShuttleView: View {
         }
         .sheet(item: $renaming) { entry in
             RenameSheet(entry: entry, name: $renameDraft,
-                        arriving: renamingIsSeedbox ? FilesWords.spot(dest.path) : nil,
+                        arriving: renamingIsSeedbox ? FilesWords.spot((actingPane === dest ? seedbox : dest).path) : nil,
                         onCancel: { renaming = nil },
                         onConfirm: { newName in
                             let path = entry.path
                             let seedbox = renamingIsSeedbox
                             renaming = nil
                             if seedbox {
-                                downloadAndRename(entry, to: newName)
+                                enqueue([entry], as: newName, reversed: actingPane === dest)
                                 return
                             }
                             Task {
@@ -529,6 +529,7 @@ struct ShuttleView: View {
                            onToggleTree: { splits.toggle(key, pane: FilesLayout.tree) },
                            onSwitch: { switchPane(browse, tree: tree, search: search, to: $0) }),
             tree: DirTreeView(tree: tree, browse: browse, root: browse.kind == .seedbox ? "/seedbox" : browse.backend.root, left: left,
+                              shown: splits.collapsed[key]?[FilesLayout.tree] == false,
                               onAddToQueue: { enqueue([$0]) },
                               destinationName: destinationLabel,
                               onRename: { beginRename($0, in: browse, tree: tree) },
@@ -825,7 +826,7 @@ struct ShuttleView: View {
                     conflict = PendingConflict(
                         src: src.path, destDir: destPath, report: report,
                         remaining: Array(ordered.drop(while: { $0.path != src.path }).dropFirst()),
-                        reversed: reversed)
+                        reversed: reversed, destName: destName)
                     return
                 }
             }
@@ -1142,7 +1143,7 @@ struct ShuttleView: View {
                            name: (pending.src as NSString).lastPathComponent,
                            destDir: pending.destDir,
                            onConflict: action,
-                           destName: action == .rename ? newName : nil,
+                           destName: pending.name(action, newName),
                            reversed: pending.reversed)
         for src in pending.remaining {
             let report = await queueOne(path: src.path, name: src.name,
@@ -1442,59 +1443,6 @@ struct ShuttleView: View {
     /// means something completely different.
     private var renamingIsSeedbox: Bool { actionPane?.mode == .seedbox }
 
-    /// Rename a seedbox item by transferring it and renaming the COPY.
-    ///
-    /// The seedbox is never touched. Renaming there did work, but the name is what
-    /// the torrent client tracks, so every use of it broke whatever was seeding
-    /// the file — a high price for a cosmetic change to a source you do not keep.
-    ///
-    /// Nothing new is invented here: it enqueues the copy, then issues an ordinary
-    /// rename against the destination path. The relay sees a queued job writing
-    /// there and records the rename against it (`defer_rename`), applying it the
-    /// moment rclone exits. That is the same mechanism as renaming something
-    /// mid-transfer, which is exactly what this is.
-    ///
-    /// The race resolves itself either way: if the copy has already finished, the
-    /// relay finds no active job and simply renames the file that is now on disk.
-    private func downloadAndRename(_ entry: Entry, to newName: String) {
-        guard dest.backend.isInsideRoot(dest.path) else {
-            store.show("Pick a destination folder first — /queue itself is the list of volumes",
-                       isError: true)
-            return
-        }
-        let destDir = dest.path
-        let landed = destDir + "/" + entry.name
-        let hash = link.torrent(owning: entry.path)?.hash
-        Task {
-            let report = await store.send(src: entry.path, destDir: destDir, hash: hash)
-            if let report {
-                // Let the ordinary conflict flow handle it; the rename would be
-                // meaningless until the copy is settled.
-                conflict = PendingConflict(src: entry.path, destDir: destDir,
-                                           report: report, remaining: [])
-                return
-            }
-            // The relay's own call, not the pane's backend: this pane may not be the
-            // NAS. It is a rename the relay's jobs do not show, so the service hears of it.
-            let renamed = await store.api.rename(path: landed, newName: newName)
-            NfoNoteQueue.shared.add(NfoNotes.forRename(kind: dest.kind, path: landed, isDir: entry.isDir,
-                                                       result: renamed)
-                                    + NfoNotes.forRenameCopy(src: entry.path, destDir: destDir, newName: newName,
-                                                             hash: hash, result: renamed))
-            switch renamed {
-            case .deferred:
-                store.show("Will arrive as “\(newName)”", isError: false)
-            case .renamed:
-                store.show("Renamed to “\(newName)”", isError: false)
-                await dest.reload()
-            case .refused(let why):   store.show(why, isError: true)
-            case .unauthorized:       store.show("Token rejected", isError: true)
-            case .unreachable(let why): store.show(why, isError: true)
-            }
-            tab = .queued
-        }
-    }
-
     /// A sheet is open, so the ground must not move under it: every pending action
     /// holds paths that a reload could invalidate mid-decision.
     private var sheetIsOpen: Bool {
@@ -1549,6 +1497,8 @@ struct ShuttleView: View {
         await store.refreshStatus()
         guard case .live = store.status else { return }
         await store.loadTargets()
+        sourceTree.retry()
+        destTree.retry()
         await seedbox.reload()
         await dest.reload()
         await store.poll(force: true)
@@ -1557,6 +1507,8 @@ struct ShuttleView: View {
     /// The relay is back, by itself or by Try Again: the panes list their folders anew.
     private func relayStatusChanged(_ was: RelayStore.Status, _ now: RelayStore.Status) {
         guard case .offline = was, case .live = now else { return }
+        sourceTree.retry()
+        destTree.retry()
         Task {
             await seedbox.restoreOrFallback()
             await dest.restoreOrFallback()
@@ -1789,7 +1741,12 @@ struct PendingConflict: Identifiable {
     let remaining: [Entry]
     /// Sent right to left (dragged onto the left pane).
     var reversed = false
+    /// The other name it was sent under.
+    var destName: String? = nil
     var id: String { src }
+
+    /// The name it goes under after this answer; nil for its own.
+    func name(_ action: ConflictAction, _ typed: String) -> String? { action == .rename ? typed : destName }
 }
 
 

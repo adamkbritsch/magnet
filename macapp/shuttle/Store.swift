@@ -742,8 +742,9 @@ final class BrowseStore: ObservableObject {
         await reload()
     }
 
-    /// Another volume, in the folder this side shows now if it has one there too, else at its top.
+    /// Another volume, in the folder this side shows now if it has one there too, else at its top. This volume: its top.
     func goVolume(_ volume: String) async {
+        if path.hasPrefix(volume + "/") { return await go(to: volume) }
         let from = path, inside = from.dropFirst(rootPath.count).split(separator: "/").dropFirst().joined(separator: "/")
         var to = volume
         if !inside.isEmpty, case .listing = await backend.browse(volume + "/" + inside, limit: 1) { to += "/" + inside }

@@ -9,8 +9,9 @@ enum FilesAsk {
     static func delete(_ items: [Entry], stat: StatResult?, where place: String, note: String?) -> (title: String, text: String, ready: Bool) {
         let title = items.count == 1 ? "Delete \u{201C}\(items[0].name)\u{201D}?" : "Delete \(items.count) items?"
         guard let stat else { return (title, "Checking what is there\u{2026}", false) }
+        let mine = !items.contains { $0.path.hasPrefix("/queue/") || $0.path.hasPrefix("/seedbox/") }
         let what = [items.count == 1 && !stat.isDir ? "" : FilesWords.count(stat.files, "file"), FilesWords.size(stat.bytes), place.isEmpty ? "" : "in " + place]
-        return (title, [what.filter { !$0.isEmpty }.joined(separator: ", ") + ".", note ?? "", "This can\u{2019}t be undone."]
+        return (title, [what.filter { !$0.isEmpty }.joined(separator: ", ") + ".", note ?? "", mine ? (items.count == 1 ? "It goes" : "They go") + " to the Trash." : "This can\u{2019}t be undone."]
             .filter { !$0.isEmpty }.joined(separator: " "), true)
     }
 
@@ -31,7 +32,8 @@ enum FilesAsk {
 
     static func clash(_ report: ConflictReport, where place: String) -> String {
         let n = report.conflicts.count
-        if n == 1, !report.truncated { return "In \(place)." }
+        if report.folder { return "In \(place). What is sent goes into it." }
+        if n == 1, !report.inside { return "In \(place)." }
         return (report.truncated ? "At least " : "") + FilesWords.count(n, "file") + " in \(place) " + (n == 1 ? "has the same name." : "have the same names.")
     }
 }
@@ -42,11 +44,16 @@ struct FilesDialog<Content: View, Answer: View>: View {
     let title: String
     let width: CGFloat
     let onClose: () -> Void
+    /// Another answer, which isn't the usual one. It stands at the other end, so it never comes up under a hand that waits
+    /// for the button.
+    let other: (title: String, action: () -> Void)?
     let content: Content
     let answer: Answer
 
-    init(_ title: String, width: CGFloat = 460, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content, @ViewBuilder answer: () -> Answer) {
-        (self.title, self.width, self.onClose, self.content, self.answer) = (title, width, onClose, content(), answer())
+    init(_ title: String, width: CGFloat = 460, onClose: @escaping () -> Void, other: (String, () -> Void)? = nil,
+         @ViewBuilder content: () -> Content, @ViewBuilder answer: () -> Answer) {
+        (self.title, self.width, self.onClose, self.other) = (title, width, onClose, other)
+        (self.content, self.answer) = (content(), answer())
     }
 
     var body: some View {
@@ -54,11 +61,13 @@ struct FilesDialog<Content: View, Answer: View>: View {
             content
             if Answer.self != EmptyView.self {
                 HStack(spacing: 20) {
+                    if let other { PlainAction(other.title, action: other.action) }
                     Spacer(minLength: 0)
                     PlainAction("Cancel", action: onClose)
                     answer
                 }
-                .padding(.top, 16)
+                // As high without its button, so nothing moves when that comes.
+                .frame(minHeight: 28).padding(.top, 16)
             }
         }
         .background(Ink.dialog)
@@ -330,11 +339,10 @@ struct MoveClashSheet: View {
 
     var body: some View {
         let given = rename.trimmingCharacters(in: .whitespacesAndNewlines)
-        FilesDialog("\u{201C}\(name)\u{201D} is already in that folder", onClose: onCancel) {
+        FilesDialog("\u{201C}\(name)\u{201D} is already in that folder", onClose: onCancel, other: ("Replace", onOverwrite)) {
             Say("In \(place). Give it another name, or replace what is there now.").padding(.bottom, 12)
             Field(hint: "Another name", text: $rename, first: true)
         } answer: {
-            PlainAction("Replace", action: onOverwrite)
             Answer(title: "Move In As\u{2026}", ready: usable(given) && given != name, action: onRename)
         }
     }
@@ -358,19 +366,20 @@ struct ConflictSheet: View {
         let given = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         FilesDialog("\u{201C}\(sourceName)\u{201D} is already there", width: 520, onClose: onCancel) {
             Say(FilesAsk.clash(report, where: place)).padding(.bottom, 8)
-            if let first = report.conflicts.first {
-                if first.path != sourceName { Say("The first is \u{201C}\(first.path)\u{201D}.").padding(.bottom, 8) }
-                SideRow(key: "The new one", name: "", about: about(first.srcSize, first.srcMtime))
+            if let first = report.conflicts.first, !report.folder {
+                if report.inside { Say((report.conflicts.count > 1 ? "The first is" : "It\u{2019}s") + " \u{201C}\(first.path)\u{201D}.").padding(.bottom, 8) }
+                // Sent to this Mac, its size isn't known here.
+                if first.srcSize > 0 { SideRow(key: "The new one", name: "", about: about(first.srcSize, first.srcMtime)) }
                 SideRow(key: "There now", name: "", about: about(first.destSize, first.destMtime))
             }
-            Text("What should happen?").font(.system(size: 13, weight: .semibold)).padding(.top, 10).padding(.bottom, 6)
+            Text(report.inside ? "What should happen to files with the same name?" : "What should happen?").font(.system(size: 13, weight: .semibold)).padding(.top, 10).padding(.bottom, 6)
             ForEach(ConflictAction.allCases) { a in
                 Rule(color: Ink.soft)
-                Pick(title: a.label, on: action == a) {
+                Pick(title: a.label(inside: report.inside), on: action == a) {
                     action = a
                     if a == .rename, newName.isEmpty { newName = report.destName }
                 }
-                .help(a.detail)
+                .help(a.detail(inside: report.inside))
                 if a == .rename, action == .rename { Field(hint: "New name", text: $newName, first: true).padding(.bottom, 8) }
             }
             Rule(color: Ink.soft)
@@ -396,7 +405,8 @@ struct ReplaceSheet: View {
     var body: some View {
         FilesDialog("Replace \u{201C}\(target.name)\u{201D}?", onClose: onCancel) {
             // With the same name the copy lands on the old one, and nothing is left to delete.
-            Say(target.name == source.name ? "The new one has the same name, so it\u{2019}s written over the old one."
+            Say(target.name == source.name ? "The new one has the same name, so "
+                    + (target.isDir ? "its files are written over those of the old one. Nothing is deleted afterwards." : "it\u{2019}s written over the old one.")
                 : "The new one is copied first. The old one is deleted once the copy is there and checks out. If it doesn\u{2019}t, both stay.").padding(.bottom, 12)
             SideRow(key: "There now", name: target.name, about: targetStat == nil ? "Checking what is there\u{2026}" : about(target, targetStat))
             SideRow(key: "The new one", name: source.name, about: about(source, sourceStat))

@@ -18,7 +18,11 @@ final class FakeRelay {
     struct Item { let name: String, size: Int64?, mtime: Double? }
 
     init() {
-        listener.newConnectionHandler = { [weak self] c in c.start(queue: self!.queue); self?.read(c, Data()) }
+        listener.newConnectionHandler = { [weak self] c in
+            guard let self else { return c.cancel() }
+            c.start(queue: self.queue)
+            self.read(c, Data())
+        }
         listener.start(queue: queue)
         let deadline = Date().addingTimeInterval(5)
         while port == 0 && Date() < deadline { usleep(5000) }

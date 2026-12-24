@@ -79,7 +79,8 @@ final class LocalTransfers: NSObject, ObservableObject {
         let name = destName ?? srcName
         let landing = (destDir as NSString).appendingPathComponent(name)
         let fm = FileManager.default
-        guard fm.fileExists(atPath: landing) else { return nil }
+        var folder: ObjCBool = false
+        guard fm.fileExists(atPath: landing, isDirectory: &folder) else { return nil }
         let a = try? fm.attributesOfItem(atPath: landing)
         return ConflictReport(
             destName: name,
@@ -88,7 +89,7 @@ final class LocalTransfers: NSObject, ObservableObject {
                                  destSize: (a?[.size] as? NSNumber)?.int64Value ?? 0,
                                  destMtime: (a?[.modificationDate] as? Date)?
                                      .timeIntervalSince1970 ?? 0)],
-            truncated: false)
+            truncated: false, folder: folder.boolValue)
     }
 
     func cancel(_ id: Int) {

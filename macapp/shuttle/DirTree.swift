@@ -60,6 +60,9 @@ final class TreeStore: ObservableObject {
         enqueue(path)
     }
 
+    /// Asks again for every folder that couldn't be read.
+    func retry() { failed.keys.sorted().forEach(refresh) }
+
     /// Drops everything. Used when the pane's root changes.
     func reset() {
         children = [:]; loading = []; failed = [:]; expanded = []
@@ -111,6 +114,8 @@ struct DirTreeView: View {
     /// The path this tree is rooted at.
     let root: String
     let left: Bool
+    /// Reading the seedbox's folders costs seconds: nothing is read before the folders are open.
+    let shown: Bool
     /// Source side only: queue this folder for transfer.
     var onAddToQueue: (Entry) -> Void = { _ in }
     /// The destination a queued folder would land in, for the menu wording.
@@ -135,14 +140,15 @@ struct DirTreeView: View {
             .padding(.vertical, 6).padding(FilesLayout.insets(left: left))
         }
         .background(Theme.surface)
-        .onAppear {
-            if !tree.isLoaded(root) { tree.toggle(root) }
-            else { tree.expanded.insert(root) }
-        }
-        .onChange(of: root) { _, new in
+        .onChange(of: shown, initial: true) { _, _ in open() }
+        .onChange(of: root) { _, _ in
             tree.reset()
-            tree.toggle(new)
+            open()
         }
+    }
+
+    private func open() {
+        if shown, !tree.isLoaded(root), !tree.expanded.contains(root) { tree.toggle(root) }
     }
 
     /// AnyView, not `some View`: this function calls itself, and an opaque return
@@ -260,7 +266,11 @@ struct DirTreeView: View {
         if tree.loading.contains(path) {
             Text("Reading\u{2026}").foregroundStyle(Ink.faint).modifier(TreeNote(indent: Self.indent(depth + 1)))
         } else if let why = tree.failed[path] {
-            Text(why).foregroundStyle(Theme.orange).help(why).modifier(TreeNote(indent: Self.indent(depth + 1)))
+            HStack(spacing: 12) {
+                Text(why).foregroundStyle(Theme.orange).help(why)
+                PlainAction("Try Again") { tree.refresh(path) }.fixedSize()
+            }
+            .modifier(TreeNote(indent: Self.indent(depth + 1)))
         } else if let folders = tree.children[path] {
             ForEach(folders) { node(path: $0.path, name: $0.name, depth: depth + 1) }
         }

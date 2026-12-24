@@ -38,6 +38,10 @@ MainActor.assumeIsolated {
         spoken(transfers).first { $0.button && $0.text.hasPrefix("Failed transfers") }?.press()
     }
     draw("files-trees") { toggle($0, 2, FilesLayout.tree); toggle($0, 3, FilesLayout.tree); $0.stores.dest.filter = "example" }
+    draw("files-trees-failed") { s in
+        (s.relay.folders["/queue"], s.relay.folders["/seedbox"]) = (nil, nil)
+        toggle(s, 2, FilesLayout.tree); toggle(s, 3, FilesLayout.tree)
+    }
     draw("files-search") { s in
         s.stores.sourceFavorites.add(Entry(name: "Example.Movie.2018.2160p.WEB-DL.DV.H265", path: "/seedbox/downloads/Movies/Example.Movie.2018.2160p.WEB-DL.DV.H265", isDir: true, size: nil, mtime: nil))
         s.stores.sourceFavorites.add(Entry(name: "Audiobooks", path: "/seedbox/downloads/Audiobooks", isDir: true, size: nil, mtime: nil))

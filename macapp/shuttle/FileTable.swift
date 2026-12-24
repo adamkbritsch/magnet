@@ -392,8 +392,7 @@ struct FileTable: View {
             // Delete works on both sides; the relay deletes on the seedbox over rclone.
             // Rename does not: the relay refuses it there, because the name is what
             // the client seeding those files tracks. One seedbox item still gets a
-            // Rename, which copies it to the other pane and renames the copy (see
-            // downloadAndRename); several get no bulk rename on the seedbox, since
+            // Rename, which copies it to the other pane under the new name; several get no bulk rename on the seedbox, since
             // every one of them would be refused. New Folder stays destination-only
             // too -- the relay has no seedbox mkdir.
             if rowsAreActionable {

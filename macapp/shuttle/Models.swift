@@ -305,6 +305,12 @@ struct ConflictReport: Decodable, Equatable {
     let destName: String
     let conflicts: [Conflict]
     let truncated: Bool
+    /// This Mac's own answer for a folder: which files in it have the same names isn't known.
+    var folder = false
+
+    /// A folder is sent, and what is there already are files in it. The relay names those by their path in the folder, and a
+    /// single file by the name it gets.
+    var inside: Bool { folder || truncated || conflicts.count > 1 || conflicts.first.map { $0.path != destName } ?? false }
 
     enum CodingKeys: String, CodingKey {
         case destName = "dest_name"
@@ -312,8 +318,8 @@ struct ConflictReport: Decodable, Equatable {
     }
 
     /// See `Conflict.init` — same reason.
-    init(destName: String, conflicts: [Conflict], truncated: Bool) {
-        self.destName = destName; self.conflicts = conflicts; self.truncated = truncated
+    init(destName: String, conflicts: [Conflict], truncated: Bool, folder: Bool = false) {
+        self.destName = destName; self.conflicts = conflicts; self.truncated = truncated; self.folder = folder
     }
 }
 
@@ -332,25 +338,27 @@ enum ConflictAction: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var label: String {
+    /// `inside`: it is about files in a folder that is sent (`ConflictReport.inside`). Its other files are sent whatever is chosen.
+    func label(inside: Bool) -> String {
+        let it = inside ? "Replace each one" : "Replace it"
         switch self {
-        case .overwrite:             return "Replace it"
-        case .overwriteNewer:        return "Replace it if the new one is newer"
-        case .overwriteSize:         return "Replace it if the size differs"
-        case .overwriteSizeOrNewer:  return "Replace it if the size differs or the new one is newer"
-        case .rename:                return "Keep both, the new one gets another name"
-        case .skip:                  return "Leave what is there and skip the new one"
+        case .overwrite:             return it
+        case .overwriteNewer:        return it + " if the new one is newer"
+        case .overwriteSize:         return it + " if the size differs"
+        case .overwriteSizeOrNewer:  return it + " if the size differs or the new one is newer"
+        case .rename:                return "Keep both, the new \(inside ? "folder" : "one") gets another name"
+        case .skip:                  return inside ? "Leave those as they are and send the rest" : "Leave what is there and skip the new one"
         }
     }
 
-    var detail: String {
+    func detail(inside: Bool) -> String {
         switch self {
         case .overwrite:            return "Always replaces the destination, even when the two are identical."
         case .overwriteNewer:       return "Compares timestamps only."
         case .overwriteSize:        return "Compares sizes only."
         case .overwriteSizeOrNewer: return "The usual choice: replaces anything that differs, keeps a newer destination."
         case .rename:               return "Keeps the destination file and sends this one under a new name."
-        case .skip:                 return "Leaves the destination alone and transfers nothing."
+        case .skip:                 return inside ? "Only the files that aren\u{2019}t there yet are sent." : "Leaves the destination alone and transfers nothing."
         }
     }
 }

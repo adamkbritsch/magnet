@@ -252,7 +252,7 @@ struct PaneHead: View {
     }
 
     private func closeSearch() {
-        search.clear()
+        // What it found stays for the next time: on the seedbox a search takes seconds.
         toggle(.search)
     }
 

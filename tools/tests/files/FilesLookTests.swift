@@ -64,6 +64,9 @@ func testFilesLook() {
     wait { await stores.dest.go(to: "/queue"); await stores.dest.goVolume("/queue/Media") }
     check("and from the list of volumes its top", stores.dest.path == "/queue/Media", stores.dest.path)
 
+    wait { await stores.dest.go(to: "/queue/Media/Movies"); await stores.dest.goVolume("/queue/Media") }
+    check("this volume itself is its top", stores.dest.path == "/queue/Media", stores.dest.path)
+
     check("a filter with text can't be hidden", PaneLine.filterShown(open: false, text: "x") && PaneLine.filterShown(open: true, text: "")
           && !PaneLine.filterShown(open: false, text: ""))
     PaneLine.favorites.show(search: stores.search, favorites: stores.favorites)
