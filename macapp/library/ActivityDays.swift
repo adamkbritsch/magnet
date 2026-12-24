@@ -184,10 +184,14 @@ enum ActivityDays {
         return name(e.message, names, folder: e.folder).map { ($0.name.hasPrefix("/") ? home($0.name) : $0.name, capital($0.rest)) }
     }
 
+    /// The endings of a title's files. A folder's name can have a dot in it too, so only these make one a file.
+    private static let endings: Set<String> = ["mkv", "mp4", "m4v", "avi", "mov", "ts", "m2ts", "webm", "wmv",
+                                               "srt", "ass", "ssa", "sub", "idx", "sup", "vtt", "nfo", "jpg", "jpeg", "png"]
+
     /// The title's folder that a file is in. A show's are in one for each season.
     private static func home(_ path: String) -> String {
         var parts = path.split(separator: "/")
-        if let file = parts.last, let dot = file.lastIndex(of: "."), ["mkv", "mp4", "m4v", "avi", "mov", "ts", "m2ts", "webm", "wmv"].contains(file[file.index(after: dot)...].lowercased()) { parts.removeLast() }
+        if let file = parts.last, let dot = file.lastIndex(of: "."), endings.contains(file[file.index(after: dot)...].lowercased()) { parts.removeLast() }
         if let season = parts.last, season.range(of: "^(Season \\d+|Specials)$", options: .regularExpression) != nil { parts.removeLast() }
         return parts.isEmpty ? path : "/" + parts.joined(separator: "/")
     }

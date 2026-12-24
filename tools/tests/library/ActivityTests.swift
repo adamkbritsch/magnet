@@ -108,7 +108,12 @@ import Foundation
           && said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is") == "Example Voyage: Home (1994): [\"a.mkv keeps its name: nothing says what it is\"]",
           said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is"))
     check("a file that is gone", said("nfo_missing", "\(dashed.id)/a.mkv") == "Example Voyage: Home (1994): [\"a.mkv isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "\(dashed.id)/a.mkv"))
-    check("of one that has left too", said("nfo_missing", "/queue/Media/Movies/Gone Example (1998)/b.mkv") == "Gone Example (1998): [\"b.mkv isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "/queue/Media/Movies/Gone Example (1998)/b.mkv"))
+    let leftFolder = "/queue/Media/Movies/Gone Example (1998)"
+    check("a subtitle or a description of one that has left", ["a.en.srt", "a.idx", "a.nfo"].allSatisfy { said("nfo_missing", "\(leftFolder)/\($0)") == "Gone Example (1998): [\"\($0) isn\u{2019}t on the NAS any more\"]" },
+          said("nfo_missing", "\(leftFolder)/a.en.srt"))
+    check("a folder with a dot in its name is no file", said("nfo_held_split", "/queue/Media/Movies/Example Inc. Vol.2") == "Example Inc. Vol.2: [\"In more than one folder, so it isn\u{2019}t described yet\"]",
+          said("nfo_held_split", "/queue/Media/Movies/Example Inc. Vol.2"))
+    check("of one that has left too", said("nfo_missing", "\(leftFolder)/b.mkv") == "Gone Example (1998): [\"b.mkv isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "\(leftFolder)/b.mkv"))
     let files = days([4, 3, 2, 1].map { event($0, "2026-12-22T2\($0 % 3):0\($0):00Z", kind: "nfo_missing", "\(dashed.id)/\($0 % 2 == 0 ? "a" : "b").mkv") }, [dashed]).flatMap(\.stories)
     check("each file has its line, and each line is there once", files.count == 1 && Set(files[0].lines.map(\.text)) == ["a.mkv isn\u{2019}t on the NAS any more", "b.mkv isn\u{2019}t on the NAS any more"]
           && files[0].lines.count == 2, "\(files)")
