@@ -12,6 +12,8 @@ enum Ink {
     static let field = Theme.dynamic(light: Theme.hsl(0, 0, 91), dark: Theme.hsl(0, 0, 17))
     /// The band at the bottom of a page.
     static let zone = Theme.dynamic(light: Theme.hsl(0, 0, 97), dark: Theme.hsl(0, 0, 12))
+    /// A dialog: darker than `soft`, so that its rows' lines show.
+    static let dialog = Theme.dynamic(light: Theme.hsl(0, 0, 100), dark: Theme.hsl(0, 0, 14))
 }
 
 struct Rule: View {
@@ -369,9 +371,9 @@ struct NasDialog<Content: View>: View {
         }
         .padding(.init(top: 22, leading: 24, bottom: 20, trailing: 24))
         .frame(width: width)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.popup))
+        // The shadow is the shape's: one on the whole dialog falls from its texts and buttons too.
+        .background(RoundedRectangle(cornerRadius: 10).fill(Ink.dialog).shadow(color: .black.opacity(0.35), radius: 24, y: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
-        .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }
