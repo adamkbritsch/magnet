@@ -46,6 +46,11 @@ class Clock(unittest.TestCase):
             self.assertEqual(ran, sorted(set(ran)), "no date twice")
             self.assertLessEqual(set(ran), {before, day, after})
 
+    def test_once_a_day_also_when_the_calendar_skips_one(self):
+        # Apia went from the 29th straight to the 31st of December 2011.
+        self.assertEqual(self.days_run("Pacific/Apia", "2011-12-30", "03:30", "03:57"), ["2011-12-29", "2011-12-31", "2012-01-01"])
+        self.assertEqual(self.coming("Pacific/Apia", "2011-12-29T14:00:00Z", "03:30", "03:57", "2011-12-29"), "2011-12-31T03:30:00+14:00")
+
     def coming(self, zone, at, start, end, last="", **kw):
         self.at(at)
         c = OwnerClock(zone, self.clock)
