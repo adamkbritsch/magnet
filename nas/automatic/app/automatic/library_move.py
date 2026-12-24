@@ -225,11 +225,12 @@ class LibraryMove:
             mine = {p for j in self._jobs if j["state"] in ("queued", "running") and j["id"] != but for p in (j["src"], j["dest"])}
         return UNFINISHED if overlap(mine, paths) else ""
 
-    def trashed(self, paths):
-        """Why the title with one of these folders can't be kept: it is on its way to the Trash, in it, or on its way home; or ""."""
+    def trashed(self, paths, ends=()):
+        """Why the title with one of these folders can't be kept: it is on its way to the Trash, in it, or on its way home; or "".
+        ends: the two of a move of it that goes on. What is in the Trash from there is another title."""
         with self._lock:
             job = next((j for j in reversed(self._jobs) if j["to"] in WAYS and j["state"] in ("queued", "running", "moved")
-                        and overlap((j["src"], j["dest"]), paths)), None)
+                        and overlap((j["src"], j["dest"]), paths if j["state"] == "moved" else (*paths, *ends))), None)
         if job and job["state"] != "moved":
             return ("it is on its way to the Trash: once it is there, use Put Back" if job["to"] == "trash" else
                     "it is on its way back from the Trash: ask again once it is home")
@@ -244,17 +245,20 @@ class LibraryMove:
     def of(self, what):
         """The newest move between a library folder and its automated twin with this id, or with this folder at one of its
         ends: view() with who asked for it first, `to`, and where the title is now, `at`: "" when that can't be seen. Or None.
-        Where it never went, or came back from, a folder of that name is another title's."""
+        Where it never went, came back from, or has left since, a folder of that name is another title's."""
+        def went(j):
+            return j["step"] not in ("check", *BEFORE, "unwind") or j.get("stuck")
         with self._lock:
             job = max((j for j in self._jobs if j["to"] in TWINS and what in (j["id"], j["src"], j["dest"])),
                       key=lambda j: (j["state"] != "refused", j["id"]), default=None)
             if not job:
                 return None
-            got = {**self.view(job["id"]), "to": job["to"], "by": job["by"]}
-            went = job["step"] not in ("check", *BEFORE, "unwind") or job.get("stuck")
-        src, dest = job["src"], job["dest"]
-        ends = (dest, src) if went else (src, dest) if got["state"] == "running" else (src,)
-        ends = [f for f in (what, *ends) if f in (src, dest) and f]     # a folder that is there says it itself
+            got, src, dest = {**self.view(job["id"]), "to": job["to"], "by": job["by"]}, job["src"], job["dest"]
+            at, or_at = (dest, src) if went(job) else (src, dest if got["state"] == "running" else "")
+            for j in self._jobs:                        # every later one that took it on, to the Trash too
+                if j["id"] > job["id"] and j["src"] == at and went(j):
+                    at, or_at = j["dest"], ""
+        ends = [f for f in (what, at, or_at) if f in (src, dest) and f]     # a folder that is there says it itself
         return {**got, "at": next((f for f in ends if os.path.isdir(self._disk(f))), "")}
 
     def drop(self, jid, by=None):
