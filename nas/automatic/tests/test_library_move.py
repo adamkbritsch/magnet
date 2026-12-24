@@ -17,6 +17,7 @@ from automatic.nfo.paths import Paths, Roots
 from automatic.nfo.visionary import Visionary
 from automatic.nfo.watch import NfoHooks
 from automatic.nfo.writer import SKIP_KEY
+from automatic.plex_items import PlexItems
 from automatic.seasons import LibraryMap
 from automatic.sonarr import SonarrError
 from automatic.store import Store
@@ -41,6 +42,7 @@ class FakePlex:
         self.watching = lambda: None    # called at the first scan after a rename
         self.pictures = {}              # {ref: its bytes}; one not in here is its own ref's letters
         self.deaf = False               # True: it answers a picture's change and changes nothing
+        self.stamp = 1000
         self.seen = {}                  # {file: its inode}: a file that got another name is known by it
 
     # -- building ----------------------------------------------------------------
@@ -66,6 +68,7 @@ class FakePlex:
     # -- the scanner -------------------------------------------------------------
     def refresh(self, section, path):
         self.calls.append(("scan", path))
+        self.stamp += 1
         self.watching()
         if self.scans:
             here = self.disk(path)
@@ -113,7 +116,11 @@ class FakePlex:
              "viewCount": it["views"] or None, "viewOffset": it["offset"] or None, "index": it["index"],
              "addedAt": 1000, "Label": [{"tag": t} for t in it["labels"]],
              "Collection": [{"tag": t} for t in it["collections"]],
-             "Field": [{"name": n, "locked": True} for n in it["locks"]]}
+             "Field": [{"name": n, "locked": True} for n in it["locks"]], "Image": []}
+        for field, image in ONE.items():        # what it shows: a season without a background shows its show's
+            of = next((i["rk"] for i in (it, self.items.get(it["show"])) if i and i["images"].get(image)), None)
+            if of:                              # the number is when Plex last wrote the item
+                m["Image"].append({"url": f"/library/metadata/{of}/{'thumb' if field == 'poster' else field}/{self.stamp}"})
         if it["edition"]:
             m["editionTitle"] = it["edition"]
         if it["show"]:
@@ -793,6 +800,42 @@ class Pictures(Base):
         self.change(offered=False)
         self.assertEqual(self.move()["state"], "moved")
         self.assertPutBack()
+
+    def unlisted(self, rk="12", image="posters"):
+        """Plex shows it, but it is not among those it offers any more: none of them is the chosen one."""
+        self.plex.items[rk]["offered"][image] = [f"metadata://{image}/other"]
+
+    def test_one_plex_shows_but_did_not_offer_before_the_move_is_uploaded_from_the_copy(self):
+        self.unlisted()
+        self.change(offered=False)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertPutBack()
+
+    def test_a_shows_logo_and_theme_it_did_not_offer_too(self):
+        for image, field in (("clearLogos", "clearLogo"), ("themes", "theme")):
+            with self.subTest(image):
+                self.setUp()
+                self.plex.items["10"]["images"][image] = f"metadata://{image}/10"
+                self.unlisted("10", image)
+                self.change(rk="10", image=image, offered=False)
+                self.assertEqual(self.move()["state"], "moved")
+                self.assertPutBack("10", field, f"metadata://{image}/10".encode())
+
+    def test_one_it_did_not_offer_that_did_not_change_is_left_alone(self):
+        self.unlisted()
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual([c for c in self.plex.calls if c[0] == "post" or c[0] == "put" and "autoEmpty" not in c[1]], [])
+
+    def test_one_it_did_not_offer_and_cannot_show_may_be_replaced(self):
+        self.plex.pictures["metadata://posters/12"] = None
+        self.unlisted()
+        self.change(offered=False)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual((self.served(), self.plex.items["12"]["locks"], self.attention()), (self.NEW.encode(), [], []))
+
+    def test_one_a_season_only_has_from_its_show_is_not_its_own(self):
+        self.plex.items["11"]["images"]["arts"] = ""
+        self.assertEqual(PlexItems(self.plex).items(["11"])[0]["images"], {"posters": "metadata://posters/11", "arts": ""})
 
     def test_one_that_changes_only_when_the_old_folder_is_scanned(self):
         done = self.change(when="/media/tv-automated")

@@ -83,8 +83,8 @@ class Pictures:
         same = after["images"].get(image) == before["images"][image]
         if same and not touched:
             return False
-        if not os.path.exists(copy):
-            return not same
+        if not os.path.exists(copy):                # none: Plex could not show it. By its address alone nothing can be said
+            return not same and not before["images"][image].startswith("/")
         with open(copy, "rb") as f:
             return self.items.picture(after["rk"], image) != f.read()
 

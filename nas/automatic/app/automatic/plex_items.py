@@ -94,10 +94,16 @@ class PlexItems:
         self._list(f"/library/metadata/{rk}?checkFiles=1")
 
     # -- one folder's items ----------------------------------------------------------------
-    def _images(self, rk, kind):
+    def _images(self, rk, kind, m):
+        """{list: the picture it shows}, "" for none. Plex can show one it does not offer any more: then none on its list is
+        the chosen one, and what it shows is named by its address, which changes whenever Plex writes the item."""
+        own, shown = f"/library/metadata/{rk}/", {}
+        for path in (*(m.get(f) for f in ("thumb", "art", "theme", "banner")), *(i.get("url") for i in m.get("Image") or [])):
+            if path and path.startswith(own):       # a season without a background shows its show's
+                shown[path[len(own):].split("/")[0]] = path
         lists = IMAGES if kind in ("movie", "show") else LOCKS
-        return {n: next((str(x.get("ratingKey")) for x in self._list(f"/library/metadata/{rk}/{n}")
-                         if x.get("selected")), "") for n in lists}
+        return {n: next((str(x.get("ratingKey")) for x in self._list(own + n) if x.get("selected")), shown.get(FIELDS[n], ""))
+                for n in lists}
 
     def items(self, rks):
         """[each item's record], in the order given; an item Plex does not have is left out."""
@@ -113,7 +119,7 @@ class PlexItems:
                 "edits": {f["name"]: m[f["name"]] for f in m.get("Field") or []
                           if f.get("locked") and f.get("name") in EDITS and m.get(f["name"])},
                 "views": m.get("viewCount") or 0, "offset": m.get("viewOffset") or 0,
-                "images": self._images(rk, kind),
+                "images": self._images(rk, kind, m),
                 "parts": [{"file": p.get("file") or "", "there": bool(p.get("exists") and p.get("accessible")),
                            "subs": sorted([s.get("languageCode") or "", s.get("codec") or "", bool(s.get("key"))]
                                           for s in p.get("Stream") or [] if s.get("streamType") == 3)}
