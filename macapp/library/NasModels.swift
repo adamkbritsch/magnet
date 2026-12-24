@@ -192,4 +192,6 @@ struct NasDecider: Codable, Hashable {
     let choose: Choose
     let connection: Connection?
     let tokens: Tokens
+    /// Whether a key may be sent over the connection this was asked on; nil from a NAS that takes none.
+    var keys: Bool? = nil
 }

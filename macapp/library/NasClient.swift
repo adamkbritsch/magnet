@@ -26,12 +26,13 @@ protocol NasService: Sendable {
     func picture(_ key: String, width: Int) async throws -> Data
 
     func connect(_ body: [String: Any]) async throws -> NasDecider
-    func disconnect() async throws -> NasDecider
-    func testAI() async throws -> NasDecider
+    /// The NAS only says that the test began.
+    func testAI() async throws
     /// The caller makes sure that `base` is reached over Tailscale or https.
     func setKey(_ key: String, for address: String) async throws -> NasDecider
     func words() async throws -> String
-    func setWords(_ text: String) async throws -> String
+    /// `was`: the lines the change was made of, exactly as `words()` gave them. When they aren't there any more, nothing changes.
+    func setWords(_ text: String, was: String) async throws -> String
     func runRows() async throws
     func runChoose() async throws
 }
@@ -100,13 +101,7 @@ extension AutoClient: NasService {
         try decode(NasDecider.self, await request("PUT", "v1/decider/connection", body: body))
     }
 
-    func disconnect() async throws -> NasDecider { try decode(NasDecider.self, await request("POST", "v1/decider/disconnect")) }
-
-    /// The NAS only says that the test began.
-    func testAI() async throws -> NasDecider {
-        _ = try await request("POST", "v1/decider/test")
-        return try await decider()
-    }
+    func testAI() async throws { _ = try await request("POST", "v1/decider/test") }
 
     func setKey(_ key: String, for address: String) async throws -> NasDecider {
         try decode(NasDecider.self, await answer("PUT", "v1/decider/key", body: ["address": address, "key": key], redirects: false).0)
@@ -116,8 +111,8 @@ extension AutoClient: NasService {
 
     func words() async throws -> String { try decode(Taste.self, await request("GET", "v1/decider/words")).text }
 
-    func setWords(_ text: String) async throws -> String {
-        try decode(Taste.self, await request("PUT", "v1/decider/words", body: ["text": text])).text
+    func setWords(_ text: String, was: String) async throws -> String {
+        try decode(Taste.self, await request("PUT", "v1/decider/words", body: ["text": text, "was": was])).text
     }
 
     func runRows() async throws { _ = try await request("POST", "v1/decider/rows") }

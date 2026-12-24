@@ -37,6 +37,8 @@ check("a MagicDNS name is", Tailnet.isTailnetHost(magic))
 check("a home address is not", !Tailnet.isTailnetHost(ip(192, 168, 1, 10)))
 check("100.128 is outside the range", !Tailnet.isTailnetHost(ip(100, 128, 0, 1)))
 check("a name is not", !Tailnet.isTailnetHost("nas.local"))
+check("nor are numbers that others read in another way", ["0" + nas, "+" + nas, ip(100, 70, 1, 256), nas.replacingOccurrences(of: "70", with: "070"), nas.replacingOccurrences(of: "70", with: "+70")]
+    .allSatisfy { !Tailnet.isTailnetHost($0) })
 
 print("Test 2 - reading the status")
 let expired = Tailnet.parse(status(peers: [peer(nas, online: false, expiry: now - 3600, expired: true)]), host: nas, now: now)

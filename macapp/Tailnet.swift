@@ -34,9 +34,11 @@ enum Tailnet {
         let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[] ."))
         if h.hasSuffix(".ts.net") { return true }
         if h.hasPrefix("fd7a:115c:a1e0:") { return true }
-        let parts = h.split(separator: ".")
-        guard parts.count == 4, let a = Int(parts[0]), let b = Int(parts[1]),
-              parts.allSatisfy({ Int($0) != nil }) else { return false }
+        // Only plain numbers: to some readers "070" is 56.
+        let parts = h.split(separator: ".", omittingEmptySubsequences: false).map { part in
+            Int(part).flatMap { (0...255).contains($0) && String($0) == part ? $0 : nil }
+        }
+        guard parts.count == 4, !parts.contains(nil), let a = parts[0], let b = parts[1] else { return false }
         return a == 100 && (64...127).contains(b)
     }
 

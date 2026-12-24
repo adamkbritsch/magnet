@@ -58,7 +58,7 @@ final class LocalServer: @unchecked Sendable {
         if first.hasPrefix("POST /v1/decider/test") { return LocalServer.reply("202 Accepted", #"{"running":true}"#) }
         if first.hasPrefix("GET /v1/decider ") {
             return LocalServer.reply("200 OK", #"{"rows":{"on":false,"running":false,"next":null},"choose":{"stage":"off","limit":"off","running":false,"next":null},"#
-                                     + #""connection":null,"tokens":{"month":"2026-12","used":0,"limit":0}}"#)
+                                     + #""connection":null,"tokens":{"month":"2026-12","used":0,"limit":0},"keys":true}"#)
         }
         return LocalServer.reply("404 Not Found", #"{"error":"no such endpoint"}"#)
     }
@@ -84,9 +84,13 @@ final class LocalServer: @unchecked Sendable {
         check("the key follows no redirect", !server.seen.contains { $0.contains("/elsewhere") }, "\(server.seen.count)")
         check("and isn't in the error", !"\(error) \(error.localizedDescription)".contains("sk-made-up"))
     }
-    do { check("a test that only says it began is followed by how the AI stands", try await client.testAI() == .off) } catch {
-        check("a test that only says it began is followed by how the AI stands", false, "\(error)")
-    }
+    do {
+        try await client.testAI()
+        check("a look says whether a key may be sent", try await client.decider().keys == true)
+    } catch { check("a look says whether a key may be sent", false, "\(error)") }
+    _ = try? await client.setWords("Nothing sad", was: "Only Westerns")
+    check("the owner's lines go with the ones they were made of", server.seen.last.map { $0.hasPrefix("PUT /v1/decider/words") && $0.contains(#""text":"Nothing sad""#)
+        && $0.contains(#""was":"Only Westerns""#) } == true)
     _ = try? await client.keep(Made.title("Example Movie"), false)
     check("keep names the folder and the title", server.seen.last.map { $0.hasPrefix("POST /v1/decider/keep") && $0.contains(#""title":"Example Movie""#)
         && $0.contains(#""keep":false"#) } == true)

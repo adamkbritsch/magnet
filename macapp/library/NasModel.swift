@@ -215,6 +215,15 @@ final class NasModel: ObservableObject {
         }
     }
 
+    /// How the AI stands, as a change to it was answered. Only a look says whether a key may be sent.
+    func take(_ now: NasDecider) {
+        looks += 1
+        taken[.decider] = looks
+        var now = now
+        now.keys = now.keys ?? decider?.keys
+        decider = now
+    }
+
     /// Whether nothing newer has been taken: a slow answer may come after that of a later look.
     private func newest(_ part: NasPart, _ look: Int) -> Bool {
         guard look > taken[part, default: 0] else { return false }

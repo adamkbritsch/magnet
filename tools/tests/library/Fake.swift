@@ -135,7 +135,11 @@ final class Fake: NasService {
 
     func departed() async throws -> [NasGone] { try read("departed"); return goneNow }
     func decider() async throws -> NasDecider { try read("decider"); return deciderNow }
-    func setStage(_ stage: String) async throws { try change("stage \(stage)") }
+    func setStage(_ stage: String) async throws {
+        try change("stage \(stage)")
+        await wait("stage")
+    }
+
     func message() async throws -> NasWriting { try read("message"); return writingNow }
 
     func messageDo(_ body: [String: Any]) async throws {
@@ -158,12 +162,30 @@ final class Fake: NasService {
         return data
     }
 
-    func connect(_ body: [String: Any]) async throws -> NasDecider { connects.append(body); try change("connect"); return deciderNow }
-    func disconnect() async throws -> NasDecider { try change("disconnect"); return deciderNow }
-    func testAI() async throws -> NasDecider { try change("test"); return deciderNow }
+    func connect(_ body: [String: Any]) async throws -> NasDecider {
+        connects.append(body)
+        try change("connect")
+        await wait("connect")
+        return deciderNow
+    }
+
+    func testAI() async throws {
+        try change("test")
+        await wait("test")
+    }
+
     func setKey(_ key: String, for address: String) async throws -> NasDecider { try change("key for \(address)"); return deciderNow }
     func words() async throws -> String { try read("words"); return taste }
-    func setWords(_ text: String) async throws -> String { try change("words"); taste = text; return taste }
+
+    func setWords(_ text: String, was: String) async throws -> String {
+        try change("words")
+        await wait("words")
+        guard was == taste else { throw AutoClientError(message: "The lines have changed since you opened them.", status: 409) }
+        taste = text
+        try lose("words")
+        return taste
+    }
+
     func runRows() async throws {
         try change("run rows")
         try lose("run rows")

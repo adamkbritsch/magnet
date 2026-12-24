@@ -29,9 +29,8 @@ struct AISettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task {
-            await page.readTaste()
             while !Task.isCancelled {
-                await model.refresh([.decider, .message])
+                await page.look()
                 try? await Task.sleep(for: .seconds(connection?.test?.running == true ? 3 : 20))
             }
         }
@@ -52,12 +51,16 @@ struct AISettingsView: View {
                 field(service == .own ? "http://192.168.1.20:11434" : "https://ai.example.com/v1", $page.form.address)
             }
         }
-        AIRow(label: "API key", hint: service.keyHint) {
-            HStack(spacing: 8) {
-                SecureField(page.keySaved ? "Paste another one to replace it" : "Paste your key", text: $page.key)
-                    .textFieldStyle(.roundedBorder).font(.system(size: 12))
-                if page.keySaved, page.key.isEmpty { quiet("Saved") }
+        if page.takesKey {
+            AIRow(label: "API key", hint: service.keyHint) {
+                HStack(spacing: 8) {
+                    SecureField(page.keySaved ? "Paste another one to replace it" : "Paste your key", text: $page.key)
+                        .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                    if page.keySaved, page.key.isEmpty { quiet("Saved") }
+                }
             }
+        } else if model.decider?.keys == false || page.keySaved {
+            AIRow(label: "API key", hint: model.decider?.keys == false ? AIWords.noWay : nil) { if page.keySaved { quiet("Saved") } }
         }
         AIRow(label: "Model", hint: AIWords.modelHint) { field("", $page.form.model) }
         if service != .own {
@@ -69,7 +72,7 @@ struct AISettingsView: View {
                 }
             }
         }
-        if let question = page.question { agree(question) } else if page.changed || page.said != nil { connect }
+        if let question = page.question { agree(question) } else if page.changed || page.said != nil || page.busy.contains(.connect) { connect }
         // Of the address in the form: with another service picked, this would be about the wrong one.
         if let connection, connection.address == page.form.sentAddress {
             let mark = NasWords.tested(connection)
@@ -77,12 +80,11 @@ struct AISettingsView: View {
                 HStack(spacing: 8) {
                     Text(mark.text).font(.system(size: 12)).foregroundStyle(mark.needsOwner ? Theme.orange : Color.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if connection.test?.running == true {
+                    if connection.test?.running == true || page.busy.contains(.test) {
                         ProgressView().controlSize(.small)
                     } else {
                         Button("Test") { Task { await page.test() } }
                     }
-                    Button("Disconnect") { Task { await page.disconnect() } }
                 }
             }
         }
@@ -90,7 +92,7 @@ struct AISettingsView: View {
 
     private var connect: some View {
         HStack(spacing: 10) {
-            if page.busy {
+            if page.busy.contains(.connect) {
                 ProgressView().controlSize(.small)
             } else if page.changed {
                 if let missing = page.form.missing { quiet(missing) } else { Button("Connect") { Task { await page.connect() } } }
@@ -132,9 +134,9 @@ struct AISettingsView: View {
         if let d = model.decider {
             let stage = d.choose.stage, limit = d.choose.limit
             if AIStage.shown(limit: limit) {
-                job(AIWords.choose, AIStage.note(stage: stage, limit: limit), on: stage != "off") { await page.choose(on: $0, ask: true) }
+                job(AIWords.choose, AIStage.note(stage: stage, limit: limit), on: stage != "off", .stage) { await page.choose(on: $0, ask: true) }
                 if AIStage.asks(stage: stage, limit: limit) {
-                    job(AIWords.ask, AIWords.askHint, on: stage == "ask") { await page.choose(on: true, ask: $0) }.padding(.leading, 20)
+                    job(AIWords.ask, AIWords.askHint, on: stage == "ask", .stage) { await page.choose(on: true, ask: $0) }.padding(.leading, 20)
                 }
             }
             // The NAS has no switch for this one yet.
@@ -144,14 +146,23 @@ struct AISettingsView: View {
             }
         }
         if model.has.contains(.message), let writing = model.writing {
-            job(AIWords.write, AIWords.writeHint, on: writing.write) { await page.write($0) }
+            job(AIWords.write, AIWords.writeHint, on: writing.write, .write) { await page.write($0) }
         }
         note(AIWords.staying)
     }
 
-    private func job(_ title: String, _ hint: String?, on: Bool, _ set: @escaping (Bool) async -> Void) -> some View {
+    /// While the NAS is being asked, the spinner is where the box was.
+    private func job(_ title: String, _ hint: String?, on: Bool, _ job: AIPage.Job, _ set: @escaping (Bool) async -> Void) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Toggle(title, isOn: Binding(get: { on }, set: { now in Task { await set(now) } })).toggleStyle(.checkbox).font(.system(size: 12)).disabled(page.busy)
+            if page.busy.contains(job) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+                    Text(title).font(.system(size: 12))
+                }
+                .accessibilityElement(children: .ignore).accessibilityLabel("\(title): under way")
+            } else {
+                Toggle(title, isOn: Binding(get: { on }, set: { now in Task { await set(now) } })).toggleStyle(.checkbox).font(.system(size: 12))
+            }
             if let hint { note(hint).padding(.leading, 20) }
         }
     }
@@ -163,21 +174,31 @@ struct AISettingsView: View {
     // MARK: The owner's lines
 
     private var taste: some View {
-        AIRow(label: AIWords.taste, hint: AIWords.tasteHint) {
+        AIRow(label: AIWords.taste) {
             VStack(alignment: .leading, spacing: 6) {
                 TextEditor(text: Binding(get: { page.taste ?? "" }, set: { page.taste = $0 }))
                     .font(.system(size: 12)).scrollContentBackground(.hidden).padding(6).frame(height: 96)
                     .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .textBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border))
                     .accessibilityLabel(AIWords.taste)
+                note(AIWords.tasteHint)
                 if let connection, let goes = AIForm.tasteNote(home: connection.home) { Text(goes).font(.system(size: 11)) }
-                if page.tasteChanged || page.tasteSaid != nil {
+                if page.savingTaste || page.tasteChanged || page.tasteSaid != nil {
                     HStack(spacing: 10) {
-                        if page.tasteChanged { Button("Save") { Task { await page.saveTaste() } } }
+                        if page.savingTaste {
+                            ProgressView().controlSize(.small)
+                        } else if page.tasteChanged {
+                            Button("Save") { Task { await page.saveTaste() } }
+                        }
                         if let said = page.tasteSaid {
                             Text(said).font(.system(size: 11)).foregroundStyle(Theme.orange).fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                }
+                if let there = page.tasteThere {
+                    Text(AIWords.tasteThere).font(.system(size: 11))
+                    Text(there.isEmpty ? "No lines" : there).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
