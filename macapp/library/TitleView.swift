@@ -5,8 +5,116 @@ struct TitleView: View {
     @ObservedObject var model: NasModel
     @ObservedObject var automatic: AutomaticModel
     let open: NasOpen
+    @State private var page: NasPage?
+    /// How the page knew its title last: one that moved lies in another folder by now.
+    @State private var last: NasTitle?
+    /// Why the page couldn't be read.
+    @State private var failed: String?
+    @State private var tries = 0
+    @State private var pressed: Lever?
+
+    private struct Reading: Equatable { let title: NasTitle?, tries: Int }
+
+    private var listed: NasTitle? { model.title(of: open, last: last) }
+
     var body: some View {
-        NasPageFrame { BackLink(title: open.back, escape: model.asking == nil) { model.open = nil } }
+        let title = page?.title ?? listed
+        NasPageFrame {
+            BackLink(title: open.back, escape: model.asking == nil && automatic.openShowID == nil) { model.open = nil }.padding(.bottom, 20)
+            if let title {
+                head(title)
+                if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
+            }
+            if let failed { sorry(failed) }
+            if let page {
+                rows(page, of: page.title)
+            } else if title == nil, failed == nil {
+                Text("Reading the NAS\u{2026}").font(.system(size: 12.5)).foregroundStyle(Ink.dim)
+            }
+        }
+        .task(id: Reading(title: listed, tries: tries)) { await read() }
+        .onChange(of: listed, initial: true) { _, now in
+            if let now { last = now } else if model.titles != nil, model.open == open { model.open = nil }
+        }
+    }
+
+    private func read() async {
+        guard let service = model.service() else { return }
+        do {
+            let new = try await service.page(listed?.id ?? open.id)
+            guard !Task.isCancelled else { return }
+            (page, failed) = (new, nil)
+            if last == nil { last = new.title }
+        } catch {
+            if !Task.isCancelled, !(error is CancellationError) { failed = error.localizedDescription }
+        }
+    }
+
+    // MARK: Its parts
+
+    private func head(_ t: NasTitle) -> some View {
+        HStack(spacing: 26) {
+            PosterView(t, name: t.title, width: 148)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(t.title).font(.system(size: 34, weight: .bold)).tracking(-0.6).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(NasWords.about(t)).font(.system(size: 12.5)).foregroundStyle(Ink.dim).padding(.top, 7)
+                Text(page.map(NasWords.lead) ?? NasWords.mark(t, line: model.line(of: t), stage: model.week?.stage ?? "off").text)
+                    .font(.system(size: 13)).padding(.top, 14)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 28)
+    }
+
+    private func sorry(_ why: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            // The list may have failed the same way, and then that is said already.
+            if model.said?.text != why {
+                Text(NasWords.unread(why)).font(.system(size: 12)).foregroundStyle(Theme.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            PlainAction("Try Again") { tries += 1 }
+        }
+        .padding(.bottom, 16)
+    }
+
+    @ViewBuilder private func rows(_ page: NasPage, of t: NasTitle) -> some View {
+        let show = t.followed(in: automatic.overview?.following ?? []).flatMap(\.id)
+        let facts = model.facts(for: page, followed: show != nil), seasons = NasWords.seasons(page)
+        ForEach(facts, id: \.key) { fact in
+            KeyRow(key: fact.key, width: 160, rule: fact == facts.first ? Theme.border : Ink.soft) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(fact.text).font(.system(size: 13)).foregroundStyle(fact.needsHim ? Theme.orange : Color.primary)
+                    if !fact.note.isEmpty { Text(fact.note).font(.system(size: 11.5)).foregroundStyle(Ink.dim) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } actions: {
+                ForEach(fact.levers) { lever in PlainAction(lever.title, busy: pressed == lever) { pull(lever, t, show) } }
+            }
+        }
+        if !seasons.isEmpty {
+            PageHeading(title: "Seasons", size: 13).padding(.top, 30)
+            ForEach(seasons, id: \.key) { season in
+                KeyRow(key: season.key, width: 160, rule: season == seasons.first ? Theme.border : Ink.soft) {
+                    Text(season.text).font(.system(size: 13)).monospacedDigit()
+                } actions: {
+                    Text(season.note).font(.system(size: 12)).foregroundStyle(Ink.dim).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    /// Everything the rows can do. `show`: Automatic's number for a followed show.
+    private func pull(_ lever: Lever, _ t: NasTitle, _ show: Int?) {
+        if lever == .episodes { return automatic.openShow(show) }
+        guard pressed == nil else { return }
+        pressed = lever
+        Task {
+            await model.pull(lever, of: t)
+            // Until the page has the new state, so that the old lever isn't there again for a moment.
+            await read()
+            pressed = nil
+        }
     }
 }
 
@@ -15,5 +123,71 @@ struct TrashDialog: View {
     @ObservedObject var model: NasModel
     let plan: OffloadPlan
     let onClose: () -> Void
-    var body: some View { NasDialog("Move to Trash", onClose: onClose) { EmptyView() } }
+    @State private var busy = false
+    @State private var again = false
+
+    private var one: Bool { plan.titles.count == 1 }
+
+    var body: some View {
+        NasDialog(NasWords.trashAsk(plan.titles), onClose: onClose) {
+            VStack(alignment: .leading, spacing: 9) {
+                if again { mind(NasWords.askedAgain(plan.titles)) }
+                Text(NasWords.trashWhat(plan.titles)).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Ink.dim)
+                if one { minds(0) }
+                if !model.canLeave { mind(NasWords.trashShut + ".") }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 14)
+            ViewThatFits(in: .vertical) {
+                rows
+                ScrollView { rows }
+            }
+            HStack(spacing: 20) {
+                Spacer(minLength: 0)
+                PlainAction("Cancel", action: onClose)
+                if model.canLeave { SolidButton("Move to Trash", busy: busy, action: yes) }
+            }
+            .padding(.top, 7)
+        }
+        // Still open with another question: something changed since the one he said yes to.
+        .onChange(of: plan.questions) { again = true }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(plan.titles.enumerated()), id: \.element.id) { i, t in
+                RuledRow(spacing: 12) {
+                    PosterView(t, name: t.title, width: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.title).font(.system(size: 13, weight: .semibold))
+                        if !one {
+                            if NasWords.kept(t) { Text(NasWords.keptByHim).font(.system(size: 11.5)).foregroundStyle(Ink.dim) }
+                            minds(i)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if let bytes = plan.questions[i].bytes ?? t.size {
+                        Text(NasWords.bytes(bytes)).font(.system(size: 12)).foregroundStyle(Ink.dim).monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
+    private func minds(_ i: Int) -> some View {
+        ForEach(NasWords.minds(plan.titles[i], plan.questions[i]), id: \.self, content: mind)
+    }
+
+    private func mind(_ text: String) -> some View {
+        Text(text).font(.system(size: one ? 13 : 11.5)).foregroundStyle(Theme.orange)
+    }
+
+    private func yes() {
+        busy = true
+        Task {
+            await model.sayYes()
+            busy = false
+        }
+    }
 }

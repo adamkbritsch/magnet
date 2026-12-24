@@ -1,0 +1,145 @@
+import Foundation
+
+/// A row of a title's page: what it is about, how that is, and what can be done.
+struct Fact: Equatable {
+    let key: String
+    let text: String
+    let note: String
+    let needsHim: Bool
+    var levers: [Lever]
+
+    init(_ key: String, _ text: String, _ note: String, needsHim: Bool = false, levers: [Lever] = []) {
+        (self.key, self.text, self.note, self.needsHim, self.levers) = (key, text, note, needsHim, levers)
+    }
+}
+
+extension NasWords {
+    static func about(_ t: NasTitle) -> String {
+        [t.year.map(String.init), t.film ? "Film" : "TV show"].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+
+    static func lead(_ p: NasPage) -> String {
+        let regular = p.seasons.filter { $0.number > 0 }, seasons = regular.isEmpty ? p.seasons : regular
+        let here = seasons.reduce(0) { $0 + $1.here }, of = seasons.reduce(0) { $0 + $1.of }
+        if p.title.film || of == 0 { return "It\u{2019}s in Plex." }
+        if here >= of { return of == 1 ? "Its one episode is in Plex." : "All \(of) episodes are in Plex." }
+        return "\(here) of \(of) episodes \(here == 1 ? "is" : "are") in Plex."
+    }
+
+    /// The seasons that are here, specials last. A show's only season is what the lead speaks of already.
+    static func seasons(_ p: NasPage) -> [Fact] {
+        guard p.seasons.count > 1 else { return [] }
+        return (p.seasons.filter { $0.number > 0 } + p.seasons.filter { $0.number == 0 }).filter { $0.here > 0 }.map {
+            Fact($0.number == 0 ? "Specials" : "Season \($0.number)", "\($0.here) of \(count($0.of, "episode"))", bytes($0.size))
+        }
+    }
+
+    // MARK: Its rows
+
+    /// `trash`: nil when the NAS has none. Which levers can be used now is for `NasModel.facts` to say.
+    static func facts(_ p: NasPage, line: NasLine?, stage: String, followed: Bool = false, trash: NasTrash? = nil,
+                      now: Date = Date(), calendar: Calendar = .current) -> [Fact] {
+        let t = p.title
+        let going = trash?.items.contains { $0.state == "moving" && t.folders.contains($0.from) } == true
+        let state = going ? Fact("Leaves", "Now", "It\u{2019}s on its way to the Trash")
+            : line.flatMap { holds($0, stage: stage) ? leaves(t, $0, stage: stage, now: now, calendar: calendar) : nil }
+            ?? stays(p, stage: stage, now: now, calendar: calendar)
+        var facts = [state, space(t), Fact("Files", "Named and described", "", levers: [.again])]
+        if followed { facts.append(Fact("Episodes", "New ones come in as they air", "", levers: [.episodes])) }
+        if let trash, state.key != "Leaves" || state.needsHim {
+            facts.append(!trash.off.isEmpty ? Fact("Trash", trashShut, sentences(trash.off))
+                : Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days", levers: [.trash]))
+        }
+        return facts
+    }
+
+    /// What its line of the week's list says; nil when that line is over.
+    private static func leaves(_ t: NasTitle, _ line: NasLine, stage: String, now: Date, calendar: Calendar) -> Fact? {
+        // What the NAS said since is shown before his yes: a new rule that speaks against it, or other files.
+        let why = sentences(line.why, line.said), levers = levers(line, stays: t.stays)
+        switch line.state {
+        case "asked": return Fact("Stays", "Can it leave?", sentences(why, "Without your yes it stays"), needsHim: true, levers: levers)
+        case "moving", "agreed", "going": return Fact("Leaves", "Now", why, levers: levers)
+        case "listed":
+            guard stage == "auto", !t.stays, line.due > 0 else { return Fact("Leaves", "When you say yes", why, needsHim: true, levers: levers) }
+            let due = Date(timeIntervalSince1970: line.due), today = calendar.startOfDay(for: due) <= calendar.startOfDay(for: now)
+            return Fact("Leaves", today ? "Today" : weekday(at: line.due, calendar: calendar) + ", " + day(due, now: now, calendar: calendar), why,
+                        needsHim: true, levers: levers)
+        default: return nil
+        }
+    }
+
+    private static func stays(_ p: NasPage, stage: String, now: Date, calendar: Calendar) -> Fact {
+        let t = p.title, nothing = "Nothing automatic takes it out"
+        let until = t.keep?.until.flatMap { $0.isEmpty ? nil : day($0, now: now, calendar: calendar) }
+        if t.made { return Fact("Stays", "For good", "You made this one, so it always stays") }
+        if t.stays {
+            // The mover says no to any other move while this one waits. Keep takes this one back.
+            if t.moved { return Fact("Visiting", "On its way there", until.map { "It stays there until \($0) or longer" } ?? "", levers: [.keep]) }
+            guard let move = p.move, move.why.isEmpty else { return Fact("Stays", "For good", sentences(nothing, cant(p, "Visiting"))) }
+            return Fact("Stays", "For good", nothing, levers: [.stopKeeping])
+        }
+        if !t.moved, t.keep != nil, until == nil { return Fact("Stays", "For good", nothing, levers: [.stopKeeping]) }
+        let cant = cant(p, "Staying"), keep: [Lever] = cant.isEmpty ? [.keep] : []
+        if t.moved {
+            return Fact("Visiting", until.map { "Until \($0) or longer" } ?? "For a month or longer", sentences("You moved it here yourself", cant), levers: keep)
+        }
+        if let until {
+            return Fact("Stays", "Until \(until)", sentences(t.keep?.why == "watching" ? "You\u{2019}re still watching it" : "", cant), levers: keep)
+        }
+        return Fact("Visiting", t.since.map { "Since " + day(at: $0, now: now, calendar: calendar) } ?? "For now",
+                    sentences(stage == "auto" ? "It can leave when Magnet needs the room" : "It only leaves when you say yes", cant), levers: keep)
+    }
+
+    private static func cant(_ p: NasPage, _ to: String) -> String {
+        p.move.flatMap { $0.why.isEmpty ? nil : "It can\u{2019}t move to \(to): \($0.why)" } ?? ""
+    }
+
+    private static func space(_ t: NasTitle) -> Fact {
+        var volumes: [String] = []
+        for folder in t.folders.isEmpty ? [t.volume] : t.folders {
+            let name = folder.split(separator: "/").dropFirst().first.map(String.init) ?? volume(t.volume)
+            if !volumes.contains(name) { volumes.append(name) }
+        }
+        let on = "n " + volumes.joined(separator: " and ")
+        return Fact("Space", t.size.map { bytes($0) + " o" + on } ?? "O" + on, t.folders.count > 1 ? "In \(t.folders.count) folders" : "")
+    }
+
+    /// Parts of a note, those that say something, each with a capital, and a full stop between them.
+    private static func sentences(_ parts: String...) -> String {
+        parts.filter { !$0.isEmpty }.map { $0.prefix(1).uppercased() + ($0.hasSuffix(".") ? $0.dropFirst().dropLast() : $0.dropFirst()) }.joined(separator: ". ")
+    }
+
+    static func unread(_ why: String) -> String { "This page can\u{2019}t be read now: \(why)" }
+
+    static func again(_ t: NasTitle) -> String { "\(t.title)\u{2019}s files are being named and described again." }
+
+    // MARK: The Trash's question
+
+    static let keptByHim = "You keep this one."
+    static let trashShut = "Nothing can go into the Trash now"
+
+    /// Nothing automatic lets it go, and it isn't on its way to Visiting either.
+    static func kept(_ t: NasTitle) -> Bool { t.stays ? !t.moved : t.keep.map { ($0.until ?? "").isEmpty && !t.moved } ?? false }
+
+    static func trashAsk(_ titles: [NasTitle]) -> String {
+        "Move \(titles.count == 1 ? titles[0].title : "these \(titles.count) titles") to the Trash?"
+    }
+
+    static func trashWhat(_ titles: [NasTitle]) -> String {
+        let then = "files stay in the Trash for 30 days, then they\u{2019}re deleted for good."
+        guard titles.count == 1 else { return "They leave Plex right away. Their " + then }
+        return (kept(titles[0]) ? keptByHim + " " : "") + "It leaves Plex right away. Its " + then
+    }
+
+    /// Over a question that took the place of the one he said yes to.
+    static func askedAgain(_ titles: [NasTitle]) -> String {
+        "\(titles.count == 1 ? "Its" : "Their") files changed just now, so here is the question again."
+    }
+
+    /// What to mind before a yes to this title.
+    static func minds(_ t: NasTitle, _ q: NasQuestion) -> [String] {
+        (t.keep?.why == "watching" ? ["You\u{2019}re still watching it."] : [])
+            + (t.folders.count > 1 ? ["It\u{2019}s in \(t.folders.count) folders, and every copy goes."] : []) + (q.warnings ?? [])
+    }
+}
