@@ -1,4 +1,238 @@
 import Foundation
 
 @MainActor func departuresTests() async {
+    let gb: Int64 = 1_000_000_000
+
+    // The zone at the bottom.
+    func over(by n: Int64, _ name: String = "Disk2") -> NasVolume { Made.disk(name, size: 1000 * gb, free: (100 - n) * gb) }
+    func leaves(_ n: Int64, from name: String = "Disk2") -> NasLine {
+        Made.line(Int(n), of: Made.title("Example Movie", stays: false, volume: "/queue/\(name)", size: n * gb))
+    }
+    func zone(_ volumes: [NasVolume], _ lines: [NasLine] = []) -> (head: String, sub: String, over: Bool) {
+        let z = NasWords.zone(volumes: volumes, lines: lines)
+        allTexts += [z.head, z.sub]
+        return z
+    }
+    let under = Made.disk("Media", size: 1000 * gb, free: 500 * gb)
+    check("enough", zone([over(by: 40)], [leaves(50)]) == ("Disk2 is over your goal", "Offload this title and it\u{2019}s under it again", true))
+    check("several that are enough", zone([over(by: 40)], [leaves(20), leaves(30)]).sub == "Offload these 2 titles and it\u{2019}s under it again")
+    check("not enough", zone([over(by: 40)], [leaves(10)]).sub == "Offloading this title is still 30 GB short")
+    check("several that aren't", zone([over(by: 40)], [leaves(10), leaves(20)]).sub == "Offloading these 2 titles is still 10 GB short")
+    check("what leaves another volume makes no room on this one", zone([over(by: 40), under], [leaves(50, from: "Disk20")]).sub == "Offloading this title is still 40 GB short")
+    check("nothing listed", zone([over(by: 40)]).sub == "It takes 40 GB to change that")
+    check("two over their goals", zone([over(by: 40), under, over(by: 10, "Disk3")], [leaves(50)]) == ("Disk2 and Disk3 are over your goals", "Offloading this title is still 10 GB short", true))
+    check("enough for both", zone([over(by: 40), over(by: 10, "Disk3")], [leaves(50), leaves(10, from: "Disk3")]).sub
+          == "Offload these 2 titles and every volume is under its goal again")
+    check("nothing to do", zone([under]) == ("Every volume is under its goal", "This month\u{2019}s new episodes are counted in", false))
+    check("episodes that weren't counted aren't said to be", zone([under, Made.disk(size: 1000, free: 500, episodes: nil)]).sub == "This month\u{2019}s new episodes aren\u{2019}t counted in yet")
+    check("with no volume known it says nothing", zone([]).head == "" && zone([Made.disk(size: 0, free: 0)]).head == "")
+
+    // A row of the list.
+    let film = Made.title("Example Movie", stays: false), own = Made.title("Sample Night")
+    func state(_ line: NasLine, _ t: NasTitle?, _ stage: String = "ask", heading: String = "Leaving") -> Mark? {
+        let m = NasWords.rowState(line, of: t, stage: stage, heading: heading, now: testNow, calendar: testCalendar)
+        allTexts += [m?.text].compactMap { $0 }
+        return m
+    }
+    let sunday = epoch("2026-12-27")
+    check("under Leaving a row needn't say it again", state(Made.line(1, of: film), film) == nil)
+    check("nor the day, when the heading has it", state(Made.line(1, of: film, due: sunday), film, "auto", heading: "Leaving Sunday") == nil)
+    check("without one day for all, each has its own", state(Made.line(1, of: film, due: sunday), film, "auto") == Mark(text: "Leaves on Sunday", needsOwner: true))
+    check("one that stays is a question", state(Made.line(1, of: own, state: "asked"), own) == Mark(text: "Can it leave?", needsOwner: true))
+    check("listed, with a copy that stays, it is one too", state(Made.line(1, of: own), own, "auto", heading: "Leaving Sunday") == Mark(text: "Can it leave?", needsOwner: true))
+    check("on its way out it needs nobody", state(Made.line(1, of: film, state: "agreed"), film) == Mark(text: "Leaving now") && state(Made.line(1, of: film, state: "going"), nil) == Mark(text: "Leaving now"))
+    check("why it is there", NasWords.rowWhy(Made.line(1, of: film)) == "You finished it in March")
+    check("one the owner put there has no reason of the AI's", NasWords.rowWhy(Made.line(1, of: film, by: "you", why: "")) == "You put it here")
+    check("what the NAS said, as a sentence", NasWords.rowSaid(Made.line(1, of: film, said: "its files changed, so look at them again")) == Mark(text: "Its files changed, so look at them again", needsOwner: true))
+    check("what it says on the way out isn't for the owner", NasWords.rowSaid(Made.line(1, of: film, state: "going", said: "waiting for a quiet moment"))?.needsOwner == false)
+    check("nothing said, no line", NasWords.rowSaid(Made.line(1, of: film)) == nil)
+    allTexts += ["You put it here", "Movies", "TV Shows", "Moved to Visiting", "Move to Staying", "Ask me before offloading", "Make Room\u{2026}", "Find a title", "Cancel", "Offload"]
+
+    // The other texts.
+    check("empty lists say what belongs there", NasWords.nothingMoved(film: true) == "Movies you move to Visiting show up here for a month."
+          && NasWords.nothingLeaves(film: false, choosing: true) == "Nothing leaves right now. Shows Magnet wants to offload show up here first."
+          && NasWords.nothingLeaves(film: true, choosing: false) == "Magnet won\u{2019}t offload anything by itself. Movies you choose to offload show up here.")
+    for film in [true, false] {
+        allTexts += [NasWords.nothingMoved(film: film), NasWords.nothingLeaves(film: film, choosing: true), NasWords.nothingLeaves(film: film, choosing: false)]
+        for leave in [true, false] {
+            allTexts += [NasWords.chooseAction(film: film, leave: leave), NasWords.chooseHead(film: film, leave: leave), NasWords.chooseText(leave: leave),
+                         NasWords.nothingToChoose(leave: leave, find: ""), NasWords.nothingToChoose(leave: leave, find: "xyz"),
+                         NasWords.chooseButton(1, leave: leave), NasWords.chooseButton(3, leave: leave)]
+        }
+    }
+    check("what adds to a list", [NasWords.chooseAction(film: true, leave: true), NasWords.chooseAction(film: false, leave: false)] == ["Offload a Movie\u{2026}", "Move a Show\u{2026}"])
+    let two = [leaves(20), leaves(30)]
+    check("the question about one", NasWords.offloadHead([leaves(43)]) == "Offload Example Movie?"
+          && NasWords.offloadText([leaves(43)], keeps: false, days: 30) == "It leaves Plex now, waits in the Trash for 30 days, and is then deleted for good. That frees 43 GB once it\u{2019}s deleted.")
+    check("about one that stays", NasWords.offloadText([leaves(43)], keeps: true, days: 30).hasPrefix("You keep this one. It leaves Plex now, "))
+    check("about several", NasWords.offloadHead(two) == "Offload 2 titles?"
+          && NasWords.offloadText(two, keeps: false, days: 30) == "They leave Plex now, wait in the Trash for 30 days, and are then deleted for good. That frees 50 GB once they\u{2019}re deleted.")
+    check("the button counts", [1, 3].map(NasWords.offloadButton) == ["Offload 1 Title", "Offload 3 Titles"])
+    check("what it means not to be asked", NasWords.unasked(days: 30) == "Titles that visit leave by themselves, and the Trash deletes them for good 30 days later, even if you never looked. The ones that stay always need your yes.")
+    allTexts += [NasWords.offloadHead(two), NasWords.offloadText(two, keeps: false, days: 30), NasWords.offloadText([leaves(43)], keeps: true, days: 30),
+                 NasWords.offloadButton(3), NasWords.unasked(days: 30), NasWords.everyCopy(2)]
+
+    // What the page lists, and what it offers.
+    func visitor(_ name: String, film: Bool = true, size: Int64 = 10) -> NasTitle { Made.title(name, film: film, stays: false, volume: "/queue/Disk2", size: size * gb) }
+    let a = visitor("Example Movie"), show = visitor("Example Show", film: false), c = visitor("Another Example"), free = visitor("Placeholder")
+    let kept = Made.title("Second Sample"), made = Made.title("Sample Night", made: true), moving = Made.title("A Test in Paris", keep: NasKeep(why: "moved", until: "2027-01-22"))
+    let both = Made.title("In Two Places", folders: ["/queue/Disk3/Movies/In Two Places (2020)", "/queue/Disk2/movies-automated/In Two Places (2020)"])
+    let lines = [Made.line(1, of: a), Made.line(2, of: show), Made.line(3, of: c, by: "you"), Made.line(4, of: a, state: "gone"), Made.line(5, of: c, state: "refused"),
+                 Made.line(8, of: both), Made.line(7, of: Made.title("Not Listed Yet", stays: false))]
+    let fake = Fake()
+    fake.titles = [a, show, c, free, kept, made, moving, both]
+    fake.volumes = [under, over(by: 10, "Disk3"), over(by: 40)]
+    fake.weekNow = NasWeek(stage: "ask", leaving: lines, asked: [Made.line(9, of: kept, state: "asked", side: "ask")])
+    fake.deciderNow = .choosing("ask", limit: "auto")
+    let model = NasModel { fake }
+    await model.refresh([.titles, .week, .room, .trash, .decider])
+
+    check("films with the questions last, and not what is over", model.weekLines(film: true).map(\.id) == [1, 3, 8, 7, 9])
+    check("shows", model.weekLines(film: false).map(\.id) == [2])
+    check("the button is for what is listed and has no copy that stays", model.offloadable.map(\.id) == [1, 2, 3])
+    check("room is made where it lacks most", model.roomToMake?.path == "/queue/Disk2")
+    check("what visits and isn't on the list can be put there", model.choices(film: true, leave: true) == [free])
+    check("what stays can move, but not one made here or one on its way", model.choices(film: true, leave: false) == [kept, both])
+    check("the switch is on while the owner is asked", model.asksFirst == true)
+
+    // The button asks, and the yes is for what the dialog shows.
+    fake.forgetCalls()
+    model.offloadAll()
+    check("the button only opens the question", fake.calls.isEmpty && model.asking == .offload(OffloadPlan(titles: [a, show, c], questions: [], lines: Array(lines[0...2]))))
+    fake.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: a, files: [NasFile(path: a.id + "/New.mkv", size: 5)]), lines[1], lines[2], Made.line(6, of: free)], asked: [])
+    await model.refresh([.week])
+    fake.refuses["yes 2"] = "it is playing now"
+    var reads = fake.reads
+    await model.sayYes()
+    check("one refusal doesn't stop the others and is named", fake.calls == ["yes 1", "yes 2", "yes 3"] && model.said == .no("Example Show didn\u{2019}t leave: it is playing now"), "\(fake.calls) \(model.said?.text ?? "")")
+    check("a yes is for the files the list showed", fake.files["yes 1"] == lines[0].files && fake.files["yes 3"] == lines[2].files)
+    check("neither a question about one that stays nor one with a copy that stays is in the big button", !fake.calls.contains("yes 9") && !fake.calls.contains("yes 8"))
+    check("nor one that came while the dialog was open", !fake.calls.contains("yes 6"))
+    check("then the dialog is gone, and nothing is busy", model.asking == nil && model.busy.isEmpty)
+    check("and the list, the titles and the room are read again", ["week", "titles", "room"].allSatisfy { fake.reads[$0] == (reads[$0] ?? 0) + 1 })
+    fake.refuses = ["yes 1": "its files changed, so look at them again", "yes 2": "it is playing now"]
+    model.offloadAll()
+    await model.sayYes()
+    check("every one that didn't leave is named", model.said?.text == "Example Movie didn\u{2019}t leave: its files changed, so look at them again\nExample Show didn\u{2019}t leave: it is playing now")
+    allTexts.append(model.said?.text ?? "")
+    fake.refuses = [:]
+
+    // The levers beside a line.
+    fake.weekNow = NasWeek(stage: "ask", leaving: lines, asked: [Made.line(9, of: kept, state: "asked", side: "ask")])
+    await model.refresh([.week])
+    func pull(_ lever: Lever, _ line: NasLine) async -> [String] {
+        fake.forgetCalls()
+        reads = fake.reads
+        await model.pull(lever, line)
+        return fake.calls
+    }
+    let keeps = await pull(.keep, lines[0])
+    check("Keep keeps the title", keeps == ["keep Example Movie true"] && model.said?.undo == a.id)
+    let strange = await pull(.keep, lines[6])
+    check("one the list of titles doesn't have yet is taken off", strange == ["off 7"])
+    let keepsIt = await pull(.keepIt, Made.line(9, of: kept, state: "asked"))
+    check("Keep It is the owner's no", keepsIt == ["off 9"])
+    check("and then the list is read again", ["week", "titles", "room"].allSatisfy { fake.reads[$0] == (reads[$0] ?? 0) + 1 })
+    let off = await pull(.takeOff, lines[2])
+    check("off the list", off == ["off 3"] && model.said == nil)
+    let stop = await pull(.stop, Made.line(1, of: a, state: "agreed"))
+    check("Stop takes the yes back", stop == ["take_back 1"])
+    let let9 = await pull(.letGo, Made.line(9, of: kept, state: "asked"))
+    check("Let It Leave asks first, about that one", let9.isEmpty && model.asking == .offload(OffloadPlan(titles: [kept], questions: [], lines: [Made.line(9, of: kept, state: "asked")])))
+    await model.sayYes()
+    check("and the owner's yes there sends its files", fake.calls == ["yes 9"] && fake.files["yes 9"] == Made.line(9, of: kept).files)
+    fake.refuses = ["off": "it has begun", "take_back": "it has begun"]
+    _ = await pull(.takeOff, lines[2])
+    check("a lever that is refused says which and why", model.said == .no("Another Example didn\u{2019}t come off the list: it has begun"))
+    allTexts.append(model.said?.text ?? "")
+    _ = await pull(.stop, lines[0])
+    check("Stop too", model.said == .no("Example Movie didn\u{2019}t stop: it has begun"))
+    allTexts.append(model.said?.text ?? "")
+    fake.refuses = [:]
+    _ = await pull(.takeOff, lines[2])
+    check("what works takes the old refusal off the screen", model.said == nil)
+
+    // Putting titles on the list.
+    fake.forgetCalls()
+    fake.refuses["add \(c.id)"] = "it is on the list already"
+    await model.putOnList([c, free])
+    check("each is put there, and one that isn't is named", fake.calls == ["add \(c.id)", "add \(free.id)"] && model.said == .no("Another Example isn\u{2019}t on the list: it is on the list already"))
+    fake.refuses = [:]
+
+    // Moving several to Visiting.
+    model.said = nil
+    fake.forgetCalls()
+    await model.moveToVisiting([kept])
+    check("one alone is said as everywhere", model.said?.text == "Second Sample moved to Visiting. It stays there for at least a month." && model.said?.undo == kept.id)
+    await model.moveToVisiting([kept, both])
+    check("Undo says it is only for the last", model.said == NasSaid(text: "2 titles go to Visiting for at least a month. Undo is only for the last one, In Two Places.", undo: both.id, stays: true, bad: false))
+    allTexts.append(model.said?.text ?? "")
+    await model.undo()
+    check("and it is", fake.calls.last == "keep In Two Places true")
+    fake.refuses["keep In Two Places"] = "it is being upscaled now"
+    await model.moveToVisiting([kept, both])
+    check("one that can't move is named, and Undo is for the one that did", model.said?.text
+          == "In Two Places can\u{2019}t move: it is being upscaled now\nSecond Sample moved to Visiting. It stays there for at least a month." && model.said?.undo == kept.id && model.said?.bad == true)
+    fake.refuses["keep"] = "it is being upscaled now"
+    await model.moveToVisiting([kept, both])
+    check("when none moved there is nothing to undo", model.said?.undo == nil && model.said?.bad == true && model.said?.text.contains("Second Sample can\u{2019}t move") == true)
+    fake.refuses = [:]
+
+    // Whether the owner is asked.
+    fake.forgetCalls()
+    await model.setAsk(false)
+    await model.setAsk(true)
+    check("the switch is the stage", fake.calls == ["stage auto", "stage ask"])
+    fake.refuses["stage"] = "it can\u{2019}t go further than ask here"
+    await model.setAsk(false)
+    check("a stage that is refused says so", model.said == .no("Magnet still asks first: it can\u{2019}t go further than ask here"))
+    allTexts.append(model.said?.text ?? "")
+    await model.setAsk(true)
+    check("the other way too", model.said?.text == "Magnet doesn\u{2019}t ask first yet: it can\u{2019}t go further than ask here")
+    allTexts.append(model.said?.text ?? "")
+    fake.refuses = [:]
+    func stage(_ stage: String, limit: String = "auto") async {
+        fake.weekNow = NasWeek(stage: stage, leaving: lines, asked: [])
+        fake.deciderNow = .choosing(stage, limit: limit)
+        await model.refresh([.week, .decider])
+    }
+    await stage("auto")
+    check("the switch is off while it goes by itself", model.asksFirst == false && model.choosing)
+    await stage("ask", limit: "ask")
+    check("where it can only ask, there is no switch", model.asksFirst == nil)
+    await stage("off")
+    check("nor with choosing off", model.asksFirst == nil && !model.choosing)
+    check("then only what the owner put there is listed", model.weekLines(film: true).map(\.id) == [3] && model.offloadable.map(\.id) == [3])
+    await stage("paper")
+    check("nor what the AI only practises", model.weekLines(film: true).map(\.id) == [3] && !model.choosing)
+    fake.answers404 = ["decider"]
+    let older = NasModel { fake }
+    await older.refresh([.titles, .week, .room, .trash, .decider])
+    check("a NAS without the AI's status has no switch", older.asksFirst == nil && older.offloadable.map(\.id) == [3])
+    fake.answers404 = []
+
+    // Without a working Trash.
+    await stage("ask")
+    fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
+    model.asking = nil
+    await model.refresh([.trash])
+    check("without the Trash nothing is offered that lets a title leave", model.offloadable.isEmpty && model.roomToMake == nil && model.asksFirst == nil
+          && model.choices(film: true, leave: true).isEmpty && model.choices(film: false, leave: true).isEmpty && !model.weekLines(film: true).flatMap(model.levers).contains(.letGo))
+    check("the list still says what would", model.weekLines(film: true).map(\.id) == [1, 3, 8, 7])
+    check("and moving between Staying and Visiting goes on", model.choices(film: true, leave: false) == [kept, both])
+    fake.forgetCalls()
+    model.offloadAll()
+    await model.pull(.letGo, lines[5])
+    check("nor does any lever ask", model.asking == nil && fake.calls.isEmpty)
+    fake.volumes = [under]
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    await model.refresh([.trash, .room])
+    check("with every volume under its goal there is no room to make", model.roomToMake == nil)
+}
+
+private extension NasDecider {
+    static func choosing(_ stage: String, limit: String) -> NasDecider {
+        NasDecider(rows: .init(on: true, running: false, next: nil), choose: .init(stage: stage, limit: limit, running: false, next: nil),
+                   connection: nil, tokens: .init(month: "2026-12", used: 0, limit: 0))
+    }
 }

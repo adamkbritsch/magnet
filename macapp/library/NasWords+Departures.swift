@@ -1,0 +1,98 @@
+import Foundation
+
+/// The texts of Arrivals & Departures and its dialogs.
+extension NasWords {
+    private static func them(_ film: Bool) -> String { film ? "Movies" : "Shows" }
+
+    // MARK: The lists
+
+    static func nothingMoved(film: Bool) -> String { "\(them(film)) you move to Visiting show up here for a month." }
+
+    static func nothingLeaves(film: Bool, choosing: Bool) -> String {
+        choosing ? "Nothing leaves right now. \(them(film)) Magnet wants to offload show up here first."
+            : "Magnet won\u{2019}t offload anything by itself. \(them(film)) you choose to offload show up here."
+    }
+
+    /// How a line of the list stands, unless its heading says it already.
+    static func rowState(_ line: NasLine, of t: NasTitle?, stage: String, heading: String, now: Date = Date(), calendar: Calendar = .current) -> Mark? {
+        switch line.state {
+        case "asked": return Mark(text: "Can it leave?", needsOwner: true)
+        case "listed" where t?.stays == true: return Mark(text: "Can it leave?", needsOwner: true)
+        case "listed":
+            guard stage == "auto", heading == "Leaving", let t else { return nil }
+            return mark(t, line: line, stage: stage, now: now, calendar: calendar)
+        default: return Mark(text: "Leaving now")
+        }
+    }
+
+    static func rowWhy(_ line: NasLine) -> String { line.why.isEmpty && line.by == "you" ? "You put it here" : line.why }
+
+    /// What the NAS said about it. Once it is on its way out, that is only news.
+    static func rowSaid(_ line: NasLine) -> Mark? {
+        line.said.isEmpty ? nil : Mark(text: line.said.prefix(1).uppercased() + line.said.dropFirst(), needsOwner: ["listed", "asked"].contains(line.state))
+    }
+
+    // MARK: The zone at the bottom
+
+    /// `lines`: what the page's button offloads. Nothing while no volume says how full it is.
+    static func zone(volumes: [NasVolume], lines: [NasLine]) -> (head: String, sub: String, over: Bool) {
+        let known = volumes.filter { $0.size > 0 }, over = known.filter { needed($0) > 0 }
+        if known.isEmpty { return ("", "", false) }
+        if over.isEmpty {
+            let counted = known.allSatisfy { $0.episodes != nil }
+            return ("Every volume is under its goal", "This month\u{2019}s new episodes are\(counted ? "" : "n\u{2019}t") counted in\(counted ? "" : " yet")", false)
+        }
+        let files = lines.flatMap(\.files)
+        let short = over.reduce(Int64(0)) { sum, v in
+            sum + max(0, needed(v) - files.filter { $0.path.hasPrefix(v.path + "/") }.reduce(0) { $0 + $1.size })
+        }
+        let names = over.map { volume($0.path) }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        let these = lines.count == 1 ? "this title" : "these \(lines.count) titles"
+        let sub = lines.isEmpty ? "It takes \(bytes(short)) to change that"
+            : short > 0 ? "Offloading \(these) is still \(bytes(short)) short"
+            : "Offload \(these) and " + (over.count == 1 ? "it\u{2019}s under it again" : "every volume is under its goal again")
+        return (names + (over.count == 1 ? " is over your goal" : " are over your goals"), sub, true)
+    }
+
+    static func offloadButton(_ n: Int) -> String { "Offload " + count(n, "Title") }
+
+    static func unasked(days: Int) -> String {
+        "Titles that visit leave by themselves, and the Trash deletes them for good \(days) days later, even if you never looked. The ones that stay always need your yes."
+    }
+
+    // MARK: The question before anything leaves
+
+    static func offloadHead(_ lines: [NasLine]) -> String {
+        "Offload \(lines.count == 1 ? lines[0].title : count(lines.count, "title"))?"
+    }
+
+    /// `keeps`: the one title it is about is one that stays.
+    static func offloadText(_ lines: [NasLine], keeps: Bool, days: Int) -> String {
+        let size = bytes(lines.reduce(0) { $0 + $1.bytes })
+        return lines.count == 1
+            ? (keeps ? "You keep this one. " : "")
+                + "It leaves Plex now, waits in the Trash for \(days) days, and is then deleted for good. That frees \(size) once it\u{2019}s deleted."
+            : "They leave Plex now, wait in the Trash for \(days) days, and are then deleted for good. That frees \(size) once they\u{2019}re deleted."
+    }
+
+    static func everyCopy(_ folders: Int) -> String { "In \(folders) folders, and every copy goes" }
+
+    // MARK: Choosing titles for a list
+
+    static func chooseAction(film: Bool, leave: Bool) -> String { "\(leave ? "Offload" : "Move") a \(film ? "Movie" : "Show")\u{2026}" }
+
+    static func chooseHead(film: Bool, leave: Bool) -> String { "\(leave ? "Offload" : "Move") a \(film ? "Movie" : "Show")\(leave ? "" : " to Visiting")" }
+
+    static func chooseText(leave: Bool) -> String {
+        leave ? "What you choose joins the titles that are leaving. Until it leaves, you can take it off that list."
+            : "What you choose visits from now on. It stays for at least a month, and may leave after that."
+    }
+
+    static func chooseButton(_ n: Int, leave: Bool) -> String {
+        leave ? "Put \(n == 1 ? "It" : String(n)) on the List" : "Move " + count(n, "Title")
+    }
+
+    static func nothingToChoose(leave: Bool, find: String) -> String {
+        find.isEmpty ? leave ? "Nothing here can go on the list now." : "Nothing here can move." : "Nothing here has \u{201C}\(find)\u{201D} in its name."
+    }
+}
