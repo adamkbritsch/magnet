@@ -34,7 +34,7 @@ class Mover:
         return self.busy_with or next(("a library move of it is not finished" for j in self.jobs if j["state"] in ("queued", "running")
                                        and j["id"] != but and {self.other(j["src"]), j["src"]} & set(paths)), "")
 
-    def trashed(self, paths):
+    def trashed(self, paths, ends=()):
         return self.trash
 
     @staticmethod

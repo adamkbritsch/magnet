@@ -1797,6 +1797,19 @@ class WhereItIs(Base):
     def fail_with(self, e):
         raise e
 
+    def test_one_that_went_on_since_is_followed(self):
+        """The first move was refused, or ended long ago: what lies at one of its ends now is another title's."""
+        self.put(f"TV-Shows/{SHOW}/other.mkv")
+        refused = self.mover.enqueue(self.src, "viewer")["id"]
+        shutil.rmtree(self.paths.to_disk(self.dest))
+        there = self.go_on(self.mover.enqueue(self.src, "another")["id"])["id"]
+        self.put(f"tv-automated/{SHOW}/other.mkv")
+        self.assertEqual([self.of(jid)[3] for jid in (refused, there)], [self.dest, self.dest])
+        shutil.rmtree(self.paths.to_disk(self.src))
+        self.go_on(self.mover.enqueue(self.dest, "another", to="automated")["id"])
+        self.put(f"TV-Shows/{SHOW}/other.mkv")
+        self.assertEqual([self.of(jid)[3] for jid in (refused, there)], [self.src, self.src])
+
     def test_one_that_could_not_be_put_back_lies_where_it_went(self):
         self.plex.scans = False
         real = self.mover._rollback

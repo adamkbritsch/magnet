@@ -120,12 +120,71 @@ class OneName(Whole):
                 with self.assertRaisesRegex(ValueError, "no title of this library has that folder"):
                     self.press(gone, home)
 
+    def trash(self, folder):
+        os.makedirs(os.path.join(self.disk, "magnet-trash"), exist_ok=True)
+        jid = self.mover.enqueue(folder, "the owner", to="trash", name="#1", files=exact_files(self.paths.to_disk(folder)))["id"]
+        self.mover.tick()
+        self.assertEqual(self.mover.view(jid)["state"], "moved")
+        return jid
+
+    def home_again(self, jid):
+        self.mover.enqueue(self.mover.view(jid)["dest"], "the owner", to="back", journal=jid)
+        self.mover.tick()
+
+    def in_the_place_of_the_first(self):
+        """A was kept, and waited, until its owner put it in the Trash. B is in the place it had."""
+        self.begin()
+        self.press(self.auto, True)
+        self.trash(self.auto)
+        self.press(self.own, False)
+        self.plex.add(21, "movie", "B", [f"/media/movies/{FILM}/{FILM}.mkv"])
+        self.mover.tick()
+        self.assertTrue(self.there(self.auto))
+        self.at[B] = self.auto
+
+    def test_the_row_of_one_in_the_trash_is_not_for_the_one_in_its_place(self):
+        self.in_the_place_of_the_first()
+        del self.at[A]
+        self.tick()
+        self.assertEqual(self.press(self.auto, True), ("B", "its move to your own folder is queued"))
+        self.assertEqual((self.held(), self.rows()), ({(A, KEEPING), (B, KEEPING)}, {A: True, B: True}))
+        self.assertEqual(self.press(self.auto, False), ("B", ""))
+        self.assertEqual((self.held(), self.rows()), ({(A, KEEPING), (B, MOVED)}, {A: True}))
+
+    def test_when_plex_lists_two_titles_in_one_folder(self):
+        """One of them is in the Trash, and Plex keeps it as missing. Neither he nor the daily try is told that it is the other one."""
+        for later in (False, True):
+            with self.subTest(later=later):
+                self.in_the_place_of_the_first()
+                self.tick()
+                if later:
+                    self.now += DAY
+                    self.tick()
+                for keep in (True, False):
+                    with self.assertRaisesRegex(Conflict, "Plex lists two titles in that folder"):
+                        self.press(self.auto, keep)
+                self.assertEqual((self.held(), self.ways()[-1]), ({(A, KEEPING), (B, MOVED)}, ("automated", "moved")))
+
+    def test_a_stop_keeping_that_was_cut_does_not_follow_another_titles_move(self):
+        """B went to the Trash before the next minute, and A is on its way to the place it had."""
+        for back in (False, True):
+            with self.subTest(back=back):
+                self.begin()
+                self.store.update("decider.keep", lambda _: {B: {"folder": self.own, "title": "B", "keep": False, "new": True, "move": 0, "tried": 0, "waits": ""}})
+                self.store.tag_put(B, MOVED, "2027-01-15", LAST, "viewer")
+                jid = self.trash(self.own)
+                self.watching = True
+                self.mover.enqueue(self.auto, "another")
+                if back:
+                    self.watching = False
+                    self.home_again(jid)
+                self.tick()
+                self.assertEqual((self.held(), self.rows()), (set(), {}))
+
     def test_one_in_the_trash_is_not_the_one_that_comes_in_its_place(self):
         """Plex still lists B where it lay, and somebody else asked for A's move there."""
         self.begin()
-        os.makedirs(os.path.join(self.disk, "magnet-trash"))
-        self.mover.enqueue(self.own, "the owner", to="trash", name="B #1", files=exact_files(self.paths.to_disk(self.own)))
-        self.mover.tick()
+        self.trash(self.own)
         self.watching = True
         self.mover.enqueue(self.auto, "another")
         with self.assertRaisesRegex(Conflict, "in the Trash: use Put Back there"):
@@ -200,6 +259,32 @@ class ToTheTrash(Whole):
 
     def ask_at(self, keep):
         return self.keeping.act({"folder": self.home, "keep": keep})["waits"]
+
+    def test_one_that_goes_to_visiting_first_and_to_the_trash_after(self):
+        """Its move to the Trash is from the folder it has just left. When Plex doesn't take the first one, it goes there after all."""
+        self.begin("own")
+        self.ask_at(False)
+        self.trash()
+        real, seen = self.mover._verify, []
+
+        def moved(job):
+            self.home = self.auto
+            seen.append(self.assertRefused("on its way to the Trash"))
+            real(job)
+        self.mover._verify = moved
+        self.mover.tick()
+        self.assertEqual((len(seen), self.lies(), self.reasons()), (1, self.auto, {MOVED}))
+        self.mover.tick()                                   # there is nothing where the second one was to take it from
+        self.assertEqual((self.mover.trashed([self.auto]), self.ask_at(True)), ("", "its move to your own folder is queued"))
+
+    def test_another_ones_place_in_the_trash_is_no_reason(self):
+        """What lay in his own folder under this name is in the Trash. This one is on its way there, and he presses it twice."""
+        self.begin("own")
+        self.trash()
+        self.mover.tick()
+        self.put(f"movies-automated/{FILM}/{FILM}.mkv")
+        self.watching, self.home = True, self.auto
+        self.assertEqual([self.ask_at(True) for _ in range(2)], ["its move to your own folder is queued"] * 2)
 
     def test_one_the_trash_did_not_get_can_be_kept(self):
         self.begin()
