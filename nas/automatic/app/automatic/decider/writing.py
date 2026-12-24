@@ -13,7 +13,7 @@ from .facts import ASKED
 from .message import form, front_rows, key, kinds, message_check, message_page, record, standing, stands_out, system_text, with_ids
 from .page import age, one_line
 from .rows import KEPT, STOOD
-from .service import NO_ANSWER, Conflict
+from .service import NO_ANSWER, NOT_ASKED, Conflict
 from .sunday import START as CHOOSING
 from .taste import last_two_weeks, lately_row
 
@@ -33,8 +33,8 @@ class Away(Exception):
 class Writing:
     def __init__(self, store, asker, clock, viewer, played, ready, known, log, *, choose=None, days="", rng=None):
         """viewer() -> (the owner's words, the counted lines, ...); played() -> (their plays of a year, {guid: title with genres}), and both
-        raise when Plex doesn't answer; ready() -> "" or why nothing may be asked; known: known.Known; choose: sunday.ChooseJob, or None
-        when it is off; days: today_line's."""
+        raise when Plex doesn't answer; ready(ask=True) -> "" or why nothing may be asked, without a question to Plex when ask is False;
+        known: known.Known; choose: sunday.ChooseJob, or None when it is off; days: today_line's."""
         self.store, self.asker, self.clock, self.viewer, self.played = store, asker, clock, viewer, played
         self.ready, self.known, self.log, self.choose = ready, known, log, choose
         self.days, self.rng = days or US_DAYS, rng or random.Random()
@@ -85,8 +85,9 @@ class Writing:
         return self._coming(state.get("night", ""), state.get("next", 0))
 
     def _next(self):
-        """When it may write next by itself, or None: as things are now, the AI wouldn't be asked."""
-        if not self.writes() or self.ready() not in ("", NO_ANSWER) or self._waits():
+        """When it may write next by itself, or None: as things are now, the AI wouldn't be asked. The owner looks at it, so Plex isn't
+        asked: its last answer counts, and before the first one there is none."""
+        if not self.writes() or self.ready(ask=False) not in ("", NO_ANSWER) or self._waits():
             return None
         at = self.next_run()
         while self._pause(self.clock.iso(at)[:10]):
@@ -94,6 +95,8 @@ class Writing:
         return self.clock.iso(at)
 
     def tick(self):
+        if self.writes() and self.ready(ask=False) == NOT_ASKED:
+            self.ready()                                    # for _next
         if not self.writes() or self.next_run() > self.clock.clock() or self.choose and not self.choose.settled():
             return
         if self._busy.acquire(blocking=False):

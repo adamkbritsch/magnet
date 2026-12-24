@@ -350,6 +350,19 @@ class Ready(Service):
         self.plex = None
         self.assertEqual(self.decider.ready(), "Plex doesn't answer")
 
+    def test_without_asking_plex_its_last_answer_counts(self):
+        self.connect()
+        self.assertEqual(self.decider.ready(ask=False), "its test hasn't passed")
+        self.run_test()
+        self.make()
+        plex, self.plex = self.plex, None
+        self.assertEqual(self.decider.ready(ask=False), "Plex wasn't asked yet")
+        self.assertEqual((self.decider.ready(), self.decider.ready(ask=False)), ("Plex doesn't answer",) * 2)
+        self.plex = {"Films": "2"}
+        self.assertEqual((self.decider.ready(ask=False), self.decider.ready(), self.decider.ready(ask=False)), ("Plex doesn't answer", *["Plex has no library called Shows"] * 2))
+        self.plex = plex
+        self.assertEqual((self.decider.ready(), self.decider.ready(ask=False)), ("", ""))
+
     def test_the_status_has_the_reason_the_switch_and_the_last_night(self):
         self.make(on=())
         self.api.decider = self.decider
@@ -827,6 +840,20 @@ class ItsMessage(Service):
         self.assertEqual(self.call("POST", "/v1/decider/message", {"do": "answer", "id": self.message, "answer": "Maybe"})[0], 400)
         self.assertEqual(self.call("POST", "/v1/decider/message", {"do": "answer", "id": self.message, "answer": "Keep Trying"})[0], 200)
         self.assertEqual(self.call("POST", "/v1/decider/message", {"do": "close", "id": self.message}), (409, {"error": "it is answered already"}))
+
+    def test_plex_is_not_asked_for_it(self):
+        self.connect()
+        self.run_test()
+        self.make()                                 # a start
+        self.api.decider = self.decider
+        self.write()
+        sections, asked = self.sections, []
+        self.decider.libraries.sections = lambda: asked.append(1) or sections()
+        self.assertIsNone(self.call("POST", "/v1/decider/message", {"do": "seen", "id": self.message})[1]["next"])
+        self.assertIsNone(self.call("POST", "/v1/decider/message", {"do": "close", "id": self.message})[1]["next"], "nobody has asked Plex since the start")
+        self.assertEqual((self.call("GET", "/v1/decider/message")[1]["next"], asked), (None, []))
+        self.decider.writing.tick()
+        self.assertEqual((self.call("GET", "/v1/decider/message")[1]["next"], asked), ("2027-04-25T04:05:00+02:00", [1]))
 
     def test_without_it_there_is_no_such_route_but_an_answer_stays_on_every_page(self):
         self.assertEqual(self.call("GET", "/v1/decider/message")[0], 404)
