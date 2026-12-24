@@ -12,22 +12,22 @@ extension NasWords {
     static let libraryMade = "You made this one, so it always stays"
 
     /// What the chosen word means, on the line under the words.
-    static func library(_ tab: LibraryTab) -> String? {
+    static func library(_ tab: LibraryTab, canLeave: Bool = true) -> String? {
         switch tab {
         case .all: return nil
-        case .staying: return "They never leave without your yes. Drag one onto Visiting to let it leave."
-        case .visiting: return "Here for now: they can leave when Magnet needs the room. The ones you move here yourself stay for at least a month."
+        case .staying: return "They never leave without your yes. Drag one onto Visiting to \(canLeave ? "let it leave" : "move it there")."
+        case .visiting: return "Here for now\(canLeave ? ": they can leave when Magnet needs the room" : ""). The ones you move here yourself stay for at least a month."
         case .offloaded: return "What left the NAS, the newest first."
         }
     }
 
-    static func libraryEmpty(_ tab: LibraryTab, find: String) -> String {
+    static func libraryEmpty(_ tab: LibraryTab, find: String, canLeave: Bool = true) -> String {
         let find = find.trimmingCharacters(in: .whitespaces)
         if !find.isEmpty { return "Nothing here has \u{201C}\(find)\u{201D} in its name." }
         switch tab {
         case .all: return "There are no movies or shows on the NAS yet."
         case .staying: return "Nothing is staying. Drag a title here from Visiting to keep it."
-        case .visiting: return "Nothing is visiting. Drag a title here from Staying to let it leave."
+        case .visiting: return "Nothing is visiting. Drag a title here from Staying to \(canLeave ? "let it leave" : "move it")."
         case .offloaded: return "Nothing left yet."
         }
     }

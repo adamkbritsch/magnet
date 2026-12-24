@@ -17,7 +17,7 @@ extension NasModel {
     /// The rows of a title's page, with the levers that can be used now. This is the one place that decides them:
     /// what lets a title leave is only there with `canLeave`.
     func facts(for page: NasPage, followed: Bool, now: Date = Date(), calendar: Calendar = .current) -> [Fact] {
-        NasWords.facts(page, line: line(of: page.title), stage: week?.stage ?? "off", followed: followed, trash: has.contains(.trash) ? trash : nil,
+        NasWords.facts(page, line: line(of: page.title), stage: stage, followed: followed, trash: has.contains(.trash) ? trash : nil,
                        now: now, calendar: calendar).map { fact in
             var fact = fact
             if !canLeave { fact.levers.removeAll { $0 == .letGo || $0 == .trash } }
@@ -27,7 +27,7 @@ extension NasModel {
 
     /// Its line of the week's list, when that means something now.
     func lineNow(of t: NasTitle) -> NasLine? {
-        line(of: t).flatMap { NasWords.holds($0, stage: week?.stage ?? "off") ? $0 : nil }
+        line(of: t).flatMap { NasWords.holds($0, stage: stage) ? $0 : nil }
     }
 
     /// What a lever of a title's page does. One that its line of the week's list has is about that line.

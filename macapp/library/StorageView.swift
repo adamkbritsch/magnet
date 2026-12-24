@@ -409,7 +409,7 @@ struct RoomDialog: View {
     /// Why it may leave, or since when it visits.
     private func says(_ t: NasTitle) -> String {
         let line = model.roomLines.first { t.folders.contains($0.folder) }
-        return line.map(\.why).flatMap { $0.isEmpty ? nil : $0 } ?? NasWords.mark(t, line: line, stage: model.week?.stage ?? "off").text
+        return line.map(\.why).flatMap { $0.isEmpty ? nil : $0 } ?? NasWords.mark(t, line: line, stage: model.stage).text
     }
 
     private func row(_ t: NasTitle, _ says: String, first: Bool) -> some View {

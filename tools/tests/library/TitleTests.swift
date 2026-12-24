@@ -150,12 +150,12 @@ import SwiftUI
     check("with the Trash everything can be done", levers(film) == [.letGo, .keepIt, .again, .episodes, .trash])
     fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder the Trash is in", items: [])
     await model.refresh([.trash])
-    check("with the Trash off nothing lets it leave", !model.canLeave && levers(film) == [.keepIt, .again, .episodes])
+    check("with the Trash off nothing lets it leave, nor asks", !model.canLeave && levers(film) == [.stopKeeping, .again, .episodes], "\(levers(film))")
     check("and its row says why", model.facts(for: film, followed: false, now: testNow, calendar: testCalendar).last
           == Fact("Trash", "Nothing can go into the Trash now", "A Plex library reads the folder the Trash is in", levers: []))
     fake.answers404 = ["trash"]
     await model.refresh([.trash])
-    check("nor without one", levers(film) == [.keepIt, .again, .episodes] && !model.facts(for: film, followed: false).contains { $0.key == "Trash" })
+    check("nor without one", levers(film) == [.stopKeeping, .again, .episodes] && !model.facts(for: film, followed: false).contains { $0.key == "Trash" })
     fake.answers404 = []
     fake.trashNow = NasTrash(days: 30, off: "", items: [])
     await model.refresh([.trash])

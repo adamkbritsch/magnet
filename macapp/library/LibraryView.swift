@@ -25,7 +25,7 @@ struct LibraryView: View {
                         Spacer(minLength: 0)
                         FindField(text: $find)
                     }
-                    if model.said != nil { SaidLine(model: model) } else if let about = NasWords.library(tab) { DimLine(text: about) }
+                    if model.said != nil { SaidLine(model: model) } else if let about = NasWords.library(tab, canLeave: model.canLeave) { DimLine(text: about) }
                 }
                 .padding(.init(top: 26, leading: 24, bottom: 8, trailing: 24))
                 LibraryWall(model: model, drag: drag, tab: tab, find: find, shelf: LibraryLists.shelf(titles, tab: tab, find: find),
@@ -113,7 +113,7 @@ private struct LibraryWall: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
-                if shelf.films.isEmpty, shelf.shows.isEmpty, gone.isEmpty { DimLine(text: NasWords.libraryEmpty(tab, find: find)) }
+                if shelf.films.isEmpty, shelf.shows.isEmpty, gone.isEmpty { DimLine(text: NasWords.libraryEmpty(tab, find: find, canLeave: model.canLeave)) }
                 part(NasWords.libraryFilms, shelf.films, gone.filter { $0.kind == "movie" })
                 part(NasWords.libraryShows, shelf.shows, gone.filter { $0.kind != "movie" })
             }
@@ -149,7 +149,7 @@ private struct LibraryWall: View {
 
     private func title(_ t: NasTitle) -> some View {
         let line = model.line(of: t)
-        return WallTitle(t: t, under: NasWords.under(t, tab: tab, line: line, stage: model.week?.stage ?? "off"), way: LibraryLists.way(t, line: line),
+        return WallTitle(t: t, under: NasWords.under(t, tab: tab, line: line, stage: model.stage), way: LibraryLists.way(t, line: line),
                          busy: model.busy.contains(t.id), mouse: mouse, open: { model.open = NasOpen(id: t.id, back: AutoPane.library.title) },
                          hold: { drag.begin(t) }, send: { to in Task { await model.send(t, to: to) } })
             .opacity(drag.held?.id == t.id ? 0.35 : 1)

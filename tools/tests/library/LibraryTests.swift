@@ -43,7 +43,7 @@ import Foundation
     check("find looks there too", LibraryLists.gone(gone, find: "SEASON") == [gone[1]] && LibraryLists.gone(gone, find: "") == gone)
 
     // The texts.
-    check("what each word means", [LibraryTab.all, .staying, .visiting, .offloaded].map(NasWords.library) == [nil, "They never leave without your yes. Drag one onto Visiting to let it leave.",
+    check("what each word means", [LibraryTab.all, .staying, .visiting, .offloaded].map { NasWords.library($0) } == [nil, "They never leave without your yes. Drag one onto Visiting to let it leave.",
           "Here for now: they can leave when Magnet needs the room. The ones you move here yourself stay for at least a month.", "What left the NAS, the newest first."])
     check("nothing there", NasWords.libraryEmpty(.offloaded, find: "") == "Nothing left yet."
           && NasWords.libraryEmpty(.visiting, find: " ") == "Nothing is visiting. Drag a title here from Staying to let it leave.")

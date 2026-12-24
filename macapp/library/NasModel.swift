@@ -95,6 +95,9 @@ final class NasModel: ObservableObject {
     /// The Trash is there and takes titles. Without it nothing can leave.
     var canLeave: Bool { has.contains(.trash) && trash?.off == "" }
 
+    /// What every page goes by when it says what leaves, and when: "" while nothing can.
+    var stage: String { canLeave ? week?.stage ?? "off" : "" }
+
     /// Cancel, or the X. Of several titles, those that haven't been sent yet stay.
     func cancel() { (stopped, asking) = (yeses, nil) }
 

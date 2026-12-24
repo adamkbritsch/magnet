@@ -63,7 +63,7 @@ struct TitleView: View {
                 Text(t.title).font(.system(size: 34, weight: .bold)).tracking(-0.6).fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(NasWords.about(t)).font(.system(size: 12.5)).foregroundStyle(Ink.dim).padding(.top, 7)
-                Text(page.map(NasWords.lead) ?? NasWords.mark(t, line: model.line(of: t), stage: model.week?.stage ?? "off").text)
+                Text(page.map(NasWords.lead) ?? NasWords.mark(t, line: model.line(of: t), stage: model.stage).text)
                     .font(.system(size: 13)).padding(.top, 14)
             }
             Spacer(minLength: 0)

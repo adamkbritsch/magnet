@@ -88,7 +88,7 @@ extension NasWords {
             return Fact("Stays", "Until \(until)", sentences(t.keep?.why == "watching" ? "You\u{2019}re still watching it" : "", cant), levers: keep)
         }
         return Fact("Visiting", t.since.map { "Since " + day(at: $0, now: now, calendar: calendar) } ?? "For now",
-                    sentences(stage == "auto" ? "It can leave when Magnet needs the room" : "It only leaves when you say yes", cant), levers: keep)
+                    sentences(stage.isEmpty ? "" : stage == "auto" ? "It can leave when Magnet needs the room" : "It only leaves when you say yes", cant), levers: keep)
     }
 
     private static func cant(_ p: NasPage, _ to: String) -> String {

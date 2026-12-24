@@ -62,9 +62,10 @@ enum NasWords {
 
     // MARK: A title
 
-    /// Whether this line means something for the title now. While the AI only practises, what it lists doesn't.
+    /// Whether this line means something for the title now. While the AI only practises, what it lists doesn't, and without the Trash
+    /// (`stage` "") nothing that only waits does.
     static func holds(_ line: NasLine, stage: String) -> Bool {
-        line.by == "you" || !["listed", "asked"].contains(line.state) || ["ask", "auto"].contains(stage)
+        !["listed", "asked"].contains(line.state) || line.by == "you" && !stage.isEmpty || ["ask", "auto"].contains(stage)
     }
 
     static func mark(_ t: NasTitle, line: NasLine?, stage: String, now: Date = Date(), calendar: Calendar = .current) -> Mark {

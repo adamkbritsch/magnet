@@ -4,9 +4,6 @@ import SwiftUI
 struct DeparturesView: View {
     @ObservedObject var model: NasModel
 
-    /// What the lists go by. Without the Trash nothing leaves by itself either, so no day is named.
-    private var stage: String { model.canLeave ? model.week?.stage ?? "off" : "" }
-
     var body: some View {
         if model.titles == nil || model.week == nil { ReadingNas(why: model.missing([.titles, .week])) } else {
             VStack(spacing: 0) {
@@ -59,7 +56,7 @@ struct DeparturesView: View {
     }
 
     private func tile(_ t: NasTitle) -> some View {
-        let mark = NasWords.mark(t, line: model.line(of: t), stage: stage)
+        let mark = NasWords.mark(t, line: model.line(of: t), stage: model.stage)
         return VStack(alignment: .leading, spacing: 7) {
             OpensTitle(model: model, title: t) {
                 VStack(alignment: .leading, spacing: 9) {
@@ -76,7 +73,7 @@ struct DeparturesView: View {
 
     private func leaving(film: Bool) -> some View {
         let lines = model.weekLines(film: film)
-        let heading = NasWords.leavingHeading(lines.filter { $0.state == "listed" && model.title(in: $0.folder)?.stays != true }, stage: stage)
+        let heading = NasWords.leavingHeading(lines.filter { $0.state == "listed" && model.title(in: $0.folder)?.stays != true }, stage: model.stage)
         return part(heading, film: film, leave: true) {
             if lines.isEmpty { nothing(NasWords.nothingLeaves(film: film, choosing: model.choosing, canLeave: model.canLeave)) } else {
                 ForEach(lines) { line in
@@ -92,7 +89,7 @@ struct DeparturesView: View {
             OpensTitle(model: model, title: t) { PosterView(t, name: line.title, width: 42) }.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 OpensTitle(model: model, title: t) { Text(line.title).font(.system(size: 13, weight: .semibold)).lineLimit(2) }
-                if let state = NasWords.rowState(line, of: t, stage: stage, heading: heading) { said(state, resting: .primary) }
+                if let state = NasWords.rowState(line, of: t, stage: model.stage, heading: heading) { said(state, resting: .primary) }
                 Text(NasWords.bytes(line.bytes)).monospacedDigit()
                 if !why.isEmpty { Text(why).foregroundStyle(Ink.dim) }
                 if let news = NasWords.rowSaid(line) { said(news, resting: Ink.dim) }
@@ -265,7 +262,7 @@ struct ChooseDialog: View {
         let all = model.choices(film: film, leave: leave), chosen = all.filter { ticked.contains($0.id) }
         let shown = find.isEmpty ? all : all.filter { $0.title.localizedStandardContains(find) }
         NasDialog(NasWords.chooseHead(film: film, leave: leave), width: 500, onClose: onClose) {
-            Text(NasWords.chooseText(leave: leave, asked: model.week?.stage != "auto"))
+            Text(NasWords.chooseText(leave: leave, asked: model.week?.stage != "auto", canLeave: model.canLeave))
                 .font(.system(size: 13)).lineSpacing(3).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 14)
             TextField("Find a title", text: $find)

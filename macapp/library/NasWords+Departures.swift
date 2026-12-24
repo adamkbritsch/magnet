@@ -15,6 +15,7 @@ extension NasWords {
 
     /// How a line of the list stands, unless its heading says it already.
     static func rowState(_ line: NasLine, of t: NasTitle?, stage: String, heading: String, now: Date = Date(), calendar: Calendar = .current) -> Mark? {
+        guard holds(line, stage: stage) else { return nil }
         switch line.state {
         case "asked": return Mark(text: "Can it leave?", needsOwner: true)
         case "listed" where t?.stays == true: return Mark(text: "Can it leave?", needsOwner: true)
@@ -88,10 +89,10 @@ extension NasWords {
     static func chooseHead(film: Bool, leave: Bool) -> String { "\(leave ? "Offload" : "Move") a \(film ? "Movie" : "Show")\(leave ? "" : " to Visiting")" }
 
     /// `asked`: whether the owner is asked before anything leaves.
-    static func chooseText(leave: Bool, asked: Bool = true) -> String {
+    static func chooseText(leave: Bool, asked: Bool = true, canLeave: Bool = true) -> String {
         leave && !asked ? "What you choose leaves by itself after a day. Until then you can take it off the list."
             : leave ? "What you choose joins the titles that are leaving. Until it leaves, you can take it off that list."
-            : "What you choose visits from now on. It stays for at least a month, and may leave after that."
+            : "What you choose visits from now on. It stays for at least a month" + (canLeave ? ", and may leave after that." : ".")
     }
 
     static func chooseButton(_ n: Int, leave: Bool) -> String {

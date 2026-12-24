@@ -14,6 +14,8 @@ import SwiftUI
     await draw("library-visiting", mouse: CGPoint(x: 220, y: 260)) { LibraryView(model: visiting.model) }
     let offloaded = await page(.offloaded)
     await draw("library-offloaded") { LibraryView(model: offloaded.model) }
+    let shut = await page(.visiting) { $0.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder the Trash is in", items: []) }
+    await draw("library-shut") { LibraryView(model: shut.model) }
     let empty = await page(.visiting) { fake in fake.titles.removeAll { !$0.stays } }
     await draw("library-empty") { LibraryView(model: empty.model) }
 
