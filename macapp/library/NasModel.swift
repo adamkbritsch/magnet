@@ -65,9 +65,9 @@ final class NasModel: ObservableObject {
     private var tag: String?
     /// What each part last failed with, so that it is said once and not at every look.
     private var told: [NasPart: String] = [:]
-    /// The title of the last move, which Undo is about, and those whose move the owner took back.
+    /// The title of the last move, which Undo is about, and those the owner said stay, perhaps after a move that isn't over.
     private var lastMoved: NasTitle?
-    private var takenBack: [NasTitle] = []
+    private(set) var takenBack: [NasTitle] = []
     /// Where titles went whose folder is gone, by their old ids, and those that are in no folder now.
     private var went: [String: String] = [:]
     private var lost: [NasTitle] = []
