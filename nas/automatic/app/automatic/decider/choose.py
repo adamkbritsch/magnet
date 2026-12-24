@@ -99,6 +99,7 @@ def staying(facts, volumes, around, whole, asked, moves=True):
 
 # What only the page calls so, once its own shelf has its volume's name: another shelf, a list, a code, an id, the `keep`.
 _PAGES_WORDS = re.compile(r"\b[Ss]hel(?:f|ves) [A-Z]\b|\bMay[ -]go\b|\b[a-z]+_[a-z_]+|\b(?i:ids? \d|keep score|keep\W+(?:(?:is|of|at) )?\d)")
+_SENTENCES = re.compile(r"(?<=[.!?])" + "".join(rf"(?<!\b{short}\.)" for short in ("Mr", "Mrs", "Ms", "Dr", "St", "Jr", "Sr", "Vol", "vs")) + " +(?![a-z])")
 _SIZE = re.compile(r"(\d[\d,]*(?:\.\d+)?) ?([GT])B\b")
 _VIEWER = re.compile(r"\b(?:the|this) viewer(?:(['’]s)\b| (has|is|was|does)(n['’]t)?\b)?", re.I)
 _VIEWER_DOES = re.compile(r"\b(?:the|this) viewer (?!(?:has|is|was|does)\b)[a-z]+s\b", re.I)          # "watches": no "you" in front of that
@@ -114,7 +115,7 @@ def owners_line(why, row):
     """The AI's line of why as the owner reads it, who never sees the page. A sentence that names what only the page calls so goes, and one
     with a size that isn't the title's own. row: the title's, as lists() and staying() have it."""
     own, left = row["folder"].split("/")[2], []
-    for part in re.split(r"(?<=[.!?]) +", why):
+    for part in _SENTENCES.split(why):
         part = re.sub(rf"\b[Ss]helf {row['shelf']}\b", lambda _: own, part)
         sizes = [float(n.replace(",", "")) * (1000 if unit == "T" else 1) for n, unit in _SIZE.findall(part)]
         if not (_PAGES_WORDS.search(part) or _VIEWER_DOES.search(part) or any(size != row["size"] for size in sizes)):
