@@ -207,11 +207,14 @@ class RowsJob:
     def _candidates(self):
         return read_candidates(os.path.join(self.folder, "candidates.json"), self.clock.clock())
 
+    def next_run(self):
+        """The epoch of the next run by itself: now, while tonight's is still to come. tick goes by it too."""
+        return self.clock.coming(START, LAST, (self.store.get(STATE) or {}).get("last", ""))
+
     def tick(self):
-        state = self.store.get(STATE) or {}
-        night = self.clock.due(START, LAST, state.get("last", ""))
-        if not night:
+        if self.next_run() > self.clock.clock():
             return
+        state, night = self.store.get(STATE) or {}, self.clock.now().date().isoformat()
         waits = self.clock.now().strftime("%H:%M") < WAIT
         doc, why = self._candidates()
         if waits and (why or self._local(doc["at"]).date().isoformat() != night):

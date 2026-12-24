@@ -30,6 +30,7 @@ STEPS = ("key", "form", "long")
 MAX_TOKENS, LONG_ANSWER = 6_000, 16_000         # the second for a model that thinks before it answers
 REQUESTS_A_NIGHT, NIGHTS = 8, 30                # what the month's figure counts with
 NOT_TAKEN = (400, 422)
+NO_ANSWER = "Plex doesn't answer"               # the one reason of ready() that can be over by the night
 YEAR_S = 365 * 86400
 SHAPES = [{"shape": shape, "temperature": temperature, "limit": limit} for shape in ("json_schema", "json_object")
           for temperature in (True, False) for limit in ("max_tokens", "max_completion_tokens")]
@@ -104,7 +105,7 @@ class Decider:
         try:
             known = self.libraries.sections()
         except Exception:               # whatever Plex's client raises: the job can't run without it
-            return "Plex doesn't answer"
+            return NO_ANSWER
         return next((f"Plex has no library called {name}" for name in self.libraries.names if name not in known), "")
 
     def question(self, job, part, system, page, form, check, versions=None):
@@ -171,16 +172,17 @@ class Decider:
         return self.choose_now(path)
 
     def status(self):
-        conn, rows, month = load(self.store), self.store.get("decider.rows"), self.clock.month()
+        conn, rows, month, why = load(self.store), self.store.get("decider.rows"), self.clock.month(), self.ready()
         shown = None
         if conn:
             test = self._test_of(conn)
             running = self.testing == conn.id
             shown = {"style": conn.style, "address": conn.address, "model": conn.model, "home": conn.home, "key": bool(self.keys.id(conn.address)),
                      "test": {"running": running, **{k: test.get(k) for k in ("passed", "at", "steps", "month")}} if test or running else None}
-        return {"rows": {"on": self.switches["rows"], "why_not": self.ready(), "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
-                         "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running)},
-                "choose": {"stage": self.stage(), "limit": self.limit, "why_not": self.ready(),
+        return {"rows": {"on": self.switches["rows"], "why_not": why, "last": {"night": rows["last"], "result": rows.get("result")} if rows and rows.get("last") else None,
+                         "by_hand": (rows or {}).get("by_hand"), "running": bool(self.job and self.job.running),
+                         "next": self.clock.iso(self.job.next_run()) if self.job and why in ("", NO_ANSWER) else None},
+                "choose": {"stage": self.stage(), "limit": self.limit, "why_not": why,
                            **(self.choose.status() if self.choose else {"running": False, "last": None, "by_hand": None, "next": None})},
                 "connection": shown, "before": None if conn else self.store.get(BEFORE),
                 "tokens": {"month": month, "used": self.asker.used(conn.address) if conn else 0, "limit": conn.tokens_month if conn else 0},

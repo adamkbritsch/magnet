@@ -26,9 +26,29 @@ class OwnerClock:
     def due(self, start: str, end: str, last: str) -> str:
         """Today's date when the wall clock is in [start, end) and the last run wasn't today, else "". On a day that skips
         that hour (03:00 to 04:00 in Helsinki, in March) there is none."""
-        now = self.now()
-        today = now.date().isoformat()
-        return today if start <= now.strftime("%H:%M") < end and last != today else ""
+        today = self.now().date().isoformat()
+        return today if self.coming(start, end, last) <= self.clock() else ""
+
+    def coming(self, start: str, end: str, last: str, sundays: bool = False, rest: float = 0) -> float:
+        """When a job with that window runs next, as an epoch: now while it is due, and not before rest."""
+        since = max(self.clock(), rest)
+        day = datetime.fromtimestamp(since, self.zone).date()
+        while True:
+            if day.isoformat() != last and (day.weekday() == 6 or not sundays):
+                at, closed = max(since, min(self._epochs(day, start))), max(self._epochs(day, end))
+                while at < closed:              # its first moment, but for the days when the clocks change
+                    if start <= datetime.fromtimestamp(at, self.zone).strftime("%H:%M") < end:
+                        return at
+                    at += 60 - at % 60
+            day += timedelta(days=1)
+
+    def _epochs(self, day, hhmm):
+        """That time on that day. The two differ only where the clocks change: it comes twice, or not at all."""
+        return [datetime.fromisoformat(f"{day}T{hhmm}").replace(tzinfo=self.zone, fold=fold).timestamp() for fold in (0, 1)]
+
+    def iso(self, at: float) -> str:
+        """An epoch on the owner's clock, with its offset."""
+        return datetime.fromtimestamp(at, self.zone).isoformat(timespec="seconds")
 
     def at(self, hhmm: str) -> float:
         """That time today, as an epoch."""
