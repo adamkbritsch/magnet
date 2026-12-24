@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS events (
     at REAL NOT NULL,
     kind TEXT NOT NULL,
     hash TEXT NOT NULL DEFAULT '',
-    message TEXT NOT NULL
+    message TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS nfo_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -179,6 +180,7 @@ class Store:
         with self._lock:
             self._db.executescript(SCHEMA)
             self._db.execute("PRAGMA journal_mode=WAL")
+            self._columns("events", {"folder": "TEXT NOT NULL DEFAULT ''"})
             self._columns("nfo_items", NFO_ITEM_COLUMNS)
             self._columns("plays", PLAY_COLUMNS)
             self._columns("titles", {"imdb": "TEXT NOT NULL DEFAULT ''"})
@@ -290,8 +292,9 @@ class Store:
             return value
 
     # -- events ------------------------------------------------------------------
-    def event(self, kind, h, message):
-        self._exec("INSERT INTO events (at, kind, hash, message) VALUES (?,?,?,?)", (time.time(), kind, h, message))
+    def event(self, kind, h, message, folder=""):
+        """folder: the title's, when the line is about one. Two titles can share a name."""
+        self._exec("INSERT INTO events (at, kind, hash, message, folder) VALUES (?,?,?,?,?)", (time.time(), kind, h, message, folder))
         self._exec("DELETE FROM events WHERE id < (SELECT MAX(id) - 2000 FROM events)")
 
     def events(self, limit=200):

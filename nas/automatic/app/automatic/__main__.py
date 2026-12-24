@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import date
 
-from .api import API, make_handler as api_handler
+from .api import API, Server, make_handler as api_handler
 from .gate import Gate, make_handler as gate_handler
 from .match import SeasonMatch
 from .mover import STREAMING_MBPS, Mover
@@ -497,7 +497,7 @@ def main():
         if make_writing(api.decider):
             threading.Thread(target=api.decider.writing.run, name="message", daemon=True).start()
     gate_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("GATE_PORT", "8791"))), gate_handler(gate))
-    api_srv = http.server.ThreadingHTTPServer(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api))
+    api_srv = Server(("0.0.0.0", int(env("API_PORT", "8790"))), api_handler(api), log)
     threading.Thread(target=gate_srv.serve_forever, name="gate", daemon=True).start()
     log(f"magnet-automatic: gate on :{gate_srv.server_address[1]}, API on :{api_srv.server_address[1]};"
         f" seedbox login {'present' if qbit.configured else 'NOT SET'};"

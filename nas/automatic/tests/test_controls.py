@@ -1,8 +1,18 @@
+import contextlib
 import datetime as dt
+import io
+import os
+import socket
+import sqlite3
+import struct
+import tempfile
+import threading
 import time
+import unittest
 
-from automatic.api import API
+from automatic.api import API, Server, make_handler
 from automatic.scout import Scout
+from automatic.store import Store
 from fakes import info_hash, make_torrent
 from test_gate import CLEAN, GB, Harness
 
@@ -140,6 +150,20 @@ class Controls(Harness):
         self.assertEqual(second["formats"], ["2160p", "DV Boost"])
         self.assertEqual(second["detail"], "on the NAS")
 
+    def test_a_line_about_a_title_names_its_folder(self):
+        self.store.event("move", "", "Quiet Bay (2015): library move moved", folder="/queue/Disk1/Movies/Quiet Bay (2015)")
+        self.store.event("paused", "", "paused")
+        self.assertEqual([None, "/queue/Disk1/Movies/Quiet Bay (2015)"], [e["folder"] for e in self.api.activity()["events"][:2]])
+
+    def test_a_database_from_before_gets_the_folder_and_keeps_its_lines(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "old.db")
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL DEFAULT '', message TEXT NOT NULL)")
+            db.execute("INSERT INTO events (at, kind, message) VALUES (1, 'move', 'an old line')")
+        self.assertEqual([("an old line", "")], [(e["message"], e["folder"]) for e in Store(path).events()])
+
     def test_activity_since_returns_only_newer(self):
         self.store.event("follow", "", "following Show (new episodes only)")
         latest = self.api.activity()["latest"]
@@ -263,3 +287,35 @@ class Library(Controls):
     def test_a_folder_outside_the_tv_library_is_refused(self):
         with self.assertRaises(ValueError):
             self.api.follow(77, "/queue/Disk2/Movies/Other")
+
+
+class HangingUp(unittest.TestCase):
+    """The Mac app goes away in the middle: that is nothing to look into, so it is one line and no traceback."""
+    def setUp(self):
+        self.lines, self.ended = [], threading.Event()
+        self.server = Server(("127.0.0.1", 0), make_handler(None), self.lines.append)
+        end = self.server.shutdown_request
+        self.server.shutdown_request = lambda request: (end(request), self.ended.set())
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def test_one_that_hangs_up_is_one_line(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s = socket.create_connection(self.server.server_address)
+            s.sendall(b"GET /v1/")
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))      # a reset, not a goodbye
+            s.close()
+            self.assertTrue(self.ended.wait(5))
+        self.assertEqual((["api: an app hung up in the middle"], ""), (self.lines, err.getvalue()))
+
+    def test_any_other_trouble_keeps_its_traceback(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                raise RuntimeError("made up")
+            except RuntimeError:
+                self.server.handle_error(None, ("127.0.0.1", 1))
+        self.assertEqual([], self.lines)
+        self.assertIn("RuntimeError: made up", err.getvalue())

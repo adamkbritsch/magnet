@@ -180,7 +180,7 @@ class Connecting(Service):
         self.assertEqual(self.call("GET", "/v1/decider"), (200, {
             "rows": {"on": True, "why_not": "no AI is connected", "last": None, "by_hand": None, "running": False, "next": None}, "connection": None, "before": None,
             "choose": {"stage": "off", "limit": "off", "why_not": "no AI is connected", "running": False, "last": None, "by_hand": None, "next": None},
-            "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin"}))
+            "tokens": {"month": "2027-04", "used": 0, "limit": 0}, "timezone": "Europe/Berlin", "keys": True}))
         self.api.decider = None
         self.assertEqual(self.call("GET", "/v1/decider")[0], 404)
         self.assertEqual(self.call("GET", "/v1/events")[0], 200)
@@ -546,7 +546,7 @@ class TheKey(Service):
         self.addCleanup(os.umask, old)
         self.connect()
         status, got = self.send(self.ai.url + "/", self.KEY)
-        self.assertEqual((status, got["connection"]["key"], got), (200, True, self.call("GET", "/v1/decider")[1]))
+        self.assertEqual((status, got["connection"]["key"], {**got, "keys": True}), (200, True, self.call("GET", "/v1/decider")[1]))
         self.assertEqual((self.keys.read(self.ai.url), stat.S_IMODE(os.stat(self.path).st_mode)), (self.KEY, 0o600))
         self.assertTrue(self.run_test()["passed"])
         self.assertEqual({headers["authorization"] for _, headers, _ in self.ai.seen}, {f"Bearer {self.KEY}"})
@@ -640,6 +640,12 @@ class TheKey(Service):
         self.assertEqual(self.call("GET", "/v1/decider")[0], 200)
         for headers in ({"Host": f"{SHARED[5]}:8790"}, {"Host": "nas.example.com", "X_Forwarded_Proto": "https"}):
             self.assertEqual(self.send("https://ai.example.com", self.KEY, **headers)[0], 200, headers)
+
+    def test_the_app_is_told_whether_a_key_can_come_the_way_it_asks(self):
+        def keys(**headers):
+            return self.raw(b"", method="GET", path="/v1/decider", **headers)[1]["keys"]
+        self.assertEqual([False, False, True, True], [keys(Host="192.168.1.5:8790"), keys(Host="nas.local:8790"), keys(Host=f"{SHARED[5]}:8790"),
+                                                      keys(Host="nas.example.com", X_Forwarded_Proto="https")])
 
     def test_a_file_that_cannot_be_written_is_said(self):
         with mock.patch.object(self.keys, "save", side_effect=OSError("no space")):
