@@ -27,6 +27,7 @@ class Main(unittest.TestCase):
         """What it asked make_decider and start_choose for. trash: what start_nfo makes, or None."""
         def nfo(store, qbit, sorter, api, *rest):
             api.trash = trash
+            self.begun = [t.kwargs.get("name") for t in start.threading.Thread.call_args_list]
             return mock.Mock()
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.multiple(start, nfo_enabled=lambda: True, start_nfo=nfo, start_organize=mock.DEFAULT, start_titles=mock.DEFAULT,
@@ -34,10 +35,11 @@ class Main(unittest.TestCase):
                                     make_fresh=mock.DEFAULT, make_keeping=mock.DEFAULT, make_tags=mock.DEFAULT, make_writing=mock.DEFAULT,
                                     start_choose=mock.DEFAULT, make_decider=mock.DEFAULT,
                                     plex_access=lambda: ("http://127.0.0.1:9", "made-up"), log=lambda *a: None) as made, \
-                mock.patch.object(start.threading, "Thread"), mock.patch.object(start.os, "umask"), \
+                mock.patch.object(start.threading, "Thread") as thread, mock.patch.object(start.os, "umask"), \
                 mock.patch.object(start.os.path, "isdir", return_value=True), \
                 mock.patch.object(start.http.server, "ThreadingHTTPServer", side_effect=Served):
             self.assertRaises(Served, start.main)
+        self.begins = [t.kwargs.get("name") for t in thread.call_args_list]
         return made
 
     def test_the_trash_reaches_the_stage_and_the_list(self):
@@ -47,6 +49,11 @@ class Main(unittest.TestCase):
         self.assertIs(trash, made["make_decider"].call_args.args[-1])
         self.assertIs(trash, made["start_choose"].call_args.args[-1])
         self.assertIs(trash, made["make_keeping"].call_args.args[-1])
+
+    def test_a_move_that_waits_for_room_is_looked_at_once_the_trash_can_be_asked(self):
+        """Before, the answer is no, and the move would have failed for good."""
+        self.main(mock.Mock())
+        self.assertEqual((self.begun.count("mover"), self.begins.count("mover")), (0, 1))
 
     def test_without_a_trash_they_are_told_so(self):
         made = self.main(None)

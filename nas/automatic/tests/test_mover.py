@@ -127,7 +127,7 @@ class MoverTest(unittest.TestCase):
         return src
 
     def test_it_waits_while_the_trash_makes_room(self):
-        src = self.short([True, True])
+        src = self.short([True, True, False])
         job = self.mover.enqueue(src, self.b)["job"]
         self.assertEqual((job["state"], job["note"], self.asked), ("queued", "the Trash makes room for it", [([self.b], 1000, "Quiet Bay (2015)")]))
         self.assertIsNone(self.mover.next_job(), "it still doesn't fit")
@@ -149,10 +149,40 @@ class MoverTest(unittest.TestCase):
         self.assertEqual(self.mover.next_job()["dest_name"], "B.mkv")
 
     def test_when_the_trash_cant_make_room_it_is_refused_as_before(self):
-        src = self.short([False])
+        src = self.short([])
+        seen = []
+        self.mover.make_room = lambda *a: seen.extend(self.mover._jobs)     # the worker may have it in hand too
         with self.assertRaisesRegex(MoveError, "GB every volume keeps"):
             self.mover.enqueue(src, self.b)
-        self.assertEqual(self.mover.view()["jobs"], [])
+        self.assertEqual((self.mover.view()["jobs"], [j["state"] for j in seen]), ([], ["cancelled"]))
+
+    def test_one_that_is_stopped_while_the_trash_is_asked(self):
+        src = self.short([])
+        self.mover.make_room = lambda *a: self.mover.act(self.mover._jobs[0]["id"], "cancel") if self.mover._jobs[0]["state"] == "queued" else False
+        self.assertEqual(self.mover.enqueue(src, self.b)["job"]["state"], "cancelled")
+        self.mover.make_room = lambda *a: True
+        job = self.mover.act(self.mover._jobs[0]["id"], "retry")["job"]
+        self.mover.make_room = lambda *a: self.mover._finish(self.mover._jobs[0], "cancelled") if self.mover._jobs[0]["state"] == "queued" else False
+        self.assertIsNone(self.mover.next_job())
+        self.assertEqual([(j["id"], j["state"]) for j in self.mover.view()["jobs"]], [(job["id"], "cancelled")])
+
+    def test_the_trash_hears_when_it_needs_no_room_any_more(self):
+        for ends in (lambda job: setattr(self.mover, "floor", 0) or self.mover.next_job(), lambda job: self.mover.act(job["id"], "cancel")):
+            src = self.short([True, False])
+            job = self.mover.enqueue(src, self.b)["job"]
+            ends(job)
+            self.assertEqual(self.asked[1:], [([], 0, "Quiet Bay (2015)")])
+            self.mover._jobs.clear()
+
+    def test_the_trash_is_never_asked_with_the_lock(self):
+        """It has one of its own, and may hold that while Plex is slow."""
+        src, held = self.short([]), []
+        self.mover.make_room = lambda *a: held.append(self.mover._lock._is_owned()) or True
+        job = self.mover.enqueue(src, self.b)["job"]
+        self.mover.act(job["id"], "cancel")
+        self.mover.act(job["id"], "retry")
+        self.mover.next_job()
+        self.assertEqual(held, [False] * 4)
 
     def test_when_the_room_doesnt_come_it_fails_with_its_reason(self):
         src = self.short([True, False])

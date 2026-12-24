@@ -468,7 +468,6 @@ def main():
         if roots:
             api.mover = Mover(roots, store, log, streaming=api.streaming,
                               streaming_mbps=float(env("MOVE_STREAMING_MBPS", str(STREAMING_MBPS))))
-            threading.Thread(target=api.mover.run, name="mover", daemon=True).start()
     threading.Thread(target=space.run, name="space", daemon=True).start()
     # The .nfo files need the sorter (its categories are the library's roots) and the volumes
     # mounted at their relay paths (the mover's), where the files can be read. Off: /v1/nfo is 404.
@@ -477,6 +476,8 @@ def main():
         nfo = start_nfo(store, qbit, sorter, api, seasons, library, sonarr, sonarr_slow)
         start_organize(nfo, api)
         start_titles(nfo, api, data)
+    if api.mover:                                       # only now: a move that waits for room asks the Trash
+        threading.Thread(target=api.mover.run, name="mover", daemon=True).start()
     start_catalogue(store, api, data)
     if seasons:
         threading.Thread(target=seasons.run, name="seasons", daemon=True).start()

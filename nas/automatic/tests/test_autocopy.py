@@ -56,6 +56,17 @@ class AutoCopy(Harness):
         self.api.auto_transfer()
         self.assertEqual((len(self.scans()), asked), (1, [([9], sum(f["size"] for f in self.qb.torrents[h]["files"]))] * 3))
 
+    def test_a_copy_by_hand_says_so_when_nothing_asks_again_for_it(self):
+        h = self.finished(CLEAN)
+        self.api.make_room = lambda *a: True
+        with self.assertRaisesRegex(ValueError, "it is copied after that$"):
+            self.api.transfer(h)
+        for _ in range(len(self.api.AUTO_RETRY_DELAYS) + 1):
+            self.store.fail_transfer(h, "x", "no")
+        for self.api.auto_copy in (True, False):        # it has given up, and it is switched off
+            with self.assertRaisesRegex(ValueError, "the Trash makes room for it; try again in a few minutes$"):
+                self.api.transfer(h)
+
     def test_on_the_nas_only_when_sonarr_imported_it(self):
         h = self.finished(CLEAN)
         self.api.auto_transfer()

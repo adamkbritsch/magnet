@@ -100,7 +100,7 @@ class ForWhatIsNew(Room):
         self.trash.tick()
         self.assertEqual(self.states()[OLD], "deleting")
         self.now += FRESH_S - 60
-        self.ask_room(80)
+        self.assertTrue(self.ask_room(80))
         self.now += FRESH_S - 60
         self.trash.tick()
         self.assertEqual(self.states()[OLD], "deleting", "it was asked for again")
@@ -117,6 +117,49 @@ class ForWhatIsNew(Room):
         self.watching = False
         self.trash.tick()
         self.assertEqual(self.states(), {MID: "in", NEW: "in"}, "one was enough then")
+
+    def test_what_has_its_room_takes_no_more(self):
+        """Its own copy fills the volume again, and nothing else may go for that."""
+        self.watching = True
+        self.ask_room(80)
+        self.trash.tick()
+        self.size["/queue/Disk2"] += 100
+        self.assertFalse(self.ask_room(80, ()), "it begins now, so it says that it needs none any more")
+        self.put(f"{AUTO}/{COMING}/a.mkv", "x" * 80)
+        self.watching = False
+        self.trash.tick()
+        self.assertEqual(self.states(), dict.fromkeys((OLD, MID, NEW), "in"))
+
+    def test_when_it_is_not_enough_any_more_nothing_is_deleted_either(self):
+        self.watching = True
+        self.assertTrue(self.ask_room(330))
+        self.trash.tick()
+        self.ask(self.trash.items()[0]["folder"], "back")
+        self.assertFalse(self.ask_room(330))
+        self.watching = False
+        self.trash.tick()
+        self.assertEqual(self.states(), {OLD: "going back", MID: "in", NEW: "in"})
+
+    def test_the_oldest_is_the_one_that_came_first_not_the_one_that_was_sent_first(self):
+        items = {i["from"]: i for i in self.trash._items}
+        items[OLD]["at"] = items[MID]["at"] + 10
+        self.watching = True
+        self.ask_room(180)
+        self.size["/queue/Disk2"] += 60                 # so one is enough
+        self.watching = False
+        self.trash.tick()
+        self.assertEqual(self.states(), {OLD: "in", NEW: "in"})
+
+    def test_it_begins_at_once(self):
+        self.trash._wake.clear()
+        self.ask_room(80)
+        self.assertTrue(self.trash._wake.is_set())
+
+    def test_a_name_with_a_stroke_in_it(self):
+        """What the owner reads has no paths in it, so it would be cut there."""
+        self.ask_room(80, title="Harbor/Night")
+        self.trash.tick()
+        self.assertEqual(self.told(), ["Old Harbour: deleted from the Trash early to make room for Harbor-Night"])
 
     def test_one_that_is_half_deleted_goes_on(self):
         folder = self.trash.items()[0]["folder"]
@@ -174,9 +217,9 @@ class ForAnImport(unittest.TestCase):
 
     def test_one_that_fits_goes_at_once(self):
         """Also when less than the floor is left then: the Trash frees that again by itself, and the import waits for no stream."""
-        self.fits, self.answer = True, True
+        self.fits, self.answer = True, False
         self.assertIs(self.room([9], 80), False)
-        self.assertEqual(self.made, [])
+        self.assertEqual(self.made, [([], 80, "Quiet Harbor")], "it needs no room, or none any more")
 
     def test_one_that_is_no_show_of_its_asks_for_nothing(self):
         self.assertIs(self.room([], 80), False)
@@ -226,6 +269,25 @@ class WhatItLeaves(Room):
         self.ask_room(80)
         self.assertEqual([f for f, s in self.states().items() if s == "deleting"], [OLD])
 
+    def test_one_whose_other_folder_is_put_back_after_all(self):
+        """It was to be deleted early, and a stream is in the way."""
+        name = "Two Homes (2018)"
+        for root in (AUTO, FILMS):
+            self.put(f"{root}/{name}/a.mkv", "x" * 100)
+            self.size[f"/queue/{root.split('/')[2]}"] = self.size.get(f"/queue/{root.split('/')[2]}", 1000) + 100
+            self.in_the_trash(f"{root}/{name}")
+        for item in self.trash._items:
+            if item["title"] == name:
+                item["at"] = 1_600_000_000
+        self.watching = True
+        self.ask_room(80)
+        self.trash.tick()
+        self.assertEqual(self.states()[f"{AUTO}/{name}"], "deleting")
+        self.ask(next(i["folder"] for i in self.trash.items() if i["from"] == f"{FILMS}/{name}"), "back")
+        self.watching = False
+        self.trash.tick()
+        self.assertEqual(self.states().get(f"{AUTO}/{name}"), "in")
+
     def test_one_that_stopped(self):
         self.put(f"{self.trash.items()[0]['folder']}/new.mkv", "x")
         self.ask_room(80)
@@ -241,6 +303,22 @@ class WhatItLeaves(Room):
         self.ask_room(80)
         self.trash.tick()
         self.assertEqual(self.states(), {OLD: "in", NEW: "in"})
+
+    def test_what_frees_nothing_is_no_room_on_its_way_either(self):
+        os.link(self.disk(f"{self.trash.items()[0]['folder']}/Season 01/a.mkv"), os.path.join(self.tmp, "elsewhere.mkv"))
+        self.watching = True
+        self.yes(self.trash.items()[0]["folder"], "now")
+        self.assertFalse(self.ask_room(330 - 100 + 1))
+        self.assertTrue(self.ask_room(330 - 100))
+        self.assertEqual(self.states(), dict.fromkeys((OLD, MID, NEW), "deleting"))
+
+    def test_a_volume_that_is_away(self):
+        """What lies at its place then isn't it."""
+        self.trash.floor = 1000
+        with mock.patch.object(self.trash, "_mounted", return_value=False):
+            self.assertFalse(self.ask_room(80))
+            self.trash._floors()
+        self.assertEqual(set(self.states().values()), {"in"})
 
     def test_the_trash_of_another_volume(self):
         self.put(f"{FILMS}/Quiet Reef (2017)/a.mkv", "x" * 100)
@@ -287,7 +365,7 @@ class FromTheOwnersOwnFolders(Room):
         self.assertEqual({self.states()[f] for f in folders}, {"in"})
 
     def activity(self):
-        return [e["message"] for e in self.store.events(40) if "your own folders" in e["message"]]
+        return [e["message"] for e in self.store.events(40) if "can be deleted early" in e["message"]]
 
     def test_one_is_never_deleted_early(self):
         own = f"{MINE}/Quiet Harbor (2019)"
@@ -304,7 +382,7 @@ class FromTheOwnersOwnFolders(Room):
         for _ in range(3):
             self.trash.tick()
         self.assertEqual(self.states(), {own: "in"})
-        said = "Disk2 has less than 0 GB free. What is still in its Trash is from your own folders, so it keeps its 30 days"
+        said = "Disk2 has less than 0 GB free, and nothing that is still in its Trash can be deleted early"
         self.assertEqual(self.activity(), [said])
         self.floor = 1000
         self.start()
@@ -316,6 +394,19 @@ class FromTheOwnersOwnFolders(Room):
         self.size["/queue/Disk2"] -= 5000
         self.trash.tick()
         self.assertEqual(self.activity(), [said] * 2, "and again when it happens again")
+
+    def test_one_whose_folder_of_the_owners_comes_after_it(self):
+        """It was to be deleted early, and a stream is in the way."""
+        self.watching = True
+        self.ask_room(80)
+        self.trash.tick()
+        self.assertEqual(self.states()[OLD], "deleting")
+        own = OLD.replace(AUTO, MINE)
+        self.mine(own)
+        self.watching = False
+        self.ask_room(80)
+        self.trash.tick()
+        self.assertEqual(self.states(), {OLD: "in", own: "in", NEW: "in"})
 
     def test_a_title_with_a_folder_in_each_is_the_owners(self):
         both = f"{MINE}/Quiet Harbor (2019)", f"{AUTO}/Quiet Harbor (2019)"
@@ -356,7 +447,7 @@ class FromTheOwnersOwnFolders(Room):
         self.mine(f"{MINE}/Quiet Harbor (2019)")
         self.runs(DAYS * DAY)
         self.trash.tick()
-        self.assertEqual((self.states(), self.told()[0]), ({}, "Quiet Harbor: deleted for good"))
+        self.assertEqual((self.states(), self.told()[-1]), ({}, "Quiet Harbor: deleted for good"), "the oldest, so it is the first")
 
 
 class UnderTheFloor(Room):
@@ -374,6 +465,16 @@ class UnderTheFloor(Room):
         for _ in range(3):
             self.trash.tick()
         self.assertEqual(self.states(), {})
+
+    def test_the_owner_hears_that_what_is_left_waits_for_them(self):
+        for item in self.trash.items():                 # its files are other ones then, so none goes without a word of theirs
+            self.put(f"{item['folder']}/new.mkv", "x")
+        self.trash.floor = 1000
+        for _ in range(3):
+            self.trash.tick()
+        self.assertEqual([e["message"] for e in self.store.events(40) if "GB free" in e["message"]],
+                         ["Disk2 has less than 0 GB free, and nothing that is still in its Trash can be deleted early"])
+        self.assertEqual(set(self.states().values()), {"stopped"})
 
     def test_at_the_floor_nothing_goes(self):
         self.trash.floor = 50
