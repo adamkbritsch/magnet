@@ -44,14 +44,19 @@ enum NasWords {
         weekdays[calendar.component(.weekday, from: Date(timeIntervalSince1970: seconds)) - 1]
     }
 
-    /// "43 GB", "1.4 TB", "350 MB".
-    static func bytes(_ n: Int64) -> String {
-        guard n > 0 else { return "0 GB" }
-        let mb = max(1, (Double(n) / 1e6).rounded()), gb = (Double(n) / 1e9).rounded(), tb = (Double(n) / 1e11).rounded() / 10
-        if mb < 1000 { return "\(Int(mb)) MB" }
-        if gb < 1000 { return "\(Int(max(1, gb))) GB" }
-        return (tb == tb.rounded() ? String(Int(tb)) : String(tb)) + " TB"
+    /// "8.9 GB", "43 GB", "116 GB", "1.4 TB", here and in Files. In thousands, as Finder counts.
+    static func size(_ n: Int64) -> String {
+        guard n > 0 else { return "0 KB" }
+        let units = ["KB", "MB", "GB", "TB"]
+        var v = Double(n) / 1000, unit = 0
+        while v.rounded() >= 1000, unit < units.count - 1 { v /= 1000; unit += 1 }
+        let tenths = (v * 10).rounded() / 10
+        if unit == 0 || tenths >= 100 || tenths == tenths.rounded() { return "\(Int(max(1, v.rounded()))) \(units[unit])" }
+        return "\(tenths) \(units[unit])"
     }
+
+    /// The room something takes on a volume, where less than 1 MB makes no difference.
+    static func bytes(_ n: Int64) -> String { n > 0 ? size(max(n, 1_000_000)) : "0 GB" }
 
     static func volume(_ path: String) -> String { (path as NSString).lastPathComponent }
 

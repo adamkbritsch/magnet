@@ -45,8 +45,8 @@ let testNow = Date(timeIntervalSince1970: epoch("2026-12-23"))
     check("when nobody knows since when", mark(visiting()).text == "Visiting")
     check("late in the evening it is still the owner's day", NasWords.day(at: epoch("2026-12-21", hour: 23), now: testNow, calendar: testCalendar) == "December 21")
 
-    check("sizes", [43_000_000_000, 1_440_000_000_000, 999_700_000_000, 2_000_000_000_000, 350_000_000, 10_000, 0].map(NasWords.bytes)
-          == ["43 GB", "1.4 TB", "1 TB", "2 TB", "350 MB", "1 MB", "0 GB"], "\([43_000_000_000, 1_440_000_000_000, 999_700_000_000, 2_000_000_000_000, 350_000_000, 10_000, 0].map(NasWords.bytes))")
+    check("sizes", [43_000_000_000, 8_900_000_000, 116_400_000_000, 1_440_000_000_000, 999_700_000_000, 2_000_000_000_000, 350_000_000, 10_000, 0].map(NasWords.bytes)
+          == ["43 GB", "8.9 GB", "116 GB", "1.4 TB", "1 TB", "2 TB", "350 MB", "1 MB", "0 GB"], "\([43_000_000_000, 8_900_000_000, 116_400_000_000, 1_440_000_000_000, 999_700_000_000, 2_000_000_000_000, 350_000_000, 10_000, 0].map(NasWords.bytes))")
     check("a volume's name", NasWords.volume("/queue/Disk3") == "Disk3")
 
     func goal(_ size: Int64, _ free: Int64, _ episodes: Int64? = 0) -> (text: String, over: Bool) {

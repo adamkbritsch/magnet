@@ -7,16 +7,7 @@ struct Crumb: Equatable { let name: String, path: String }
 enum FilesWords {
     // MARK: Sizes and dates
 
-    /// "8.9 GB", "43 GB", "116 GB", "1.4 TB". In thousands, as Finder counts and as the pages about the NAS do.
-    static func size(_ n: Int64) -> String {
-        guard n > 0 else { return "0 KB" }
-        let units = ["KB", "MB", "GB", "TB"]
-        var v = Double(n) / 1000, unit = 0
-        while v.rounded() >= 1000, unit < units.count - 1 { v /= 1000; unit += 1 }
-        let tenths = (v * 10).rounded() / 10
-        if unit == 0 || tenths >= 100 || tenths == tenths.rounded() { return "\(Int(max(1, v.rounded()))) \(units[unit])" }
-        return "\(tenths) \(units[unit])"
-    }
+    static func size(_ n: Int64) -> String { NasWords.size(n) }
 
     private static var formatters: [String: DateFormatter] = [:]
     /// Kept: a list asks for one per row each time it is drawn.
