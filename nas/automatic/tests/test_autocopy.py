@@ -45,6 +45,17 @@ class AutoCopy(Harness):
         self.api.auto_transfer()
         self.assertEqual(len(self.scans()), 1, "already on its way")
 
+    def test_an_import_waits_while_the_trash_makes_room(self):
+        h = self.finished(CLEAN)
+        asked, coming = [], [True, True, False]
+        self.api.make_room = lambda *a: asked.append(a) or coming.pop(0)
+        self.api.auto_transfer()
+        with self.assertRaisesRegex(ValueError, "the Trash makes room for it"):
+            self.api.transfer(h)
+        self.assertEqual((self.scans(), self.store.transfers()), ([], []), "it has not failed, so no try is counted")
+        self.api.auto_transfer()
+        self.assertEqual((len(self.scans()), asked), (1, [([9], sum(f["size"] for f in self.qb.torrents[h]["files"]))] * 3))
+
     def test_on_the_nas_only_when_sonarr_imported_it(self):
         h = self.finished(CLEAN)
         self.api.auto_transfer()

@@ -66,6 +66,11 @@ title is listed, or when you switch to `auto` if that is later. What leaves goes
 later, so both need `TRASH=true`; without it they go as far as `paper`. Setting `TRASH` back to false takes back what still
 waits to go there. What has begun to move ends up there, and nothing is deleted until you set it to true again.
 
+The Trash gives way to what is new. When a copy from the seedbox, a move between volumes or an import doesn't fit, it waits, and
+the oldest titles in that volume's trash folder are deleted before their 30 days, as many as it takes and once nobody is
+watching. The same happens when less than 50 GB is free on a volume. Only titles from folders whose names end in `-automated` go
+early: what you took out of your own folders always keeps its 30 days.
+
 The move waits while somebody watches, for hours if need be. Until it begins, your no, Keep or taking your yes back still
 stops it. So does a play, a tag, or a change of its files, and for one that leaves by itself also a stage lower than `auto`.
 Your own Move to Trash stops with `POST /v1/trash` and `{"do": "stop", "folder": ...}`. Once the move has begun, use Put

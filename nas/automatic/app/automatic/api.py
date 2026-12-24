@@ -109,6 +109,10 @@ def counts_as_streaming(sessions, paused_since, now):
     return counted
 
 
+class NoRoomYet(ValueError):
+    """An import that waits while the Trash makes room for it."""
+
+
 def is_streaming(status_path, fetch_sessions, paused_since, now):
     """stream-guard's status file when it is fresh, else its rule over Plex's sessions (False when Plex
     cannot be asked)."""
@@ -134,6 +138,7 @@ class API:
                  scout=None, auto_copy=True, seasons=None, remove_after_copy=True, match=None, sorter=None,
                  torrents=None, stream_guard_status=""):
         self.auto_copy = auto_copy
+        self.make_room = lambda shows, size: False      # trash.import_room, when there is a Trash
         self.stream_guard_status = stream_guard_status   # stream-guard's status file; "" asks Plex alone
         self._paused_since = {}   # Plex session -> when it was first seen paused (stream_guard.py's rule)
         self.torrents = torrents  # Torrents: the seedbox's torrents and search, for Magnet's MCP server
@@ -795,6 +800,9 @@ class API:
         # rates that file as good; its own scan would keep it.
         order = self.match.hashes(self._grabs_by_hash()).get(h) if self.match else None
         path = dst + content[len(src):]
+        shows = sorted({g.get("seriesId") for g in self._grabs_by_hash().get(h, [])} - {None})
+        if self.make_room(shows, sum(int(f.get("size") or 0) for f in files if f.get("priority", 1) != 0)):
+            raise NoRoomYet("the Trash makes room for it; it is copied after that")
         cmd = self.match.import_copy(path, order) if order else self.sonarr.import_path(path, h)
         tid = self.store.add_transfer(h, t["name"], cmd["id"])
         self.store.event("transfer", h, f"{t['name']}: copying to the NAS")
@@ -1123,6 +1131,8 @@ class API:
             shows |= series
             try:
                 self.transfer(h)
+            except NoRoomYet:
+                continue                # asked again at the next pass; no try of it has failed
             except ValueError as e:
                 self.store.fail_transfer(h, t.get("name", h), str(e))
                 self.store.event("transfer", h, f"{t.get('name', h)}: could not copy it to the NAS -- {e}")
