@@ -121,6 +121,12 @@ class TheLineOfWhy(unittest.TestCase):
                            ("Never played. The viewer watches comedies.", "Never played.")):
             self.assertEqual(self.line(said), told)
 
+    def test_a_name_with_a_dot_is_no_end_of_a_sentence(self):
+        for why in ("Never played. Mr. & Mrs. Example has 183 GB.", "Never played. Dr. Quiet is on shelf A.", "Never played. St. Example vs. Quiet Bay frees 183 GB.",
+                    "Never played. E.X. the Example has 183 GB."):
+            self.assertEqual(self.line(why), "Never played.", why)
+        self.assertEqual(self.line("Mr. & Mrs. Example was never played. 187 GB."), "Mr. & Mrs. Example was never played. 187 GB.")
+
     def test_when_nothing_is_left_it_says_what_is_known(self):
         self.assertEqual(self.line("Low keep score."), "You haven't played it.")
         self.assertEqual(self.line("Low keep score.", last=250), "You last played it 8 months ago.")
