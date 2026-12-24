@@ -57,6 +57,13 @@ func testFilesCover() {
     // MARK: The folders
     let f = Stage { $0.stockTransfers() }
     check("closed folders aren't read", f.stores.sourceTree.children.isEmpty && f.stores.destTree.children.isEmpty, "\(f.stores.sourceTree.children.keys)")
+    f.stores.sourceFavorites.add(Entry(name: "Sample.Night.2023.1080p.BluRay.x264", path: "/seedbox/downloads/Movies/Sample.Night.2023.1080p.BluRay.x264", isDir: true, size: nil, mtime: nil))
+    f.stores.sourceFavorites.active = true
+    f.settle()
+    let kept = spoken(f.stores.splits.split(FilesLayout.keys[2])!.splitViewItems[2].viewController.view).first { $0.text.hasPrefix("Sample.Night") }
+    kept?.press()
+    f.settle(1)
+    check("nor when a favorite is gone to", !f.stores.sourceFavorites.active && f.stores.sourceTree.children.isEmpty, "\(String(describing: kept)) \(f.stores.sourceTree.children.keys)")
     let tops = f.relay.folders
     (f.relay.folders["/queue"], f.relay.folders["/seedbox"]) = (nil, nil)
     for key in [FilesLayout.keys[2], FilesLayout.keys[3]] { f.stores.splits.toggle(key, pane: FilesLayout.tree, animated: false) }
@@ -68,8 +75,8 @@ func testFilesCover() {
     f.settle()
     check("and then they are there", spoken(f.host).contains { $0.button && $0.text == "Second" } && spoken(f.host).filter { $0.text == "Try Again" }.count == 1)
     NotificationCenter.default.post(name: .shuttleRefresh, object: nil)
-    f.settle(1)
-    check("Refresh asks for them too", !spoken(f.host).contains { $0.text == "Try Again" } && f.stores.sourceTree.isLoaded("/seedbox"))
+    until { f.settle(0.1); return !spoken(f.host).contains { $0.text == "Try Again" } && f.stores.sourceTree.isLoaded("/seedbox") }
+    check("Refresh asks for them too", !spoken(f.host).contains { $0.text == "Try Again" } && f.stores.sourceTree.isLoaded("/seedbox"), "\(spoken(f.host).map(\.text)) \(f.stores.sourceTree.isLoaded("/seedbox"))")
 
     // MARK: Escape, while typing
     let k = Stage { $0.stockTransfers() }, escape: (String?) -> Void = { key("\u{1B}", 53, in: k.host, field: $0); k.settle() }

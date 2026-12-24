@@ -302,15 +302,20 @@ final class LocalTransfers: NSObject, ObservableObject {
         return out.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
     }
 
-    private enum Decision { case proceed(String); case skip; case stop(String) }
+    enum Decision { case proceed(String); case skip; case stop(String) }
 
     /// The five `ConflictAction` cases against `FileManager` attributes, rather than
     /// the rclone flags the relay maps them to. Same meanings, so `ConflictSheet`
     /// needs no local variant.
-    private static func decide(_ action: ConflictAction?,
+    static func decide(_ action: ConflictAction?,
                                target: String, incoming: Int64) -> Decision {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: target) else { return .proceed(target) }
+        var folder: ObjCBool = false
+        guard fm.fileExists(atPath: target, isDirectory: &folder) else { return .proceed(target) }
+        // Writing it would take the place of the folder and all that is in it.
+        if folder.boolValue, action != nil, action != .skip, action != .rename {
+            return .stop("There is a folder with the name \u{201C}\((target as NSString).lastPathComponent)\u{201D}")
+        }
 
         let attrs = try? fm.attributesOfItem(atPath: target)
         let existingSize = (attrs?[.size] as? NSNumber)?.int64Value ?? -1

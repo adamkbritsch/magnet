@@ -79,6 +79,15 @@ enum NfoNotes {
                         hash: hash)]
     }
 
+    /// Copy-and-rename from the seedbox: the copy was expected under its own name when it
+    /// was queued, but a rename while it still runs (deferred) makes the relay land it
+    /// under `newName`, so the service is told to expect that name too.
+    static func forRenameCopy(src: String, destDir: String, newName: String, hash: String?,
+                              result: RenameResult) -> [NfoNote] {
+        guard case .deferred = result else { return [] }
+        return forExpect(src: src, destDir: destDir, destName: newName, hash: hash)
+    }
+
     /// Where the NAS's own .nfo for `path` may be: as named, and by its own lowercase name
     /// when that differs, since the NAS's disks tell Movie.NFO from movie.nfo.
     static func nfoPaths(_ path: String) -> [String] {

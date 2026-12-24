@@ -61,7 +61,7 @@ func testFilesAsk() {
     check("and no answer says that nothing is sent when the rest is", !ConflictAction.skip.detail(inside: true).contains("nothing"), ConflictAction.skip.detail(inside: true))
     check("a folder on this Mac is asked about the same way", ConflictReport(destName: "a", conflicts: [one], truncated: false, folder: true).inside
           && !ConflictReport(destName: one.path, conflicts: [one], truncated: false).inside)
-    let heard = spoken(Question(ConflictSheet(report: .init(destName: "Some Show", conflicts: [inside], truncated: false), sourceName: "Some Show", place: "Media", onCancel: {}, onConfirm: { _, _, _ in })).host).map(\.text)
+    let heard = spoken(Question(ConflictSheet(report: .init(destName: "Some Show", conflicts: [inside], truncated: false), place: "Media", onCancel: {}, onConfirm: { _, _, _ in })).host).map(\.text)
     check("the dialog says so", heard.contains("Leave those as they are and send the rest"), "\(heard)")
 
     // A copy sent under another name whose name is taken there too.
@@ -86,7 +86,7 @@ func testFilesAsk() {
         ("Move", AnyView(MoveToFolderSheet(items: two, backend: nas, path: "/queue/Media/Archive", folders: [folder], loading: false, origin: "/queue/Media/Movies",
                                            newName: .constant(""), chosen: .constant(nil), onNavigate: { _ in }, onCancel: out, onConfirm: yes)), "Move Here"),
         ("Moved onto a name", AnyView(MoveClashSheet(name: film.name, place: "Media / Movies", rename: .constant("Another.mkv"), onCancel: out, onOverwrite: {}, onRename: yes)), "Move In As\u{2026}"),
-        ("Already there", AnyView(ConflictSheet(report: .init(destName: film.name, conflicts: [one], truncated: false), sourceName: film.name, place: "Media / Movies",
+        ("Already there", AnyView(ConflictSheet(report: .init(destName: film.name, conflicts: [one], truncated: false), place: "Media / Movies",
                                                 onCancel: out, onConfirm: { _, _, _ in yes() })), "Continue"),
         ("Replace", AnyView(ReplaceSheet(target: folder, source: film, targetStat: stat(10, 9_000_000_000), sourceStat: nil, onCancel: out, onConfirm: yes)), "Replace"),
         ("Category", AnyView(CategorySheet(title: "Move \u{201C}Some Show\u{201D} into TV?", text: "It moves.", onCancel: out, onConfirm: yes)), "Move"),

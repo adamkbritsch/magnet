@@ -155,7 +155,6 @@ struct ShuttleView: View {
         .tint(ShuttleTheme.accent)
         .sheet(item: $conflict) { pending in
             ConflictSheet(report: pending.report,
-                          sourceName: (pending.src as NSString).lastPathComponent,
                           place: FilesWords.spot(pending.destDir),
                           onCancel: {
                               conflict = nil
@@ -300,10 +299,11 @@ struct ShuttleView: View {
                         onCancel: { renaming = nil },
                         onConfirm: { newName in
                             let path = entry.path
-                            let seedbox = renamingIsSeedbox
+                            let sends = renamingIsSeedbox, reversed = actingPane === dest, to = reversed ? seedbox : dest
                             renaming = nil
-                            if seedbox {
-                                enqueue([entry], as: newName, reversed: actingPane === dest)
+                            if sends {
+                                if let job = store.arriving(entry.path, into: to.path) { rename(job, to: newName, in: to) }
+                                else { enqueue([entry], as: newName, reversed: reversed) }
                                 return
                             }
                             Task {
@@ -530,8 +530,8 @@ struct ShuttleView: View {
                            onSwitch: { switchPane(browse, tree: tree, search: search, to: $0) }),
             tree: DirTreeView(tree: tree, browse: browse, root: browse.kind == .seedbox ? "/seedbox" : browse.backend.root, left: left,
                               shown: splits.collapsed[key]?[FilesLayout.tree] == false,
-                              onAddToQueue: { enqueue([$0]) },
-                              destinationName: destinationLabel,
+                              onAddToQueue: { enqueue([$0], reversed: !left) },
+                              destinationName: destinationLabel(from: browse),
                               onRename: { beginRename($0, in: browse, tree: tree) },
                               onDelete: { beginDelete([$0], in: browse, tree: tree) },
                               onNewFolder: { beginNewFolder($0) },
@@ -539,12 +539,12 @@ struct ShuttleView: View {
             list: BrowsePane(browse: browse, left: left,
                              connected: true,
                              copying: copying,
-                             onAddToQueue: { enqueue($0) },
-                             destinationName: destinationLabel,
+                             onAddToQueue: { enqueue($0, reversed: !left) },
+                             destinationName: destinationLabel(from: browse),
                              onRename: { beginRename($0, in: browse, tree: tree) },
                              onDelete: { beginDelete($0, in: browse, tree: tree) },
                              onNewFolder: { beginNewFolder(dest.path) },
-                             onQueueRenamed: { e, name in enqueue([e], as: name) },
+                             onQueueRenamed: { e, name in enqueue([e], as: name, reversed: !left) },
                              onBulkRename: { beginBulkRename($0, in: browse, tree: tree) },
                              onReplace: { beginReplace($0) },
                              replacingName: replacing?.name,
@@ -669,7 +669,7 @@ struct ShuttleView: View {
         revealPath = fav.path
         Task {
             await pane.go(to: parent, revealing: fav.path)
-            tree.refresh(parent)
+            if tree.isLoaded(parent) { tree.refresh(parent) }
             // A favorite outlives the thing it points at. Say so rather than
             // leaving the pane looking merely empty.
             if pane.error == nil, !pane.entries.contains(where: { $0.path == fav.path }) {
@@ -725,7 +725,7 @@ struct ShuttleView: View {
         revealPath = entry.path
         Task {
             await pane.go(to: parent, revealing: entry.path)
-            tree.refresh(parent)
+            if tree.isLoaded(parent) { tree.refresh(parent) }
         }
     }
 
@@ -1139,12 +1139,20 @@ struct ShuttleView: View {
         // only some files collide, the rest must still go. Sending it to the relay
         // as --ignore-existing reproduces that; returning early would silently drop
         // every non-conflicting file in the directory.
-        _ = await queueOne(path: pending.src,
-                           name: (pending.src as NSString).lastPathComponent,
-                           destDir: pending.destDir,
-                           onConflict: action,
-                           destName: pending.name(action, newName),
-                           reversed: pending.reversed)
+        //
+        // Another name may be taken as well. The relay only looks when it is sent without
+        // a policy: with "rename" it would write over what is there.
+        let given = pending.name(action, newName)
+        if let report = await queueOne(path: pending.src,
+                                       name: (pending.src as NSString).lastPathComponent,
+                                       destDir: pending.destDir,
+                                       onConflict: action == .rename ? nil : action,
+                                       destName: given,
+                                       reversed: pending.reversed) {
+            conflict = PendingConflict(src: pending.src, destDir: pending.destDir, report: report,
+                                       remaining: pending.remaining, reversed: pending.reversed, destName: given)
+            return
+        }
         for src in pending.remaining {
             let report = await queueOne(path: src.path, name: src.name,
                                         destDir: pending.destDir,
@@ -1443,6 +1451,26 @@ struct ShuttleView: View {
     /// means something completely different.
     private var renamingIsSeedbox: Bool { actionPane?.mode == .seedbox }
 
+    /// What is on its way there already gets the new name once it has landed: sent again, it would be copied twice.
+    /// The relay's own call, since the NAS service has to hear under which name the copy arrives.
+    private func rename(_ job: Job, to newName: String, in pane: BrowseStore) {
+        let path = job.destDir + "/" + job.destName
+        Task {
+            let renamed = await store.api.rename(path: path, newName: newName)
+            NfoNoteQueue.shared.add(NfoNotes.forRename(kind: pane.kind, path: path, isDir: job.isDir, result: renamed)
+                                    + NfoNotes.forRenameCopy(src: job.src, destDir: job.destDir, newName: newName,
+                                                             hash: link.torrent(owning: job.src)?.hash, result: renamed))
+            switch renamed {
+            case .deferred: store.show("Will arrive as \u{201C}\(newName)\u{201D}", isError: false)
+            case .renamed:
+                store.show("Renamed to \u{201C}\(newName)\u{201D}", isError: false)
+                await pane.reload()
+            case .refused(let why), .unreachable(let why): store.show(why, isError: true)
+            case .unauthorized: store.show("Token rejected", isError: true)
+            }
+        }
+    }
+
     /// A sheet is open, so the ground must not move under it: every pending action
     /// holds paths that a reload could invalidate mid-decision.
     private var sheetIsOpen: Bool {
@@ -1458,7 +1486,10 @@ struct ShuttleView: View {
         guard !sheetIsOpen, !dirs.isEmpty else { return }
         let here = dest.path
         guard dirs.contains(where: { $0 == here }) else { return }
-        Task { await dest.reload(); destTree.refresh(here) }
+        Task {
+            await dest.reload()
+            if destTree.isLoaded(here) { destTree.refresh(here) }
+        }
     }
 
     /// Returning to the app. Only the NAS side, and only if it has been a while:
@@ -1486,11 +1517,12 @@ struct ShuttleView: View {
         renaming = entry
     }
 
-    /// Short label for the destination, used in the context-menu wording.
-    private var destinationLabel: String {
-        guard dest.backend.isInsideRoot(dest.path) else { return "" }
-        let root = dest.backend.root
-        return String(dest.path.dropFirst(root == "/" ? 1 : root.count + 1))
+    /// Short label for where things from this side go, used in the context-menu wording.
+    private func destinationLabel(from pane: BrowseStore) -> String {
+        let to = pane === dest ? seedbox : dest
+        guard to.backend.isInsideRoot(to.path) else { return "" }
+        let root = to.backend.root
+        return String(to.path.dropFirst(root == "/" ? 1 : root.count + 1))
     }
 
     private func refreshAll() async {

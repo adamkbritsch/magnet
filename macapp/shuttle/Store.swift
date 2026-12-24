@@ -164,6 +164,9 @@ final class RelayStore: ObservableObject {
         }
     }
 
+    /// The transfer that is bringing this into that folder, or waits to.
+    func arriving(_ src: String, into folder: String) -> Job? { active.first { $0.src == src && $0.destDir == folder } }
+
     /// Returns true when the rename actually happened, so the caller knows whether to
     /// reload the listing (a deferred one changes nothing on disk yet).
     func rename(on backend: FileBackend, path: String, newName: String, isDir: Bool) async -> Bool {

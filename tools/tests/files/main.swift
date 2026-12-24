@@ -1273,6 +1273,21 @@ do {
     } else { check("search never shows the worker's folder or what is in it", false) }
 }
 
+// The review's Important 2: a seedbox copy renamed while it runs lands under the new
+// name, so the service must expect that name too, or the .nfo loses its magnet.
+do {
+    let h = String(repeating: "c", count: 40)
+    check("a seedbox copy renamed while it runs expects its new name",
+          NfoNotes.forRenameCopy(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies",
+                                 newName: "F (2020)", hash: h, result: .deferred("Will arrive as F (2020)"))
+          == [.expect(src: "/seedbox/downloads/Movies/F.2020", destDir: "/queue/Media/Movies", destName: "F (2020)", hash: h)])
+    check("a rename-copy that renamed at once, or failed, expects nothing more",
+          NfoNotes.forRenameCopy(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", newName: "b", hash: h,
+                                 result: .renamed("b")) == []
+          && NfoNotes.forRenameCopy(src: "/seedbox/downloads/a", destDir: "/queue/Media/x", newName: "b", hash: h,
+                                    result: .refused("no")) == [])
+}
+
 // The review's Important 1: a stat query must carry the whole name, & and + included,
 // or the movie.nfo guard asks about a path cut short and uploads over the NAS's copy.
 check("a stat asks about the whole path, & + = ; # included",
@@ -1344,6 +1359,7 @@ MainActor.assumeIsolated { testFilesSend() }
 MainActor.assumeIsolated { testFilesJobs() }
 MainActor.assumeIsolated { testFilesAsk() }
 MainActor.assumeIsolated { testFilesCover() }
+MainActor.assumeIsolated { testFilesMouse() }
 
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

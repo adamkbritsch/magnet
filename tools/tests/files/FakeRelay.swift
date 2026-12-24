@@ -12,6 +12,9 @@ final class FakeRelay {
     /// The transfers, as the relay's JSON.
     var active: [[String: Any]] = [], recent: [[String: Any]] = []
     var volumes: [(name: String, free: Int64)] = [("Media", 5)]
+    /// Names that are already where things are sent, and what was asked to be sent. As the relay does, a policy means no question.
+    var taken: Set<String> = []
+    private(set) var sent: [[String: String]] = []
     private(set) var answers: [String] = []
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
@@ -37,6 +40,8 @@ final class FakeRelay {
             guard let ask = String(data: got, encoding: .utf8), ask.contains("\r\n\r\n") else {
                 return done ? c.cancel() : self.read(c, got)
             }
+            let head = got.range(of: Data("\r\n\r\n".utf8))!.upperBound, length = ask.lowercased().components(separatedBy: "content-length: ").dropFirst().first.map { Int($0.prefix { $0.isNumber }) ?? 0 } ?? 0
+            if got.count - head < length { return self.read(c, got) }
             if self.away { self.answers.append("away"); return c.cancel() }
             let url = URLComponents(string: ask.split(separator: " ").dropFirst().first.map(String.init) ?? "")
             let known = ask.lowercased().contains("if-none-match: \"same\"") && self.active.isEmpty && self.recent.isEmpty
@@ -44,6 +49,13 @@ final class FakeRelay {
             var code = "200 OK", body: Any = [String: Any]()
             switch url?.path {
             case "/healthz": body = ["ok": true, "api": 1, "jobs_active": self.active.count]
+            case "/v1/jobs" where ask.hasPrefix("POST"):
+                let job = (try? JSONSerialization.jsonObject(with: got[head...])) as? [String: String] ?? [:], name = job["dest_name"] ?? ((job["src"] ?? "") as NSString).lastPathComponent
+                self.sent.append(job)
+                if job["on_conflict"] == nil, self.taken.contains(name) {
+                    code = "409 Conflict"
+                    body = ["dest_name": name, "truncated": false, "conflicts": [["path": name, "src_size": 2_000_000, "src_mtime": 0, "dest_size": 1_000_000, "dest_mtime": 0]]]
+                }
             case "/v1/jobs" where known: code = "304 Not Modified"
             case "/v1/jobs": body = ["active": self.active, "recent": self.recent, "rev": "same"]
             case "/v1/targets":
@@ -66,9 +78,9 @@ final class FakeRelay {
             }
             self.answers.append("\(url?.path ?? "") \(code.prefix(3))")
             let data = code.hasPrefix("304") ? Data() : try! JSONSerialization.data(withJSONObject: body)
-            let head = "HTTP/1.1 \(code)\r\nETag: \"same\"\r\nContent-Type: application/json\r\n"
+            let top = "HTTP/1.1 \(code)\r\nETag: \"same\"\r\nContent-Type: application/json\r\n"
                 + "Content-Length: \(data.count)\r\nConnection: close\r\n\r\n"
-            c.send(content: Data(head.utf8) + data, completion: .contentProcessed { _ in c.cancel() })
+            c.send(content: Data(top.utf8) + data, completion: .contentProcessed { _ in c.cancel() })
         }
     }
 
@@ -102,8 +114,12 @@ final class FakeRelay {
     while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
-/// Until something is so, at most a few seconds.
+/// Until something is so, at most a few seconds, or as many turns on a busy Mac.
 @MainActor func until(_ what: () -> Bool) {
     let deadline = Date().addingTimeInterval(6)
-    while !what() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    var turns = 300
+    while !what() && (Date() < deadline || turns > 0) {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        turns -= 1
+    }
 }

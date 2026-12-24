@@ -28,6 +28,40 @@ func testFilesSend() {
     check("with only volumes on the right it says what is missing", line(s).words.contains("Open the folder it should go into on the right first") && line(s).buttons.isEmpty, "\(line(s))")
     wait { await dest.go(to: "/queue/Media/Movies") }
 
+    // MARK: What is sent has a name that is taken
+    func question() -> NSView? { s.settle(1); return NSApp.windows.last { "\(type(of: $0))".contains("Sheet") }?.contentView }
+    func asked() -> [Spoken] { question().map { spoken($0) } ?? [] }
+    func press(_ words: String) { asked().first { $0.text == words }?.press() }
+    func says(_ name: String) -> Bool { asked().contains { $0.text == "\u{201C}\(name)\u{201D} is already there" } }
+    let name = (chosen as NSString).lastPathComponent, both = ConflictAction.rename.label(inside: false)
+    s.relay.taken = [name, "Other.mkv"]
+    spoken(s.host).first { $0.text == "Send to NAS" }?.press()
+    check("it is asked about", says(name) && s.relay.sent.count == 1, "\(asked().map(\.text)) \(s.relay.sent)")
+    press(both)
+    check("both can\u{2019}t be kept under the same name", asked().contains { $0.text == both } && !asked().contains { $0.text == "Continue" }, "\(asked().map(\.text))")
+    if let q = question() { write("Other.mkv", in: q) }
+    press("Continue")
+    check("another name that is taken too is asked about, by that name", says("Other.mkv") && s.relay.sent.last == ["src": chosen, "dest_dir": "/queue/Media/Movies", "dest_name": "Other.mkv"],
+          "\(asked().map(\.text).prefix(3)) \(s.relay.sent)")
+    press("Continue")
+    s.settle(1)
+    check("the answer is about that name", s.relay.sent.last?["dest_name"] == "Other.mkv" && s.relay.sent.last?["on_conflict"] == "overwrite_size_or_newer" && s.relay.sent.count == 3, "\(s.relay.sent)")
+    s.relay.taken = []
+
+    // MARK: Renamed while it is on its way
+    let busy = Stage { $0.stockTransfers() }, going = busy.stores.store.active.first
+    check("what is on its way is known by where it goes", going != nil && busy.stores.store.arriving(going!.src, into: going!.destDir) == going
+          && busy.stores.store.arriving(going!.src, into: "/queue/Second") == nil && busy.stores.store.arriving("/seedbox/a", into: going!.destDir) == nil)
+
+    // MARK: This Mac
+    let here = NSTemporaryDirectory() + "files-send-\(ProcessInfo.processInfo.processIdentifier)"
+    try? FileManager.default.createDirectory(atPath: here + "/a.mkv", withIntermediateDirectories: true)
+    var stopped = false
+    if case .stop = LocalTransfers.decide(.overwriteSizeOrNewer, target: here + "/a.mkv", incoming: 1) { stopped = true }
+    check("a file never takes the place of a folder on this Mac", stopped)
+    if case .proceed(let to) = LocalTransfers.decide(.rename, target: here + "/a.mkv", incoming: 1) { check("beside it, it gets another name", to != here + "/a.mkv", to) }
+    try? FileManager.default.removeItem(atPath: here)
+
     dest.replacing = old
     s.settle()
     check("while something is to be replaced nothing can be sent, only that be stopped", line(s).buttons == ["Cancel"]

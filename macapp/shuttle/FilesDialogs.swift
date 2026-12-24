@@ -351,7 +351,6 @@ struct MoveClashSheet: View {
 /// Something sent has a name that is taken. Resuming isn't offered: a copy that was cut off starts over.
 struct ConflictSheet: View {
     let report: ConflictReport
-    let sourceName: String
     let place: String
     let onCancel: () -> Void
     let onConfirm: (ConflictAction, _ applyToAll: Bool, _ newName: String) -> Void
@@ -364,7 +363,7 @@ struct ConflictSheet: View {
 
     var body: some View {
         let given = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        FilesDialog("\u{201C}\(sourceName)\u{201D} is already there", width: 520, onClose: onCancel) {
+        FilesDialog("\u{201C}\(report.destName)\u{201D} is already there", width: 520, onClose: onCancel) {
             Say(FilesAsk.clash(report, where: place)).padding(.bottom, 8)
             if let first = report.conflicts.first, !report.folder {
                 if report.inside { Say((report.conflicts.count > 1 ? "The first is" : "It\u{2019}s") + " \u{201C}\(first.path)\u{201D}.").padding(.bottom, 8) }
@@ -385,7 +384,7 @@ struct ConflictSheet: View {
             Rule(color: Ink.soft)
             Toggle("Do the same for the rest of what is sent", isOn: $applyToAll).toggleStyle(.checkbox).font(.system(size: 12.5)).padding(.top, 12)
         } answer: {
-            Answer(title: "Continue", ready: action != .rename || !given.isEmpty) { onConfirm(action, applyToAll, given) }
+            Answer(title: "Continue", ready: action != .rename || usable(given) && given != report.destName) { onConfirm(action, applyToAll, given) }
         }
     }
 }

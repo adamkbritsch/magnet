@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// Takes itself for the window with the keyboard, which one that isn't on screen never is.
+private final class KeyWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var isKeyWindow: Bool { true }
+}
+
 /// Files as it stands in the window, against the made-up relay. The window is never ordered in.
 @MainActor final class Stage {
     let relay = FakeRelay()
@@ -9,7 +15,7 @@ import SwiftUI
     let host: NSHostingView<AnyView>
 
     init(width: CGFloat = 880, height: CGFloat = 680, dark: Bool = true, left: String = "/seedbox/downloads/Movies",
-         right: String = "/queue/Media/Movies", chrome: FilesChrome = FilesChrome(), keeping: Bool = false, _ change: (FakeRelay) -> Void = { _ in }) {
+         right: String = "/queue/Media/Movies", chrome: FilesChrome = FilesChrome(), keeping: Bool = false, key: Bool = false, _ change: (FakeRelay) -> Void = { _ in }) {
         if !keeping { Self.forget() }
         relay.stock()
         change(relay)
@@ -18,7 +24,7 @@ import SwiftUI
         precondition(store.baseURL.isEmpty, "this test must not touch the real relay address")
         stores = ShuttleStores(testing: store)
         let size = NSRect(x: 0, y: 0, width: width, height: height)
-        window = NSWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false)
+        window = (key ? KeyWindow.self : NSWindow.self).init(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host = NSHostingView(rootView: AnyView(ShuttleView(
@@ -37,10 +43,16 @@ import SwiftUI
         settle()
     }
 
-    /// Long enough for what is animated, and for what the dividers do a turn later.
+    /// Long enough for what is animated, and for what the dividers do a turn later. On a busy Mac the time alone says little: as many
+    /// turns as there are on a quiet one belong to it.
     func settle(_ seconds: Double = 0.5) {
         let end = Date().addingTimeInterval(seconds)
-        while Date() < end { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+        var turns = Int(seconds / 0.03)
+        while Date() < end || turns > 0 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            turns -= 1
+        }
     }
 
     func views<V: NSView>(_ kind: V.Type) -> [V] {
@@ -137,6 +149,14 @@ final class Question {
         key(characters, code, in: host)
         settle()
     }
+}
+
+/// Types into the first field there is, over what it holds.
+@MainActor func write(_ text: String, in view: NSView) {
+    func field(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(field).first }
+    guard let f = field(view), let window = view.window, window.makeFirstResponder(f), let typing = f.currentEditor() as? NSTextView else { return }
+    typing.selectAll(nil)
+    typing.insertText(text, replacementRange: typing.selectedRange())
 }
 
 /// A key as a real one arrives, with the keyboard in the first field there is, or in the one with this hint.
