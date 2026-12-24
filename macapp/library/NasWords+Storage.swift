@@ -14,6 +14,9 @@ enum VolumePart: CaseIterable {
         }
     }
 
+    /// The parts to explain: new episodes only once a volume knows how much they need.
+    static func legend(_ volumes: [NasVolume]) -> [VolumePart] { allCases.filter { $0 != .episodes || volumes.contains { $0.episodes != nil } } }
+
     func bytes(_ v: NasVolume) -> Int64 {
         switch self {
         case .movies: return v.movies

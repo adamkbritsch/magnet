@@ -18,7 +18,7 @@ struct StorageView: View {
                 if let shut = model.shut, volumes.contains(where: { model.need($0) > 0 }) {
                     Text(shut).font(.system(size: 12)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true).padding(.bottom, 22)
                 }
-                Legend().padding(.bottom, 26)
+                Legend(parts: VolumePart.legend(volumes)).padding(.bottom, 26)
                 ForEach(volumes) { VolumeSection(model: model, goals: goals, v: goals.shown($0)) }
                 SeedboxSection(free: automatic.health?.freeBytes, plan: automatic.health?.quotaBytes)
                 if let items = model.trash?.items, !items.isEmpty { TrashSection(model: model, items: items) }
@@ -108,9 +108,11 @@ private struct Hatch: Shape {
 }
 
 private struct Legend: View {
+    let parts: [VolumePart]
+
     var body: some View {
         HStack(spacing: 22) {
-            ForEach(VolumePart.allCases, id: \.self) { part in
+            ForEach(parts, id: \.self) { part in
                 HStack(spacing: 7) {
                     part.fill.frame(width: 10, height: 10)
                     Text(part.title).font(.system(size: 12)).foregroundStyle(Ink.dim).lineLimit(1)

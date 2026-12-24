@@ -65,6 +65,40 @@ import Foundation
     let old = days([event(2, "2026-12-22T21:00:00Z", "Example Show: The Second Part: put back", folder: both[1].id),
                     event(1, "2026-12-22T20:00:00Z", "Example Show: The Second Part (2021): moved to Disk2")], both)[0].stories
     check("a line from before the folders belongs to the same story", old.count == 1 && old[0].titleID == both[1].id && old[0].lines.count == 2, "\(old)")
+    // The NAS names a title by its folder, where a dash stands for a colon.
+    let dashed = Made.title("Example Voyage: Home", year: 1994, folders: ["/queue/Media/Movies/Example Voyage - Home (1994)"])
+    let byFolder = days([event(2, "2026-12-22T21:00:00Z", kind: "move", "Example Voyage - Home (1994): moved to Media"),
+                         event(1, "2026-12-22T20:00:00Z", "Example Voyage: Home: put back")], [dashed] + both)[0].stories
+    check("a title goes by its folder's name too, and has its own", byFolder.count == 1 && byFolder[0].titleID == dashed.id
+          && byFolder[0].name == "Example Voyage: Home (1994)" && byFolder[0].lines.count == 2, "\(byFolder)")
+    let twice = [Made.title("One Example", year: 1990, folders: ["/queue/Media/Movies/One (1990)"]), Made.title("Another Example", year: 1990, folders: ["/queue/Disk2/Movies/One (1990)"])]
+    check("a folder's name that two titles have opens neither", days([event(1, "2026-12-22T21:00:00Z", "One (1990): put back")], twice)[0].stories.map(\.titleID) == [nil])
+    let paths = days([event(3, "2026-12-22T21:00:00Z", kind: "nfo_mismatch", "\(dashed.id)/Example Voyage - Home (1994) [1080p].mkv: the name says WEB; the .nfo says BluRay"),
+                      event(2, "2026-12-22T20:00:00Z", kind: "nfo_needs_folder", "/queue/Media/Movies/Example Shorts: holds several films"),
+                      event(1, "2026-12-22T19:00:00Z", "/queue/Media/magnet-trash/Gone Example (1998): deleted for good")], [dashed])[0].stories
+    check("a title is never called by a path", paths.map(\.name) == ["Example Voyage: Home (1994)", "Example Shorts", "Gone Example (1998)"]
+          && paths.map(\.titleID) == [dashed.id, nil, nil] && paths[0].lines.map(\.text) == ["The name says WEB; the .nfo says BluRay"], "\(paths)")
+
+    // Lines the NAS writes for itself.
+    func said(_ kind: String, _ message: String) -> String { days([event(1, "2026-12-22T21:00:00Z", kind: kind, message)], [dashed])[0].stories.map { "\($0.name): \($0.lines.map(\.text))" }.joined() }
+    for (words, text) in [("new names for its files moved", "Its files have new names"), ("library move moved", "Moved in the library"),
+                          ("move to the Trash moved", "Moved to the Trash"), ("way back from the Trash moved", "Back from the Trash"),
+                          ("library move moved -- its pictures may not be yours", "Moved in the library: its pictures may not be yours"),
+                          ("new names for its files refused -- it is playing", "New names for its files refused: it is playing"), ("moved to Disk2", "Moved to Disk2")] {
+        let line = said("move", "Example Movie: \(words)")
+        check("what became of a move: \(text)", line == "Example Movie: [\"\(text)\"]", line)
+    }
+    let split = days((1...3).map { event($0, "2026-12-22T2\($0):00:00Z", kind: "nfo_held_split", dashed.id) }.reversed(), [dashed])[0].stories
+    check("what the NAS notes every hour is said once, with its last time", split.count == 1 && split[0].name == "Example Voyage: Home (1994)" && split[0].titleID == dashed.id
+          && split[0].lines == [DayLine(time: ActivityDays.time(at("2026-12-22T23:00:00Z"), newYork), text: "In more than one folder, so it isn\u{2019}t described yet")], "\(split)")
+    check("a name that stays", said("nfo_name", "\(dashed.id)/Example Voyage - Home (1994).mkv has its name already") == "Example Voyage: Home (1994): [\"Has its name already\"]"
+          && said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is") == "Example Voyage: Home (1994): [\"Keeps its name: nothing says what it is\"]",
+          said("nfo_name", "\(dashed.id)/a.mkv keeps its name: nothing says what it is"))
+    check("a file that is gone", said("nfo_missing", "\(dashed.id)/a.mkv") == "Example Voyage: Home (1994): [\"One of its files isn\u{2019}t on the NAS any more\"]", said("nfo_missing", "\(dashed.id)/a.mkv"))
+    check("following a show isn't cut at its colon", said("follow", "following Example Trek: New Worlds (new episodes only)")
+          == "Automatic: [\"Following Example Trek: New Worlds (new episodes only)\"]", said("follow", "following Example Trek: New Worlds (new episodes only)"))
+    let again = days([event(2, "2026-12-22T21:00:00Z", kind: "move", "Example Movie: library move moved"), event(1, "2026-12-22T20:00:00Z", kind: "move", "Example Movie: library move moved")])[0].stories
+    check("two moves are two lines", again[0].lines.count == 2)
     check("days come newest first", trashed.map(\.day) == ["Tuesday", "Monday"])
     check("what is about no title is Automatic's", trashed[1].stories[0].name == "Automatic" && trashed[1].stories[0].lines[0].text == "Seedbox login saved")
 

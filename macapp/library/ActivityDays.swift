@@ -38,7 +38,8 @@ enum ActivityFilter: String, CaseIterable {
 }
 
 enum ActivityDays {
-    /// The titles by how the NAS's lines name them and by their folders, so that not every line is compared with every title.
+    /// The titles by how the NAS's lines name them, a folder's own name included, and by their folders, so that not every line
+    /// is compared with every title.
     private struct Names {
         private var named: [String: NasTitle] = [:], folders: [String: NasTitle] = [:]
         /// The names that fit more than one title.
@@ -47,8 +48,8 @@ enum ActivityDays {
         init(_ titles: [NasTitle]) {
             for t in titles {
                 for folder in t.folders { folders[folder] = t }
-                for name in [t.title, t.year.map { "\(t.title) (\($0))" }].compactMap({ $0 }) {
-                    if named.updateValue(t, forKey: name) != nil { unsure.insert(name) }
+                for name in Set([t.title, Self.full(t)] + t.folders.map(Self.last)) {
+                    if let other = named.updateValue(t, forKey: name), other.id != t.id { unsure.insert(name) }
                 }
             }
         }
@@ -59,8 +60,25 @@ enum ActivityDays {
         /// The title a line is about. Its folder says which, and then no other of that name is meant.
         func title(_ e: AutoActivity, named name: String) -> NasTitle? {
             if let folder = e.folder { return folders[folder] }
+            if name.hasPrefix("/") { return holding(name) }
             return fitsSeveral(name) ? nil : named[name]
         }
+
+        /// The title in whose folder a path is.
+        private func holding(_ path: String) -> NasTitle? {
+            var path = path
+            while let cut = path.lastIndex(of: "/") {
+                if let t = folders[path] { return t }
+                path = String(path[..<cut])
+            }
+            return nil
+        }
+
+        /// What a title is called on the page: as it's called elsewhere in the app, and never by a path.
+        func shown(_ name: String, _ t: NasTitle?) -> String { t.map { name == $0.title ? name : Self.full($0) } ?? (name.hasPrefix("/") ? Self.last(name) : name) }
+
+        private static func full(_ t: NasTitle) -> String { t.year.map { "\(t.title) (\($0))" } ?? t.title }
+        private static func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
     }
 
     // MARK: What happened
@@ -86,23 +104,55 @@ enum ActivityDays {
     /// The episode or the title an event is about. While nobody can say which title it is, it belongs to no other event.
     private static func about(_ e: AutoActivity, _ names: Names) -> String {
         if let show = e.seriesId, let season = e.season { return "s\(show)-\(season)-\(e.episode ?? 0)" }
-        guard let name = name(e.message, names)?.name else { return e.folder ?? "" }
+        guard let name = line(e, names)?.name else { return e.folder ?? "" }
         return names.title(e, named: name)?.id ?? e.folder ?? (names.fitsSeveral(name) ? "\(name) \(e.id)" : name)
     }
 
     private static func story(_ id: String, _ events: [AutoActivity], _ names: Names, _ calendar: Calendar) -> DayStory {
         let e = events[0], episode = e.seriesId != nil && e.season != nil
-        let name = episode ? [e.series ?? "", e.code ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") : self.name(e.message, names)?.name
-        return DayStory(id: id, name: name ?? "Automatic", seriesId: episode ? e.seriesId : nil,
-                        titleID: episode ? nil : name.flatMap { names.title(e, named: $0) }?.id,
-                        lines: events.reversed().map { DayLine(time: time($0.date!, calendar), text: text($0, episode ? Names([]) : names)) })
+        let name = episode ? [e.series ?? "", e.code ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") : line(e, names)?.name
+        let title = episode ? nil : name.flatMap { names.title(e, named: $0) }
+        var lines: [DayLine] = []
+        for e in events.reversed() {
+            let line = DayLine(time: time(e.date!, calendar), text: text(e, episode ? Names([]) : names))
+            // The NAS looks at its descriptions every hour, and notes each time what still stands.
+            if e.kind.hasPrefix("nfo_"), lines.last?.text == line.text { lines.removeLast() }
+            lines.append(line)
+        }
+        return DayStory(id: id, name: name.map { episode ? $0 : names.shown($0, title) } ?? "Automatic", seriesId: episode ? e.seriesId : nil,
+                        titleID: title?.id, lines: lines)
     }
 
     private static func text(_ e: AutoActivity, _ names: Names) -> String {
         if e.kind == "transferred", !e.badges.isEmpty { return ([e.text] + e.badges.map(\.text)).joined(separator: ", ") }
         // The NAS cuts at the first colon, which may be one in the title. And of a move, e.text has only the reason.
-        guard let (name, rest) = name(e.message, names), name != e.subject || e.kind == "move" else { return e.text }
+        guard let (name, rest) = line(e, names) ?? (isFollowing(e) ? ("", e.message) : nil), name != e.subject || e.kind == "move" else { return e.text }
         return rest.prefix(1).uppercased() + rest.dropFirst().replacingOccurrences(of: " -- ", with: ": ")
+    }
+
+    private static func isFollowing(_ e: AutoActivity) -> Bool { e.kind == "follow" || e.kind == "unfollow" }
+
+    /// What the NAS says of a move that went well, and how that is said here.
+    private static let moves = ["new names for its files moved": "its files have new names", "library move moved": "moved in the library",
+                                "move to the Trash moved": "moved to the Trash", "way back from the Trash moved": "back from the Trash"]
+
+    /// Whom an event is about and what it says of it, in the owner's words where the NAS has only its own; nil when it's about Automatic itself.
+    private static func line(_ e: AutoActivity, _ names: Names) -> (name: String, rest: String)? {
+        switch e.kind {
+        case "follow", "unfollow": return nil
+        // These are nothing but a path.
+        case "nfo_held_split": return (e.message, "in more than one folder, so it isn\u{2019}t described yet")
+        case "nfo_missing": return (e.message, "one of its files isn\u{2019}t on the NAS any more")
+        case "nfo_no_plex": return (e.message, "Plex didn\u{2019}t list one of its files in time")
+        case "nfo_name":
+            guard let cut = e.message.range(of: " has its name already") ?? e.message.range(of: " keeps its name") else { break }
+            return (String(e.message[..<cut.lowerBound]), String(e.message[cut.lowerBound...].dropFirst()))
+        case "move":
+            guard let (name, rest) = name(e.message, names), let (words, text) = moves.first(where: { rest.hasPrefix($0.key) }) else { break }
+            return (name, text + rest.dropFirst(words.count))
+        default: break
+        }
+        return name(e.message, names)
     }
 
     /// Whom a line of the NAS's is about, and the rest of it. A title may have a colon of its own, so the longest one

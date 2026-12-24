@@ -404,6 +404,8 @@ import Foundation
     let parts = Made.disk("Disk2", size: 16 * tera, free: tera, episodes: 48 * giga, movies: 9 * tera, shows: 4_600 * giga, visiting: 900 * giga, other: 500 * giga)
     check("the bar in words", say(NasWords.barText(parts)) == "Movies 9 TB, TV shows 4.6 TB, Everything else 500 GB, Visiting 900 GB, This month\u{2019}s new episodes 48 GB, your goal 90%")
     check("the legend has the bar's order", VolumePart.allCases.map(\.title) == ["Movies", "TV shows", "Everything else", "Visiting", "This month\u{2019}s new episodes"])
+    check("and new episodes only where a volume knows them", VolumePart.legend([Made.disk(size: 1000, free: 500, episodes: nil)]) == [.movies, .shows, .other, .visiting]
+          && VolumePart.legend([Made.disk(size: 1000, free: 500, episodes: nil), Made.disk(size: 1000, free: 500, episodes: 0)]) == VolumePart.allCases)
     allTexts += VolumePart.allCases.map(\.title) + StorageButton.allCases.map(\.rawValue)
 
     check("the seedbox with its plan", say(NasWords.seedbox(free: 599 * giga, plan: 750 * giga) ?? "") == "151 GB of 750 GB")
