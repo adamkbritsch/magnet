@@ -1,0 +1,45 @@
+import Foundation
+
+extension LibraryTab {
+    var title: String { rawValue.capitalized }
+    /// The action under a title that this word can take.
+    var moveHere: String { "Move to \(title)" }
+}
+
+extension NasWords {
+    static let libraryFilms = "Movies", libraryShows = "TV Shows"
+    static let libraryFind = "Find a title"
+    static let libraryMade = "You made this one, so it always stays"
+
+    /// What the chosen word means, on the line under the words.
+    static func library(_ tab: LibraryTab) -> String? {
+        switch tab {
+        case .all: return nil
+        case .staying: return "They never leave without your yes. Drag one onto Visiting to let it leave."
+        case .visiting: return "Here for now: they can leave when Magnet needs the room. The ones you move here yourself stay for at least a month."
+        case .offloaded: return "What left the NAS, the newest first."
+        }
+    }
+
+    static func libraryEmpty(_ tab: LibraryTab, find: String) -> String {
+        let find = find.trimmingCharacters(in: .whitespaces)
+        if !find.isEmpty { return "Nothing here has \u{201C}\(find)\u{201D} in its name." }
+        switch tab {
+        case .all: return "There are no movies or shows on the NAS yet."
+        case .staying: return "Nothing is staying. Drag a title here from Visiting to keep it."
+        case .visiting: return "Nothing is visiting. Drag a title here from Staying to let it leave."
+        case .offloaded: return "Nothing left yet."
+        }
+    }
+
+    /// The line under a title. In Staying it goes without saying that it stays, so there the year takes its place.
+    static func under(_ t: NasTitle, tab: LibraryTab, line: NasLine?, stage: String, now: Date = Date(), calendar: Calendar = .current) -> Mark {
+        let mark = mark(t, line: line, stage: stage, now: now, calendar: calendar)
+        if tab == .staying, mark == Mark(text: "Stays"), let year = t.year { return Mark(text: String(year)) }
+        return mark
+    }
+
+    static func left(_ gone: NasGone, now: Date = Date(), calendar: Calendar = .current) -> String {
+        "Left " + day(at: gone.at, now: now, calendar: calendar)
+    }
+}
