@@ -590,6 +590,16 @@ class ChoosingNow(Service):
         self.decider.limit = "off"
         self.assertEqual((self.decider.stage(), self.store.get("decider.stage")), ("off", "paper"), "the setting is the stronger one")
 
+    def test_no_stage_goes_above_any_of_the_four_limits(self):
+        for n, limit in enumerate(service.STAGES):
+            for m, stage in enumerate(service.STAGES):
+                self.store.put("decider.stage", "off")
+                self.decider.limit = limit
+                status, got = self.stage({"stage": stage})
+                self.assertEqual((status, self.decider.stage()), (200, stage) if m <= n else (409, "off"), (limit, stage))
+                if m > n:
+                    self.assertEqual(got, {"error": f"it can't go further than {limit} here"})
+
     def test_the_owner_can_start_it_for_every_volume_or_for_one(self):
         self.assertEqual(self.call("POST", "/v1/decider/choose", {}), (202, {"running": True}))
         self.assertEqual(self.call("POST", "/v1/decider/room", {"path": "/queue/Disk1"}), (202, {"running": True}))
@@ -695,13 +705,14 @@ class Runs(Service):
 
 
 class Wiring(unittest.TestCase):
-    def made(self, **env):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log"):
+    def made(self, trash=None, **env):
+        self.said = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), mock.patch("automatic.__main__.log", self.said.append):
             for name in ("DECIDER_ROWS", "DECIDER_CHOOSE", "DECIDER_MESSAGE", "DECIDER_LIBRARIES", "OWNER_TZ"):
                 if name not in env:
                     os.environ.pop(name, None)
             plex = types.SimpleNamespace(get=lambda path: {"Directory": [{"title": "Films", "key": "2"}]} if path == "/library/sections" else None)
-            return make_decider(Store(os.path.join(tmp, "automatic.db")), tmp, plex, None)
+            return make_decider(Store(os.path.join(tmp, "automatic.db")), tmp, plex, None, **{"trash": trash} if trash else {})
 
     def test_nothing_set_is_off(self):
         d = self.made()
@@ -711,11 +722,23 @@ class Wiring(unittest.TestCase):
         d = self.made(DECIDER_ROWS="on", DECIDER_LIBRARIES="Films | Shows|", OWNER_TZ="Europe/Berlin")
         self.assertEqual((d.switches["rows"], d.switches["choose"], d.zone, d.libraries.names, d.libraries.sections()), (True, False, "Europe/Berlin", ("Films", "Shows"), {"Films": "2"}))
 
-    def test_choosing_goes_as_far_as_paper(self):
-        for word, limit in (("paper", "paper"), ("Paper ", "paper"), ("off", "off"), ("ask", "off"), ("auto", "off"), ("on", "off")):
+    def test_choosing_goes_as_far_as_the_setting_says_when_there_is_a_trash(self):
+        for word, limit in (("off", "off"), ("paper", "paper"), ("Paper ", "paper"), ("ask", "ask"), (" AUTO", "auto")):
+            d = self.made(trash=object(), DECIDER_CHOOSE=word)
+            self.assertEqual((d.limit, d.switches["choose"], self.said), (limit, limit != "off", []), word)
+
+    def test_without_the_trash_choosing_goes_as_far_as_paper(self):
+        for word, limit, lines in (("off", "off", 0), ("paper", "paper", 0), ("ask", "paper", 1), ("auto", "paper", 1)):
             d = self.made(DECIDER_CHOOSE=word)
-            self.assertEqual((d.limit, d.switches["choose"]), (limit, limit != "off"), word)
-        self.assertEqual(self.made().limit, "off")
+            self.assertEqual((d.limit, d.switches["choose"], len(self.said)), (limit, limit != "off", lines), word)
+            self.assertTrue(all(word in line and "the Trash" in line for line in self.said), self.said)
+
+    def test_any_other_word_for_choosing_is_off_and_the_log_says_so(self):
+        for trash in (None, object()):
+            for env in ({"DECIDER_CHOOSE": "on"}, {"DECIDER_CHOOSE": "ask, auto"}, {"DECIDER_CHOOSE": " "}, {}):
+                d = self.made(trash=trash, **env)
+                self.assertEqual((d.limit, d.switches["choose"], len(self.said)), ("off", False, 1), env)
+                self.assertIn("DECIDER_CHOOSE", self.said[0])
 
     def test_a_message_is_about_the_rows(self):
         for env, on in (({}, False), ({"DECIDER_MESSAGE": "on"}, False), ({"DECIDER_ROWS": "on"}, False), ({"DECIDER_ROWS": "on", "DECIDER_MESSAGE": "on"}, True)):
