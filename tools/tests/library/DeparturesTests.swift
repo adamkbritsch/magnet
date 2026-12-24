@@ -8,23 +8,29 @@ import Foundation
     func leaves(_ n: Int64, from name: String = "Disk2") -> NasLine {
         Made.line(Int(n), of: Made.title("Example Movie", stays: false, volume: "/queue/\(name)", size: n * gb))
     }
-    func zone(_ volumes: [NasVolume], _ lines: [NasLine] = []) -> (head: String, sub: String, over: Bool) {
-        let z = NasWords.zone(volumes: volumes, lines: lines)
+    func zone(_ volumes: [NasVolume], _ lines: [NasLine] = [], leaving: [String: Int64] = [:]) -> (head: String, sub: String, over: Bool) {
+        let z = NasWords.zone(volumes: volumes, lines: lines, leaving: { leaving[$0.path, default: 0] }, days: 30)
         allTexts += [z.head, z.sub]
         return z
     }
     let under = Made.disk("Media", size: 1000 * gb, free: 500 * gb)
-    check("enough", zone([over(by: 40)], [leaves(50)]) == ("Disk2 is over your goal", "Offload this title and it\u{2019}s under it again", true))
-    check("several that are enough", zone([over(by: 40)], [leaves(20), leaves(30)]).sub == "Offload these 2 titles and it\u{2019}s under it again")
+    check("enough", zone([over(by: 40)], [leaves(50)]) == ("Disk2 is over your goal", "Offload this title and it\u{2019}s under it again in 30 days", true))
+    check("several that are enough", zone([over(by: 40)], [leaves(20), leaves(30)]).sub == "Offload these 2 titles and it\u{2019}s under it again in 30 days")
     check("not enough", zone([over(by: 40)], [leaves(10)]).sub == "Offloading this title is still 30 GB short")
     check("several that aren't", zone([over(by: 40)], [leaves(10), leaves(20)]).sub == "Offloading these 2 titles is still 10 GB short")
     check("what leaves another volume makes no room on this one", zone([over(by: 40), under], [leaves(50, from: "Disk20")]).sub == "Offloading this title is still 40 GB short")
     check("nothing listed", zone([over(by: 40)]).sub == "It takes 40 GB to change that")
     check("two over their goals", zone([over(by: 40), under, over(by: 10, "Disk3")], [leaves(50)]) == ("Disk2 and Disk3 are over your goals", "Offloading this title is still 10 GB short", true))
     check("enough for both", zone([over(by: 40), over(by: 10, "Disk3")], [leaves(50), leaves(10, from: "Disk3")]).sub
-          == "Offload these 2 titles and every volume is under its goal again")
+          == "Offload these 2 titles and every volume is under its goal again in 30 days")
     check("nothing to do", zone([under]) == ("Every volume is under its goal", "This month\u{2019}s new episodes are counted in", false))
     check("episodes that weren't counted aren't said to be", zone([under, Made.disk(size: 1000, free: 500, episodes: nil)]).sub == "This month\u{2019}s new episodes aren\u{2019}t counted in yet")
+    let two40 = [over(by: 40), over(by: 40, "Disk3")]
+    check("what is in the Trash counts as gone", zone(two40, leaving: ["/queue/Disk2": 40 * gb]) == ("Disk3 is over your goal", "It takes 40 GB to change that", true))
+    check("and only what is missing beyond it is asked for", zone([over(by: 40)], [leaves(10)], leaving: ["/queue/Disk2": 25 * gb]).sub == "Offloading this title is still 5 GB short"
+          && zone([over(by: 40)], leaving: ["/queue/Disk2": 25 * gb]).sub == "It takes 15 GB more to change that")
+    check("once enough is in it, that is what it says", zone([over(by: 40), under], leaving: ["/queue/Disk2": 43 * gb, "/queue/Media": 5 * gb])
+          == ("Enough is leaving", "Every volume is under its goal once the Trash has deleted 43 GB", false))
     check("with no volume known it says nothing", zone([]).head == "" && zone([Made.disk(size: 0, free: 0)]).head == "")
 
     // A row of the list.
@@ -52,6 +58,11 @@ import Foundation
     check("empty lists say what belongs there", NasWords.nothingMoved(film: true) == "Movies you move to Visiting show up here for a month."
           && NasWords.nothingLeaves(film: false, choosing: true) == "Nothing leaves right now. Shows Magnet wants to offload show up here first."
           && NasWords.nothingLeaves(film: true, choosing: false) == "Magnet won\u{2019}t offload anything by itself. Movies you choose to offload show up here.")
+    check("without the Trash there is nothing to choose either", NasWords.nothingLeaves(film: true, choosing: false, canLeave: false) == "Magnet won\u{2019}t offload anything by itself."
+          && NasWords.nothingLeaves(film: true, choosing: true, canLeave: false) == "Nothing leaves right now.")
+    check("while nobody is asked, the chooser says when it leaves", NasWords.chooseText(leave: true, asked: false)
+          == "What you choose leaves by itself after a day. Until then you can take it off the list." && NasWords.chooseText(leave: false, asked: false) == NasWords.chooseText(leave: false))
+    allTexts += [NasWords.chooseText(leave: true, asked: false), NasWords.nothingLeaves(film: true, choosing: true, canLeave: false)]
     for film in [true, false] {
         allTexts += [NasWords.nothingMoved(film: film), NasWords.nothingLeaves(film: film, choosing: true), NasWords.nothingLeaves(film: film, choosing: false)]
         for leave in [true, false] {
@@ -126,8 +137,16 @@ import Foundation
         await model.pull(lever, line)
         return fake.calls
     }
+    let asks = await pull(.keep, lines[0])
+    check("Keep asks first when what else visits there can\u{2019}t make the room", asks.isEmpty && model.asking == .keep(a))
+    model.asking = nil
+    let full = fake.volumes
+    fake.volumes = [under]
+    await model.refresh([.room])
     let keeps = await pull(.keep, lines[0])
     check("Keep keeps the title", keeps == ["keep Example Movie true"] && model.said?.undo == a.id)
+    fake.volumes = full
+    await model.refresh([.room])
     let strange = await pull(.keep, lines[6])
     check("one the list of titles doesn't have yet is taken off", strange == ["off 7"])
     let keepsIt = await pull(.keepIt, Made.line(9, of: kept, state: "asked"))
@@ -211,13 +230,23 @@ import Foundation
     check("a NAS without the AI's status has no switch", older.asksFirst == nil && older.offloadable.map(\.id) == [3])
     fake.answers404 = []
 
-    // Without a working Trash.
+    // What is in the Trash already, while the lists still have it.
     await stage("ask")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [a, free].map {
+        NasTrashed(title: $0.title, from: $0.id, folder: "/queue/Disk2/magnet-trash/\($0.title) #1", state: "in", at: 1, until: 2, why: "", bytes: 21 * gb)
+    })
+    await model.refresh([.trash])
+    check("isn't offloaded or chosen a second time", model.offloadable.map(\.id) == [2, 3] && !model.choices(film: true, leave: true).contains(free))
+    check("and room is made where it still lacks", model.roomToMake?.path == "/queue/Disk3", model.roomToMake?.path ?? "none")
+
+    // Without a working Trash.
     fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
     model.asking = nil
     await model.refresh([.trash])
     check("without the Trash nothing is offered that lets a title leave", model.offloadable.isEmpty && model.roomToMake == nil && model.asksFirst == nil
           && model.choices(film: true, leave: true).isEmpty && model.choices(film: false, leave: true).isEmpty && !model.weekLines(film: true).flatMap(model.levers).contains(.letGo))
+    check("and the page says why", model.shut == "Nothing can go into the Trash now. A Plex library reads the folder it is in.")
+    allTexts.append(model.shut ?? "")
     check("the list still says what would", model.weekLines(film: true).map(\.id) == [1, 3, 8, 7])
     check("and moving between Staying and Visiting goes on", model.choices(film: true, leave: false) == [kept, both])
     fake.forgetCalls()
@@ -228,6 +257,11 @@ import Foundation
     fake.trashNow = NasTrash(days: 30, off: "", items: [])
     await model.refresh([.trash, .room])
     check("with every volume under its goal there is no room to make", model.roomToMake == nil)
+    check("a Trash that works needs no words", model.shut == nil)
+    fake.answers404 = ["trash"]
+    let none = NasModel { fake }
+    await none.refresh([.titles, .week, .room, .trash, .decider])
+    check("nor does a NAS that has none", none.shut == nil && !none.canLeave)
 }
 
 private extension NasDecider {

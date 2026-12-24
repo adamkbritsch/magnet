@@ -8,9 +8,9 @@ extension NasWords {
 
     static func nothingMoved(film: Bool) -> String { "\(them(film)) you move to Visiting show up here for a month." }
 
-    static func nothingLeaves(film: Bool, choosing: Bool) -> String {
-        choosing ? "Nothing leaves right now. \(them(film)) Magnet wants to offload show up here first."
-            : "Magnet won\u{2019}t offload anything by itself. \(them(film)) you choose to offload show up here."
+    static func nothingLeaves(film: Bool, choosing: Bool, canLeave: Bool = true) -> String {
+        choosing ? "Nothing leaves right now." + (canLeave ? " \(them(film)) Magnet wants to offload show up here first." : "")
+            : "Magnet won\u{2019}t offload anything by itself." + (canLeave ? " \(them(film)) you choose to offload show up here." : "")
     }
 
     /// How a line of the list stands, unless its heading says it already.
@@ -34,23 +34,27 @@ extension NasWords {
 
     // MARK: The zone at the bottom
 
-    /// `lines`: what the page's button offloads. Nothing while no volume says how full it is.
-    static func zone(volumes: [NasVolume], lines: [NasLine]) -> (head: String, sub: String, over: Bool) {
-        let known = volumes.filter { $0.size > 0 }, over = known.filter { needed($0) > 0 }
+    /// `lines`: what the page's button offloads. `leaving`: what is on its way out of a volume, or in the Trash, which counts as gone.
+    /// Nothing while no volume says how full it is.
+    static func zone(volumes: [NasVolume], lines: [NasLine], leaving: (NasVolume) -> Int64, days: Int) -> (head: String, sub: String, over: Bool) {
+        func need(_ v: NasVolume) -> Int64 { max(0, needed(v) - leaving(v)) }
+        let known = volumes.filter { $0.size > 0 }, over = known.filter { need($0) > 0 }
         if known.isEmpty { return ("", "", false) }
         if over.isEmpty {
+            let waits = known.filter { needed($0) > 0 }.reduce(Int64(0)) { $0 + leaving($1) }
+            if waits > 0 { return ("Enough is leaving", "Every volume is under its goal once the Trash has deleted \(bytes(waits))", false) }
             let counted = known.allSatisfy { $0.episodes != nil }
             return ("Every volume is under its goal", "This month\u{2019}s new episodes are\(counted ? "" : "n\u{2019}t") counted in\(counted ? "" : " yet")", false)
         }
         let files = lines.flatMap(\.files)
         let short = over.reduce(Int64(0)) { sum, v in
-            sum + max(0, needed(v) - files.filter { $0.path.hasPrefix(v.path + "/") }.reduce(0) { $0 + $1.size })
+            sum + max(0, need(v) - files.filter { $0.path.hasPrefix(v.path + "/") }.reduce(0) { $0 + $1.size })
         }
         let names = over.map { volume($0.path) }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
         let these = lines.count == 1 ? "this title" : "these \(lines.count) titles"
-        let sub = lines.isEmpty ? "It takes \(bytes(short)) to change that"
+        let sub = lines.isEmpty ? "It takes \(bytes(short))\(over.contains { leaving($0) > 0 } ? " more" : "") to change that"
             : short > 0 ? "Offloading \(these) is still \(bytes(short)) short"
-            : "Offload \(these) and " + (over.count == 1 ? "it\u{2019}s under it again" : "every volume is under its goal again")
+            : "Offload \(these) and " + (over.count == 1 ? "it\u{2019}s under it again" : "every volume is under its goal again") + " in \(count(days, "day"))"
         return (names + (over.count == 1 ? " is over your goal" : " are over your goals"), sub, true)
     }
 
@@ -83,8 +87,10 @@ extension NasWords {
 
     static func chooseHead(film: Bool, leave: Bool) -> String { "\(leave ? "Offload" : "Move") a \(film ? "Movie" : "Show")\(leave ? "" : " to Visiting")" }
 
-    static func chooseText(leave: Bool) -> String {
-        leave ? "What you choose joins the titles that are leaving. Until it leaves, you can take it off that list."
+    /// `asked`: whether the owner is asked before anything leaves.
+    static func chooseText(leave: Bool, asked: Bool = true) -> String {
+        leave && !asked ? "What you choose leaves by itself after a day. Until then you can take it off the list."
+            : leave ? "What you choose joins the titles that are leaving. Until it leaves, you can take it off that list."
             : "What you choose visits from now on. It stays for at least a month, and may leave after that."
     }
 

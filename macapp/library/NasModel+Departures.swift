@@ -18,13 +18,16 @@ extension NasModel {
 
     /// What the page's button offloads: every line that waits for a yes, but none of a title that stays or that isn't known.
     var offloadable: [NasLine] {
-        canLeave ? openLines.filter { $0.state == "listed" && title(in: $0.folder)?.stays == false } : []
+        guard canLeave else { return [] }
+        let can = notLeaving.filter { !$0.stays }
+        return openLines.filter { line in line.state == "listed" && can.contains { $0.folders.contains(line.folder) } }
     }
 
-    /// The volume that is the most over its goal.
-    var roomToMake: NasVolume? {
-        canLeave ? volumes?.filter { NasWords.needed($0) > 0 }.max { NasWords.needed($0) < NasWords.needed($1) } : nil
-    }
+    /// The volume that lacks the most.
+    var roomToMake: NasVolume? { volumes?.filter(canMakeRoom).max { need($0) < need($1) } }
+
+    /// Why nothing can leave now; nil while something can, and on a NAS without a Trash.
+    var shut: String? { has.contains(.trash) ? trash.flatMap(NasWords.shut).map { "\(NasWords.trashShut). \($0)." } : nil }
 
     /// Whether the owner is asked before anything leaves; nil where that can't be chosen.
     var asksFirst: Bool? {
@@ -34,7 +37,7 @@ extension NasModel {
     /// What can be put on the list (`leave`), or moved to Visiting.
     func choices(film: Bool, leave: Bool) -> [NasTitle] {
         guard canLeave || !leave else { return [] }
-        return (titles ?? []).filter { $0.film == film && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.made && !$0.moved) }
+        return notLeaving.filter { $0.film == film && (leave ? !$0.stays && line(of: $0) == nil : $0.stays && !$0.made && !$0.moved) }
     }
 
     // MARK: Asking

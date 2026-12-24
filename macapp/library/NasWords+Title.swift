@@ -47,8 +47,8 @@ extension NasWords {
         var facts = [state, space(t), Fact("Files", "Named and described", "", levers: [.again])]
         if followed { facts.append(Fact("Episodes", "New ones come in as they air", "", levers: [.episodes])) }
         if let trash, state.key != "Leaves" || state.needsOwner {
-            facts.append(!trash.off.isEmpty ? Fact("Trash", trashShut, sentences(trash.off))
-                : Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days", levers: [.trash]))
+            facts.append(shut(trash).map { Fact("Trash", trashShut, $0) }
+                ?? Fact("Trash", "For one you don\u{2019}t want any more", "The Trash deletes it for good after 30 days", levers: [.trash]))
         }
         return facts
     }
@@ -118,6 +118,9 @@ extension NasWords {
 
     static let keptByOwner = "You keep this one."
     static let trashShut = "Nothing can go into the Trash now"
+
+    /// Why; nil while something can.
+    static func shut(_ trash: NasTrash) -> String? { trash.off.isEmpty ? nil : sentences(trash.off) }
 
     /// Nothing automatic lets it go, and it isn't on its way to Visiting either.
     static func kept(_ t: NasTitle) -> Bool { t.stays ? !t.moved : t.keep.map { ($0.until ?? "").isEmpty && !t.moved } ?? false }

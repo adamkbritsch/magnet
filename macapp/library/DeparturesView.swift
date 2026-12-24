@@ -78,7 +78,7 @@ struct DeparturesView: View {
         let lines = model.weekLines(film: film)
         let heading = NasWords.leavingHeading(lines.filter { $0.state == "listed" && model.title(in: $0.folder)?.stays != true }, stage: stage)
         return part(heading, film: film, leave: true) {
-            if lines.isEmpty { nothing(NasWords.nothingLeaves(film: film, choosing: model.choosing)) } else {
+            if lines.isEmpty { nothing(NasWords.nothingLeaves(film: film, choosing: model.choosing, canLeave: model.canLeave)) } else {
                 ForEach(lines) { line in
                     RuledRow(first: line.id == lines.first?.id, pad: 12) { row(line, heading: heading) }
                 }
@@ -124,8 +124,10 @@ struct DeparturesView: View {
 
     /// It stays while the lists scroll, so what just happened is said here.
     @ViewBuilder private var zone: some View {
-        let lines = model.offloadable, room = NasWords.zone(volumes: model.volumes ?? [], lines: lines), asks = model.asksFirst
-        if model.said != nil || !room.head.isEmpty || !lines.isEmpty || asks != nil {
+        let lines = model.offloadable, asks = model.asksFirst, days = model.trash?.days ?? 30
+        let room = NasWords.zone(volumes: model.volumes ?? [], lines: lines, leaving: model.leaving, days: days)
+        let note = model.shut ?? (asks == false ? NasWords.unasked(days: days) : nil)
+        if model.said != nil || !room.head.isEmpty || !lines.isEmpty || asks != nil || note != nil {
             VStack(spacing: 0) {
                 Rule()
                 VStack(alignment: .leading, spacing: 10) {
@@ -148,8 +150,8 @@ struct DeparturesView: View {
                             }
                         }
                     }
-                    if asks == false {
-                        Text(NasWords.unasked(days: model.trash?.days ?? 30)).font(.system(size: 12)).foregroundStyle(Ink.dim)
+                    if let note {
+                        Text(note).font(.system(size: 12)).foregroundStyle(Ink.dim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -263,7 +265,7 @@ struct ChooseDialog: View {
         let all = model.choices(film: film, leave: leave), chosen = all.filter { ticked.contains($0.id) }
         let shown = find.isEmpty ? all : all.filter { $0.title.localizedStandardContains(find) }
         NasDialog(NasWords.chooseHead(film: film, leave: leave), width: 500, onClose: onClose) {
-            Text(NasWords.chooseText(leave: leave))
+            Text(NasWords.chooseText(leave: leave, asked: model.week?.stage != "auto"))
                 .font(.system(size: 13)).lineSpacing(3).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 14)
             TextField("Find a title", text: $find)
