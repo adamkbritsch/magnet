@@ -469,7 +469,7 @@ struct FileTable: View {
     @ViewBuilder
     private func tagMenu(_ e: Entry, _ tag: FileTags.Tag) -> some View {
         Text(origin(tag))
-        showItems(tag)
+        showItems(e, tag)
         if !tag.automatic, !tag.folder, onSetCategory != nil, canRecategorize(e) {
             Divider()
             changeItems(e, tag)
@@ -480,7 +480,7 @@ struct FileTable: View {
     @ViewBuilder
     private func categoryRowItems(_ e: Entry) -> some View {
         let tag = tags.tag(for: e, on: browse.kind)
-        showItems(tag)
+        showItems(e, tag)
         if tag?.automatic != true, tag?.folder != true, onSetCategory != nil, canRecategorize(e) {
             Menu("Category") {
                 if let tag {
@@ -504,7 +504,7 @@ struct FileTable: View {
     }
 
     @ViewBuilder
-    private func showItems(_ tag: FileTags.Tag?) -> some View {
+    private func showItems(_ e: Entry, _ tag: FileTags.Tag?) -> some View {
         if let tag, tag.kind == "tv", tags.canFollow {
             // An ended show has nothing left to follow: only its page is offered.
             if tag.show?.ended != true {
@@ -514,19 +514,19 @@ struct FileTable: View {
                     Button("Follow \(name)") { tags.follow(tag) }
                 }
             }
-            if let show = tag.show {
-                Button("Show Page") { tags.actions?.openShow(show.id) }
-            }
-            if tags.canBring(tag) {
-                Button("Bring to NAS") { tags.bringToNAS(tag) }
-            }
+        }
+        if let page = tags.page(for: e, on: browse.kind) {
+            Button({ if case .title(_, let film) = page { return FileTags.pageLabel(film: film) } else { return FileTags.pageLabel(film: false) } }()) { tags.open(page) }
+        }
+        if let tag, tag.kind == "tv", tags.canFollow, tags.canBring(tag) {
+            Button("Bring to NAS") { tags.bringToNAS(tag) }
         }
     }
 
     @ViewBuilder
     private func changeItems(_ e: Entry, _ tag: FileTags.Tag?) -> some View {
         if let lib = tags.library, let onSetCategory {
-            ForEach(FileTags.offered(lib, for: e, current: tag?.category)) { c in
+            ForEach(FileTags.offered(lib, for: e, current: tag?.category, made: browse.kind == .nas && FileTags.title(at: e.path)?.made == true)) { c in
                 let target = changeTarget(e, c)
                 Button(target.label) { onSetCategory(e, c) }.disabled(!target.possible)
             }

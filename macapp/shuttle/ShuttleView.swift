@@ -902,6 +902,20 @@ struct ShuttleView: View {
         case .nas:
             guard let folder = FileTags.sameVolume(c, as: e.path) else { return }
             Task {
+                switch await FileTags.settled(FileTags.way(for: e, to: c), for: e) {
+                case .failure(let no):
+                    store.show(no.message, isError: true)
+                    return
+                case .success(.relay): break
+                case .success(.keep(let stays)):
+                    if let no = await FileTags.refusal(giving: c, to: e, on: pane.backend) {
+                        store.show(no.message, isError: true)
+                    } else {
+                        recategorizing = PendingRecategory(entry: e, plan: .init(moves: [.init(entry: e, dest: folder)], show: nil), category: c,
+                                                           folder: folder, pane: pane, tree: tree, keeps: stays)
+                    }
+                    return
+                }
                 // TV and Movies ask the NAS where the files would go, without making anything,
                 // so the question can say; the folders are made once you say Move.
                 switch await FileTags.shared.payload(e, for: c, into: folder, volume: FileTags.volume(e.path),
@@ -941,6 +955,11 @@ struct ShuttleView: View {
     /// volume, or is copied across when the show lives on another (the original stays).
     /// TV's folders, and a movie's own folder, are made now, by asking the NAS again for real.
     private func deliver(_ p: PendingRecategory) async {
+        if let stays = p.keeps {
+            let kept = await keep(p.entry, stays: stays, into: p.folder, pane: p.pane, tree: p.tree)
+            store.show(kept.said, isError: !kept.done)
+            return
+        }
         var plan = p.plan
         if (p.category.kind == "tv" && p.category.checkFiles) || (p.category.kind == "movies" && p.plan.show != nil) {
             switch await FileTags.shared.payload(p.entry, for: p.category, into: p.folder,
@@ -992,6 +1011,28 @@ struct ShuttleView: View {
         let into = plan.show.map { ($0 as NSString).lastPathComponent } ?? p.category.shown
         store.show("\(into): " + said.joined(separator: ", "), isError: stuck > 0)
         await finishMove(moved: moved, pane: p.pane, tree: p.tree, folder: plan.moves.first?.dest ?? p.folder)
+    }
+
+    /// A title's own folder gets its other home from the NAS. The lists and a favorite follow once it is there.
+    private func keep(_ e: Entry, stays: Bool, into folder: String, pane: BrowseStore, tree: TreeStore) async -> FilesHooks.NasKept {
+        let from = FileTags.listed(e.path), to = (folder as NSString).appendingPathComponent(e.name)
+        guard let kept = await FilesHooks.keepNasTitle?(from, stays) else {
+            return .init(said: "\(e.name) can\u{2019}t move: Automatic isn\u{2019}t set up", done: false)
+        }
+        guard kept.done else { return kept }
+        Task {
+            let old = (e.path as NSString).deletingLastPathComponent
+            guard await FileTags.arrives(e.name, in: folder, from: old, on: pane.backend, while: { FileTags.sent[from] == to }) else { return }
+            favoritesFor(pane).rename(from: e.path, to: to)
+            if pane.path == e.path || pane.path.hasPrefix(e.path + "/") {
+                await pane.go(to: to + pane.path.dropFirst(e.path.count))
+            } else if [old, folder].contains(pane.path) {
+                await pane.reload()
+            }
+            tree.refresh(old)
+            tree.refresh(folder)
+        }
+        return kept
     }
 
     /// qBittorrent changed something on the seedbox: the panes showing it follow. A
@@ -1334,14 +1375,35 @@ struct ShuttleView: View {
 
     /// Sequential, like the delete loop: one clear refusal beats several racing
     /// ones, and a clash has to be answered before the rest continue.
-    private func moveEach(_ items: [Entry], into folder: String,
-                          pane: BrowseStore, tree: TreeStore) async {
+    func moveEach(_ items: [Entry], into folder: String,
+                  pane: BrowseStore, tree: TreeStore) async {
         if let no = await FileTags.shared.refusesMasters(items, into: folder, on: pane.backend) {
             store.show(no.message, isError: true)
             return
         }
-        var moved = 0, copying = 0
+        // The NAS's reasons too come before anything has moved.
+        var ways: [FileTags.Way] = []
+        for item in items {
+            switch await FileTags.settled(FileTags.way(for: item, into: folder), for: item) {
+            case .success(let way): ways.append(way)
+            case .failure(let no):
+                store.show(no.message, isError: true)
+                return
+            }
+        }
+        var moved = 0, copying = 0, homes: [String] = [], staying = false
         for (i, item) in items.enumerated() {
+            if case .keep(let stays) = ways[i] {
+                let kept = await keep(item, stays: stays, into: folder, pane: pane, tree: tree)
+                guard kept.done else {
+                    store.show(kept.said, isError: true)
+                    await finishMove(moved: moved + copying, pane: pane, tree: tree, folder: folder)
+                    return
+                }
+                homes.append(kept.said)
+                staying = stays
+                continue
+            }
             let across = pane.kind.crossesVolumes(item.path, into: folder)
             switch await relocate(item.path, into: folder, pane: pane, newName: nil, overwrite: false,
                                   isDir: item.isDir) {
@@ -1371,9 +1433,8 @@ struct ShuttleView: View {
                 return
             }
         }
-        if let said = Self.movedMessage(moved: moved, copying: copying, into: folder) {
-            store.show(said, isError: false)
-        }
+        let said = [Self.movedMessage(moved: moved, copying: copying, into: folder), FileTags.said(homes, stays: staying)].compactMap { $0 }
+        if !said.isEmpty { store.show(said.joined(separator: ". "), isError: false) }
         await finishMove(moved: moved + copying, pane: pane, tree: tree, folder: folder)
     }
 
@@ -1894,6 +1955,27 @@ enum FilesHooks {
     /// Hand notes to the NAS service's `POST /v1/nfo/notes` -> how many it queued. Set at
     /// launch; nil when Automatic is not part of this build. Only `NfoNoteQueue` calls it.
     @MainActor static var nfoNotes: (([NfoNote]) async throws -> Int)?
+
+    /// A film or a show of the NAS's library.
+    struct NasEntry: Equatable {
+        /// Its folder.
+        let id: String
+        let film: Bool, stays: Bool
+        /// Made here: it always stays.
+        let made: Bool
+        /// It lies in several folders, which don't change homes together.
+        let split: Bool
+    }
+    /// What the NAS said to a title's new home, and whether it took it.
+    struct NasKept: Equatable { let said: String, done: Bool }
+
+    /// The title a path on the NAS is, or is inside of. All four are set at launch; nil when Automatic isn't part of this build.
+    @MainActor static var nasTitle: ((String) -> NasEntry?)?
+    @MainActor static var showNasTitle: ((String) -> Void)?
+    /// Why the NAS can't move the title in this folder to its other home now, "" when it can, and nil when it moves no titles.
+    @MainActor static var canMoveNasTitle: ((String) async -> String?)?
+    /// Whether the title in this folder stays from now on, or visits.
+    @MainActor static var keepNasTitle: ((String, Bool) async -> NasKept)?
 }
 
 /// Files following qBittorrent and the relay: its own modifier, so the window's body stays
@@ -1999,6 +2081,16 @@ enum RecategoryText {
         return text + "The folder and everything else in it stay where they are. "
     }
 
+    /// The whole of it. `keeps`: a title's own folder, which goes to its other home.
+    static func text(entry: Entry, plan: FileTags.Plan, category: FileTags.Category, folder: String, keeps: Bool?) -> String {
+        guard let keeps else { return whatMoves(entry: entry, plan: plan, category: category) + after(plan: plan, category: category, folder: folder) }
+        return sameVolume(folder) + FileTags.stay(keeps)
+    }
+
+    private static func sameVolume(_ folder: String) -> String {
+        "It moves to \(FileTags.volumeName(folder))\u{2019}s \((folder as NSString).lastPathComponent) folder, on the same volume, so nothing is copied. "
+    }
+
     /// The line after: where Plex finds it.
     static func after(plan: FileTags.Plan, category: FileTags.Category, folder: String) -> String {
         if category.kind == "movies", plan.show != nil {
@@ -2006,9 +2098,7 @@ enum RecategoryText {
         }
         return (category.kind == "tv" && category.checkFiles)
             ? "Plex finds them there on its next scan."
-            : "It moves to \(FileTags.volumeName(folder))\u{2019}s "
-                + "\((folder as NSString).lastPathComponent) folder, on the same volume, so nothing is "
-                + "copied. Plex finds it there on its next scan."
+            : sameVolume(folder) + "Plex finds it there on its next scan."
     }
 }
 
@@ -2022,6 +2112,8 @@ struct PendingRecategory: Identifiable {
     let folder: String
     let pane: BrowseStore
     let tree: TreeStore
+    /// A title's own folder: whether it stays from then on, or visits.
+    var keeps: Bool? = nil
 }
 
 /// The Category column's questions: which show a name is, and whether to move a NAS
@@ -2041,8 +2133,7 @@ private struct FileTagsPrompts: ViewModifier {
                 }, onCancel: { tags.picking = nil })
             }
             .sheet(item: $recategorizing) { p in
-                CategorySheet(title: RecategoryText.title(p), text: RecategoryText.whatMoves(entry: p.entry, plan: p.plan, category: p.category)
-                                  + RecategoryText.after(plan: p.plan, category: p.category, folder: p.folder),
+                CategorySheet(title: RecategoryText.title(p), text: RecategoryText.text(entry: p.entry, plan: p.plan, category: p.category, folder: p.folder, keeps: p.keeps),
                               onCancel: { recategorizing = nil }, onConfirm: { recategorizing = nil; onMove(p) })
             }
     }

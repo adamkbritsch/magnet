@@ -25,10 +25,18 @@ import SwiftUI
     func rename(_ spec: BulkRenameSpec, taken: Set<String> = [], cut: Bool = false) -> BulkRenameSheet {
         BulkRenameSheet(items: seasons, existingNames: Set(seasons.map(\.name)).union(taken), listingTruncated: cut, spec: spec, onCancel: {}, onApply: { _ in })
     }
-    func move(_ path: String, _ folders: [Entry], name: String = "", chosen: String? = nil) -> MoveToFolderSheet {
-        MoveToFolderSheet(items: [film], backend: nas, path: path, folders: folders, loading: false, origin: "/queue/Media/Movies", newName: .constant(name), chosen: .constant(chosen),
+    func move(_ path: String, _ folders: [Entry], name: String = "", chosen: String? = nil, item: Entry? = nil) -> MoveToFolderSheet {
+        MoveToFolderSheet(items: [item ?? film], backend: nas, path: path, folders: folders, loading: false, origin: item.map { ($0.path as NSString).deletingLastPathComponent } ?? "/queue/Media/Movies", newName: .constant(name), chosen: .constant(chosen),
                           onNavigate: { _ in }, onCancel: {}, onConfirm: {})
     }
+    // A film's own folder, whose other home is the NAS's to give.
+    let guest = dir("Example Movie (2018)", "/queue/Media/movies-automated")
+    let homes = [FileTags.Category(name: "Movies", kind: "movies", folders: ["/queue/Media/Movies"], removeAfter: false),
+                 FileTags.Category(name: "movies-automated", kind: "movies", folders: ["/queue/Media/movies-automated"], removeAfter: false, automated: true)]
+    FileTags.shared.setLibrary(.init(categories: homes, shows: [], automatic: "", free: [:], copies: [:]))
+    FilesHooks.nasTitle = { $0 == guest.path ? .init(id: guest.path, film: true, stays: false, made: false, split: false) : nil }
+    FilesHooks.canMoveNasTitle = { _ in "" }
+    defer { (FilesHooks.nasTitle, FilesHooks.canMoveNasTitle) = (nil, nil) }
     let long = String(repeating: "Example.Movie.With.A.Very.Long.Name.", count: 6).prefix(196) + ".mkv"
     let questions: [(String, any View)] = [
         ("delete", DeleteSheet(items: [show], stat: stat(47, 22_400_000_000), place: "Media / TV-Shows", onCancel: {}, onConfirm: {})),
@@ -42,6 +50,7 @@ import SwiftUI
         ("rename-several-taken", rename(ended, taken: ["Example Movie 2 (2012) (Extended)"], cut: true)),
         ("rename-several-number", rename(numbered)),
         ("move", move("/queue/Media", ["Archive", "Movies", "TV-Shows"].map { dir($0, "/queue/Media") }, chosen: "/queue/Media/Archive")),
+        ("move-home", move("/queue/Media", ["Archive", "Movies", "TV-Shows"].map { dir($0, "/queue/Media") }, chosen: "/queue/Media/Movies", item: guest)),
         ("move-new", move("/queue/Second", seasons, name: "Example Movie (2018)")),
         ("move-already", move("/queue/Media/Movies", seasons)),
         ("move-volumes", move("/queue", ["Media", "Second"].map { dir($0, "/queue") })),
@@ -53,6 +62,12 @@ import SwiftUI
         ("already-there-many", ConflictSheet(report: .init(destName: show.name, conflicts: Array(repeating: clash, count: 500), truncated: true), place: "Media / TV-Shows", onCancel: {}, onConfirm: { _, _, _ in })),
         ("replace", ReplaceSheet(target: film, source: new, targetStat: stat(1, 18_400_000_000, dir: false), sourceStat: stat(1, 61_300_000_000, dir: false), onCancel: {}, onConfirm: {})),
         ("replace-folder", ReplaceSheet(target: show, source: show, targetStat: stat(47, 22_400_000_000), sourceStat: stat(48, 31_300_000_000), onCancel: {}, onConfirm: {})),
+        ("category-stays", CategorySheet(title: "Move \u{201C}Example Movie (2018)\u{201D} into Movies - Staying?",
+                                         text: RecategoryText.text(entry: guest, plan: .init(moves: [.init(entry: guest, dest: "/queue/Media/Movies")], show: nil),
+                                                                   category: homes[0], folder: "/queue/Media/Movies", keeps: true), onCancel: {}, onConfirm: {})),
+        ("category-visits", CategorySheet(title: "Move \u{201C}Example Movie (2018)\u{201D} into Movies - Visiting?",
+                                          text: RecategoryText.text(entry: guest, plan: .init(moves: [.init(entry: guest, dest: "/queue/Media/movies-automated")], show: nil),
+                                                                    category: homes[1], folder: "/queue/Media/movies-automated", keeps: false), onCancel: {}, onConfirm: {})),
         ("category", CategorySheet(title: "Move \u{201C}Sample Show\u{201D} into TV?", text: "It goes into TV-Shows \u{203A} Sample Show. Plex finds them there on its next scan.", onCancel: {}, onConfirm: {})),
         ("verify", VerifySheet(job: job, result: verified(12), busy: false, close: {})),
         ("verify-differs", VerifySheet(job: job, result: verified(11), busy: false, close: {})),

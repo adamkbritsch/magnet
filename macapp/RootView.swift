@@ -108,6 +108,7 @@ struct RootView: View {
             }
         }
         FileTagsFeed.shared.connect(automatic: automatic)
+        FilesHooks.connect(nas: nas) { automatic.closeShow() }
         // The search queue works behind, in its own tab, and never takes focus: only a click on its
         // pause notice brings Magnet forward on that tab.
         let routes = self.routes

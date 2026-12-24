@@ -380,30 +380,44 @@ final class NasModel: ObservableObject {
 
     // MARK: Staying and Visiting
 
-    func move(_ t: NasTitle, stays: Bool) async {
-        guard let service = service() else { return }
-        guard busy.insert(t.id).inserted else { return said = isBusy(t) }
+    /// Hears of every title the NAS took for its other home, and whether that is where it stays.
+    var took: ((NasTitle, Bool) -> Void)?
+
+    /// Gives what there is to say about it, which may be about something else on screen by then.
+    @discardableResult
+    func move(_ t: NasTitle, stays: Bool) async -> NasSaid? {
+        guard let service = service() else { return nil }
+        guard busy.insert(t.id).inserted else {
+            said = isBusy(t)
+            return isBusy(t)
+        }
         defer { busy.remove(t.id) }
         func moved(_ waits: String) -> NasSaid {
             if stays { takenBack.append(t) } else { takenBack.removeAll(where: t.same) }
             lastMoved = t
+            took?(t, stays)
             let text = stays ? "\(t.title) stays from now on" + (waits.isEmpty ? "." : ": \(waits).")
                 : "\(t.title) \(waits.isEmpty ? "moved" : "is moving") to Visiting. It stays there for at least a month."
             return NasSaid(text: text, undo: t.id, stays: !stays, bad: false)
         }
+        let mine: NasSaid
         do {
-            said = moved(try await service.keep(t, stays))
+            mine = moved(try await service.keep(t, stays))
         } catch where isLost(error) {
-            said = leaveOpen("\(t.title) moved") {
+            mine = leaveOpen("\(t.title) moved") {
                 guard let now = self.title(from: t.id) else { return nil }
                 if stays { return now.stays && !now.moved || now.keep?.why == "keeping" ? moved("") : nil }
                 return now.moved || !now.stays && now.keep?.why != "keeping" ? moved(now.stays ? "it waits" : "") : nil
             }
         } catch {
-            said = NasSaid(text: "\(t.title) can\u{2019}t move: \(error.localizedDescription)", undo: nil, stays: t.stays, bad: true)
-            return
+            mine = NasSaid(text: "\(t.title) can\u{2019}t move: \(error.localizedDescription)", undo: nil, stays: t.stays, bad: true)
+            said = mine
+            return mine
         }
+        said = mine
         await refresh(has.intersection([.titles, .room, .week]))
+        // An answer that got lost can be clear by now.
+        return mine.bad && said?.undo == t.id ? said : mine
     }
 
     private func isBusy(_ t: NasTitle) -> NasSaid { .no("\(t.title) is busy now. Try again in a moment.") }

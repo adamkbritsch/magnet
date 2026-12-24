@@ -569,8 +569,9 @@ final class FileTags: ObservableObject {
 
     /// What Files' Category menu offers `e`: every category but the one it is in, and for a
     /// Visionary master none of the automated ones (upscales stay in the manual folders).
-    static func offered(_ lib: Library, for e: Entry, current: Category?) -> [Category] {
-        let master = isVisionaryMaster(e.name)
+    /// `made`: a title that was made here, which always stays.
+    static func offered(_ lib: Library, for e: Entry, current: Category?, made: Bool = false) -> [Category] {
+        let master = made || isVisionaryMaster(e.name)
         return lib.categories.filter { $0 != current && !($0.automated && master) }
     }
 

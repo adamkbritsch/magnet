@@ -1322,6 +1322,7 @@ MainActor.assumeIsolated {
 }
 
 MainActor.assumeIsolated { testFilesWords() }
+MainActor.assumeIsolated { testFilesHomes() }
 
 // MARK: - The relay gone and back
 

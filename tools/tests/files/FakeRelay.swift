@@ -15,6 +15,8 @@ final class FakeRelay {
     /// Names that are already where things are sent, and what was asked to be sent. As the relay does, a policy means no question.
     var taken: Set<String> = []
     private(set) var sent: [[String: String]] = []
+    /// What was moved, as "path > folder". A name that is taken there is asked about.
+    private(set) var moved: [String] = []
     private(set) var answers: [String] = []
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
@@ -32,6 +34,12 @@ final class FakeRelay {
     }
 
     @MainActor func store() -> RelayStore { RelayStore(api: RelayAPI(base: "http://127.0.0.1:\(port)", token: "t")) }
+
+    /// Something is in another folder from now on.
+    func move(_ name: String, from: String, to: String) {
+        guard let i = folders[from]?.firstIndex(where: { $0.name == name }) else { return }
+        folders[to, default: []].append(folders[from]!.remove(at: i))
+    }
 
     private func read(_ c: NWConnection, _ soFar: Data) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, _ in
@@ -55,6 +63,16 @@ final class FakeRelay {
                 if job["on_conflict"] == nil, self.taken.contains(name) {
                     code = "409 Conflict"
                     body = ["dest_name": name, "truncated": false, "conflicts": [["path": name, "src_size": 2_000_000, "src_mtime": 0, "dest_size": 1_000_000, "dest_mtime": 0]]]
+                }
+            case "/v1/move":
+                let ask = (try? JSONSerialization.jsonObject(with: got[head...])) as? [String: String] ?? [:]
+                let path = (ask["path"] ?? "") as NSString, name = path.lastPathComponent, to = ask["dest_dir"] ?? "", from = path.deletingLastPathComponent
+                if self.folders[to]?.contains(where: { $0.name == name }) == true {
+                    (code, body) = ("409 Conflict", ["name": name, "existing": to + "/" + name])
+                } else {
+                    self.moved.append("\(path) > \(to)")
+                    self.move(name, from: from, to: to)
+                    body = ["moved": to + "/" + name]
                 }
             case "/v1/jobs" where known: code = "304 Not Modified"
             case "/v1/jobs": body = ["active": self.active, "recent": self.recent, "rev": "same"]

@@ -22,11 +22,13 @@ enum FilesAsk {
     }
 
     /// What a move takes. `sameVolume`: nil where there are no volumes to speak of.
-    static func move(_ items: [Entry], to: String, from: String, sameVolume: Bool?) -> String {
+    static func move(_ items: [Entry], to: String, from: String, sameVolume: Bool?, home: FileTags.Home = .init()) -> String {
         let one = items.count == 1, they = one ? "it\u{2019}s" : "they\u{2019}re"
         if to == from { return (one ? "It\u{2019}s" : "They\u{2019}re") + " already here." }
         guard let sameVolume else { return "" }
-        return sameVolume ? "Same volume, so it only takes a moment."
+        guard home.can else { return home.says }
+        // The NAS moves a title when it gets to it, which isn't always at once.
+        return sameVolume ? (home.says.isEmpty ? "Same volume, so it only takes a moment." : "Same volume, so nothing is copied. " + home.says)
             : "That\u{2019}s another volume, so \(they) copied there and the " + (one ? "original goes once the copy checks out." : "originals go once the copies check out.")
     }
 
@@ -272,6 +274,10 @@ struct MoveToFolderSheet: View {
     let onCancel: () -> Void
     let onConfirm: () -> Void
 
+    /// What the NAS said about the last folder it was asked about.
+    @State private var home: (folder: String, says: FileTags.Home)?
+
+    private var known: FileTags.Home { home.flatMap { $0.folder == goes ? $0.says : nil } ?? .init() }
     private var given: String { newName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var inside: Bool { backend.isInsideRoot(path) }
     private var joins: Bool { chosen == nil && folders.contains { $0.name == given } }
@@ -284,7 +290,7 @@ struct MoveToFolderSheet: View {
 
     private var note: String {
         guard let goes else { return inside ? "A folder can\u{2019}t have that name." : "Choose a volume, or open one." }
-        let takes = FilesAsk.move(items, to: goes, from: origin, sameVolume: backend.kind == .nas ? !backend.kind.crossesVolumes(items.first?.path ?? "", into: goes) : nil)
+        let takes = FilesAsk.move(items, to: goes, from: origin, sameVolume: backend.kind == .nas ? !backend.kind.crossesVolumes(items.first?.path ?? "", into: goes) : nil, home: known)
         return (joins ? "That folder is there already, so \(items.count == 1 ? "it\u{2019}s" : "they\u{2019}re") added to it. " : "") + takes
     }
 
@@ -323,7 +329,12 @@ struct MoveToFolderSheet: View {
             }
             Say(note).padding(.top, 11)
         } answer: {
-            Answer(title: chosen != nil || joins ? "Move" : usable(given) && inside ? "Create and Move" : "Move Here", ready: goes != nil && goes != origin, action: onConfirm)
+            Answer(title: chosen != nil || joins ? "Move" : usable(given) && inside ? "Create and Move" : "Move Here", ready: goes != nil && goes != origin && known.can, action: onConfirm)
+        }
+        .task(id: goes) {
+            guard backend.kind == .nas, let goes, goes != origin else { return }
+            let says = await FileTags.home(items, into: goes)
+            if !Task.isCancelled { home = (goes, says) }
         }
     }
 }
