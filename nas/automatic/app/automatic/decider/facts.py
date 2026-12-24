@@ -144,7 +144,7 @@ class Gatherer:
             sections = self.libraries.numbers()
             if not self.libraries.names or len(sections) < len(self.libraries.names):
                 raise NotKnown("a library that was named isn't in Plex")
-            items = [{**item, "section": section} for section in sorted(sections) for item in self._list(section, "includeGuids=1")
+            items = [{**item, "section": section} for section in sorted(sections) for item in self._list(section, "all?includeGuids=1")
                      if item.get("type") in ("movie", "show") and item.get("guid") and item.get("title")]
             self._whole(items)
             collections = self._collections(sections, items)
@@ -177,7 +177,7 @@ class Gatherer:
         """All of one of a library's lists. show: the key of the one whose episodes these are; with another's among them, there are none."""
         out, total = [], None
         while total is None or len(out) < total:
-            page = self.get(f"/library/sections/{section}/all?{what}&{SHORT}&X-Plex-Container-Start={len(out)}&X-Plex-Container-Size={PAGE}")
+            page = self.get(f"/library/sections/{section}/{what}&{SHORT}&X-Plex-Container-Start={len(out)}&X-Plex-Container-Size={PAGE}")
             rows, said = page.get("Metadata") or [], page["totalSize"]
             if len(rows) != min(PAGE, said - len(out)) or total not in (None, said):
                 raise NotKnown("one of Plex's lists isn't whole, or it changed while it was read")
@@ -188,17 +188,21 @@ class Gatherer:
 
     def _collections(self, sections, items):
         """{title's key in Plex: its collections}. The library's own list names only two of a title's. One that is missed here may be what
-        keeps a title, so whatever doesn't fit together is no answer."""
+        keeps a title, so whatever doesn't fit together is no answer. A smart one is a search with a name: no title carries it."""
         out = {}
         for section in sorted(sections):
+            counts = {}
+            for one in self._list(section, "collections?sort=titleSort"):
+                if not one.get("smart"):
+                    counts.setdefault(one["title"], []).append(one["childCount"])
             here = self.get(f"/library/sections/{section}/collection")
             names = here.get("Directory") or []
-            if len(names) != here["size"]:
+            if len(names) != here["size"] or {name for name, n in counts.items() if sum(n)} - {one["title"] for one in names}:
                 raise NotKnown("Plex's list of collections isn't whole")
             for one in names:
-                titles = self._list(section, f"collection={one['key']}")
-                if not titles:
-                    raise NotKnown("Plex names a collection and no title that is in it")
+                titles, n = self._list(section, f"all?collection={one['key']}"), counts[one["title"]]
+                if not max(n) <= len(titles) <= sum(n):         # two of one name come as one
+                    raise NotKnown("Plex counts other titles in a collection than it lists")
                 for item in titles:
                     out.setdefault(item["ratingKey"], []).append(one["title"])
         if any(own["tag"] not in out.get(item["ratingKey"], ()) for item in items for own in item.get("Collection") or ()):
@@ -232,7 +236,7 @@ class Gatherer:
             if folders and not any(map(self._automated, folders)):
                 return folders
             self.wait()
-        files = [item] if kind == "movie" else self._list(item["section"], f"type=4&show.id={item['ratingKey']}", item["ratingKey"])
+        files = [item] if kind == "movie" else self._list(item["section"], f"all?type=4&show.id={item['ratingKey']}", item["ratingKey"])
         return self._targets([self.paths.from_plex(os.path.dirname(p["file"])) for one in files for _, p in _parts(one)], kind)
 
     # -- what it is ------------------------------------------------------------------------

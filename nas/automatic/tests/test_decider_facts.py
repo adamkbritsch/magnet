@@ -36,6 +36,7 @@ class Plex:
         self.items, self.asked, self.sections = {}, [], {"Movies": "2", "TV Shows": "4", "Home Videos": "15"}
         self.every = self.whole = False         # it takes no notice of show.id, or of the page's size
         self.between = lambda: None             # what happens after each of its answers
+        self.more = []                          # collections beside those its titles name
 
     def add(self, section, key, **item):
         self.items[str(key)] = {"section": section, "ratingKey": str(key), "addedAt": NOW - 400 * DAY, **item}
@@ -52,13 +53,15 @@ class Plex:
         if what == "collection":
             return {"size": len(tags), "Directory": [{"key": key, "title": name} for key, name in tags.items()]}
         left_out = {"section", "Location", *q["excludeFields"].split(","), *q["excludeElements"].split(","), *["Guid"] * ("includeGuids" not in q)}
-        if q.get("type") == "4":
+        if what == "collections":
+            rows = [{"ratingKey": f"9{key}", "title": name, "childCount": sum(name in named(item) for item in here)} for key, name in tags.items()] + self.more
+        elif q.get("type") == "4":
             rows = [{"type": "episode", "grandparentRatingKey": item["ratingKey"], "Media": [{"Part": [{"file": f"{at['path']}/Season 01/{n}.mkv"}]}]}
                     for item in here if item["type"] == "show" and (self.every or item["ratingKey"] == q["show.id"])
                     for n, at in enumerate(item["Location"])]
         else:
             rows = [{k: v[:2] if k == "Collection" else v for k, v in item.items() if k not in left_out}
-                    for item in here if "collection" not in q or tags[q["collection"]] in named(item)]
+                    for item in here if "collection" not in q or tags.get(q["collection"]) in named(item)]
         start = int(q["X-Plex-Container-Start"])
         self.between()
         return {"totalSize": len(rows), "Metadata": rows if self.whole else rows[start:start + int(q["X-Plex-Container-Size"])]}
@@ -206,12 +209,22 @@ class WhatIsRead(Base):
                 self.gather()
             self.plex.items = films
 
+    def test_episodes_that_change_between_the_pages_are_not_known(self):
+        """The one in his own folder would be left out, and the show would be in the pool."""
+        auto, own = f"{SHOWS}/Example Show (2016)", f"{OWN_SHOWS}/Example Show (2016)"
+        self.show(21, "Example Show", places=[auto, auto, own, auto])
+        self.store.nfo_ids_set(own, [])
+        places = self.plex.items["21"]["Location"]
+        self.plex.between = lambda: "show.id" in self.plex.asked[-1] and len(places) == 4 and places.pop(0)
+        with mock.patch.object(facts_module, "PAGE", 2), self.assertRaises(NotKnown):
+            self.gather()
+
     def test_half_an_answer_is_not_known(self):
         self.film(11, "Example Film", collections=("One",))
         self.show(21, "Example Show")
-        whole, lists = self.plex.get, ("/2/all?includeGuids", "/2/all?collection=", "/4/all?type=4")
+        whole, lists = self.plex.get, ("/2/all?includeGuids", "/2/all?collection=", "/4/all?type=4", "/2/collections?")
         for what, but in [("/2/collection", "size"), ("/2/collection", "Directory"), *[(p, k) for p in lists for k in ("totalSize", "Metadata")]]:
-            self.plex.get = lambda path: {k: v for k, v in whole(path).items() if what not in path or k != but}
+            self.plex.get = lambda path: {k: v for k, v in whole(path).items() if not (path.endswith(what) or "?" in what and what in path) or k != but}
             with self.subTest(what, but=but), self.assertRaises(NotKnown):
                 self.gather()
 
@@ -223,6 +236,64 @@ class WhatIsRead(Base):
         with self.assertRaises(NotKnown):
             self.gather()
 
+    def test_an_empty_collection_stops_nothing(self):
+        """The Trash may have taken its last title. Plex may name it all the same."""
+        self.film(11, "Example Film", collections=("One",))
+        self.plex.more = [{"ratingKey": "95", "title": "Empty", "childCount": 0}]
+        self.assertEqual(self.one(11).collections, ("One",))
+        whole = self.plex.get
+
+        def get(path):
+            got = whole(path)
+            return {"size": 2, "Directory": [*got["Directory"], {"key": "799", "title": "Empty"}]} if path.endswith("/2/collection") else got
+        self.plex.get = get
+        self.assertEqual(self.one(11).collections, ("One",))
+
+    def test_a_smart_collection_stops_nothing(self):
+        """It is a search with a name: no title carries it."""
+        self.film(11, "Example Film", collections=("One",))
+        self.plex.more = [{"ratingKey": "95", "title": "Long ones", "childCount": 7, "smart": True}]
+        self.assertEqual(self.one(11).collections, ("One",))
+
+    def test_a_collection_of_another_length_is_not_known(self):
+        for n in range(3):
+            self.film(10 + n, f"Film {n}", collections=("One", "Three", "Two"))
+        whole = self.plex.get
+        for count in (0, 2, 4):
+            def get(path):
+                got = whole(path)
+                if "/2/collections?" in path:
+                    got["Metadata"][-1]["childCount"] = count
+                return got
+            self.plex.get = get
+            with self.subTest(count), self.assertRaises(NotKnown):
+                self.gather()
+
+    def test_collections_the_two_lists_do_not_share_are_not_known(self):
+        self.film(11, "Example Film", collections=("One",))
+        self.plex.more = [{"ratingKey": "95", "title": "Four", "childCount": 1}]
+        with self.assertRaises(NotKnown):
+            self.gather()
+        self.plex.more, whole = [], self.plex.get
+        self.plex.get = lambda path: {"totalSize": 0} if "/2/collections?" in path else whole(path)
+        with self.assertRaises(NotKnown):
+            self.gather()
+
+    def test_two_collections_of_one_name(self):
+        """Plex gives both their titles under that name."""
+        for n in range(3):
+            self.film(10 + n, f"Film {n}", collections=("One",))
+        whole = self.plex.get
+
+        def get(path):
+            got = whole(path)
+            if "/2/collections?" in path:
+                got["Metadata"][0]["childCount"] = 2
+                got = {"totalSize": 2, "Metadata": [*got["Metadata"], {"ratingKey": "95", "title": "One", "childCount": 2}]}
+            return got
+        self.plex.get = get
+        self.assertEqual([t.collections for t in self.gather().titles.values()], [("One",)] * 3)
+
     def test_a_collection_only_the_title_names_is_not_known(self):
         self.film(11, "Example Film", collections=("One",))
         self.film(12, "Quiet Orbit", collections=("One", "Two"))
@@ -230,6 +301,8 @@ class WhatIsRead(Base):
 
         def get(path):
             got = whole(path)
+            if "/2/collections?" in path:
+                return {"totalSize": 1, "Metadata": got["Metadata"][:1]}
             return {"size": 1, "Directory": got["Directory"][:1]} if path.endswith("/2/collection") else got
         self.plex.get = get
         with self.assertRaises(NotKnown):

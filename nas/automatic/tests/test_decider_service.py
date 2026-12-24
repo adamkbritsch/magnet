@@ -763,7 +763,7 @@ class TheChooseJob(unittest.TestCase):
                 "Guid": [{"id": "imdb://tt11"}], "Media": [{"Part": [{"file": "/data/disk1/movies-automated/Example Film (2019)/Example Film.mkv", "size": 9}]}]}
         if path.endswith("/collection"):
             return {"size": 0}
-        films = [film] if "/sections/2/" in path or "/metadata/11" in path else []
+        films = [film] if "/sections/2/all" in path or "/metadata/11" in path else []
         return {"totalSize": len(films), "Metadata": films}
 
     def choose(self, **kw):
