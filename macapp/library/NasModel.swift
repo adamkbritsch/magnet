@@ -58,6 +58,8 @@ final class NasModel: ObservableObject {
     var settles: Duration = .milliseconds(900)
     /// How long until a page that couldn't be read is asked for again.
     var again: Duration = .seconds(20)
+    /// The AI's message that opened by itself, which it does once.
+    var shownMessage: Int?
 
     let service: () -> NasService?
     private var tag: String?

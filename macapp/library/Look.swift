@@ -346,18 +346,23 @@ struct StripTab: View {
 /// A dialog over the page: what it asks, and an X at the top right that Escape presses too.
 struct NasDialog<Content: View>: View {
     let label: String
+    /// A small line above it: who asks.
+    let over: String
     let width: CGFloat
     let onClose: () -> Void
     let content: Content
 
-    init(_ label: String, width: CGFloat = 460, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        (self.label, self.width, self.onClose, self.content) = (label, width, onClose, content())
+    init(_ label: String, over: String = "", width: CGFloat = 460, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        (self.label, self.over, self.width, self.onClose, self.content) = (label, over, width, onClose, content())
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 16) {
-                Text(label).font(.system(size: 18, weight: .bold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 7) {
+                    if !over.isEmpty { Text(over).font(.system(size: 12)).foregroundStyle(Ink.dim) }
+                    Text(label).font(.system(size: 18, weight: .bold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                }
                 Spacer(minLength: 0)
                 Button(action: onClose) {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 22, height: 22)
