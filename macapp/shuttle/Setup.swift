@@ -276,29 +276,13 @@ struct CopyRow: View {
 }
 
 
-/// The banner on the main view while setup is unfinished.
+/// The line over the page while setup is unfinished.
 struct SetupCard: View {
     let missing: String
     let open: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "wrench.and.screwdriver.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.orange)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Finish setting up Files")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(missing)
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            Button("Open Setup", action: open)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(Theme.orange.opacity(0.10))
-        .overlay(alignment: .bottom) { Divider().overlay(ShuttleTheme.hairline) }
+        NoticeLine(symbol: "wrench.and.screwdriver", text: missing, tint: Theme.orange, action: ("Open Setup", open))
     }
 }
 

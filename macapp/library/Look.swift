@@ -35,7 +35,7 @@ struct PlainPart: View {
 }
 
 /// Text that does something: blue, orange under the pointer.
-private struct PlainStyle: ButtonStyle {
+struct PlainStyle: ButtonStyle {
     var resting: Color = Theme.blue
     @State private var hovering = false
 

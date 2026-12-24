@@ -34,13 +34,21 @@ final class ShuttleStores: ObservableObject {
     /// tree to reach it through.
     private(set) static weak var current: ShuttleStores?
 
-    init() {
-        // Before anything reads its settings: the stores below read them in init.
+    /// Made for a stand-in relay that has been read already: nothing to set up, and no sign-in of this Mac's is read.
+    let standIn: Bool
+
+    convenience init() {
+        // Before anything reads its settings: the stores read them as they are made.
         ShuttleMigration.runOnce()
         TokenStore.seedFromEnvironmentIfEmpty()
         TokenStore.prime()
+        self.init(RelayStore(), standIn: false)
+    }
 
-        let s = RelayStore()
+    convenience init(testing store: RelayStore) { self.init(store, standIn: true) }
+
+    private init(_ s: RelayStore, standIn: Bool) {
+        self.standIn = standIn
         store = s
         seedbox = BrowseStore(backend: s.seedboxBackend, store: s)
         dest = BrowseStore(backend: s.nasBackend, store: s)
@@ -64,7 +72,7 @@ final class ShuttlePresence: ObservableObject {
     static let shared = ShuttlePresence()
     @Published var visible = false
     /// One of Automatic's pages, or a dialog of theirs, lies over the panes.
-    var covered = false
+    @Published var covered = false
 }
 
 /// Whether a Shuttle keyboard command may act right now.

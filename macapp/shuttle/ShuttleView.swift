@@ -108,6 +108,8 @@ struct ShuttleView: View {
     @State private var selectedTransfer: Int?
     /// A NAS item waiting on "Move into <category>?".
     @State private var recategorizing: PendingRecategory?
+    /// Drawn against a stand-in relay: see ShuttleStores.
+    private let standIn: Bool
 
     /// Cheap to call on every pass of Magnet's body: nothing is created here. The
     /// StateObject wrappers only ever keep the first value, and it is the same object
@@ -126,6 +128,8 @@ struct ShuttleView: View {
         _favorites = StateObject(wrappedValue: stores.favorites)
         _sourceFavorites = StateObject(wrappedValue: stores.sourceFavorites)
         _local = StateObject(wrappedValue: stores.local)
+        standIn = stores.standIn
+        _booted = State(initialValue: stores.standIn)
         self.inTitlebar = inTitlebar
         self.gutter = gutter
         self.paneAxis = paneAxis
@@ -420,16 +424,16 @@ struct ShuttleView: View {
         }
         // Pane toggles go through isCollapsed, never by rebuilding the hierarchy.
         .onReceive(NotificationCenter.default.publisher(for: .shuttleToggleSourceTree)) { _ in
-            splits.toggle("source.split", pane: 0)
+            splits.toggle(FilesLayout.keys[2], pane: FilesLayout.tree)
         }
         .onReceive(NotificationCenter.default.publisher(for: .shuttleToggleDestTree)) { _ in
-            splits.toggle("dest.split", pane: 0)
+            splits.toggle(FilesLayout.keys[3], pane: FilesLayout.tree)
         }
         .onReceive(NotificationCenter.default.publisher(for: .shuttleToggleQueue)) { _ in
-            splits.toggle("main.rows", pane: 1)
+            splits.toggle(FilesLayout.keys[0], pane: FilesLayout.queue)
         }
         .onReceive(NotificationCenter.default.publisher(for: .shuttleResetLayout)) { _ in
-            SplitTreeHandle.forgetLayout(keys: ShuttleTheme.splitKeys)
+            SplitTreeHandle.forgetLayout(keys: FilesLayout.keys)
             for k in ["shuttle.table.columns.source", "shuttle.table.columns.dest"] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
@@ -518,125 +522,63 @@ struct ShuttleView: View {
     /// The leaf SHAPE must stay constant between passes — hiding a pane goes through
     /// `isCollapsed`, never by omitting a SplitChild, or leaf updates stop silently.
     private var splitLayout: SplitNode {
-        .split(axis: .rows, key: "main.rows", children: [
-            SplitChild(SplitPaneSpec(min: ShuttleTheme.browseMin,
-                                     holdingPriority: ShuttleTheme.Hold.absorbs),
-                       .split(axis: .columns, key: "main.browse", children: [
-                        // Equal priorities give FileZilla's gravity 0.5: the two
-                        // panes share growth instead of one pinning to its minimum.
-                        SplitChild(SplitPaneSpec(min: ShuttleTheme.paneMinWidth,
-                                                 holdingPriority: ShuttleTheme.Hold.absorbs),
-                                   column(key: "source.split", search: sourceSearch, browse: seedbox,
-                                          tree: sourceTree, title: "SEEDBOX",
-                                          treeRoot: "/seedbox",
-                                          // Starts collapsed so the seedbox tree's
-                                          // cold listing cost is never paid unasked.
-                                          startsCollapsed: true) { EmptyView() }),
-                        SplitChild(SplitPaneSpec(min: ShuttleTheme.paneMinWidth,
-                                                 holdingPriority: ShuttleTheme.Hold.absorbs),
-                                   column(key: "dest.split", search: search, browse: dest,
-                                          tree: destTree, title: "DESTINATION",
-                                          treeRoot: dest.backend.root,
-                                          // NAS volumes are a small, near-static set.
-                                          startsCollapsed: false) {
-                                            SendBar(destinationBackend: dest.backend,
-                                                    store: store,
-                                                    sources: seedbox.selectedEntries,
-                                                    destination: dest.path,
-                                                    enabled: canSend,
-                                                    action: trySend,
-                                                    replacing: replacing,
-                                                    onCancelReplace: cancelReplace)
-                                          }),
-                       ])),
-            SplitChild(SplitPaneSpec(min: ShuttleTheme.queueMin,
-                                     canCollapse: true,
-                                     holdingPriority: ShuttleTheme.Hold.holdsFirmly,
-                                     seed: ShuttleTheme.queueSeed)) {
-                TransfersPane(store: store, local: local, tab: $tab, selected: $selectedTransfer)
-            },
-        ])
+        FilesLayout.page(left: side(seedbox, tree: sourceTree, search: sourceSearch, key: FilesLayout.keys[2]),
+                         right: side(dest, tree: destTree, search: search, key: FilesLayout.keys[3]),
+                         send: SendBar(destinationBackend: dest.backend,
+                                       store: store,
+                                       sources: seedbox.selectedEntries,
+                                       destination: dest.path,
+                                       enabled: canSend,
+                                       action: trySend,
+                                       replacing: replacing,
+                                       onCancelReplace: cancelReplace),
+                         queue: TransfersPane(store: store, local: local, tab: $tab, selected: $selectedTransfer))
     }
 
-    /// One side's tree/list split. The tree pane can collapse (that is how the View
-    /// menu hides it) but is NEVER omitted from the hierarchy: SplitTree pushes leaf
-    /// views positionally, so a changing leaf count would silently stop all updates.
-    private func column(key: String,
-                        search: SearchStore,
-                        browse: BrowseStore,
-                        tree: TreeStore,
-                        title: String,
-                        treeRoot: String,
-                        startsCollapsed: Bool,
-                        @ViewBuilder footer: @escaping () -> some View) -> SplitNode {
-        .split(axis: .rows, key: key, children: [
-            SplitChild(SplitPaneSpec(min: ShuttleTheme.treeMin,
-                                     canCollapse: true,
-                                     // 251 HOLDS: the list below absorbs growth while
-                                     // the tree keeps its height. Measured; the
-                                     // intuitive assignment is backwards.
-                                     holdingPriority: ShuttleTheme.Hold.holds,
-                                     startsCollapsed: startsCollapsed,
-                                     seed: ShuttleTheme.treeSeed)) {
-                treePane(tree: tree, browse: browse, root: treeRoot)
-            },
-            SplitChild(SplitPaneSpec(min: ShuttleTheme.listMin,
-                                     holdingPriority: ShuttleTheme.Hold.absorbs)) {
-                VStack(spacing: 0) {
-                    let favs = favoritesFor(browse)
-                    BrowsePane(browse: browse, title: title,
-                               onAddToQueue: { enqueue($0) },
-                               destinationName: destinationLabel,
-                               onRename: { beginRename($0, in: browse, tree: tree) },
-                               onDelete: { beginDelete($0, in: browse, tree: tree) },
-                               onNewFolder: { beginNewFolder(dest.path) },
-                               onQueueRenamed: { e, name in enqueue([e], as: name) },
-                               onBulkRename: { beginBulkRename($0, in: browse, tree: tree) },
-                               onReplace: { beginReplace($0) },
-                               replacingName: replacing?.name,
-                               onReplaceWith: { confirmReplace(with: $0) },
-                               onMoveToFolder: { beginMoveToFolder($0, in: browse, tree: tree) },
-                               onDownloadToMac: { downloadToMac($0, from: browse) },
-                               onSetCategory: { recategorize($0, into: $1, in: browse, tree: tree) },
-                               isFavorite: { favs.contains($0) },
-                               onToggleFavorite: { favs.toggle($0) },
-                               onFavoriteCurrentFolder: {
-                                   favs.contains(browse.path)
-                                       ? favs.remove(browse.path)
-                                       : favs.addPath(browse.path)
-                               },
-                               backends: backendChoices(for: browse),
-                               onSwitch: { switchPane(browse, tree: tree,
-                                                      search: search, to: $0) },
-                               favorites: favs,
-                               favoritesActive: favs.active,
-                               onPickFavorite: { pickFavorite($0, in: browse, tree: tree) },
-                               search: search,
-                               searchActive: search.active,
-                               onPickResult: { pickResult($0, in: browse, tree: tree) },
-                               reveal: revealPath,
-                               onDropPaths: { drop($0, onto: browse) })
-                    footer()
-                }
-            },
-        ])
-    }
-
-    private func treePane(tree: TreeStore, browse: BrowseStore, root: String) -> some View {
-        DirTreeView(tree: tree, browse: browse, root: root,
-                    onAddToQueue: { enqueue([$0]) },
-                    destinationName: destinationLabel,
-                    onRename: { beginRename($0, in: browse, tree: tree) },
-                    onDelete: { beginDelete([$0], in: browse, tree: tree) },
-                    onNewFolder: { beginNewFolder($0) },
-                    onDownloadToMac: { downloadToMac([$0], from: browse) })
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ShuttleTheme.listFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(ShuttleTheme.hairline, lineWidth: 1)
-            )
+    private func side(_ browse: BrowseStore, tree: TreeStore, search: SearchStore, key: String) -> SplitNode {
+        let favs = favoritesFor(browse), left = browse !== dest
+        return FilesLayout.side(
+            key,
+            head: PaneHead(browse: browse, search: search, favorites: favs, left: left,
+                           backends: backendChoices(for: browse), volumes: store.targets,
+                           treeShown: splits.collapsed[key]?[FilesLayout.tree] == false,
+                           onToggleTree: { splits.toggle(key, pane: FilesLayout.tree) },
+                           onSwitch: { switchPane(browse, tree: tree, search: search, to: $0) }),
+            tree: DirTreeView(tree: tree, browse: browse, root: browse.kind == .seedbox ? "/seedbox" : browse.backend.root, left: left,
+                              onAddToQueue: { enqueue([$0]) },
+                              destinationName: destinationLabel,
+                              onRename: { beginRename($0, in: browse, tree: tree) },
+                              onDelete: { beginDelete([$0], in: browse, tree: tree) },
+                              onNewFolder: { beginNewFolder($0) },
+                              onDownloadToMac: { downloadToMac([$0], from: browse) }),
+            list: BrowsePane(browse: browse, left: left,
+                             connected: true,
+                             onAddToQueue: { enqueue($0) },
+                             destinationName: destinationLabel,
+                             onRename: { beginRename($0, in: browse, tree: tree) },
+                             onDelete: { beginDelete($0, in: browse, tree: tree) },
+                             onNewFolder: { beginNewFolder(dest.path) },
+                             onQueueRenamed: { e, name in enqueue([e], as: name) },
+                             onBulkRename: { beginBulkRename($0, in: browse, tree: tree) },
+                             onReplace: { beginReplace($0) },
+                             replacingName: replacing?.name,
+                             onReplaceWith: { confirmReplace(with: $0) },
+                             onMoveToFolder: { beginMoveToFolder($0, in: browse, tree: tree) },
+                             onDownloadToMac: { downloadToMac($0, from: browse) },
+                             onSetCategory: { recategorize($0, into: $1, in: browse, tree: tree) },
+                             isFavorite: { favs.contains($0) },
+                             onToggleFavorite: { favs.toggle($0) },
+                             onFavoriteCurrentFolder: {
+                                 favs.contains(browse.path) ? favs.remove(browse.path) : favs.addPath(browse.path)
+                             },
+                             favorites: favs,
+                             favoritesActive: favs.active,
+                             onPickFavorite: { pickFavorite($0, in: browse, tree: tree) },
+                             search: search,
+                             searchActive: search.active,
+                             onPickResult: { pickResult($0, in: browse, tree: tree) },
+                             reveal: revealPath,
+                             onDropPaths: { drop($0, onto: browse) }))
     }
 
     /// A destination must be a real folder inside a drop target. `/queue` itself is
@@ -706,6 +648,7 @@ struct ShuttleView: View {
     /// Setup checks. A banner that needed its own probes would either be stale or
     /// be probing constantly.
     private var setupGap: String? {
+        guard !standIn else { return nil }
         // Judged from LOCAL facts, because "have you set this up?" and "is the NAS
         // reachable right now?" are different questions and only the first one this
         // banner is for. An address and a token are both present exactly when setup
@@ -753,10 +696,7 @@ struct ShuttleView: View {
     /// AND the pane body, so with both set the branch ORDER would silently decide
     /// which you got — the kind of bug that looks like the click did nothing.
     private func enterMode(_ pane: BrowseStore, favorites wantFavorites: Bool) {
-        let s = pane === dest ? search : sourceSearch
-        let f = favoritesFor(pane)
-        s.active = !wantFavorites
-        f.active = wantFavorites
+        (wantFavorites ? PaneLine.favorites : .search).show(search: pane === dest ? search : sourceSearch, favorites: favoritesFor(pane))
     }
 
     /// ⌘D on whichever pane is active.

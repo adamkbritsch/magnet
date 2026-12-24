@@ -738,6 +738,15 @@ final class BrowseStore: ObservableObject {
         await reload()
     }
 
+    /// Another volume, in the folder this side shows now if it has one there too, else at its top.
+    func goVolume(_ volume: String) async {
+        let from = path, inside = from.dropFirst(rootPath.count).split(separator: "/").dropFirst().joined(separator: "/")
+        var to = volume
+        if !inside.isEmpty, case .listing = await backend.browse(volume + "/" + inside, limit: 1) { to += "/" + inside }
+        guard path == from else { return }      // gone somewhere else meanwhile
+        await go(to: to)
+    }
+
     /// `revealing` selects one entry after the listing lands — how a search result
     /// is shown in its real folder. A defaulted parameter so every existing caller
     /// (path bar, recents menu, tree, delete recovery) is untouched.

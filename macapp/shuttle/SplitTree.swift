@@ -120,10 +120,9 @@ final class SLSplitView: NSSplitView {
         super.mouseDown(with: event)
     }
 
-    /// Optional. NSSplitView's own thin-divider colour is already adaptive
-    /// (`System thinSplitViewDividerColor`); this only swaps it for the same
-    /// `separatorColor` the app's own hairlines use, so every 1pt line matches.
-    override var dividerColor: NSColor { .separatorColor }
+    /// The colour of the app's own lines (`Theme.border`), so that all of them match.
+    override var dividerColor: NSColor { Self.line }
+    private static let line = Theme.dynamicNS(light: Theme.hsl(0, 0, 85), dark: Theme.hsl(0, 0, 33))
 
     override func layout() {
         super.layout()
@@ -151,6 +150,9 @@ final class SLSplitViewController: NSSplitViewController {
     var seeds: [CGFloat?] = []
     /// Cold-start collapse flags, in item order.
     var seedCollapsed: [Bool] = []
+    /// Told which parts are hidden, at first and after each change: a drag or a double-click hides one too.
+    var onCollapse: (([Bool]) -> Void)?
+    private var watching: [NSKeyValueObservation] = []
 
     init(axis: SplitAxis,
          storeKey: String,
@@ -191,6 +193,18 @@ final class SLSplitViewController: NSSplitViewController {
             name: NSSplitView.didResizeSubviewsNotification,
             object: splitView
         )
+        watching = splitViewItems.map { item in
+            item.observe(\.isCollapsed) { [weak self] _, _ in self?.tellCollapsed() }
+        }
+        tellCollapsed()
+    }
+
+    /// A turn later: SwiftUI may be in the middle of drawing.
+    private func tellCollapsed() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.onCollapse?(self.splitViewItems.map(\.isCollapsed))
+        }
     }
 
     // MARK: Fat divider
@@ -205,6 +219,10 @@ final class SLSplitViewController: NSSplitViewController {
                                effectiveRect: proposedEffectiveRect,
                                forDrawnRect: drawnRect,
                                ofDividerAt: dividerIndex)
+        // Everything above it has one height only: nothing to drag.
+        if splitViewItems.prefix(dividerIndex + 1).allSatisfy({ $0.minimumThickness > 0 && $0.minimumThickness == $0.maximumThickness }) {
+            return .zero
+        }
         if splitView.isVertical {
             r.origin.x -= hitSlop
             r.size.width += hitSlop * 2
@@ -559,6 +577,16 @@ enum SplitBuilder {
 /// button can collapse a pane. The tree is AppKit, so this is the bridge back.
 final class SplitTreeHandle: ObservableObject {
     fileprivate weak var root: NSViewController?
+    /// Which parts of each split are hidden, by its name.
+    @Published private(set) var collapsed: [String: [Bool]] = [:]
+
+    fileprivate func watch(_ vc: NSViewController) {
+        guard let split = vc as? SLSplitViewController else { return }
+        split.onCollapse = { [weak self, key = split.storeKey] now in
+            if self?.collapsed[key] != now { self?.collapsed[key] = now }
+        }
+        split.splitViewItems.forEach { watch($0.viewController) }
+    }
 
     func split(_ key: String) -> SLSplitViewController? {
         SplitTree.split(named: key, in: root)
@@ -569,9 +597,8 @@ final class SplitTreeHandle: ObservableObject {
         return s.splitViewItems[pane].isCollapsed
     }
 
-    func toggle(_ key: String, pane: Int) {
-        split(key)?.toggleCollapsed(at: pane)
-        objectWillChange.send()
+    func toggle(_ key: String, pane: Int, animated: Bool = true) {
+        split(key)?.toggleCollapsed(at: pane, animated: animated)
     }
 
     /// Forgets every stored divider position under these keys. Pair it with a
@@ -610,6 +637,7 @@ struct SplitTree: NSViewRepresentable {
         context.coordinator.controller = vc
         SplitBuilder.hostingViews(of: vc, into: &context.coordinator.hosts)
         handle?.root = vc
+        handle?.watch(vc)
         return container
     }
 

@@ -27,7 +27,6 @@ enum ShuttleTheme {
 
     // Divider geometry. These are SEEDS for a first launch, not frames — every
     // divider's real position is restored from UserDefaults after that.
-    static let queueSeed: CGFloat = 224
     static let queueMin: CGFloat = 90
     static let treeSeed: CGFloat = 150
     static let treeMin: CGFloat = 60
@@ -42,14 +41,12 @@ enum ShuttleTheme {
     /// priority grows. Measured, and the opposite of what reads naturally.
     ///   equal (250/250) -> gravity 0.5, panes share growth
     ///   tree 251 / list 250 -> the list absorbs, the tree holds its height
-    ///   browse 250 / queue 260 -> browse absorbs, the queue holds 224
+    ///   browse 250 / queue 260 -> browse absorbs, the queue keeps its height
     enum Hold {
         static let absorbs = NSLayoutConstraint.Priority(250)
         static let holds = NSLayoutConstraint.Priority(251)
         static let holdsFirmly = NSLayoutConstraint.Priority(260)
     }
-
-    static let splitKeys = ["main.rows", "main.browse", "source.split", "dest.split"]
 }
 
 /// Status colors, semantic rather than literal so both appearances read correctly.

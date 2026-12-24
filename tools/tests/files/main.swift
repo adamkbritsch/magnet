@@ -1,5 +1,4 @@
 import AppKit
-import Network
 import SwiftUI
 
 // Files (what was Shuttle) inside Magnet, and the window's qBittorrent look: the
@@ -1348,55 +1347,7 @@ MainActor.assumeIsolated { testFilesWords() }
 
 // MARK: - The relay gone and back
 
-/// A relay on this Mac that can stop answering, and that says "nothing changed" (304) as the real one does.
-final class FakeRelay {
-    private let listener = try! NWListener(using: .tcp, on: .any)
-    private let queue = DispatchQueue(label: "fake-relay")
-    var away = false
-    private(set) var answers: [String] = []
-    var port: UInt16 { listener.port?.rawValue ?? 0 }
-
-    init() {
-        listener.newConnectionHandler = { [weak self] c in c.start(queue: self!.queue); self?.read(c, Data()) }
-        listener.start(queue: queue)
-        let deadline = Date().addingTimeInterval(5)
-        while port == 0 && Date() < deadline { usleep(5000) }
-    }
-
-    private func read(_ c: NWConnection, _ soFar: Data) {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, _ in
-            guard let self else { return }
-            let got = soFar + (data ?? Data())
-            guard let ask = String(data: got, encoding: .utf8), ask.contains("\r\n\r\n") else {
-                return done ? c.cancel() : self.read(c, got)
-            }
-            if self.away { self.answers.append("away"); return c.cancel() }
-            let path = ask.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-            let known = ask.lowercased().contains("if-none-match: \"same\"")
-            var code = "200 OK", body = ""
-            switch path {
-            case "/healthz": body = #"{"ok": true, "api": 1, "jobs_active": 0}"#
-            case "/v1/jobs" where known: code = "304 Not Modified"
-            case "/v1/jobs": body = #"{"active": [], "recent": [], "rev": "same"}"#
-            case "/v1/targets":
-                body = #"{"targets": [{"name": "Media", "path": "/queue/Media", "free_bytes": 5, "is_test_target": false, "exists": true}]}"#
-            default: code = "404 Not Found"; body = "{}"
-            }
-            self.answers.append("\(path) \(code.prefix(3))")
-            let head = "HTTP/1.1 \(code)\r\nETag: \"same\"\r\nContent-Type: application/json\r\n"
-                + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
-            c.send(content: Data((head + body).utf8), completion: .contentProcessed { _ in c.cancel() })
-        }
-    }
-}
-
 MainActor.assumeIsolated {
-    func wait(_ work: @escaping @MainActor () async -> Void) {
-        var done = false
-        Task { @MainActor in await work(); done = true }
-        let deadline = Date().addingTimeInterval(20)
-        while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    }
     let relay = FakeRelay()
     let store = RelayStore(api: RelayAPI(base: "http://127.0.0.1:\(relay.port)", token: "t"))
     // With an address of its own the store would publish it for the other tools on this Mac.
@@ -1421,6 +1372,10 @@ MainActor.assumeIsolated {
     check("once it is back a poll is one question again", relay.answers.count == asked + 1,
           "\(relay.answers.suffix(relay.answers.count - asked))")
 }
+
+// MARK: - The look
+
+MainActor.assumeIsolated { testFilesLook() }
 
 print(failures == 0 ? "\nfiles: all passed" : "\nfiles: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

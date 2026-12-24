@@ -110,6 +110,7 @@ struct DirTreeView: View {
     @ObservedObject var browse: BrowseStore
     /// The path this tree is rooted at.
     let root: String
+    let left: Bool
     /// Source side only: queue this folder for transfer.
     var onAddToQueue: (Entry) -> Void = { _ in }
     /// The destination a queued folder would land in, for the menu wording.
@@ -120,13 +121,20 @@ struct DirTreeView: View {
     /// NAS side only: copy this folder straight to this Mac.
     var onDownloadToMac: ((Entry) -> Void)? = nil
 
+    @State private var hovered: String?
+
+    /// How far in a folder's row begins; those right under the top begin at the edge.
+    private static func indent(_ depth: Int) -> CGFloat { CGFloat(max(0, depth - 1)) * 17 }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                node(path: root, name: (root as NSString).lastPathComponent, depth: 0)
+                // The top itself has no row: the heading over this names it.
+                inside(root, depth: 0)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6).padding(FilesLayout.insets(left: left))
         }
+        .background(Theme.surface)
         .onAppear {
             if !tree.isLoaded(root) { tree.toggle(root) }
             else { tree.expanded.insert(root) }
@@ -152,31 +160,27 @@ struct DirTreeView: View {
         let mayExpand = kids == nil || !(kids?.isEmpty ?? true)
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            let here = browse.path == path
+            HStack(spacing: 6) {
                 if mayExpand {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: 10)
+                        .frame(width: 10, height: 21)
+                        .contentShape(Rectangle())
                         .onTapGesture { tree.toggle(path) }
                 } else {
                     Color.clear.frame(width: 10, height: 1)
                 }
-                Image(systemName: isOpen ? "folder.fill" : "folder")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(ShuttleTheme.folderGold)
-                Text(name.isEmpty ? "/" : name)
-                    .font(.system(size: 11.5,
-                                  weight: browse.path == path ? .semibold : .regular))
-                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                Text(name).font(.system(size: 12, weight: here ? .semibold : .regular)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
             }
-            .padding(.leading, CGFloat(depth) * 12 + 8)
-            .padding(.trailing, 6)
-            .frame(height: 19)
-            .background(browse.path == path ? ShuttleTheme.accentSoft : .clear)
+            .foregroundStyle(hovered == path ? Theme.orange : here ? Color.primary : Ink.dim)
+            .padding(.leading, Self.indent(depth))
+            .frame(height: 21)
             .contentShape(Rectangle())
+            .onHover { hovered = $0 ? path : hovered == path ? nil : hovered }
             // A single click navigates the file list, matching FileZilla's tree.
             .onTapGesture { Task { await browse.go(to: path) } }
             .contextMenu {
@@ -242,30 +246,26 @@ struct DirTreeView: View {
                 }
             }
 
-            if isOpen {
-                if tree.loading.contains(path) {
-                    // One honest row. No skeletons, no shimmer, no fake content.
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.small).scaleEffect(0.6)
-                        Text("Listing…").font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                    .padding(.leading, CGFloat(depth + 1) * 12 + 8)
-                    .frame(height: 19)
-                } else if let why = tree.failed[path] {
-                    HStack(spacing: 5) {
-                        Image(systemName: "exclamationmark.triangle").font(.system(size: 9))
-                        Text(why).font(.system(size: 11)).lineLimit(1)
-                    }
-                    .foregroundStyle(Theme.orange)
-                    .padding(.leading, CGFloat(depth + 1) * 12 + 8)
-                    .frame(height: 19)
-                } else if let kids {
-                    ForEach(kids) { child in
-                        node(path: child.path, name: child.name, depth: depth + 1)
-                    }
-                }
-            }
+            if isOpen { inside(path, depth: depth) }
         }
         .animation(.easeInOut(duration: 0.18), value: isOpen)
+    }
+
+    /// The folders in one, or that they are being read, or why they can't be.
+    @ViewBuilder private func inside(_ path: String, depth: Int) -> some View {
+        if tree.loading.contains(path) {
+            Text("Reading\u{2026}").foregroundStyle(Ink.faint).modifier(TreeNote(indent: Self.indent(depth + 1)))
+        } else if let why = tree.failed[path] {
+            Text(why).foregroundStyle(Theme.orange).help(why).modifier(TreeNote(indent: Self.indent(depth + 1)))
+        } else if let folders = tree.children[path] {
+            ForEach(folders) { node(path: $0.path, name: $0.name, depth: depth + 1) }
+        }
+    }
+}
+
+private struct TreeNote: ViewModifier {
+    let indent: CGFloat
+    func body(content: Content) -> some View {
+        content.font(.system(size: 12)).lineLimit(1).truncationMode(.tail).padding(.leading, indent + 16).frame(height: 21)
     }
 }

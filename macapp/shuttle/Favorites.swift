@@ -281,50 +281,6 @@ struct FavoritesPane: View {
 }
 
 
-/// The path bar in favorites mode. Replaces the row rather than sitting beside it,
-/// exactly as `SearchBar` does and for the same reason: at `ShuttleTheme.paneMinWidth`
-/// there is no room, and in this mode the path field, recents and filter all
-/// describe a folder you are not currently in.
-struct FavoritesBar: View {
-    /// The hidden Esc button below is window-wide; while Files is hidden behind the
-    /// browser it must not swallow an Esc meant for the page.
-    @ObservedObject private var presence = ShuttlePresence.shared
-    @ObservedObject var favorites: FavoritesStore
-    let onClose: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "star.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(ShuttleTheme.accent)
-            Text("FAVORITES")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .fixedSize()
-            Text(favorites.scopeLabel)
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-            Spacer()
-            Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 11))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tertiary)
-            .help("Close favorites (Esc)")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .onExitCommand(perform: onClose)
-        .background(
-            Button("", action: onClose)
-                .keyboardShortcut(.escape, modifiers: [])
-                .disabled(!presence.visible)
-                .opacity(0).frame(width: 0, height: 0)
-        )
-    }
-}
-
-
 /// Same geometry and voice as `ListStatusLine` and `SearchStatusLine`.
 struct FavoritesStatusLine: View {
     @ObservedObject var favorites: FavoritesStore
