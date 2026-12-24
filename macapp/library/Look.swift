@@ -391,6 +391,8 @@ struct NasDialog<Content: View>: View {
         // The shadow is the shape's: one on the whole dialog falls from its texts and buttons too.
         .background(RoundedRectangle(cornerRadius: 10).fill(Ink.dialog).shadow(color: .black.opacity(0.35), radius: 24, y: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        // While the keyboard is in a field, Escape doesn't reach the X.
+        .onExitCommand(perform: onClose)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }
