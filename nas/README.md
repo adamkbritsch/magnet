@@ -61,13 +61,23 @@ The same AI can say once a week which titles in the automated folders would be m
 
 `DECIDER_CHOOSE` says how far it may go, and the stage goes no further. On `paper` there is only the list, and no title
 leaves. With `ask` a title leaves when you say yes to it. With `auto` one on the list leaves by itself after a week, or after
-a day when something waits for its room, unless you say no; one that stays still needs your yes. What leaves goes to the
-Trash and is deleted for good 30 days later, so both need `TRASH=true`; without it they go as far as `paper`.
+a day when something waits for its room, unless you say no; one that stays still needs your yes. That week begins when the
+title is listed, or when you switch to `auto` if that is later. What leaves goes to the Trash and is deleted for good 30 days
+later, so both need `TRASH=true`; without it they go as far as `paper`.
+
+The move waits while somebody watches, for hours if need be. Until it begins, your no, Keep or taking your yes back still
+stops it. So does a play, a tag, or a change of its files, and for one that leaves by itself also a stage lower than `auto`.
+Your own Move to Trash stops with `POST /v1/trash` and `{"do": "stop", "folder": ...}`. Once the move has begun, use Put
+Back.
+
+The week and the 30 days count only while the service runs with the right time: after a pause of more than an hour every date
+moves on by as long. Put Back keeps a title for the same time as a no, 8 weeks, and so does stopping your own Move to Trash.
 
 On Sunday at 04:30 (`OWNER_TZ`) it is asked about the volumes that are over their goal, and `GET /v1/decider/week` has the
 list with every title's files. Titles you are watching or keep, and those without a working link, never stand on
 it. A volume over 95% is asked about on any night. `POST /v1/decider/choose` asks now, and `POST /v1/decider/room` with
-`path` asks for one volume. What is in the Trash counts as gone here, though it fills the disk until it is deleted.
+`path` asks for one volume. What is in the Trash counts as gone here, though it fills the disk until it is deleted; a title
+there that waits for you doesn't.
 
 With `DECIDER_MESSAGE=on` the AI may write to you, once a week at most: on Sunday after 04:05, and only when what it put in
 front and what you watched don't fit together. `GET /v1/decider/message` has the message, and `POST` takes `{"do": "answer", "id": 1, "answer": "Keep
