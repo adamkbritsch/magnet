@@ -1,6 +1,8 @@
 """Keep and Stop Keeping: the tag at once, the move when it can be (made-up titles, a made-up mover)."""
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from automatic.decider.clock import OwnerClock
 from automatic.decider.keeping import DAY, Keeping
@@ -14,19 +16,26 @@ class Mover:
     """The library move's own door: it takes a folder, refuses some, and its jobs go on when the test says so."""
 
     def __init__(self):
-        self.jobs, self.no, self.busy_with = [], {}, ""
+        self.jobs, self.no, self.busy_with, self.trash = [], {}, "", ""
 
     def enqueue(self, path, by="", to="library"):
         no = self.no.get(path)
+        for job in self.jobs:
+            if (job["src"], job["to"]) == (path, to) and job["state"] in ("queued", "running"):
+                job["also"] = job.get("also", ()) + (by,)
+                return {"id": job["id"]}
         self.jobs.append({"id": len(self.jobs) + 1, "state": "refused" if no else "queued", "src": path, "to": to, "by": by, "note": None, "error": no})
         return {"id": len(self.jobs)}
 
     def view(self, jid):
         return next((j for j in self.jobs if j["id"] == jid), None)
 
-    def busy(self, paths):
+    def busy(self, paths, but=None):
         return self.busy_with or next(("a library move of it is not finished" for j in self.jobs if j["state"] in ("queued", "running")
-                                       and {self.other(j["src"]), j["src"]} & set(paths)), "")
+                                       and j["id"] != but and {self.other(j["src"]), j["src"]} & set(paths)), "")
+
+    def trashed(self, paths):
+        return self.trash
 
     @staticmethod
     def other(folder):
@@ -36,9 +45,9 @@ class Mover:
         job = max((j for j in self.jobs if what in (j["id"], j["src"], self.other(j["src"]))), key=lambda j: (j["state"] != "refused", j["id"]), default=None)
         return job and {**job, "dest": self.other(job["src"]), "at": job.get("at", self.other(job["src"]) if job["state"] == "moved" else job["src"])}
 
-    def drop(self, jid):
+    def drop(self, jid, by=None):
         job = self.view(jid)
-        if job["state"] != "queued":
+        if job["state"] != "queued" or by is not None and not {job["by"], *job.get("also", ())} <= set(by):
             return False
         job.update(state="refused", error="it was taken back")
         return True
@@ -69,6 +78,9 @@ class Lever(Base):
     def visiting(self):
         """The one tag it has: moved here by himself, for thirty days."""
         return {("plex://Quiet Bay", MOVED, self.until(), "viewer")}
+
+    def visiting_since(self, days):
+        return {("plex://Quiet Bay", MOVED, self.until(30 - days), "viewer")}
 
     def ways(self):
         """Every move asked for: where to, and how it stands."""
@@ -137,6 +149,21 @@ class KeepIt(Lever):
         self.keeping = self.keeper()
         self.keeping.tick()
         self.assertEqual((self.keeping.view(), self.mover.jobs), ({"waiting": []}, []))
+
+    def test_a_minute_that_brings_nothing_new_writes_nothing(self):
+        self.keep()
+        self.keeping.tick()
+        with mock.patch.object(self.store, "update", side_effect=AssertionError):
+            self.keeping.tick()
+        self.assertEqual(self.said, [])
+
+    def test_plex_is_asked_once_for_all_of_it(self):
+        """Its answer takes a second for each show while somebody watches."""
+        with mock.patch.object(self.keeping, "fresh", side_effect=self.fresh) as asked:
+            self.keep()
+            self.keeping.tick()
+            self.stop()
+        self.assertEqual((asked.call_count, self.ways()), (1, [("library", "refused")]))
 
     def test_twice_is_one_move(self):
         self.keep()
@@ -212,6 +239,27 @@ class StopKeeping(Lever):
         self.mover.jobs, self.mover.busy_with = [], "a library move of it is not finished"      # a rename, or the Trash
         with self.assertRaisesRegex(Conflict, "a library move of it is not finished"):
             self.stop()
+
+    def test_a_refusal_leaves_the_way_home_as_it_was(self):
+        """Something else has a hand in its folder too, such as a new name for its files: he is asked to wait, and what he asked for before goes on."""
+        self.keep()
+        self.mover.busy_with = "a library move of it is not finished"
+        rows = self.store.get("decider.keep")
+        with self.assertRaisesRegex(Conflict, "a library move of it is not finished"):
+            self.stop()
+        self.assertEqual((self.held(), self.ways(), self.store.get("decider.keep")), ({("plex://Quiet Bay", KEEPING, "", "viewer")}, [("library", "queued")], rows))
+
+    def test_a_visit_that_is_over_is_followed_no_longer(self):
+        """Its folder was moved by hand, or is gone: the mover can't say where it is."""
+        self.change("Quiet Bay", pool=False)
+        self.stop()
+        self.mover.jobs[0].update(state="refused", at="", error="there is no such folder")
+        self.now += 30 * DAY
+        self.keeping.tick()
+        self.assertEqual((self.held(), len(self.store.get("decider.keep"))), (self.visiting_since(30), 1), "its last day")
+        self.now += DAY
+        self.keeping.tick()
+        self.assertEqual(self.store.get("decider.keep"), {})
 
     def test_his_no_ends_with_it_and_what_he_watches_does_not(self):
         self.store.tag_put("plex://Quiet Bay", NO, "2027-01-01", "", "viewer")
@@ -416,9 +464,9 @@ class Undo(Ways):
         self.stop()
         real = self.mover.drop
 
-        def late(jid):
+        def late(jid, **kw):
             self.mover.jobs[0]["state"] = "running"
-            return real(jid)
+            return real(jid, **kw)
         self.mover.drop = late
         self.assertIn("ends first", self.keep()["waits"])
         self.assertEqual(self.held(), self.kept)
@@ -508,6 +556,67 @@ class Undo(Ways):
             self.stop()
         self.assertEqual((self.held(), self.ways()), (set(), [("library", "queued")]))
 
+    def test_a_move_somebody_else_asked_for_too_runs_and_the_way_back_follows(self):
+        """Taken back, it would be "refused" for the one who still waits for it."""
+        for restart, first in ((False, "viewer"), (True, "viewer"), (True, "visionary")):
+            with self.subTest(restart=restart, first=first):
+                self.setUp()
+                if first == "visionary":
+                    self.mover.enqueue(self.auto, by=first)
+                self.keep()
+                self.assertEqual(self.mover.enqueue(self.auto, by="visionary"), {"id": 1})
+                says = "a move to your own folder ends first; then it goes back to the automated folder"
+                self.assertEqual(self.stop(), {"folder": self.auto, "title": "Quiet Bay", "kept": False, "waits": says})
+                self.assertEqual((self.held(), self.ways()), (self.visiting(), [("library", "queued")]))
+                self.assertEqual(self.stop()["waits"], says, "pressed twice")
+                if restart:
+                    self.keeping = self.keeper()
+                self.mover.jobs[0]["state"] = "running"
+                self.keeping.tick()
+                self.assertEqual(self.stop()["waits"], says, "and once more when it has begun")
+                self.moved()
+                self.keeping.tick()
+                self.assertEqual((self.held(), self.ways(), self.mover.jobs[1]["src"]), (self.visiting(), [("library", "moved"), ("automated", "queued")], self.own))
+                self.moved()
+                self.keeping.tick()
+                self.assertEqual((self.held(), self.codes(), self.store.get("decider.keep"), len(self.mover.jobs)), (self.visiting(), ["moved"], {}, 2))
+
+    def test_when_that_move_or_the_way_back_comes_to_nothing(self):
+        for first, no, left in (("refused", "", self.auto), ("failed", "", self.auto), ("moved", "it is an upscale", self.own)):
+            with self.subTest(first):
+                self.setUp()
+                self.keep()
+                self.mover.enqueue(self.auto, by="visionary")
+                self.stop()
+                self.mover.no = {self.own: no} if no else {}
+                self.moved(first, error="no")
+                self.keeping.tick()
+                self.assertEqual((self.mover.of(1)["at"], self.held(), self.store.get("decider.keep")), (left, set() if no else self.visiting(), {}))
+
+    def test_keep_again_while_a_move_two_asked_for_goes_on(self):
+        self.keep()
+        self.mover.enqueue(self.auto, by="visionary")
+        self.stop()
+        self.assertEqual((self.keep()["waits"], self.held(), self.ways()), ("its move to your own folder is queued", self.kept, [("library", "queued")]))
+        self.moved()
+        self.keeping.tick()
+        self.assertEqual((self.held(), self.store.get("decider.keep"), len(self.mover.jobs)), (set(), {}, 1))
+        self.setUp()
+        self.in_his_own()
+        self.stop()
+        self.mover.enqueue(self.own, by="another", to="automated")
+        self.assertIn("ends first; then it comes back", self.keep()["waits"], "and so for the other way")
+        self.moved()
+        self.keeping.tick()
+        self.assertEqual((self.held(), self.ways()), (self.kept, [("automated", "moved"), ("library", "queued")]))
+
+    def test_keep_before_the_next_minute_has_seen_that_it_never_went(self):
+        """He moved nothing, so neither tag stays."""
+        self.in_his_own()
+        self.stop()
+        self.moved("rolled_back", error="no")
+        self.assertEqual((self.keep()["waits"], self.held(), self.store.get("decider.keep"), self.ways()), ("", set(), {}, [("automated", "rolled_back")]))
+
     def test_keep_after_his_yes_to_the_ais_question(self):
         """The week's own move, which nobody else follows once he keeps the title."""
         self.in_his_own()
@@ -540,6 +649,15 @@ class Undo(Ways):
     def test_a_move_of_long_ago_says_nothing_about_a_keep_of_now(self):
         """It went to his own folder once, and came back by another way than the mover."""
         self.mover.jobs.append({"id": 1, "state": "moved", "src": self.auto, "to": "library", "by": "viewer", "note": None, "error": None, "at": self.auto})
+        self.keeping = self.keeper(mover=False)
+        self.keep()
+        self.keeping = self.keeper()
+        self.keeping.tick()
+        self.assertEqual((self.held(), self.ways()), (self.kept, [("library", "moved"), ("library", "queued")]))
+
+    def test_nor_does_one_whose_folder_cannot_be_seen_now(self):
+        """It would count as home, and end the tag of a title that lies in Visiting."""
+        self.mover.jobs.append({"id": 1, "state": "moved", "src": self.auto, "to": "library", "by": "viewer", "note": None, "error": None, "at": ""})
         self.keeping = self.keeper(mover=False)
         self.keep()
         self.keeping = self.keeper()
@@ -595,6 +713,57 @@ class Asked(Lever):
         self.titles = None
         with self.assertRaisesRegex(Conflict, "Plex gave no answer"):
             self.keeping.act(body)
+
+    def test_when_nothing_is_known_later_on(self):
+        """Pressed again a day after its move was refused, when Plex is asked where it lies now."""
+        self.mover.no[self.folder] = "there is a folder of that name already"
+        self.keep()
+        self.titles, self.now = None, self.now + DAY
+        with self.assertRaisesRegex(Conflict, "Plex gave no answer"):
+            self.keep_folder()
+        self.assertEqual((self.held(), len(self.keeping.view()["waiting"])), ({("plex://Quiet Bay", KEEPING, "", "viewer")}, 1))
+        self.titles, self.mover.no = {t.guid: t for t in [film("Quiet Bay")]}, {}
+        self.keeping.tick()
+        self.assertEqual(self.ways(), [("library", "refused"), ("library", "queued")])
+
+    def keep_folder(self, keep=True):
+        return self.keeping.act({"folder": self.folder, "keep": keep})
+
+    def test_one_plex_does_not_list_while_a_move_has_a_hand_in_its_folder(self):
+        del self.titles["plex://Quiet Bay"]
+        for keep in (True, False):
+            self.mover.busy_with = "a library move of it is not finished"
+            with self.assertRaisesRegex(Conflict, "a library move of it is not finished"):
+                self.keep_folder(keep)
+            self.mover.busy_with = ""
+            with self.assertRaisesRegex(ValueError, "no title of this library has that folder"):
+                self.keep_folder(keep)
+
+    def meanwhile(self, first, then):
+        """What another thread asks for while the mover hears of the first: it has to wait for its end."""
+        real, other = self.mover.enqueue, threading.Thread(target=then)
+
+        def slow(*a, **kw):
+            if not other.ident:
+                other.start()
+                other.join(.3)
+                waited.append(other.is_alive())
+            return real(*a, **kw)
+        self.mover.enqueue, waited = slow, []
+        first()
+        other.join(10)
+        self.assertEqual((waited, other.is_alive()), ([True], False))
+
+    def test_two_that_are_pressed_at_once(self):
+        self.meanwhile(self.keep, self.stop)
+        self.assertEqual((self.held(), self.ways(), self.store.get("decider.keep")), (self.visiting(), [("library", "refused")], {}))
+
+    def test_one_that_is_pressed_during_the_minutes_look(self):
+        self.keeping = self.keeper(mover=False)
+        self.keep()
+        self.keeping = self.keeper()                        # its move is asked for now
+        self.meanwhile(self.keeping.tick, self.stop)
+        self.assertEqual((self.held(), self.ways(), self.store.get("decider.keep")), (self.visiting(), [("library", "refused")], {}))
 
     def test_one_that_fails_does_not_stop_the_others(self):
         self.keep()
