@@ -37,10 +37,10 @@ def _going(job):
 
 
 class Keeping:
-    def __init__(self, store, clock, fresh, week, mover, log):
+    def __init__(self, store, clock, fresh, week, mover, log, trash=None):
         """clock: the owner's. fresh() -> (Facts, Around), or NotKnown. week() -> the week.Week, or None. mover: the LibraryMove, or None
-        when it is off."""
-        self.store, self.clock, self.fresh, self.week, self.mover, self.log = store, clock, fresh, week, mover, log
+        when it is off. trash: the Trash, or None."""
+        self.store, self.clock, self.fresh, self.week, self.mover, self.log, self.trash = store, clock, fresh, week, mover, log, trash
         self._lock = threading.RLock()
 
     def act(self, body):
@@ -54,8 +54,12 @@ class Keeping:
             job = self._of_it(folder)
             at, own = (job["at"], _own(job)) if job and job["at"] else lies
             going = _going(job)
-            if body["keep"] and self.mover and (said := self.mover.trashed([folder, at], [going["src"], going["dest"]] if going else [])):
-                raise Conflict(said)
+            if body["keep"] and self.mover:
+                ends = [going["src"], going["dest"]] if going else []
+                if self.mover.trashed([folder, at], ends):
+                    self._call_off(guid, at)
+                if said := self.mover.trashed([folder, at], ends):
+                    raise Conflict(said)
             try:
                 waits = (self._keep if body["keep"] else self._stop)(guid, title, at, own, going)
             except NotKnown as e:
@@ -137,6 +141,13 @@ class Keeping:
         if not going and (said := self._leave(guid, row, at)):
             raise Conflict(said)
         return self._look(guid, self._rows()[guid])
+
+    def _call_off(self, guid, folder):
+        """Keep on a title that only waits for the Trash takes that yes back, the owner's own or the week's. One that has begun goes on."""
+        if self.trash and any(i["from"] == folder and self.trash.waits(i) for i in self.trash.items()):
+            if week := self.week():
+                week.kept(guid)                             # a line of the list takes its yes back itself
+            self.trash.call_off(folder)
 
     def _follows(self, guid, going):
         """Whether the way back can follow his own way home, which somebody else asked for too: while it waits, or when he said so before."""

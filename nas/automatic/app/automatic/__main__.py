@@ -309,12 +309,12 @@ def make_fresh(decider, nfo, plex, sessions, tags):
                         lambda folder: changed(_listing(nfo.paths.to_disk(folder) or "")), coming_days())
 
 
-def make_keeping(decider, fresh, mover):
-    """Keep and Stop Keeping, or None. mover: the LibraryMove, or None when it is off."""
+def make_keeping(decider, fresh, mover, trash=None):
+    """Keep and Stop Keeping, or None. mover: the LibraryMove, or None when it is off. trash: trash.Trash, or None."""
     if not fresh:
         return None
     from .decider.keeping import Keeping
-    return Keeping(decider.store, decider.clock, fresh, lambda: decider.week, mover, log)
+    return Keeping(decider.store, decider.clock, fresh, lambda: decider.week, mover, log, trash)
 
 
 def make_choose(decider, nfo, fresh, trash=None):
@@ -490,7 +490,7 @@ def main():
                         details=lambda key: item.get(f"/library/metadata/{key}?includeGuids=1")["Metadata"][0])
         threading.Thread(target=plays.run, name="plays", daemon=True).start()
         fresh = make_fresh(api.decider, nfo, item, plex_sessions(*px), api.tags)
-        api.decider.keeping = make_keeping(api.decider, fresh, api.library_move)
+        api.decider.keeping = make_keeping(api.decider, fresh, api.library_move, api.trash)
         if api.decider.keeping:
             threading.Thread(target=api.decider.keeping.run, name="keeping", daemon=True).start()
         start_choose(api.decider, nfo, fresh, api.trash)
