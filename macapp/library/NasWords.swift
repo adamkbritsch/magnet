@@ -83,8 +83,9 @@ enum NasWords {
             }
         }
         if t.stays { return Mark(text: t.moved ? "Moving to Visiting" : "Stays") }
-        if let keep = t.keep {
-            guard let until = keep.until, !until.isEmpty else { return Mark(text: "Stays") }
+        // Until when something stays only means something while it can leave after that.
+        if let keep = t.keep, !stage.isEmpty || !t.moved {
+            guard !stage.isEmpty, let until = keep.until, !until.isEmpty else { return Mark(text: "Stays") }
             return Mark(text: (t.moved ? "Here until " : "Stays until ") + day(until, now: now, calendar: calendar))
         }
         return Mark(text: t.since.map { "Since " + day(at: $0, now: now, calendar: calendar) } ?? "Visiting")

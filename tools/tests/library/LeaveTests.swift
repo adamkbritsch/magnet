@@ -30,9 +30,16 @@ import Foundation
         return Set(all.filter(\.1).map(\.0))
     }
 
-    /// What the pages say about leaving, but for the promise that nothing does without a yes.
+    // One that was moved to Visiting, one on its way there, and one that is still being watched: each has its day.
+    let since = epoch("2026-12-12"), until = "2027-01-23"
+    let moved = Made.title("Sample Night", stays: false, keep: NasKeep(why: "moved", until: until), since: since)
+    let onItsWay = Made.title("Placeholder", keep: NasKeep(why: "moved", until: until)), watched = Made.title("Example Show", film: false, stays: false, keep: NasKeep(why: "watching", until: until), since: since)
+    func under(_ t: NasTitle) -> String { NasWords.mark(t, line: nil, stage: model.stage, now: testNow, calendar: testCalendar).text }
+    func row(_ t: NasTitle) -> Fact { model.facts(for: NasPage(title: t, format: nil, seasons: [], move: NasWay(to: "", why: "")), followed: false, now: testNow, calendar: testCalendar)[0] }
+
+    /// What the pages say about leaving, and until when, but for the promise that nothing does without a yes.
     func says() -> [String] {
-        let t = [film, other, kept], tabs = LibraryTab.allCases
+        let t = [film, other, kept, moved, onItsWay, watched], tabs = LibraryTab.allCases
         let marks = t.flatMap { t in [LibraryTab.all, .staying, .visiting].map { NasWords.under(t, tab: $0, line: model.line(of: t), stage: model.stage, now: testNow, calendar: testCalendar).text } }
         let rows = model.weekLines(film: true).compactMap {
             NasWords.rowState($0, of: model.title(in: $0.folder), stage: model.stage, heading: "Leaving", now: testNow, calendar: testCalendar)?.text
@@ -42,18 +49,22 @@ import Foundation
         }
         let texts = tabs.flatMap { [NasWords.library($0, canLeave: model.canLeave) ?? "", NasWords.libraryEmpty($0, find: "", canLeave: model.canLeave)] }
         return (marks + rows + facts + texts + [NasWords.chooseText(leave: false, canLeave: model.canLeave)]).filter {
-            $0.range(of: "leav|when you say yes", options: [.regularExpression, .caseInsensitive]) != nil && !$0.hasPrefix("They never leave without your yes.")
+            $0.range(of: "leav|when you say yes|until", options: [.regularExpression, .caseInsensitive]) != nil && !$0.hasPrefix("They never leave without your yes.")
         }
     }
 
     await model.refresh([.titles, .week, .room, .trash, .decider])
-    check("the pages say what leaves, and when", Set(says()).isSuperset(of: ["Can it leave?", "Leaves", "Ready to leave", "It can leave when Magnet needs the room"]), "\(Set(says()))")
+    check("the pages say what leaves, and when", Set(says()).isSuperset(of: ["Can it leave?", "Leaves", "Ready to leave", "It can leave when Magnet needs the room", "Here until January 23", "Stays until January 23",
+                                                                                                "Until January 23 or longer", "It stays there until January 23 or longer"]), "\(Set(says()))")
     check("with the Trash there are nine signs that a title can leave", ways().count == 9, ways().sorted().joined(separator: ", "))
     fake.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder it is in", items: [])
     await model.refresh([.trash])
     check("switch the Trash off, and all of them are gone", ways().isEmpty, ways().sorted().joined(separator: ", "))
     check("nor does any page say that something leaves", says().isEmpty, "\(Set(says()))")
     check("a title of the list visits as any other does", NasWords.mark(film, line: model.line(of: film), stage: model.stage, now: testNow, calendar: testCalendar).text == "Visiting")
+    check("a day that would only matter for leaving isn't named", [moved, onItsWay, watched].map(under) == ["Since December 12", "Moving to Visiting", "Stays"], "\([moved, onItsWay, watched].map(under))")
+    check("nor on the title's page", [moved, onItsWay, watched].map(row) == [Fact("Visiting", "Since December 12", "You moved it here yourself", levers: [.keep]),
+          Fact("Visiting", "On its way there", "", levers: [.keep]), Fact("Stays", "For now", "You\u{2019}re still watching it", levers: [.keep])], "\([moved, onItsWay, watched].map(row))")
     check("in Staying a title still moves to Visiting", NasWords.library(.staying, canLeave: false) == "They never leave without your yes. Drag one onto Visiting to move it there.")
     allTexts += LibraryTab.allCases.flatMap { [NasWords.library($0, canLeave: false) ?? "", NasWords.libraryEmpty($0, find: "", canLeave: false)] } + [NasWords.chooseText(leave: false, canLeave: false)]
     fake.forgetCalls()

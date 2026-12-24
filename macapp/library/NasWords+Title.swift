@@ -71,7 +71,9 @@ extension NasWords {
 
     private static func stays(_ p: NasPage, stage: String, now: Date, calendar: Calendar) -> Fact {
         let t = p.title, nothing = "Nothing automatic takes it out"
-        let until = t.keep?.until.flatMap { $0.isEmpty ? nil : day($0, now: now, calendar: calendar) }
+        let ends = t.keep?.until?.isEmpty == false, since = t.since.map { "Since " + day(at: $0, now: now, calendar: calendar) } ?? "For now"
+        // Until when something stays only means something while it can leave after that.
+        let until = ends && !stage.isEmpty ? t.keep?.until.map { day($0, now: now, calendar: calendar) } : nil
         if t.made { return Fact("Stays", "For good", "You made this one, so it always stays") }
         if t.stays {
             // The mover says no to any other move while this one waits. Keep takes this one back.
@@ -79,15 +81,15 @@ extension NasWords {
             guard let move = p.move, move.why.isEmpty else { return Fact("Stays", "For good", sentences(nothing, cant(p, "Visiting"))) }
             return Fact("Stays", "For good", nothing, levers: [.stopKeeping])
         }
-        if !t.moved, t.keep != nil, until == nil { return Fact("Stays", "For good", nothing, levers: [.stopKeeping]) }
+        if !t.moved, t.keep != nil, !ends { return Fact("Stays", "For good", nothing, levers: [.stopKeeping]) }
         let cant = cant(p, "Staying"), keep: [Lever] = cant.isEmpty ? [.keep] : []
         if t.moved {
-            return Fact("Visiting", until.map { "Until \($0) or longer" } ?? "For a month or longer", sentences("You moved it here yourself", cant), levers: keep)
+            return Fact("Visiting", stage.isEmpty ? since : until.map { "Until \($0) or longer" } ?? "For a month or longer", sentences("You moved it here yourself", cant), levers: keep)
         }
-        if let until {
-            return Fact("Stays", "Until \(until)", sentences(t.keep?.why == "watching" ? "You\u{2019}re still watching it" : "", cant), levers: keep)
+        if ends {
+            return Fact("Stays", until.map { "Until \($0)" } ?? "For now", sentences(t.keep?.why == "watching" ? "You\u{2019}re still watching it" : "", cant), levers: keep)
         }
-        return Fact("Visiting", t.since.map { "Since " + day(at: $0, now: now, calendar: calendar) } ?? "For now",
+        return Fact("Visiting", since,
                     sentences(stage.isEmpty ? "" : stage == "auto" ? "It can leave when Magnet needs the room" : "It only leaves when you say yes", cant), levers: keep)
     }
 
