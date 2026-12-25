@@ -10,6 +10,7 @@ struct DeparturesView: View {
                 NasPageFrame {
                     half(film: true).padding(.bottom, 44)
                     half(film: false)
+                    moved.padding(.top, 28)
                 }
                 zone
             }
@@ -26,7 +27,6 @@ struct DeparturesView: View {
                     leaving(film: film)
                 }
                 if !film { PlainPart().frame(height: 200) }
-                moved(film: film)
             }
         }
     }
@@ -80,15 +80,37 @@ struct DeparturesView: View {
 
     // MARK: Moved to Visiting
 
-    private func moved(film: Bool) -> some View {
-        let titles = (model.titles ?? []).filter { $0.film == film && $0.moved }
-        return part("Moved to Visiting", film: film, leave: false) {
-            if titles.isEmpty { nothing(NasWords.nothingMoved(film: film)) } else {
+    /// One part for films and shows together, at the end of the page.
+    private var moved: some View {
+        let titles = (model.titles ?? []).filter { $0.moved }
+        return VStack(alignment: .leading, spacing: 0) {
+            Rule().padding(.bottom, 9)
+            if model.choices(film: true, leave: false).isEmpty && model.choices(film: false, leave: false).isEmpty {
+                PageHeading(title: "Moved to Visiting", size: 13)
+            } else {
+                // With the buttons that add to it: beside its title, or under it in a narrow window.
+                ViewThatFits(in: .horizontal) {
+                    PageHeading(title: "Moved to Visiting", size: 13) { addButtons }
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHeading(title: "Moved to Visiting", size: 13).padding(.bottom, -10)
+                        addButtons.padding(.bottom, 14)
+                    }
+                }
+            }
+            if titles.isEmpty { nothing(NasWords.nothingMoved) } else {
                 shelf(titles) { t in
                     tile(t) { said(NasWords.mark(t, line: model.line(of: t), stage: model.stage), resting: Ink.dim) } action: {
                         PlainAction("Move to Staying", busy: model.busy.contains(t.id)) { Task { await model.keep(t) } }
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private var addButtons: some View {
+        ForEach([true, false], id: \.self) { film in
+            if !model.choices(film: film, leave: false).isEmpty {
+                PlainAction(NasWords.chooseAction(film: film, leave: false)) { model.asking = .choose(film: film, leave: false) }
             }
         }
     }

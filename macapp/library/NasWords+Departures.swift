@@ -10,7 +10,7 @@ extension NasWords {
 
     static func nothingNew(film: Bool) -> String { "\(them(film)) show up here for a week once they\u{2019}re in Plex." }
 
-    static func nothingMoved(film: Bool) -> String { "\(them(film)) you move to Visiting show up here for a month." }
+    static var nothingMoved: String { "Titles you move to Visiting show up here for a month." }
 
     static func nothingLeaves(film: Bool, choosing: Bool, canLeave: Bool = true) -> String {
         choosing ? "Nothing leaves right now." + (canLeave ? " \(them(film)) Magnet wants to offload show up here first." : "")

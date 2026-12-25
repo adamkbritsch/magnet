@@ -55,7 +55,7 @@ import Foundation
     allTexts += ["You put it here", "Movies", "TV Shows", "Moved to Visiting", "Move to Staying", "Ask me before offloading", "Make Room\u{2026}", "Find a title", "Cancel", "Offload"]
 
     // The other texts.
-    check("empty lists say what belongs there", NasWords.nothingMoved(film: true) == "Movies you move to Visiting show up here for a month."
+    check("empty lists say what belongs there", NasWords.nothingMoved == "Titles you move to Visiting show up here for a month."
           && NasWords.nothingLeaves(film: false, choosing: true) == "Nothing leaves right now. Shows Magnet wants to offload show up here first."
           && NasWords.nothingLeaves(film: true, choosing: false) == "Magnet won\u{2019}t offload anything by itself. Movies you choose to offload show up here.")
     check("without the Trash there is nothing to choose either", NasWords.nothingLeaves(film: true, choosing: false, canLeave: false) == "Magnet won\u{2019}t offload anything by itself."
@@ -63,8 +63,9 @@ import Foundation
     check("while nobody is asked, the chooser says when it leaves", NasWords.chooseText(leave: true, asked: false)
           == "What you choose leaves by itself after a day. Until then you can take it off the list." && NasWords.chooseText(leave: false, asked: false) == NasWords.chooseText(leave: false))
     allTexts += [NasWords.chooseText(leave: true, asked: false), NasWords.nothingLeaves(film: true, choosing: true, canLeave: false)]
+    allTexts += [NasWords.nothingMoved]
     for film in [true, false] {
-        allTexts += [NasWords.nothingMoved(film: film), NasWords.nothingLeaves(film: film, choosing: true), NasWords.nothingLeaves(film: film, choosing: false)]
+        allTexts += [NasWords.nothingLeaves(film: film, choosing: true), NasWords.nothingLeaves(film: film, choosing: false)]
         for leave in [true, false] {
             allTexts += [NasWords.chooseAction(film: film, leave: leave), NasWords.chooseHead(film: film, leave: leave), NasWords.chooseText(leave: leave),
                          NasWords.nothingToChoose(leave: leave, find: ""), NasWords.nothingToChoose(leave: leave, find: "xyz"),
