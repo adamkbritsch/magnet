@@ -4,6 +4,13 @@ import SwiftUI
     let day = 86_400.0, now = Date().timeIntervalSince1970
     func iso(_ days: Double) -> String { Date(timeIntervalSince1970: now + days * day).formatted(.iso8601.year().month().day()) }
 
+    /// A link as GET /v1/nfo/links gives it, put aside when `removed` holds a day.
+    func arrLink(_ removed: String = "") -> ArrLink {
+        ArrLink(id: "made-up-id", infohash: "0102030405060708090a0b0c0d0e0f1020304050", name: "Example Movie (2020) [1080p]",
+                size: 4_300_000_000, seeders: 5, checked: "", covers: "all", status: "alive", match: "exact",
+                how: "original-download", used: true, chosen: "", removed: removed, list: "", place: 0, fake: "")
+    }
+
     /// The page of this title in a list where nothing else has its name.
     func page(_ name: String, _ t: NasTitle, seasons: [NasSeason] = [], move: NasWay = NasWay(to: "", why: ""), following: Bool = false, height: CGFloat = 680,
               loads: Bool = true, said: NasSaid? = nil, _ change: (Fake) -> Void = { _ in }) async {
@@ -26,22 +33,32 @@ import SwiftUI
     }
 
     await page("title-film", Made.title("Example Movie", stays: false, keep: NasKeep(why: "moved", until: iso(30)), poster: "p0", since: now - 2 * day),
-               said: NasSaid(text: "Example Movie moved to Visiting. It stays there for at least a month.", undo: "x", stays: true, bad: false))
+               said: NasSaid(text: "Example Movie moved to Visiting. It stays there for at least a month.", undo: "x", stays: true, bad: false)) {
+        $0.linksNow = NasLinks(links: [arrLink(), arrLink(), arrLink("2026-12-01")],
+                               units: [NasLinkUnit(unit: "", file: "", order: ["made-up-id", "made-up-id", "made-up-id"])])
+    }
     let seasons = [(0, 2, 30), (1, 10, 10), (2, 8, 10), (3, 0, 10)].map { NasSeason(number: $0.0, here: $0.1, of: $0.2, size: Int64($0.1) * 4_300_000_000, format: nil) }
-    await page("title-show", Made.title("Example Show", year: 2019, film: false, size: 86_000_000_000, poster: "p7"), seasons: seasons, following: true, height: 820)
-    await page("title-made", Made.title("Sample Night", year: 2012, made: true, poster: "p3"))
+    await page("title-show", Made.title("Example Show", year: 2019, film: false, size: 86_000_000_000, poster: "p7"), seasons: seasons, following: true, height: 820) {
+        $0.linksNow = NasLinks(links: [arrLink(), arrLink()],
+                               units: [NasLinkUnit(unit: "", file: "", order: ["made-up-id", "made-up-id"]),
+                                       NasLinkUnit(unit: "S01", file: "", order: ["made-up-id"])])
+    }
+    await page("title-made", Made.title("Sample Night", year: 2012, made: true, poster: "p3")) { $0.answers404 = ["links"] }
     let leaving = Made.title("Another Example", year: 2010, stays: false, poster: "p1", since: now - 40 * day)
     await page("title-leaves", leaving) {
         $0.weekNow = NasWeek(stage: "ask", leaving: [Made.line(1, of: leaving, said: "its files changed, so look at them again")], asked: [])
+        $0.answers404 = ["links"]
     }
     let long = Made.title("The Long Example of a Much Longer Name", year: 2011, poster: "p2")
     await page("title-asked", long) {
         $0.weekNow = NasWeek(stage: "ask", leaving: [], asked: [Made.line(9, of: long, state: "asked", side: "ask", why: "Nobody has played it for two years")])
+        $0.answers404 = ["links"]
     }
     let both = Made.title("Second Sample", year: 2015, size: 104_000_000_000, poster: "p6",
                           folders: ["/queue/Disk3/Movies/Second Sample (2015)", "/queue/Disk2/movies-automated/Second Sample (2015)"])
     await page("title-blocked", both, move: NasWay(to: "automated", why: "it lies in more than one folder")) {
         $0.trashNow = NasTrash(days: 30, off: "a Plex library reads the folder the Trash is in, so what is in the Trash would still be shown", items: [])
+        $0.answers404 = ["links"]
     }
     await page("title-unread", Made.title("Example Movie", poster: "p0"), loads: false)
 

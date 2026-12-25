@@ -19,6 +19,8 @@ protocol NasService: Sendable {
     func departed() async throws -> [NasGone]
     /// The titles that left that still have enough left of their links to return.
     func arrivals() async throws -> [ArrItem]
+    /// A title's links, and which of its parts can come back by which of them. `target`: the title's folder.
+    func links(_ target: String) async throws -> NasLinks
     /// Puts one back. The NAS does this once, however it is asked, and repeats the mark it left the first time.
     func bringBack(_ path: String, _ by: String) async throws -> ArrRow
     func decider() async throws -> NasDecider
@@ -86,6 +88,10 @@ extension AutoClient: NasService {
     func arrivals() async throws -> [ArrItem] {
         struct Held: Decodable { let items: [ArrItem] }
         return try decode(Held.self, await request("GET", "v1/nfo/offloaded/last-legs")).items
+    }
+
+    func links(_ target: String) async throws -> NasLinks {
+        try decode(NasLinks.self, await request("GET", "v1/nfo/links", query: [.init(name: "target", value: target)]))
     }
 
     func bringBack(_ path: String, _ by: String) async throws -> ArrRow {

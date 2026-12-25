@@ -12,6 +12,13 @@ enum ArrOdds {
         for count in partLinkCounts.values where count < 2 { n -= 12 }
         return max(0, min(100, n))
     }
+
+    /// The same, from what GET /v1/nfo/links says: each unit's `order` already holds only its usable links.
+    static func certainty(_ got: NasLinks) -> Int {
+        var counts: [String: Int] = [:]
+        for unit in got.units { counts["\(unit.unit)|\(unit.file)"] = unit.order.count }
+        return certainty(links: got.links, partLinkCounts: counts)
+    }
 }
 
 /// Where a part's quality bar sits; the NAS's bars.py, so the two never disagree.

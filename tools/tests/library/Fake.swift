@@ -14,6 +14,7 @@ final class Fake: NasService {
     var trashNow = NasTrash(days: 30, off: "", items: [])
     var goneNow: [NasGone] = []
     var arrivalsNow: [ArrItem] = []
+    var linksNow = NasLinks(links: [], units: [])
     var broughtBack: [(path: String, by: String)] = []
     var deciderNow = NasDecider.off
     var writingNow = NasWriting(write: true, running: false, next: nil, message: nil)
@@ -39,7 +40,7 @@ final class Fake: NasService {
     private(set) var reads: [String: Int] = [:]
     func forgetCalls() { calls = [] }
 
-    /// Reads the NAS doesn't have: "titles", "room", "week", "trash", "departed", "decider", "message", "words".
+    /// Reads the NAS doesn't have: "titles", "room", "week", "trash", "departed", "links", "decider", "message", "words".
     var answers404: Set<String> = []
     /// Reads that get no answer.
     var fails: Set<String> = []
@@ -138,6 +139,7 @@ final class Fake: NasService {
 
     func departed() async throws -> [NasGone] { try read("departed"); return goneNow }
     func arrivals() async throws -> [ArrItem] { try read("arrivals"); return arrivalsNow }
+    func links(_ target: String) async throws -> NasLinks { try read("links"); return linksNow }
     func bringBack(_ path: String, _ by: String) async throws -> ArrRow {
         try change("bring back \(path) \(by)"); broughtBack.append((path, by))
         return ArrRow(at: 1_766_531_100, by: by, state: "arriving")

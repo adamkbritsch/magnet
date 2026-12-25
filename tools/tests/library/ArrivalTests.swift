@@ -7,13 +7,21 @@ import Foundation
     func link(_ removed: String = "", _ seeders: Int? = 5) -> ArrLink {
         ArrLink(id: "made-up-id", infohash: "0102030405060708090a0b0c0d0e0f1020304050", name: "Example Movie (2020) [1080p]",
                 size: 4_300_000_000, seeders: seeders, checked: "", covers: "all", status: "alive", match: "exact",
-                how: "original-download", used: true, chosen: "", removed: removed, list: "", place: 0, fake: false)
+                how: "original-download", used: true, chosen: "", removed: removed, list: "", place: 0, fake: "")
     }
+    // The odds from what GET /v1/nfo/links says, where `order` already holds only usable links.
+    func units(_ pairs: [(String, Int)]) -> [NasLinkUnit] { pairs.map { NasLinkUnit(unit: $0.0, file: "", order: Array(repeating: "made-up-id", count: $0.1)) } }
     check("odds, all links well", ArrOdds.certainty(links: [link(), link(), link()], partLinkCounts: ["/queue/Media": 3]) == 97)
     check("odds, a link put aside", ArrOdds.certainty(links: [link(), link(), link("2026-12-01")], partLinkCounts: ["/queue/Media": 3]) == 96)
     check("odds, a part left short", ArrOdds.certainty(links: [link(), link()], partLinkCounts: ["S01": 1]) == 85)
     check("odds, and floored at nothing", ArrOdds.certainty(links: [], partLinkCounts: ["a": 0, "b": 0, "c": 0, "d": 0, "e": 0, "f": 0, "g": 0, "h": 0, "i": 0, "j": 0]) == 0)
     check("odds, under the safe line", ArrOdds.certainty(links: [link(), link()], partLinkCounts: ["S01": 1]) < ArrOdds.safe)
+    check("odds, from the links answer", ArrOdds.certainty(NasLinks(links: [link(), link()], units: units([("", 2), ("S01", 1)]))) == 85)
+    // The working count, as the NAS's usable() counts it: alive or unchecked, and not put aside.
+    let dead = ArrLink(id: "made-up-id", infohash: "0102030405060708090a0b0c0d0e0f1020304050", name: "Example Movie (2020) [1080p]",
+                       size: 4_300_000_000, seeders: 5, checked: "", covers: "all", status: "abandoned", match: "exact",
+                       how: "original-download", used: true, chosen: "", removed: "", list: "", place: 0, fake: "")
+    check("links that work, and the ones that don't", NasLinks(links: [link(), link("2026-12-01"), dead], units: []).working == 1)
 
     // The quality bars, as the NAS's bars.py keeps them.
     check("bars", ArrBars.movie == 90 && ArrBars.season == 95 && ArrBars.episode == 97)

@@ -21,6 +21,8 @@ struct TitleView: View {
     @State private var failed: String?
     @State private var tries = 0
     @State private var pressed: Lever?
+    /// What GET /v1/nfo/links says of this title, when the NAS answers it.
+    @State private var links: NasLinks?
 
     private struct Reading: Equatable { let title: NasTitle?, tries: Int }
 
@@ -32,7 +34,8 @@ struct TitleView: View {
             BackLink(title: open.back, escape: model.asking == nil && automatic.openShowID == nil) { model.open = nil }.padding(.bottom, 20)
             if let title {
                 TitleHead(title: title, name: title.title, about: NasWords.about(title),
-                          lead: page.map(NasWords.lead) ?? NasWords.mark(title, line: model.line(of: title), stage: model.stage).text)
+                          lead: page.map(NasWords.lead) ?? NasWords.mark(title, line: model.line(of: title), stage: model.stage).text,
+                          trailing: { CertaintyRing(pct: links.flatMap { $0.working > 0 ? ArrOdds.certainty($0) : nil }) })
                 if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
             }
             if let failed { sorry(failed) }
@@ -61,6 +64,8 @@ struct TitleView: View {
             let new = try await service.page(listed?.id ?? open.id)
             guard !Task.isCancelled else { return }
             (page, failed) = (new, nil)
+            // Best effort: a title without an answer gets the plain field instead.
+            links = try? await service.links(listed?.id ?? open.id)
         } catch {
             if !Task.isCancelled, !(error is CancellationError) { failed = error.localizedDescription }
         }
@@ -92,8 +97,17 @@ struct TitleView: View {
             } actions: {
                 ForEach(fact.levers) { lever in PlainAction(lever.title, busy: pressed == lever) { pull(lever, t, show) } }
             }
-            // On every page alike, so that a field says nothing about its title.
-            if fact.key == "Space" || fact.key == "Episodes" { PlainPart(rule: Ink.soft).frame(height: 46).padding(.bottom, 9) }
+            // On every page alike, so that a field says nothing about its title. Where the NAS answers with
+            // links that still work, the field says how many.
+            if fact.key == "Space" || fact.key == "Episodes" {
+                if let links, links.working > 0 {
+                    KeyRow(key: "Links", width: 160, rule: Ink.soft) {
+                        Text(NasWords.arrivalLinks(links.working)).font(.system(size: 13)).monospacedDigit()
+                    } actions: {}
+                } else {
+                    PlainPart(rule: Ink.soft).frame(height: 46).padding(.bottom, 9)
+                }
+            }
         }
         if !seasons.isEmpty {
             PageHeading(title: "Seasons", size: 13).padding(.top, 30)
@@ -121,11 +135,17 @@ struct TitleView: View {
     }
 }
 
-/// A title's picture and name, over its page.
-private struct TitleHead: View {
+/// A title's picture and name, over its page. `trailing`: what stands to the right of the name.
+private struct TitleHead<Trailing: View>: View {
     /// nil: it left, so there is no picture.
     let title: NasTitle?
     let name: String, about: String, lead: String
+    let trailing: () -> Trailing
+
+    init(title: NasTitle?, name: String, about: String, lead: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title; self.name = name; self.about = about; self.lead = lead
+        self.trailing = trailing
+    }
 
     var body: some View {
         HStack(spacing: 26) {
@@ -137,10 +157,34 @@ private struct TitleHead: View {
                 Text(lead).font(.system(size: 13)).padding(.top, 14)
             }
             Spacer(minLength: 0)
-            PlainPart(rule: nil).frame(width: 84, height: 84)
+            trailing()
         }
         .fixedSize(horizontal: false, vertical: true)       // the picture keeps its width where the page is as tall as the window
         .padding(.bottom, 28)
+    }
+}
+
+/// How sure a title that left can come back, as a ring. nil while the NAS hasn't answered or has nothing working: the plain field.
+private struct CertaintyRing: View {
+    let pct: Int?
+
+    var body: some View {
+        if let pct {
+            ZStack {
+                Circle().stroke(Ink.soft, lineWidth: 5)
+                Circle().trim(from: 0, to: Double(pct) / 100)
+                    .stroke(pct >= ArrOdds.safe ? Theme.accent : Theme.orange, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 1) {
+                    Text("\(pct)%").font(.system(size: 20, weight: .bold)).monospacedDigit()
+                    Text("come back").font(.system(size: 10)).foregroundStyle(Ink.dim)
+                }
+            }
+            .frame(width: 84, height: 84)
+            .accessibilityLabel(NasWords.arrivalRing(pct))
+        } else {
+            PlainPart(rule: nil).frame(width: 84, height: 84)
+        }
     }
 }
 
@@ -158,7 +202,8 @@ struct GoneView: View {
         let gone = listed ?? gone
         NasPageFrame(fills: true) {
             BackLink(title: open.back, escape: model.asking == nil) { model.open = nil }.padding(.bottom, 20)
-            TitleHead(title: nil, name: gone.title, about: NasWords.about(gone), lead: NasWords.offloaded(gone))
+            TitleHead(title: nil, name: gone.title, about: NasWords.about(gone), lead: NasWords.offloaded(gone),
+                      trailing: { PlainPart(rule: nil).frame(width: 84, height: 84) })
             if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
             KeyRow(key: "Left because", width: 160, rule: Theme.border) {
                 Text(NasWords.because(gone)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)

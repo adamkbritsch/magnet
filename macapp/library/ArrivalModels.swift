@@ -52,5 +52,23 @@ struct ArrLink: Codable, Hashable, Identifiable {
     /// "" for a film, "all" for a whole show, "S%02d" for a season, an episode key for a single one.
     let list: String
     let place: Int
-    let fake: Bool
+    /// "" when the row is a usable link, else why it can't be one ("it holds setup.exe: a program, not a video").
+    let fake: String
+}
+
+/// What GET /v1/nfo/links says about a title: its links, and which parts can come back by which of them.
+struct NasLinks: Codable, Hashable {
+    let links: [ArrLink]
+    let units: [NasLinkUnit]
+
+    /// How many links could still bring a part back — the NAS's own `usable()`: alive or unchecked, and not put aside.
+    var working: Int { links.filter { ($0.status == "alive" || $0.status == "unchecked") && $0.removed.isEmpty }.count }
+}
+
+/// One part of a title (a film version, a season, an episode) and the usable links that could bring it back.
+/// The `order` already holds only usable links, in the order they'd be tried.
+struct NasLinkUnit: Codable, Hashable {
+    let unit: String
+    let file: String
+    let order: [String]
 }

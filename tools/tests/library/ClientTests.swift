@@ -56,6 +56,12 @@ final class LocalServer: @unchecked Sendable {
         }
         if first.hasPrefix("PUT /v1/decider/key") { return LocalServer.reply("307 Temporary Redirect", "", "Location: /elsewhere") }
         if first.hasPrefix("POST /v1/decider/test") { return LocalServer.reply("202 Accepted", #"{"running":true}"#) }
+        if first.hasPrefix("GET /v1/nfo/links") {
+            return LocalServer.reply("200 OK", #"{"target":"/queue/Disk3/Movies/Example Movie (2020)","links":[{"id":"made-up-id","#
+                                     + #""infohash":"0102030405060708090a0b0c0d0e0f1020304050","name":"Example Movie (2020) [1080p]","size":4300000000,"seeders":5,"checked":"","#
+                                     + #""covers":"all","status":"alive","match":"exact","how":"original-download","used":true,"chosen":"","removed":"","list":"","place":0,"fake":""}],"#
+                                     + #""units":[{"unit":"","file":"","order":["made-up-id"]}],"seen":"","saving":false,"again":false}"#)
+        }
         if first.hasPrefix("GET /v1/decider ") {
             return LocalServer.reply("200 OK", #"{"rows":{"on":false,"running":false,"next":null},"choose":{"stage":"off","limit":"off","running":false,"next":null},"#
                                      + #""connection":null,"tokens":{"month":"2026-12","used":0,"limit":0},"keys":true}"#)
@@ -97,4 +103,10 @@ final class LocalServer: @unchecked Sendable {
     _ = try? await client.page("/queue/Disk3/Movies/Example Movie & More (2020)")
     check("a folder's name is written so that it arrives whole", server.seen.last?.hasPrefix("GET /v1/title?id=/queue/Disk3/Movies/Example%20Movie%20%26%20More%20(2020) ") == true,
           server.seen.last.map { String($0.prefix(120)) } ?? "")
+    do {
+        let got = try await client.links("/queue/Disk3/Movies/Example Movie (2020)")
+        check("links come with their unit and what works", got.links.count == 1 && got.working == 1)
+        check("links ask for the folder whole", server.seen.last?.hasPrefix("GET /v1/nfo/links?target=/queue/Disk3/Movies/Example%20Movie%20(2020) ") == true,
+              server.seen.last.map { String($0.prefix(120)) } ?? "")
+    } catch { check("links come with their unit and what works", false, "\(error)") }
 }
