@@ -35,7 +35,7 @@ struct TitleView: View {
             if let title {
                 TitleHead(title: title, name: title.title, about: NasWords.about(title),
                           lead: page.map(NasWords.lead) ?? NasWords.mark(title, line: model.line(of: title), stage: model.stage).text,
-                          trailing: { CertaintyRing(pct: links.flatMap { $0.working > 0 ? ArrOdds.certainty($0) : nil }) })
+                          trailing: { CertaintyRing(links: links) })
                 if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
             }
             if let failed { sorry(failed) }
@@ -105,7 +105,9 @@ struct TitleView: View {
                         Text(NasWords.arrivalLinks(links.working)).font(.system(size: 13)).monospacedDigit()
                     } actions: {}
                 } else {
-                    PlainPart(rule: Ink.soft).frame(height: 46).padding(.bottom, 9)
+                    KeyRow(key: "Links", width: 160, rule: Ink.soft) {
+                        Text(NasWords.arrivalLinksNone(answered: links != nil)).font(.system(size: 13)).foregroundStyle(Ink.dim)
+                    } actions: {}
                 }
             }
         }
@@ -164,14 +166,17 @@ private struct TitleHead<Trailing: View>: View {
     }
 }
 
-/// How sure a title that left can come back, as a ring. nil while the NAS hasn't answered or has nothing working: the plain field.
+/// How sure a title that left can come back, as a ring. With no certainty to show — the NAS hasn't answered, or nothing
+/// it answered with works — it stands as a question mark rather than a plain field.
 private struct CertaintyRing: View {
-    let pct: Int?
+    let links: NasLinks?
+
+    private var pct: Int? { links.flatMap { $0.working > 0 ? ArrOdds.certainty($0) : nil } }
 
     var body: some View {
-        if let pct {
-            ZStack {
-                Circle().stroke(Ink.soft, lineWidth: 5)
+        ZStack {
+            Circle().stroke(Ink.soft, lineWidth: 5)
+            if let pct {
                 Circle().trim(from: 0, to: Double(pct) / 100)
                     .stroke(pct >= ArrOdds.safe ? Theme.accent : Theme.orange, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
@@ -179,16 +184,16 @@ private struct CertaintyRing: View {
                     Text("\(pct)%").font(.system(size: 20, weight: .bold)).monospacedDigit()
                     Text("come back").font(.system(size: 10)).foregroundStyle(Ink.dim)
                 }
+            } else {
+                Text("?").font(.system(size: 22, weight: .bold)).foregroundStyle(Ink.dim)
             }
-            .frame(width: 84, height: 84)
-            .accessibilityLabel(NasWords.arrivalRing(pct))
-        } else {
-            PlainPart(rule: nil).frame(width: 84, height: 84)
         }
+        .frame(width: 84, height: 84)
+        .accessibilityLabel(pct.map(NasWords.arrivalRing) ?? NasWords.arrivalRingUnknown(answered: links != nil))
     }
 }
 
-/// The page of a title that left: when and why, and a plain field for the rest.
+/// The page of a title that left: when and why, and its place in the Trash.
 struct GoneView: View {
     @ObservedObject var model: NasModel
     let open: NasOpen
@@ -198,21 +203,68 @@ struct GoneView: View {
     /// As the list has it now: the NAS may know more about it since.
     private var listed: NasGone? { model.gone.first { NasWords.id($0) == open.id } }
 
+    /// Its place in the Trash, when the NAS still lists it there.
+    private var item: NasTrashed? { model.trashed(listed ?? gone) }
+
     var body: some View {
         let gone = listed ?? gone
         NasPageFrame(fills: true) {
             BackLink(title: open.back, escape: model.asking == nil) { model.open = nil }.padding(.bottom, 20)
             TitleHead(title: nil, name: gone.title, about: NasWords.about(gone), lead: NasWords.offloaded(gone),
-                      trailing: { PlainPart(rule: nil).frame(width: 84, height: 84) })
+                      trailing: { TrashRing(item: item) })
             if model.said != nil { SaidLine(model: model).padding(.bottom, 16) }
             KeyRow(key: "Left because", width: 160, rule: Theme.border) {
                 Text(NasWords.because(gone)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             } actions: {}
-            PlainPart(rule: Ink.soft).frame(minHeight: 160, maxHeight: .infinity)
+            if let item {
+                KeyRow(key: "In the Trash", width: 160, rule: Ink.soft) {
+                    let says = NasWords.trashed(item)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(says.text).font(.system(size: 13)).foregroundStyle(says.needsOwner ? Theme.orange : Color.primary)
+                        if let folder = item.folder {
+                            Text(NasWords.place(folder)).font(.system(size: 11.5)).foregroundStyle(Ink.dim)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } actions: {
+                    ForEach(StorageButton.levers(item, lists: model.trash?.lists == true)) { lever in
+                        PlainAction(lever.rawValue, busy: model.busy.contains(item.id)) {
+                            Task { if lever == .putBack { await model.putBack(item) } else { await model.askDelete(item) } }
+                        }
+                    }
+                }
+            } else {
+                KeyRow(key: "In the Trash", width: 160, rule: Ink.soft) {
+                    Text(NasWords.goneNotTrashed).font(.system(size: 13)).foregroundStyle(Ink.dim)
+                } actions: {}
+            }
         }
         .onChange(of: listed != nil) { _, there in
             if !there, model.open == open { model.open = nil }
         }
+    }
+}
+
+/// How long a title that left waits in the Trash, as a ring. Without a Trash place that counts days — the Trash doesn't
+/// list it, or it isn't waiting to be deleted — it stands as a question mark rather than a plain field.
+private struct TrashRing: View {
+    let item: NasTrashed?
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Ink.soft, lineWidth: 5)
+            if let item, item.state == "in", let until = item.until {
+                let days = NasWords.daysLeft(until)
+                VStack(spacing: 1) {
+                    Text(NasWords.number(days)).font(.system(size: 20, weight: .bold)).monospacedDigit()
+                    Text(NasWords.count(days, "day")).font(.system(size: 10)).foregroundStyle(Ink.dim)
+                }
+            } else {
+                Text("?").font(.system(size: 22, weight: .bold)).foregroundStyle(Ink.dim)
+            }
+        }
+        .frame(width: 84, height: 84)
+        .accessibilityLabel(item.map { NasWords.trashed($0).text } ?? NasWords.goneNotTrashed)
     }
 }
 

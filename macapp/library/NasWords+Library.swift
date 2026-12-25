@@ -58,6 +58,9 @@ extension NasWords {
         return sizes.isEmpty || sizes.count < gone.count ? "" : bytes(sizes.reduce(0, +))
     }
 
+    /// Where a title that left stands when the Trash doesn't list it any more.
+    static let goneNotTrashed = "The Trash doesn't list it any more."
+
     /// No folder begins like this, so that no title's id is the same.
     static func id(_ gone: NasGone) -> String { "gone \(gone.kind) \(gone.title) \(gone.year ?? 0) \(gone.at)" }
 }

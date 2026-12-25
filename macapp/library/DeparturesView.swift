@@ -26,7 +26,6 @@ struct DeparturesView: View {
                     new(film: film)
                     leaving(film: film)
                 }
-                if !film { PlainPart().frame(height: 200) }
             }
         }
     }

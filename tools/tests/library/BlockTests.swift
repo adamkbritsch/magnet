@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The plain fields in the place of what this app has nothing for: where they are, and that VoiceOver finds nothing there.
+// The pages that used to stand plain: the words that are in those places now, and the few fields still plain where they should be.
 
 /// A page as it is drawn and as VoiceOver reads it, in a window that is never ordered in.
 @MainActor final class SeenPage {
@@ -112,15 +112,17 @@ import SwiftUI
     }
     for (name, t, following) in [("a film's page", film, false), ("the page of a show nobody follows", show, false), ("a followed show's page", show, true), ("the page of a title in two folders", split, false)] {
         let seen = await page(t, following: following)
-        let ring = seen.fields(84, 84), rows = seen.fields(832, 36)
-        check("\(name) has a field beside its name", ring.count == 1 && abs(ring[0].maxX - 856) <= 1, "\(seen.fields)")
-        check("and one between Space and Files", rows.filter { seen.top("Space") < $0.minY && $0.maxY < seen.top("Files") }.count == 1, "\(rows), \(seen.top("Space")), \(seen.top("Files"))")
-        check(following ? "and one after Episodes" : "and no other", rows.count == (following ? 2 : 1) && (!following || rows[1].minY > seen.top("Episodes") && seen.top("Episodes") > 0), "\(rows)")
+        check("\(name) has a word beside its name saying nothing can come back yet", seen.words.contains(NasWords.arrivalRingUnknown(answered: true)), "\(seen.words)")
+        let links = seen.spoken.filter { $0.words == NasWords.arrivalLinksNone(answered: true) }
+        check(following ? "and one between Space and Files and one after Episodes" : "and one between Space and Files, and no other",
+              links.count == (following ? 2 : 1) && links.filter { seen.top("Space") < $0.top && $0.top < seen.top("Files") }.count == 1
+              && (!following || links.contains { $0.top > seen.top("Episodes") && seen.top("Episodes") > 0 }),
+              "\(links.map(\.top)), \(seen.top("Space")), \(seen.top("Files")), \(seen.top("Episodes"))")
         silent("on \(name)", seen)
     }
     fake.pages = [:]
     let unread = await page(film)
-    check("the one beside the name doesn't wait for the page", unread.fields(84, 84).count == 1)
+    check("the one beside the name doesn't wait for the page", unread.words.filter { $0 == NasWords.arrivalRingUnknown(answered: false) }.count == 1, "\(unread.words)")
 
     // What left.
     let day = 86_400.0, now = Date().timeIntervalSince1970
@@ -130,13 +132,10 @@ import SwiftUI
     model.libraryTab = .offloaded
     for width in [880.0, 740] {
         let list = await SeenPage(LibraryView(model: model), width: width)
-        let blocks = list.fields.filter { abs($0.width - (width > 800 ? 362 : 335)) <= 1 && abs($0.height - 45) <= 1 }
-        check("each title that left has its picture's place and one field, \(Int(width)) points wide", list.fields(30, 45).count == 2 && blocks.count == 2
-              && Set(blocks.map(\.minX)).count == 1 && blocks.allSatisfy { abs($0.maxX - (width - 24)) <= 1 }, "\(list.fields)")
+        check("each title that left keeps its picture's place, \(Int(width)) points wide, and nothing else stands plain there", list.fields(30, 45).count == 2 && list.fields.filter { $0.width > 100 }.isEmpty, "\(list.fields)")
         silent("among what left", list)
     }
     var list = await SeenPage(LibraryView(model: model))
-    let plain = list.fields.filter { $0.width > 100 }
     check("without a size there is nothing in its place", !list.words.contains { $0.contains("GB") }, "\(list.words)")
     let known = NasGone(title: "Placeholder", year: 2001, kind: "movie", at: now - 8 * day, by: "you", why: "", bytes: 43_000_000_000),
         series = NasGone(title: "Example Show", year: 2016, kind: "show", at: now - 9 * day, by: "week", why: "You finished it in March", bytes: 186_000_000_000)
@@ -144,8 +143,7 @@ import SwiftUI
     await model.refresh([.departed])
     list = await SeenPage(LibraryView(model: model))
     let gb = list.spoken.filter { $0.words.contains("43 GB") }
-    check("a known size is in its row, and the fields stay where they were", gb.count == 1 && list.fields.filter { $0.width > 100 }.count == 3
-          && list.fields.filter { $0.width > 100 }.allSatisfy { $0.minX == plain[0].minX && $0.width == plain[0].width }, "\(list.words), \(list.fields)")
+    check("a known size is in its row, and nothing else stands plain where the fields were", gb.count == 1 && list.fields.filter { $0.width > 100 }.isEmpty, "\(list.words), \(list.fields)")
     let found = await SeenPage(LibraryView(model: model), typing: "place")
     check("and with a search the sum of what it found", found.words.filter { $0 == "43 GB" }.count == 1 && !found.words.contains { $0.contains("Old Example") }, "\(found.words)")
     check("the heading has the sum where every size is known", list.words.filter { $0 == "186 GB" }.count == 1 && list.words.filter { $0.contains("186 GB") }.count == 2 && list.words.filter { $0.contains("43 GB") }.count == 1, "\(list.words)")
@@ -162,15 +160,16 @@ import SwiftUI
         return await SeenPage(OpenTitle(model: model, automatic: AutomaticModel(), open: open), height: height, escape: escape)
     }
     var seen = await gonePage(season)
-    check("the page says when it left and why, and nothing else", Set(seen.words) == ["Back to Library", "Sample Season", "TV show", NasWords.offloaded(season), "Left because", "You finished it in March"], "\(seen.words)")
-    check("it has a field beside the name like the others", seen.fields(84, 84).count == 1, "\(seen.fields)")
-    check("and one in the place of everything else", seen.fields.filter { abs($0.width - 832) <= 1 && $0.height > 300 && $0.minY > seen.top("Left because") && abs($0.maxY - (820 - 34)) <= 1 }.count == 1, "\(seen.fields)")
+    check("the page says when it left and why, and what the Trash doesn't list", Set(seen.words) == ["Back to Library", "Sample Season", "TV show", NasWords.offloaded(season), "Left because", "You finished it in March", "In the Trash", NasWords.goneNotTrashed], "\(seen.words)")
+    let rings = seen.spoken.filter { $0.words == NasWords.goneNotTrashed }
+    check("it says beside the name what the Trash doesn't list, above the reason", rings.count == 2 && rings[0].top < seen.top("Left because"), "\(seen.spoken.map(\.top))")
+    check("and nothing else stands plain on it", seen.top("In the Trash") > seen.top("Left because") && seen.fields.filter { $0.width > 400 }.isEmpty, "\(seen.fields)")
     seen = await gonePage(old)
     check("without a reason of the NAS's it names the owner", seen.words.contains("You moved it to the Trash") && seen.words.contains("1998 \u{00B7} Film"), "\(seen.words)")
     seen = await gonePage(old, height: 560)
-    check("its picture's place is as wide in a low window", seen.fields.filter { $0.minX == 24 && $0.width < 832 }.map(\.width).max() == 148 && seen.fields(84, 84).count == 1, "\(seen.fields)")
+    check("its picture's place is as wide in a low window", seen.fields.filter { $0.minX == 24 && $0.width < 832 }.map(\.width).max() == 148 && seen.words.contains(NasWords.goneNotTrashed), "\(seen.fields), \(seen.words)")
     seen = await gonePage(old, height: 460)
-    check("in a low window it goes on below the edge", seen.fields.contains { abs($0.width - 832) <= 1 && $0.maxY == 460 }, "\(seen.fields)")
+    check("in a low window it goes on below the edge", seen.words.contains("Left because") && seen.words.contains("You moved it to the Trash") && seen.words.contains("In the Trash"), "\(seen.words)")
     model.said = .good("Example Movie is on its way to the Trash.")
     seen = await gonePage(old)
     check("what became of something else is said there too", seen.words.contains("Example Movie is on its way to the Trash."), "\(seen.words)")
@@ -197,14 +196,12 @@ import SwiftUI
     // Settings > AI.
     (fake, model) = await start([film])
     let settings = await SeenPage(AISettingsView(model: model), width: 840, height: 900)
-    let place = settings.fields.filter { $0.width > 700 }
-    check("What it does has one field, over the rows in Plex", place.count == 1 && place[0].minY > settings.top("What it does") && place[0].maxY < settings.top(AIWords.rows), "\(settings.fields), \(settings.words)")
+    check("What it does says its rows over the place where the field was", settings.top("What it does") >= 0 && settings.words.contains(AIWords.rows) && settings.top(AIWords.rows) > settings.top("What it does") && settings.fields.filter { $0.width > 700 }.isEmpty, "\(settings.fields), \(settings.words)")
     silent("in the settings", settings)
 
     // Arrivals & Departures.
     let departures = await SeenPage(DeparturesView(model: model), height: 1400)
-    let parts = departures.fields.filter { $0.minX == 24 && $0.height > 100 }
-    check("the first of the three parts is the Incoming column, for films and for shows, and shows have one more field below", parts.count == 1 && abs(parts[0].width - 832) <= 1 && departures.words.filter { $0 == NasWords.incoming }.count == 2 && departures.words.contains("Get a Movie\u{2026}") && departures.words.contains("Get a Show\u{2026}"), "\(departures.fields), \(departures.words)")
+    check("the Incoming column has words for films and for shows, and nothing stands plain below it", departures.words.filter { $0 == NasWords.incoming }.count == 2 && departures.words.contains("Get a Movie\u{2026}") && departures.words.contains("Get a Show\u{2026}") && departures.fields.filter { $0.minX == 24 && $0.height > 100 }.isEmpty, "\(departures.fields), \(departures.words)")
     silent("in Arrivals & Departures", departures)
 
     allTexts += [old, season].flatMap { [NasWords.offloaded($0), NasWords.because($0), NasWords.about($0)] }

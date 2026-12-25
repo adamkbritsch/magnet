@@ -19,6 +19,17 @@ extension NasWords {
     /// arrival's own words: over every other page's text the same phrase would be a leak.
     static func arrivalRing(_ pct: Int) -> String { "Can come back: \(pct)% sure" }
 
+    /// What stands where the working-links line would be when there is no certainty to show: the NAS hasn't answered
+    /// about links (`answered` false), or nothing it answered with works.
+    static func arrivalLinksNone(answered: Bool) -> String {
+        answered ? "No links work any more" : "The NAS hasn't answered about links"
+    }
+
+    /// What the ring says when it has no certainty to show, for VoiceOver. The same two states as `arrivalLinksNone`.
+    static func arrivalRingUnknown(answered: Bool) -> String {
+        answered ? "Nothing can come back yet" : "The NAS hasn't answered about links"
+    }
+
     /// What a round of asking for more links turned up.
     static func arrivalFound(_ n: Int) -> String { "Found \(n) more" }
 

@@ -430,6 +430,9 @@ import Foundation
     check("a deletion that waits can still be taken back", can("deleting", why: "its volume is not there now") == [.putBack])
     check("how much is in it", say(NasWords.trashNote([trashed("A", "in"), trashed("B", "stopped", bytes: 12 * giga), trashed("C", "not moved", folder: false)])) == "2 titles, 55 GB"
           && say(NasWords.trashNote([trashed("A", "in")])) == "1 title, 43 GB" && NasWords.trashNote([trashed("C", "not moved", folder: false)]) == "")
+    check("whole days it waits, rounded up, and none once past", NasWords.daysLeft(epoch("2027-01-22"), now: testNow) == 30
+          && NasWords.daysLeft(epoch("2027-01-01"), now: testNow) == 9
+          && NasWords.daysLeft(testNow.timeIntervalSince1970 - 86_400, now: testNow) == 0)
 
     check("deleting for good", say(NasWords.deleteText(.ask(confirm: "one", bytes: 43 * giga))) == "That frees 43 GB. Once these files are deleted, that can\u{2019}t be undone."
           && say(NasWords.deleteText(NasQuestion(state: "ask", title: "", bytes: nil, warnings: nil, confirm: "one"))) == "Once these files are deleted, that can\u{2019}t be undone."

@@ -268,7 +268,36 @@ private struct GoneRow: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            PlainPart(rule: nil).frame(minWidth: 130, maxWidth: 362).frame(height: 45)
+            GoneRowField(model: model, gone: gone)
+        }
+    }
+}
+
+/// What stands at the right of a title that left: its place in the Trash, when the NAS still lists it there, with the
+/// first thing the owner can do about it. Without a Trash place the field stands empty.
+private struct GoneRowField: View {
+    @ObservedObject var model: NasModel
+    let gone: NasGone
+
+    /// Its place in the Trash, when the NAS still lists it there.
+    private var item: NasTrashed? { model.trashed(gone) }
+
+    private var says: Mark? { item.map { NasWords.trashed($0) } }
+
+    var body: some View {
+        if let item, let says {
+            HStack(spacing: 14) {
+                Text(says.text).font(.system(size: 12)).foregroundStyle(says.needsOwner ? Theme.orange : Ink.dim)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let lever = StorageButton.levers(item, lists: model.trash?.lists == true).first {
+                    PlainAction(lever.rawValue, busy: model.busy.contains(item.id)) {
+                        Task { if lever == .putBack { await model.putBack(item) } else { await model.askDelete(item) } }
+                    }
+                }
+            }
+            .frame(minWidth: 130, maxWidth: 362, alignment: .trailing)
+            .frame(height: 45)
         }
     }
 }

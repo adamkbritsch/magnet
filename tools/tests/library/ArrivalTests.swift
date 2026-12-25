@@ -42,6 +42,10 @@ import Foundation
     // The lines.
     check("one working link", NasWords.arrivalLinks(1) == "1 working link")
     check("working links", NasWords.arrivalLinks(3) == "3 working links")
+    check("no certainty, the NAS answered or not", NasWords.arrivalLinksNone(answered: true) == "No links work any more"
+          && NasWords.arrivalLinksNone(answered: false) == "The NAS hasn't answered about links")
+    check("the ring's unknown, the same two states", NasWords.arrivalRingUnknown(answered: true) == "Nothing can come back yet"
+          && NasWords.arrivalRingUnknown(answered: false) == "The NAS hasn't answered about links")
     check("a ring says its certainty", NasWords.arrivalRing(96) == "Can come back: 96% sure")
     check("what a round of asking turned up", NasWords.arrivalFound(3) == "Found 3 more")
     check("looking", NasWords.arrivalLooking == "Looking for links")
@@ -65,6 +69,8 @@ import Foundation
     arrivalTexts += [NasWords.arrivalWorking, NasWords.arrivalUnhealthy, NasWords.arrivalNoneYet, NasWords.arrivalLooking,
                      NasWords.arrivalCheckedYesterday, NasWords.arrivalCheckedJustNow, NasWords.arrivalStaysUntilHere,
                      NasWords.arrivalOffloaded, NasWords.arrivalLinks(1), NasWords.arrivalLinks(3), NasWords.arrivalRing(96),
+                     NasWords.arrivalLinksNone(answered: true), NasWords.arrivalLinksNone(answered: false),
+                     NasWords.arrivalRingUnknown(answered: true), NasWords.arrivalRingUnknown(answered: false),
                      NasWords.arrivalFound(3), newer, tab,
                      NasWords.incoming, NasWords.getTitleAction(film: true), NasWords.nothingIncoming(film: true),
                      NasWords.nothingIncoming(film: false), NasWords.incomingState("arriving"), NasWords.incomingRow(back),

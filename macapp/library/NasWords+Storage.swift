@@ -89,6 +89,11 @@ extension NasWords {
         }
     }
 
+    /// Whole days from now until a date, with none once it has passed.
+    static func daysLeft(_ at: Double, now: Date = Date()) -> Int {
+        max(0, Int(((at - now.timeIntervalSince1970) / 86_400).rounded(.up)))
+    }
+
     static func trashNote(_ items: [NasTrashed]) -> String {
         let there = items.filter { $0.state != "not moved" }
         return there.isEmpty ? "" : "\(count(there.count, "title")), \(bytes(there.reduce(0) { $0 + $1.bytes }))"
