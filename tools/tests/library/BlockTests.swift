@@ -176,6 +176,21 @@ import SwiftUI
     model.said = nil
     _ = await gonePage(old, escape: true)
     check("Escape closes it", model.open == nil)
+    // Its place in the Trash, which keeps the year its folder's name has and may list a title twice, its size a sum of both.
+    fake.trashNow = NasTrash(days: 30, off: "", items: [
+        NasTrashed(title: "Old Example (1998)", from: "/queue/Disk2/Movies/Old Example (1998)", folder: "/queue/Disk2/magnet-trash/Old Example (1998) #1", state: "in", at: old.at, until: now + 25 * day, why: "", bytes: 10_000_000_000),
+        NasTrashed(title: "Twin Movie (2020)", from: "/queue/Disk3/Movies/Twin Movie (2020)", folder: "/queue/Disk3/magnet-trash/Twin Movie (2020) #1", state: "in", at: now - 8 * day, until: nil, why: "", bytes: 10_000_000_000),
+        NasTrashed(title: "Twin Movie (2020)", from: "/queue/Disk2/Movies/Twin Movie (2020)", folder: "/queue/Disk2/magnet-trash/Twin Movie (2020) #1", state: "in", at: now - 8 * day, until: nil, why: "", bytes: 5_000_000_000)])
+    await model.refresh([.trash])
+    let twin = NasGone(title: "Twin Movie", year: 2020, kind: "movie", at: now - 8 * day, by: "you", why: "", bytes: 15_000_000_000),
+        stranger = NasGone(title: "Different Title", year: nil, kind: "movie", at: now - 8 * day, by: "you", why: "")
+    check("the Trash is found by name and moment, though its name keeps the year and its size is a sum of its folders'",
+          model.trashed(old)?.state == "in" && model.trashed(twin)?.bytes == 10_000_000_000, "\(String(describing: model.trashed(old))), \(String(describing: model.trashed(twin)))")
+    check("nor another title's that left at the same moment, with no size of its own to go by", model.trashed(stranger) == nil, "\(String(describing: model.trashed(stranger)))")
+    seen = await gonePage(old)
+    check("a title the Trash lists doesn't say it doesn't", !seen.words.contains(NasWords.goneNotTrashed), "\(seen.words)")
+    fake.trashNow = NasTrash(days: 30, off: "", items: [])
+    await model.refresh([.trash])
     /// Its page, while a new list comes.
     func then(_ list: [NasGone]) async -> SeenPage {
         fake.goneNow = [old, season]
