@@ -224,7 +224,7 @@ class Runner:
                 return self._halt(run, "stopped")
             if not run.todo:
                 return self._end(run, "done")
-            if any(k.startswith("poster-guard") for k in self.store.get("attention.posted") or {}):
+            if any(k.startswith(("poster-guard", "poster-missing")) for k in self.store.get("attention.posted") or {}):
                 return self._halt(run, "poster-guard", "", "pictures changed in Plex; look at that first")
         why = self._waits_for(run)
         if why:
