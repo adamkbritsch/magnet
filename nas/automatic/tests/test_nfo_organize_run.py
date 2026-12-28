@@ -404,6 +404,12 @@ class Gates(RunBase):
         self.start()
         self.assertEqual((self.go().state, self.run.halt["reason"], self.renamed), ("halted", "poster-guard", []))
 
+    def test_a_poster_plex_cannot_show_refuses_nothing(self):
+        """No move causes that, and its notice stays until the owner picks another picture."""
+        attention_post(self.store, "poster-missing-1", "Poster missing", "Example Film (2019)")
+        self.start()
+        self.assertEqual(self.go().state, "done")
+
     def test_stop_halts_before_the_next_batch(self):
         self.start()
         self.runner.stop(self.run.id)

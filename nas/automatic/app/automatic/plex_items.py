@@ -350,6 +350,17 @@ class AutoEmptyHold:
     def _others(self):
         return [n for n in open_holds(self.folder) if n != self.holder]
 
+    def _restores(self, holder):
+        """Whether this open hold puts it back on. One that can't be read does; one that has just gone has done what it had to."""
+        try:
+            with open(os.path.join(self.folder, holder + ".hold")) as f:
+                hold = json.load(f)
+        except FileNotFoundError:
+            return False
+        except ValueError:
+            hold = None
+        return bool(hold.get("restore", True)) if isinstance(hold, dict) else True
+
     def _on(self):
         for s in (self.plex.get("/:/prefs") or {}).get("Setting") or []:
             if s.get("id") == "autoEmptyTrash":
@@ -364,8 +375,9 @@ class AutoEmptyHold:
     def take(self, reason):
         if not os.path.exists(self.path):
             os.makedirs(self.folder, exist_ok=True)
-            # Off with nobody holding it is the owner's own choice: it is left off afterwards.
-            hold = {"holder": self.holder, "reason": reason, "restore": self._on() or bool(self._others()),
+            # Off, and no hold that is open puts it back on: the owner's own choice, and it is left off afterwards. The holds first:
+            # one that goes in between has it on again by the time Plex is asked.
+            hold = {"holder": self.holder, "reason": reason, "restore": any(map(self._restores, self._others())) or self._on(),
                     "since": datetime.datetime.fromtimestamp(self.clock(), datetime.timezone.utc)
                     .isoformat(timespec="seconds")}
             with open(self.path + ".tmp", "w") as f:
@@ -376,11 +388,7 @@ class AutoEmptyHold:
     def release(self):
         if not os.path.exists(self.path):
             return
-        try:
-            with open(self.path) as f:
-                restore = json.load(f).get("restore", True)
-        except ValueError:
-            restore = True
+        restore = self._restores(self.holder)
         # On first, then the file: a stop in between leaves a hold to release again, never auto-empty
         # off with nothing to say why.
         if restore and not self._others():
