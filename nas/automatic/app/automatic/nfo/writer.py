@@ -1053,13 +1053,14 @@ class NfoWriter:
 
     def _name(self, o, row, rel, d):
         """Has a film's file renamed once its .nfo is written: a new one, unless its name is right or Plex took it for
-        another film; any the owner asked for, with the reason when it keeps its name."""
+        another film; any the owner asked for, with the reason when it keeps its name. A filtered edition keeps the name it came
+        with: the program that makes it writes it again under that one."""
         if not self.rename:
             return
         if row["body"].get("reason") == NAME:
             o.names[rel] = (d.planned_name, OWNER, d.keep_name)
         elif ((row["kind"] == "arrival" or row["body"].get("arrived")) and d.planned_name and d.planned_name != rel
-              and not o.unlike):
+              and not o.unlike and not (parse_release(_base(rel)).edition or "").startswith("Filtered")):
             o.names[rel] = (d.planned_name, AUTOMATIC, None)
 
     def _identify(self, o, streams):
@@ -1392,6 +1393,8 @@ class NfoWriter:
         for f in fields(Quality):
             if f.name not in ("source_from", "width", "fps") and getattr(named, f.name):
                 setattr(entry.quality, f.name, getattr(named, f.name))
+        if named.audio:
+            entry.quality.atmos = named.atmos       # only a name tells of it, and this one says what the sound is
         if r.source:
             entry.quality.source_from = "name"
         self._at(o.doc, entry, new_rel)

@@ -533,6 +533,20 @@ class Writer(WriterFixture):
                           v.quality.specials, v.quality.codec),
                          (new, "WEB-DL", "name", "DDP", "GRP", "REPACK", "x264"))
 
+    def test_atmos_goes_with_the_name_that_said_it(self):
+        """Only a name tells of Atmos. A new one that says the sound without it takes it back; one that says nothing of the sound doesn't."""
+        folder, old = f"{MOVIES}/Quiet Bay (2015)", "Quiet Bay (2015) [1080p BluRay x264 DDP 5.1 Atmos].mkv"
+        self.lib.answers[old] = streams()
+        t = self.arrive(f"{folder}/{old}")
+        self.w.tick()
+        for new, atmos in (("Quiet Bay (2015) Mine.mkv", True), ("Quiet Bay (2015) [1080p BluRay x264 DDP 5.1].mkv", False)):
+            shutil.move(self.paths.to_host(f"{t}/{old}"), self.paths.to_host(f"{t}/{new}"))
+            self.store.nfo_enqueue(*queue.moved(t, f"{t}/{old}", f"{t}/{new}", False))
+            self.w.tick()
+            v = read_doc(self.nfo(t)).versions[0]
+            self.assertEqual((v.file, bool(v.quality.atmos)), (new, atmos))
+            old = new
+
     def tv_torrent(self):
         self.qb.torrents[H1] = {"hash": H1, "name": "Example.Show.S01E01.1080p.WEB-DL.x264.AAC2.0-GRP",
                                 "magnet_uri": f"magnet:?xt=urn:btih:{H1}", "size": 1000}
@@ -585,6 +599,18 @@ class Writer(WriterFixture):
             self.w.tick()
             self.now += 86400
         self.assertEqual(out, [])
+
+    def test_a_filtered_edition_is_named_only_when_the_owner_asks(self):
+        """The program that makes it writes it again under the very same name; with another one there would be two."""
+        folder, out = f"{MOVIES}/Quiet Bay (2015)", self.offers()
+        file = "Quiet Bay (2015) [1080p BluRay x264 DTS 5.1]-GRP {edition-Filtered PG (Theatrical)}.mkv"
+        self.lib.answers[file] = streams()
+        self.arrive(f"{folder}/{file}")
+        self.w.tick()
+        self.assertEqual((len(read_doc(self.nfo(folder)).versions), out), (1, []))
+        self.store.nfo_enqueue(*queue.name(folder, f"{folder}/{file}", 1))
+        self.w.tick()
+        self.assertEqual([(a[1], a[3]) for a in out], [(file, "owner")])
 
     def test_a_film_plex_calls_something_else_keeps_its_name(self):
         out = self.offers()
