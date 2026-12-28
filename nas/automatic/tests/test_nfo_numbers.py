@@ -27,7 +27,8 @@ class OtherFilms(unittest.TestCase):
         got = self.told(("Example Film (2019)", "Quiet Bay (2001)", ["imdb://tt22", "tmdb://6"]))
         self.assertEqual(got["title"], "Plex and a film's .nfo don't agree")
         self.assertEqual(got["detail"], "Example Film (2019): Plex says Quiet Bay (2001), imdb tt22, and its .nfo says imdb tt11. Magnet "
-                                        "keeps the .nfo's number and its links. If Plex is right, tell the Magnet hub.")
+                                        "keeps the .nfo's number and its links. If Plex is right, the .nfo needs Plex's number; if the .nfo is right, "
+                                        "fix the match in Plex.")
 
     def test_it_goes_when_they_agree_again(self):
         self.told(("Example Film (2019)", "Quiet Bay (2001)", ["imdb://tt22"]))
@@ -43,6 +44,13 @@ class OtherFilms(unittest.TestCase):
         """TMDB and TVDB join and split their entries more often than IMDb does."""
         self.assertIsNone(self.told(("Example Film (2019)", "Example Film (2019)", ["tmdb://6", "imdb://tt11"])))
         self.assertIn("tmdb 6, and its .nfo says tmdb 5", self.told(("Example Film (2019)", "Example Film (2019)", ["tmdb://6"]))["detail"])
+
+    def test_any_number_of_its_kind_in_the_nfo_agrees(self):
+        """Two cuts in one folder, each with an entry of its own."""
+        self.store.nfo_ids_set(ROOT + "Example Film (2019)", ["imdb://tt11", "imdb://tt12"])
+        for number in ("tt11", "tt12"):
+            self.assertIsNone(self.told(("Example Film (2019)", "Example Film (2019)", ["imdb://" + number])))
+        self.assertIn("imdb tt22, and its .nfo says imdb tt11, tt12.", self.told(("Example Film (2019)", "Quiet Bay (2001)", ["imdb://tt22"]))["detail"])
 
     def test_without_a_number_on_both_sides_nothing_is_said(self):
         self.assertIsNone(self.told(("Example Film (2019)", "Example Film (2019)", []), ("Quiet Bay (2001)", "Quiet Bay (2001)", ["imdb://tt22"]),
