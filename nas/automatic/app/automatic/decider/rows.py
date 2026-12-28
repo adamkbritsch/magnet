@@ -25,6 +25,7 @@ ROWS = ("films", "shows")
 VERSION = 2                 # of both files
 START, WAIT, LAST, ANSWERED, READ = "03:30", "03:40", "03:57", "03:59", "04:00"      # READ: when the script reads the order
 LEAST_S = 120               # from LAST to ANSWERED: with less than this left nothing is asked
+AGAIN_S = 10 * 60           # after a fault that may pass, such as an AI at home without room to start, a night with no order is tried again until LAST
 PART, BEST, WINNERS = 40, 120, 10
 LEAST, MOST = 20, 30        # the script uses no order with fewer titles, and no title after the thirtieth
 FIELDS = ("id", "title", "year", "minutes", "seasons", "came", "plays", "episodes")     # of the script's file; nothing else in it is read
@@ -209,7 +210,9 @@ class RowsJob:
 
     def next_run(self):
         """The epoch of the next run by itself: now, while tonight's is still to come. tick goes by it too."""
-        return self.clock.coming(START, LAST, (self.store.get(STATE) or {}).get("last", ""))
+        state = self.store.get(STATE) or {}
+        again = state.get("again")
+        return self.clock.coming(START, LAST, "" if again else state.get("last", ""), rest=again or 0)
 
     def tick(self):
         if self.next_run() > self.clock.clock():
@@ -233,8 +236,9 @@ class RowsJob:
     def _local(self, at):
         return datetime.fromtimestamp(at, self.clock.zone)
 
-    def _save(self, night, result, fronts, done=True):
-        self.store.update(STATE, lambda state: {**(state or {}), "last": night, "result": result, "fronts": fronts})
+    def _save(self, night, result, fronts, done=True, again=None):
+        """again: the epoch of this night's next try."""
+        self.store.update(STATE, lambda state: {**(state or {}), "last": night, "result": result, "fronts": fronts, "again": again})
         if done:
             self.log(f"decider: the rows of {night}: " + "; ".join(f"{name}: {why}" for name, why in result.items()))
 
@@ -245,7 +249,8 @@ class RowsJob:
             first = (date.fromisoformat(night) - KEPT).isoformat()
             self.store.update(STOOD, lambda kept: {d: row for d, row in {**(kept or {}), **run.stood}.items() if d >= first})
         self._order_all(run, result)
-        self._save(night, result, run.fronts)
+        passes = run.ai.over and run.ai.fault.kind == "later" and "ordered" not in result.values()
+        self._save(night, result, run.fronts, again=self.clock.clock() + AGAIN_S if passes else None)
 
     def _run(self, day, doc, until):
         rows, state = {name: _row(doc, name, self.known) for name in ROWS}, self.store.get(STATE) or {}

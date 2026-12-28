@@ -531,8 +531,47 @@ class Stopping(Night):
     def test_a_fault_in_a_part_ends_it(self):
         self.candidates(films=100, shows=12)
         self.ai.answers = ["good", 503]
-        self.night()
+        self.night(until="03:39")
         self.assertEqual((len(self.ai.asked), self.order(), set(self.result().values())), (2, None, {"it can't be reached"}))
+
+    def clock_of(self, asked):
+        return [datetime.fromtimestamp(r["at"], ZoneInfo(ZONE)).strftime("%d %H:%M") for r in asked]
+
+    def test_a_refused_night_is_asked_again_while_there_is_time(self):
+        """An AI at home that has no room to start just now."""
+        self.candidates()
+        self.ai.answers = [503, 503]
+        self.night()
+        self.assertEqual(self.clock_of(self.ai.asked), ["20 03:30", "20 03:40", "20 03:50", "20 03:50"])
+        self.assertEqual((self.order()["rows"]["films"], self.result()), (self.film_ids[::-1], {"films": "ordered", "shows": "ordered"}))
+
+    def test_the_last_try_leaves_the_script_its_time(self):
+        self.candidates()
+        self.ai.answers = [503] * 9
+        self.night()
+        self.assertEqual((self.clock_of(self.ai.asked), self.order(), set(self.result().values())),
+                         (["20 03:30", "20 03:40", "20 03:50"], None, {"it can't be reached"}))
+        self.assertEqual(self.job.clock.iso(self.job.next_run()), "2027-04-21T03:30:00-06:00")
+        self.ai.answers = []
+        self.next_night("2027-04-21")
+        self.candidates()
+        self.night()
+        self.assertEqual((self.clock_of(self.ai.asked), self.result()["films"]), (["21 03:30"] * 2, "ordered"))
+
+    def test_a_refusal_outlives_a_restart_and_names_its_next_try(self):
+        self.candidates()
+        self.ai.answers = [503]
+        self.night(until="03:31")
+        self.job = self.make()
+        self.assertEqual(self.job.clock.iso(self.job.next_run())[:16], "2027-04-20T03:40")
+        self.night()
+        self.assertEqual((self.clock_of(self.ai.asked), self.result()["shows"]), (["20 03:30", "20 03:40", "20 03:40"], "ordered"))
+
+    def test_what_only_the_owner_can_put_right_is_not_asked_again(self):
+        self.candidates()
+        self.ai.answers = [402]
+        self.night()
+        self.assertEqual(self.clock_of(self.ai.asked), ["20 03:30"])
 
     def test_a_second_try_has_the_ids_of_the_first(self):
         self.candidates(films=12, shows=0)
