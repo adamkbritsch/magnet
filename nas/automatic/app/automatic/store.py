@@ -470,6 +470,12 @@ class Store:
                 self._db.executemany("INSERT OR IGNORE INTO nfo_ids (id, target) VALUES (?,?)",
                                      [(i, target) for i in ids])
 
+    def nfo_ids_move(self, old, new):
+        """The ids of a moved folder, and of every folder in it, follow it."""
+        self._exec("UPDATE OR REPLACE nfo_ids SET target = ? || substr(target, ?) "
+                   "WHERE target = ? OR substr(target, 1, ?) = ?",
+                   (new, len(old) + 1, old, len(old) + 1, old + "/"))
+
     def nfo_ids(self, target):
         return [r["id"] for r in self._rows("SELECT id FROM nfo_ids WHERE target=? ORDER BY id", (target,))]
 

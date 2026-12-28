@@ -409,6 +409,17 @@ class Writer(WriterFixture):
         self.assertEqual(self.store.nfo_item(dest)["kind"], "movie")
         self.assertEqual([r["target"] for r in self.store.nfo_links()], [dest])
 
+    def test_the_numbers_follow_a_moved_folder_and_the_folders_in_it(self):
+        """They say which folder a title is in, so one that is gone may keep none."""
+        self.store.nfo_ids_set(f"{MOVIES}/Set/Example Film (2019)", ["imdb://tt11", "tmdb://5"])
+        self.store.nfo_ids_set(f"{MOVIES}/Set 2/Quiet Bay (2015)", ["imdb://tt12"])
+        os.makedirs(self.paths.to_host(f"{MOVIES}/Moved"))
+        self.store.nfo_enqueue(*queue.moved(f"{MOVIES}/Set", f"{MOVIES}/Set", f"{MOVIES}/Moved", True))
+        self.w.tick()
+        self.assertEqual(self.store.nfo_ids(f"{MOVIES}/Moved/Example Film (2019)"), ["imdb://tt11", "tmdb://5"])
+        self.assertEqual(self.store.nfo_ids_elsewhere(["imdb://tt11", "imdb://tt12"], ""),
+                         [f"{MOVIES}/Moved/Example Film (2019)", f"{MOVIES}/Set 2/Quiet Bay (2015)"])
+
     def test_no_link_ever_carries_a_private_trackers_key(self):
         key = "0123456789abcdef0123456789abcdef"
         private = f"&tr=https%3A%2F%2Ftracker.example%2F{key}%2Fannounce"

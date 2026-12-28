@@ -846,6 +846,7 @@ class NfoWriter:
             self.store.nfo_links_set(old, [])
             self.store.nfo_unindex(old)
         self.store.nfo_keep_move(src, dest)
+        self.store.nfo_ids_move(src, dest)
         self.store.nfo_mark([row["id"]], "written")
         self.store.nfo_repath(src, dest, skip=row["id"])
         self._name_only_moved(src, dest)
