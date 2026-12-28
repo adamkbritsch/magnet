@@ -320,6 +320,7 @@ def make_fresh(decider, nfo, plex, sessions, tags):
     from .decider.around import Surroundings, changed
     from .decider.facts import Gatherer
     from .library_move import _listing
+    from .nfo.numbers import other_films
     from .nfo.visionary import Visionary
     store, url = decider.store, os.environ.get("VISIONARY_URL", "").strip()
 
@@ -334,7 +335,8 @@ def make_fresh(decider, nfo, plex, sessions, tags):
         except OSError:                                 # a file left while it was looked at
             return 0
     gatherer = Gatherer(store, plex.get, decider.libraries, nfo.paths, nfo.roots, nfo.read, tags, decider.owner, decider.clock, decider.known,
-                        wait=lambda: time.sleep(1 if nfo.streaming() else 0), size=size)
+                        wait=lambda: time.sleep(1 if nfo.streaming() else 0), size=size,
+                        films=lambda told: other_films(store, told, decider.clock.clock))
     return Surroundings(gatherer, sessions, lambda folder: nfo.lists.get(folder)[0] if nfo.lists else None, followed,
                         Visionary(store, url, os.environ.get("VISIONARY_KEY", ""), log=log) if url else None,
                         lambda folder: changed(_listing(nfo.paths.to_disk(folder) or "")), coming_days())

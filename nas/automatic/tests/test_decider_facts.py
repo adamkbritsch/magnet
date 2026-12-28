@@ -73,7 +73,7 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp)
         self.store, self.plex, self.docs, self.genres, self.sizes = Store(os.path.join(tmp, "s.db")), Plex(), {}, {}, {}
         self.addCleanup(self.store.close)
-        self.at, self.waited = NOW, []
+        self.at, self.waited, self.told = NOW, [], []
         self.clock = OwnerClock("", lambda: self.at)
         self.libraries = Libraries(("Movies", "TV Shows"), lambda: self.plex.sections)
 
@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
         paths = Paths({"/queue/Disk1": "/host1", "/queue/Disk2": "/host2"}, {"/host1": "/data/disk1", "/host2": "/data/disk2"})
         return Gatherer(self.store, self.plex.get, self.libraries, paths, lambda: Roots([FILMS, OWN_FILMS], [SHOWS, OWN_SHOWS]), self.read,
                         Tags(self.store, "1", clock=self.clock), "1", self.clock, Known(Catalogue(**{i: (g, 7.0, 10) for i, g in self.genres.items()})),
-                        wait=lambda: self.waited.append(1), size=lambda folder: self.sizes.get(folder, 0))
+                        wait=lambda: self.waited.append(1), size=lambda folder: self.sizes.get(folder, 0), films=self.told.append)
 
     def gather(self, at=None):
         return self.gatherer().gather(at)
@@ -153,6 +153,21 @@ class WhatIsRead(Base):
         self.assertEqual((t.kind, t.title, t.year, t.minutes, t.folder, t.volume, t.pool, t.bytes, t.added),
                          ("movie", "Example Film", 2019, 100, folder, "/queue/Disk1", True, 20 * GB, NOW - 400 * DAY))
         self.assertEqual((t.genres, t.collections, t.stars), (("crime", "thriller", "drama"), ("One", "Three", "Two"), 4.0))
+
+    def test_every_film_is_told_with_its_folder_and_its_numbers_in_plex(self):
+        """Also one of the owner's own; no show, whose .nfo takes Plex's numbers itself."""
+        places = [self.film(11, "Example Film"), self.film(12, "Quiet Bay", OWN_FILMS)]
+        self.show(21, "Example Show")
+        self.gather()
+        self.assertEqual(self.told, [[(places[0], "Example Film (2019)", ["imdb://tt11"]), (places[1], "Quiet Bay (2019)", ["imdb://tt12"])]])
+
+    def test_a_past_day_and_half_an_answer_tell_nothing(self):
+        self.film(11, "Example Film")
+        self.gather(NOW - DAY)
+        self.plex.more = [{"ratingKey": "9", "title": "Gone", "childCount": 1}]
+        with self.assertRaises(NotKnown):
+            self.gather()
+        self.assertEqual(self.told, [])
 
     def test_a_title_the_catalogue_does_not_know_has_no_genres(self):
         self.film(11, "Example Film")

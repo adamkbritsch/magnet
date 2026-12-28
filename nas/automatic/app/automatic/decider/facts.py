@@ -131,15 +131,17 @@ def _units(doc):
 
 class Gatherer:
     def __init__(self, store, get, libraries, paths, roots, read, tags, owner, clock, known, wait=lambda: None,
-                 size=lambda folder: 0):
+                 size=lambda folder: 0, films=lambda told: None):
         """get(path): Plex's answer. libraries: plays.Libraries. paths, roots() and read(folder) -> doc: the .nfo files'. tags: tag.Tags.
         owner: Plex's account number. known: known.Known. wait(): called before each show whose episodes are asked for; it takes its time while
-        somebody watches. size(folder) -> the bytes of all that leaves with a title's folder, 0 when it can't be read."""
+        somebody watches. size(folder) -> the bytes of all that leaves with a title's folder, 0 when it can't be read. films([(folder, what Plex
+        calls it, its numbers in Plex)]): told of every film there is, each time they are gathered as they are now."""
         self.store, self.get, self.libraries, self.paths, self.roots, self.read = store, get, libraries, paths, roots, read
-        self.tags, self.owner, self.clock, self.known, self.wait, self.size = tags, owner, clock, known, wait, size
+        self.tags, self.owner, self.clock, self.known, self.wait, self.size, self.films = tags, owner, clock, known, wait, size, films
 
     def gather(self, at=None):
         """The Facts now, or as they were at that moment."""
+        now, films = at is None, []
         at = at or self.clock.clock()
         try:
             sections = self.libraries.numbers()
@@ -164,6 +166,8 @@ class Gatherer:
                     continue
                 one = told.get(imdb_of(item))
                 folders = self._where(item)
+                if item["type"] == "movie":
+                    films += [(f, f"{item['title']} ({item.get('year')})", [g["id"] for g in item.get("Guid") or []]) for f in folders if f]
                 automated = [self._automated(f) for f in folders]
                 if any(f and not auto for f, auto in zip(folders, automated)):
                     manual.add(guid)
@@ -172,6 +176,8 @@ class Gatherer:
                                            self._played(item, plays.get(guid, []), after.get(guid, []), log_began, at))
         except ASKED as e:
             raise NotKnown(f"Plex gave no answer that can be used ({type(e).__name__})") from e
+        if now:
+            self.films(films)
         return Facts(at, titles, self._own([titles[g] for g in titles if g in manual]))
 
     def _list(self, section, what, show=None):

@@ -1239,6 +1239,14 @@ class TheChooseJob(unittest.TestCase):
         job.week.put([{"guid": t.guid, "folder": t.folder, "title": t.title, "units": 1, "why": "x", "codes": []}])
         self.assertEqual((t.bytes, job.week.view()["leaving"][0]["bytes"]), (13, 13))
 
+    def test_a_match_that_was_changed_in_plex_is_told(self):
+        self.fresh()()
+        self.assertNotIn("nfo-other-film", self.store.get("attention.posted") or {})
+        self.store.nfo_ids_set(self.folder, ["imdb://tt12"])
+        self.fresh()()
+        self.assertIn("Example Film (2019): Plex says Example Film (2019), imdb tt11, and its .nfo says imdb tt12.",
+                      self.store.get("attention.posted")["nfo-other-film"]["detail"])
+
     def trash(self):
         """The Trash itself, with a mover that moves nothing yet."""
         self.sent = []
