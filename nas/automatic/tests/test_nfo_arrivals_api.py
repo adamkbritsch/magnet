@@ -29,7 +29,7 @@ NOW = 1_800_000_000.0
 def one_link_left():
     """A movie with a single alive link: under the design that is LAST-LEGS whatever its score."""
     check = Check("2026-12-20T00:00:00+00:00", 3, 0, 0, 3, "scrape", 0)
-    return MovieDoc(title="Dune Part Two", year=2024,
+    return MovieDoc(title="Example Film", year=2024,
                     links=[Link(id="l1", kind="movie", status="alive", checks=[check])])
 
 
@@ -86,9 +86,9 @@ class ArrivalsEndpoints(unittest.TestCase):
 
     # -- switch off --------------------------------------------------------------------------
     def test_the_endpoints_answer_as_if_they_were_not_there(self):
-        self.index(f"{MOVIES_OFF}/Dune Part Two (2024)")
+        self.index(f"{MOVIES_OFF}/Example Film (2024)")
         self.assertEqual(self.call("GET", "/v1/nfo/offloaded/last-legs")[0], 404)
-        self.assertEqual(self.call("POST", "/v1/nfo/bring-back", {"path": f"{MOVIES_OFF}/Dune Part Two (2024)"})[0], 404)
+        self.assertEqual(self.call("POST", "/v1/nfo/bring-back", {"path": f"{MOVIES_OFF}/Example Film (2024)"})[0], 404)
 
     # -- switch on ----------------------------------------------------------------------------
     def armed(self):
@@ -97,14 +97,14 @@ class ArrivalsEndpoints(unittest.TestCase):
 
     def test_the_shortlist_endpoint_answers_once_arrivals_is_armed(self):
         self.armed()
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path, redownload=80)
         self.docs[path] = one_link_left()
         code, got = self.call("GET", "/v1/nfo/offloaded/last-legs")
         self.assertEqual(code, 200)
         rows = got["items"]
         self.assertEqual([(r["path"], r["title"], r["year"], r["type"], r["health"]) for r in rows],
-                         [(path, "Dune Part Two", 2024, "movie", ONE_LEFT)])
+                         [(path, "Example Film", 2024, "movie", ONE_LEFT)])
         self.assertIsNone(rows[0]["days_since_play"])
 
     def test_a_healthy_title_is_not_offered(self):
@@ -119,7 +119,7 @@ class ArrivalsEndpoints(unittest.TestCase):
 
     def test_the_bring_back_endpoint_marks_and_stays_idempotent(self):
         self.armed()
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         code, got = self.call("POST", "/v1/nfo/bring-back", {"path": path})
         self.assertEqual(code, 200)
@@ -137,14 +137,14 @@ class ArrivalsEndpoints(unittest.TestCase):
     def test_arming_tells_everything_which_titles_are_on_their_way_back(self):
         arr = self.armed()
         self.assertEqual(self.ctx.bringing(), arr.arriving())   # bound methods: equal, not identical
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         self.call("POST", "/v1/nfo/bring-back", {"path": path})
         self.assertEqual(self.ctx.bringing(), {path})
 
     def test_the_marks_live_under_their_own_key(self):
         self.armed()
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         self.call("POST", "/v1/nfo/bring-back", {"path": path})
         self.assertEqual(list(self.store.get(arrivals.ARRIVALS_KEY)), [path])

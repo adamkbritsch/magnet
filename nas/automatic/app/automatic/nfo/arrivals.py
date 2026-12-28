@@ -104,7 +104,7 @@ class Arrivals:
 
     # -- the bring-back marks ------------------------------------------------------------------------
     def bring_back(self, body):
-        """One pull, whoever pulls (Adam's Offloaded-list button, the lever): an idempotent mark that the
+        """One pull, whoever pulls (the owner's Offloaded-list button, the lever): an idempotent mark that the
         folder is ARRIVING. A second pull while it is open returns that open row and starts nothing else.
         The grab and the move are W9's, watching this mark."""
         path = str((body or {}).get("path") or "").rstrip("/")
@@ -158,5 +158,5 @@ class Arrivals:
 
 def _decay_rank(health):
     """The shortlist's order among equals: the most decaying health word first (design: titles the AI has
-    seen him play beat new-to-him ones; among equals, the most-decaying link first)."""
+    seen the owner play beat ones new to them; among equals, the most-decaying link first)."""
     return {bars.ONE_LEFT: 0, bars.FADING: 1, bars.STRONG: 2, bars.NONE: 3}.get(health, 3)

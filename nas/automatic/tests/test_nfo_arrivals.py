@@ -43,32 +43,32 @@ class ArrivalsCase(unittest.TestCase):
         self.store.nfo_index(path, kind, redownload, "", 1000, "2026-12-01T00:00:00+00:00")
 
     def film(self, *checks, year=2024, imdb=""):
-        doc = MovieDoc(title="Dune Part Two", year=year, links=list(checks))
+        doc = MovieDoc(title="Example Film", year=year, links=list(checks))
         if imdb:
             doc.ids = [UniqueId("imdb", imdb)]
-        self.docs[f"{MOVIES_OFF}/Dune Part Two ({year})"] = doc
+        self.docs[f"{MOVIES_OFF}/Example Film ({year})"] = doc
         return doc
 
 
 class OffloadedTest(ArrivalsCase):
     def test_only_indexed_titles_under_an_offloaded_root(self):
-        self.index(f"{MOVIES_OFF}/Dune Part Two (2024)")
+        self.index(f"{MOVIES_OFF}/Example Film (2024)")
         self.index(f"{TV_OFF}/Slow Lightning (2023)", kind="show")
         self.index(f"{AUTOMATED}/Quiet Bay (2015)")
         self.index("/queue/Disk2/movies-offloaded/Legacy (1999)")       # case does not matter
         got = {r["path"] for r in self.arr.offloaded()}
-        self.assertEqual(got, {f"{MOVIES_OFF}/Dune Part Two (2024)", f"{TV_OFF}/Slow Lightning (2023)",
+        self.assertEqual(got, {f"{MOVIES_OFF}/Example Film (2024)", f"{TV_OFF}/Slow Lightning (2023)",
                                "/queue/Disk2/movies-offloaded/Legacy (1999)"})
 
     def test_a_path_that_merely_mentions_the_word_is_not_offloaded(self):
-        self.index(f"{AUTOMATED}/The Offloaded (2020)/Dune (2024)/file.mkv".rsplit("/", 1)[0])
+        self.index(f"{AUTOMATED}/The Offloaded (2020)/Example Film (2024)/file.mkv".rsplit("/", 1)[0])
         self.index(f"{AUTOMATED}/Prequels")
         self.assertEqual(self.arr.offloaded(), [])
 
 
 class StateTest(ArrivalsCase):
     def state(self, doc, path=None, redownload=None):
-        path = path or f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = path or f"{MOVIES_OFF}/Example Film (2024)"
         self.docs[path] = doc
         self.index(path, redownload=redownload)
         item = self.store.nfo_item(path)
@@ -101,12 +101,12 @@ class StateTest(ArrivalsCase):
         self.assertEqual(self.state(doc, redownload=99), "last-legs")
 
     def test_no_doc_yet_is_still_offloaded(self):
-        self.index(f"{MOVIES_OFF}/Dune Part Two (2024)")
-        item = self.store.nfo_item(f"{MOVIES_OFF}/Dune Part Two (2024)")
+        self.index(f"{MOVIES_OFF}/Example Film (2024)")
+        item = self.store.nfo_item(f"{MOVIES_OFF}/Example Film (2024)")
         self.assertEqual(self.arr.state_of(item, None), "offloaded")
 
     def test_arriving_beats_everything(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.docs[path] = MovieDoc(links=[link(chk(6))])
         self.index(path)
         self.arr.bring_back({"path": path})
@@ -118,20 +118,20 @@ class ShortlistTest(ArrivalsCase):
         good = f"{MOVIES_OFF}/Quiet Bay (2015)"
         self.docs[good] = MovieDoc(title="Quiet Bay", year=2015, links=[link(chk(6)), link(chk(9))])
         self.index(good, redownload=96)
-        decaying = f"{MOVIES_OFF}/Dune Part Two (2024)"
-        self.docs[decaying] = MovieDoc(title="Dune Part Two", year=2024, links=[link(chk(6))])
+        decaying = f"{MOVIES_OFF}/Example Film (2024)"
+        self.docs[decaying] = MovieDoc(title="Example Film", year=2024, links=[link(chk(6))])
         self.index(decaying, redownload=99)
         rows = self.arr.shortlist()
         self.assertEqual([r["path"] for r in rows], [decaying])
         r = rows[0]
-        self.assertEqual((r["title"], r["year"], r["type"]), ("Dune Part Two", 2024, "movie"))
+        self.assertEqual((r["title"], r["year"], r["type"]), ("Example Film", 2024, "movie"))
         self.assertEqual(r["health"], ONE_LEFT)
         self.assertIsNone(r["days_since_play"], "never played: no days to give")
         self.assertEqual(r["state"], "last-legs")
 
     def test_played_titles_come_first(self):
-        unseen = f"{MOVIES_OFF}/Dune Part Two (2024)"
-        self.docs[unseen] = MovieDoc(title="Dune Part Two", year=2024, links=[link(chk(6))])
+        unseen = f"{MOVIES_OFF}/Example Film (2024)"
+        self.docs[unseen] = MovieDoc(title="Example Film", year=2024, links=[link(chk(6))])
         self.index(unseen, redownload=99)
         played = f"{MOVIES_OFF}/Quiet Bay (2015)"
         self.docs[played] = MovieDoc(title="Quiet Bay", year=2015, links=[link(chk(6))],
@@ -145,11 +145,11 @@ class ShortlistTest(ArrivalsCase):
         self.assertIsNone(rows[1]["days_since_play"])
 
     def test_days_since_play_comes_from_the_titles_table(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
-        self.docs[path] = MovieDoc(title="Dune Part Two", year=2024, links=[link(chk(6))],
+        path = f"{MOVIES_OFF}/Example Film (2024)"
+        self.docs[path] = MovieDoc(title="Example Film", year=2024, links=[link(chk(6))],
                                    ids=[UniqueId("imdb", "tt0000001")])
         self.index(path, redownload=99)
-        self.store.title_put("g1", "movie", "Dune Part Two", 2024, "tt0000001", 0)
+        self.store.title_put("g1", "movie", "Example Film", 2024, "tt0000001", 0)
         self.store._exec("UPDATE titles SET seen=? WHERE guid=?", (1_800_000_000.0 - 5 * 86400, "g1"))
         rows = self.arr.shortlist()
         self.assertEqual(rows[0]["days_since_play"], 5)
@@ -164,14 +164,14 @@ class ShortlistTest(ArrivalsCase):
 
     def test_a_title_without_a_readable_doc_is_not_offered(self):
         # no doc means no links to read: last legs cannot be seen, so it is not offered however low its score is
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path, redownload=80)
         self.assertEqual(self.arr.shortlist(), [])
 
     def test_a_read_that_raises_anything_else_skips_the_title_and_survives(self):
         # an index row whose path left the library makes ctx.read raise TypeError (join on None), and an I/O
         # error raises OSError: either is one bad row, not a failed request
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path, redownload=80)
 
         def boom(_p):
@@ -181,7 +181,7 @@ class ShortlistTest(ArrivalsCase):
         self.assertEqual(arr.shortlist(), [])
 
     def test_a_failed_read_is_logged_then_skipped(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path, redownload=80)
         logged = []
 
@@ -195,7 +195,7 @@ class ShortlistTest(ArrivalsCase):
 
 class BringBackTest(ArrivalsCase):
     def test_a_first_pull_makes_an_open_mark(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         row = self.arr.bring_back({"path": path})
         self.assertEqual(row["state"], "arriving")
@@ -203,7 +203,7 @@ class BringBackTest(ArrivalsCase):
         self.assertEqual(self.arr.arriving(), {path})
 
     def test_a_second_pull_returns_the_open_row_without_a_second_mark(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         first = self.arr.bring_back({"path": path})
         again = self.arr.bring_back({"path": path, "by": "ai"})
@@ -212,7 +212,7 @@ class BringBackTest(ArrivalsCase):
         self.assertEqual(list(marks), [path])
 
     def test_the_by_is_kept(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         row = self.arr.bring_back({"path": path, "by": "ai"})
         self.assertEqual(row["by"], "ai")
@@ -225,7 +225,7 @@ class BringBackTest(ArrivalsCase):
             self.arr.bring_back({})
 
     def test_settle_closes_the_mark_and_leaves_arriving(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         self.arr.bring_back({"path": path})
         self.arr.settle(path, "arrived")
@@ -233,7 +233,7 @@ class BringBackTest(ArrivalsCase):
         self.assertEqual(self.store.get(arrivals.ARRIVALS_KEY)[path]["state"], "arrived")
 
     def test_a_failed_settle_can_be_pulled_again(self):
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         self.arr.bring_back({"path": path})
         self.arr.settle(path, "failed")
@@ -243,7 +243,7 @@ class BringBackTest(ArrivalsCase):
 
     def test_a_second_settle_keeps_the_first_mark_whole(self):
         # a retry of settle must not move the settled time (the clock is advanced so a re-stamp would show)
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         now = [1_800_000_000.0]
         arr = arrivals.Arrivals(self.store, read=self.docs.get, clock=lambda: now[0])
@@ -256,7 +256,7 @@ class BringBackTest(ArrivalsCase):
 
     def test_a_late_failed_never_downgrades_an_arrived_mark(self):
         # W9's failed pull can report after the mark was re-pulled and arrived: arrived stays arrived
-        path = f"{MOVIES_OFF}/Dune Part Two (2024)"
+        path = f"{MOVIES_OFF}/Example Film (2024)"
         self.index(path)
         arr = arrivals.Arrivals(self.store, read=self.docs.get, clock=lambda: 1_800_000_000.0)
         arr.bring_back({"path": path})
@@ -265,7 +265,7 @@ class BringBackTest(ArrivalsCase):
         self.assertEqual(self.store.get(arrivals.ARRIVALS_KEY)[path]["state"], "arrived")
 
     def test_a_settle_of_a_path_with_no_mark_changes_nothing_and_says_so(self):
-        self.index(f"{MOVIES_OFF}/Dune Part Two (2024)")
+        self.index(f"{MOVIES_OFF}/Example Film (2024)")
         logged = []
         arr = arrivals.Arrivals(self.store, read=self.docs.get, clock=lambda: 1_800_000_000.0, log=logged.append)
         missing = f"{MOVIES_OFF}/Quiet Bay (2015)"
