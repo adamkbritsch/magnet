@@ -411,6 +411,9 @@ The strip at the top of Files switches between the files and Automatic's views:
 |---|---|
 | **Following** | Your shows. Click one for its page; search to follow another; right-click one to stop following (nothing is deleted). |
 | **Coming Up** | The last three days and next four weeks, and where each episode is. An aired episode still waiting has **Search Now**. |
+| **Library** | Every film and show on the NAS as a poster, under **All**, **Staying**, **Visiting** and **Offloaded**. Click one for its page; right-click it, or drag it onto a word at the top, to move it between Staying and Visiting. |
+| **Arrivals & Departures** | What came into Plex this week, what may leave, and what you moved to Visiting. By default nothing leaves without your yes. With **Ask me before offloading** off, a visiting title may leave by itself; one that stays always needs your yes. |
+| **Storage** | What fills each volume, and your goal for it. Over the goal, **Make Room…** offers what could leave, with its size. Under the volumes: the seedbox and the Trash. |
 | **Activity** | Everything Automatic did, episode by episode: releases found and refused, downloads, upgrades, copies to the library, season folders. Filter to what is in the library, refused (releases blocked for an executable or no real video, or dropped for stalling), or needs a look. |
 | **Suggestions** | Shows still airing that you picked in the browser or watch in Plex. |
 
@@ -452,6 +455,31 @@ copy replaced one, and when something needs you (a copy that gave up, a refused 
 sign-in). Click one to open Files with the show's page beside it. Turn each off in Settings → Automatic.
 
 Only new episodes are fetched; following a show never downloads its back catalogue.
+
+### What is on the NAS
+
+Magnet can show the whole library, not only what it fetched. A title is either **Staying** or
+**Visiting**. Staying is a library folder of your own (`Movies`, `TV`); nothing automatic
+takes a title out of it. Visiting is its `-automated` twin on the same volume, where a title
+may leave again when room is needed. **Move to Visiting** and **Move to Staying** move the
+whole folder, and Plex, Sonarr and the `.nfo` files follow.
+
+A title that leaves goes to **the Trash**, a folder on its own volume that Plex doesn't
+read. There it waits for 30 days and is then deleted for good. One that was visiting may go
+sooner, if its volume runs out of room for something new. Until then **Put Back** returns it
+to where it was; **Delete Now** deletes it at once, after it has named every file.
+
+**Settings → AI** is optional. An AI you name (one that runs at home, or a service with a key)
+can order two rows in Plex at night, choose what may leave, and write you a short message on a
+Sunday when those rows and what you watched don't fit together. It works only from what the
+NAS tells it. Each of the three is off until `site.env` allows it (`DECIDER_ROWS`,
+`DECIDER_CHOOSE`, `DECIDER_MESSAGE`); choosing and writing then have a switch in Settings too.
+The key is kept on the NAS and is sent there only over Tailscale or `https`.
+
+**Set it up.** In `nas/automatic/site.env`, with `NFO_WRITE=true` and the volumes mounted:
+`TITLES=true` shows the pages, `LIBRARY_MOVE=true` lets titles move between Staying and
+Visiting, and `TRASH=true` (which needs `LIBRARY_MOVE`) lets them leave. Without one of them,
+Magnet hides what needs it.
 
 ### Categories
 
