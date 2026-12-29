@@ -29,9 +29,11 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -368,6 +370,24 @@ async def magnet_files_copy(
     return await call("relay", "POST", "v1/jobs", body=body)
 
 
+CHUNK = 1 << 20
+
+
+class _Stopped(Exception):
+    """The call was cancelled, so the copy ends here. Nobody waits for this any more."""
+
+
+async def _copy(work: Callable[[threading.Event], dict]) -> dict:
+    """`work` in a thread. A thread goes on when the call that waits for it is cancelled, so
+    `work` gets an event that says so and looks at it before each chunk."""
+    stop = threading.Event()
+    try:
+        return await asyncio.to_thread(work, stop)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
+
+
 @mcp.tool(annotations=WRITE)
 async def magnet_files_download_to_mac(
     path: Annotated[str, Field(description="A FILE on the NAS or seedbox")],
@@ -384,14 +404,18 @@ async def magnet_files_download_to_mac(
         target = folder / (f"{stem} ({n}).{ext}" if dot else f"{name} ({n})")
         n += 1
 
-    def pull():
+    def pull(stop: threading.Event) -> dict:
         req = urllib.request.Request(f"{base}/v1/fetch?" + urllib.parse.urlencode({"path": path}),
                                      headers={"Authorization": f"Bearer {token}"})
         part = target.with_name(target.name + ".part")
         try:
             with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:
-                while chunk := r.read(1 << 20):
+                while chunk := r.read(CHUNK):
+                    if stop.is_set():
+                        raise _Stopped
                     f.write(chunk)
+            if stop.is_set():
+                raise _Stopped
         except urllib.error.HTTPError as e:
             part.unlink(missing_ok=True)
             raise MagnetError(f"the Files relay: {e.read()[:300].decode('utf-8', 'replace') or e.code}") from None
@@ -401,7 +425,7 @@ async def magnet_files_download_to_mac(
         part.rename(target)
         return {"saved": str(target), "bytes": target.stat().st_size}
 
-    return await asyncio.to_thread(pull)
+    return await _copy(pull)
 
 
 @mcp.tool(annotations=WRITE)
@@ -416,9 +440,15 @@ async def magnet_files_upload_from_mac(
         raise MagnetError(f"{src} is not a file")
     dest = dest_dir.rstrip("/") + "/" + src.name
 
-    def push():
+    def push(stop: threading.Event) -> dict:
+        def chunks():
+            while chunk := f.read(CHUNK):
+                if stop.is_set():
+                    raise _Stopped          # the connection closes before the length it announced
+                yield chunk
+
         with open(src, "rb") as f:
-            req = urllib.request.Request(f"{base}/v1/upload?" + urllib.parse.urlencode({"path": dest}), data=f,
+            req = urllib.request.Request(f"{base}/v1/upload?" + urllib.parse.urlencode({"path": dest}), data=chunks(),
                                          method="POST", headers={"Authorization": f"Bearer {token}",
                                                                  "Content-Type": "application/octet-stream",
                                                                  "Content-Length": str(src.stat().st_size)})
@@ -428,7 +458,7 @@ async def magnet_files_upload_from_mac(
             except urllib.error.HTTPError as e:
                 raise MagnetError(f"the Files relay: {e.read()[:300].decode('utf-8', 'replace') or e.code}") from None
 
-    reply = await asyncio.to_thread(push)
+    reply = await _copy(push)
     _note("upload", dest)
     return reply
 

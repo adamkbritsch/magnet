@@ -2,11 +2,15 @@
 wrong (rather than crashing) when Magnet is not set up. Offline: no service is reached."""
 import asyncio
 import contextlib
+import http.server
 import importlib.util
 import io
 import os
 import sys
 import tempfile
+import threading
+import time
+import urllib.parse
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -33,6 +37,135 @@ def load(path, home):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+MIB = 1 << 20
+
+
+class SlowRelay(http.server.BaseHTTPRequestHandler):
+    """A Files relay on this Mac that sends and takes 1 MiB at a time, `pause` seconds apart."""
+    size, pause = 0, 0.0
+    moved = 0                       # bytes sent or taken by the last request
+    over = threading.Event()        # that request has ended
+    whole = False                   # and all of its body went through
+    headers_seen, got = {}, b""
+
+    def log_message(self, *args):
+        pass
+
+    def start(self):
+        SlowRelay.moved, SlowRelay.whole, SlowRelay.headers_seen = 0, False, dict(self.headers)
+
+    def end(self, size):
+        SlowRelay.whole = self.moved == size
+        self.over.set()
+
+    def do_GET(self):
+        self.start()
+        self.send_response(200)
+        self.send_header("Content-Length", str(self.size))
+        self.end_headers()
+        try:
+            while self.moved < self.size:
+                n = min(MIB, self.size - self.moved)
+                self.wfile.write(b"m" * n)
+                SlowRelay.moved += n
+                time.sleep(self.pause)
+        except OSError:
+            pass
+        self.end(self.size)
+
+    def do_POST(self):
+        self.start()
+        size, body = int(self.headers["Content-Length"]), []
+        try:
+            while self.moved < size and (chunk := self.rfile.read(min(MIB, size - self.moved))):
+                body.append(chunk)
+                SlowRelay.moved += len(chunk)
+                time.sleep(self.pause)
+        except OSError:
+            pass
+        SlowRelay.got = b"".join(body)
+        if self.moved == size:
+            self.send_response(201)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+        self.end(size)
+
+
+async def until(true, seconds=5.0):
+    """Whether it came true in that time."""
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        await asyncio.sleep(0.01)
+    return bool(true())
+
+
+async def copies(m, home):
+    """A download and an upload, whole and cancelled in the middle."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowRelay)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    os.environ["MAGNET_RELAY_URL"] = f"http://127.0.0.1:{server.server_port}"
+    os.environ["MAGNET_RELAY_TOKEN"] = "test"
+    noted, folder = [], os.path.join(home, "Films")
+
+    async def note_call(service, method, path, params=None, body=None, timeout=60):
+        noted.append(path)
+        return {}
+
+    m.call = note_call
+
+    async def cancelled(tool, *args):
+        """Cancels the call once some of it went through. What it raised, and how soon."""
+        SlowRelay.over.clear()
+        SlowRelay.moved = 0
+        task = asyncio.create_task(tool(*args))
+        await until(lambda: SlowRelay.moved >= 3 * MIB)
+        task.cancel()
+        start = time.monotonic()
+        try:
+            await task
+            how = "returned"
+        except asyncio.CancelledError:
+            how = "cancelled"
+        return how, time.monotonic() - start
+
+    SlowRelay.size, SlowRelay.pause = 3 * MIB + 5, 0
+    got = await m.magnet_files_download_to_mac("/queue/Media/Movies/Whole.mkv", folder)
+    with open(os.path.join(folder, "Whole.mkv"), "rb") as f:
+        check("a download arrives whole", f.read() == b"m" * SlowRelay.size and got["bytes"] == SlowRelay.size
+              and os.listdir(folder) == ["Whole.mkv"], f"{got} {os.listdir(folder)}")
+
+    source = os.path.join(home, "Upload.mkv")
+    data = os.urandom(3 * MIB + 5)
+    with open(source, "wb") as f:
+        f.write(data)
+    got = await m.magnet_files_upload_from_mac(source, "/queue/Media/Movies")
+    await until(lambda: noted)
+    check("an upload arrives whole, with its length said before it", got == {"path": "/queue/Media/Movies/Upload.mkv"}
+          and SlowRelay.got == data and "Transfer-Encoding" not in SlowRelay.headers_seen, f"{got} {SlowRelay.headers_seen}")
+    check("and the NAS service hears of it", noted == ["v1/nfo/notes"], noted)
+
+    # 48 MiB in about two and a half seconds, so a copy that isn't stopped ends while this waits.
+    SlowRelay.size, SlowRelay.pause = 48 * MIB, 0.05
+    how, took = await cancelled(m.magnet_files_download_to_mac, "/queue/Media/Movies/Stopped.mkv", folder)
+    check("a cancelled download returns at once", how == "cancelled" and took < 0.5, f"{how} after {took:.2f} s")
+    gone = await until(lambda: not os.path.exists(os.path.join(folder, "Stopped.mkv.part")), 1)
+    check("its .part is gone within a second", gone, os.listdir(folder))
+    await until(SlowRelay.over.is_set)
+    check("the copy stops after a few more MiB", not SlowRelay.whole and SlowRelay.moved <= 12 * MIB, f"{SlowRelay.moved // MIB} of 48 MiB")
+    await asyncio.sleep(0.2)
+    check("and the file never appears under its name", os.listdir(folder) == ["Whole.mkv"], os.listdir(folder))
+
+    os.truncate(source, 48 * MIB)
+    noted.clear()
+    how, took = await cancelled(m.magnet_files_upload_from_mac, source, "/queue/Media/Movies")
+    check("a cancelled upload returns at once", how == "cancelled" and took < 0.5, f"{how} after {took:.2f} s")
+    await until(SlowRelay.over.is_set)
+    check("the relay never gets the whole of it", not SlowRelay.whole and SlowRelay.moved <= 12 * MIB, f"{SlowRelay.moved // MIB} of 48 MiB")
+    check("and no note says that it arrived", noted == [], noted)
+    server.shutdown()
 
 
 async def main():
@@ -218,6 +351,8 @@ async def main():
     got = await m.magnet_torrents_list()
     check("without the names, everything works by the categories' own",
           last("limit") == 100 and "category_label" not in got["torrents"][0], got)
+
+    await copies(m, home)
 
 asyncio.run(main())
 print("\nmcp: all passed" if not failures else f"\nmcp: {failures} FAILED")
