@@ -355,6 +355,26 @@ import Foundation
     await model.refresh([.titles])
     check("until the list doesn't keep it any more", model.said?.text == "Example Movie moved to Visiting. It stays there for at least a month." && model.said?.undo == keeps.id, model.said?.text ?? "nothing")
 
+    // Undo without an answer, while the list is still the one from before the move, and so says already what Undo is for.
+    let visits = Made.title("Example Movie", stays: false)
+    for (t, stays) in [(here, false), (visits, true)] {
+        (fake, model) = await start([t])
+        fake.fails = ["titles"]
+        await model.move(t, stays: stays)
+        fake.loses = ["keep"]
+        await model.undo()
+        let open = NasSaid.no("The NAS didn\u{2019}t answer, so it isn\u{2019}t clear yet whether Example Movie moved.")
+        check("a list from before the move is no proof that \(stays ? "one is back in Visiting" : "one stays again")", model.said == open, model.said?.text ?? "nothing")
+        fake.fails = []
+        fake.titles = [stays ? Made.title("Example Movie", stays: false, keep: NasKeep(why: "keeping", until: nil))
+                             : Made.title("Example Movie", keep: NasKeep(why: "moved", until: "2027-01-22"))]
+        await model.refresh([.titles])
+        check("nor is one that says it didn't happen", model.said == open, model.said?.text ?? "nothing")
+        fake.titles = [t]
+        await model.refresh([.titles])
+        check("one that says it after that is", model.said?.bad == false && model.said?.undo == t.id, model.said?.text ?? "nothing")
+    }
+
     // Three to Visiting, two without an answer, and only one of those is clear later.
     let third = Made.title("Placeholder")
     (fake, model) = await start([here, other, third])

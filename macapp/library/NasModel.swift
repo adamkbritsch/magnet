@@ -78,6 +78,8 @@ final class NasModel: ObservableObject {
     /// The title of the last move, which Undo is about, and those the owner said stay, perhaps after a move that isn't over.
     var lastMoved: NasTitle?
     private(set) var takenBack: [NasTitle] = []
+    /// Those the owner wanted back without an answer from the NAS.
+    private var askedBack: [NasTitle] = []
     /// Where titles went whose folder is gone, by their old ids, and those that are in no folder now.
     private var went: [String: String] = [:]
     private var lost: [NasTitle] = []
@@ -359,8 +361,9 @@ final class NasModel: ObservableObject {
         trace(new)
         for old in titles ?? [] where old.stays && old.moved {
             guard let now = new.first(where: { $0.id == old.id }), now.stays, !now.moved else { continue }
-            if takenBack.contains(where: old.same) {
+            if (takenBack + askedBack).contains(where: old.same) {
                 takenBack.removeAll(where: old.same)
+                askedBack.removeAll(where: old.same)
             } else {
                 said = NasSaid(text: "\(old.title) didn\u{2019}t move to Visiting. It still stays.", undo: nil, stays: true, bad: true)
             }
@@ -405,14 +408,26 @@ final class NasModel: ObservableObject {
                 : "\(t.title) \(waits.isEmpty ? "moved" : "is moving") to Visiting. It stays there for at least a month."
             return NasSaid(text: text, undo: t.id, stays: !stays, bad: false)
         }
+        /// What it still waits for, once the list has it where it was to go.
+        func there() -> String? {
+            guard let now = title(from: t.id) else { return nil }
+            if stays { return now.stays && !now.moved || now.keep?.why == "keeping" ? "" : nil }
+            return now.moved || !now.stays && now.keep?.why != "keeping" ? (now.stays ? "it waits" : "") : nil
+        }
+        // A list that had it there before this was sent proves nothing until it has said something else.
+        var proves = there() == nil
+        askedBack.removeAll(where: t.same)
         let mine: NasSaid
         do {
             mine = moved(try await service.keep(t, stays))
         } catch where isLost(error) {
+            if stays { askedBack.append(t) }
             mine = leaveOpen("\(t.title) moved") {
-                guard let now = self.title(from: t.id) else { return nil }
-                if stays { return now.stays && !now.moved || now.keep?.why == "keeping" ? moved("") : nil }
-                return now.moved || !now.stays && now.keep?.why != "keeping" ? moved(now.stays ? "it waits" : "") : nil
+                guard let waits = there() else {
+                    proves = true
+                    return nil
+                }
+                return proves ? moved(waits) : nil
             }
         } catch {
             mine = NasSaid(text: "\(t.title) can\u{2019}t move: \(error.localizedDescription)", undo: nil, stays: t.stays, bad: true)
