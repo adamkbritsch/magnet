@@ -184,6 +184,23 @@ class Hooks(Base):
                          [(f"{TV}/Example Show", f"{TV}/Example Show/Example Show - S01E0{n}.mkv",
                            f"{TV}/Example Show/Season 01/Example Show - S01E0{n}.mkv") for n in (1, 2)])
 
+    def test_the_same_move_of_another_file_is_a_row_of_its_own(self):
+        """A file replaced under its name takes the way the first one took. Noted twice, a move stays one row."""
+        src, dest = f"{TV}/Example Show/Season 01/e1.mkv", f"{TV}/Example Show/Season 1/e1.mkv"
+
+        def noted():
+            self.hooks.season_moved([(self.paths.to_host(src), self.paths.to_host(dest))])
+            return len(self.rows("moved"))
+        self.put(dest)
+        self.assertEqual((noted(), noted()), (1, 1))
+        self.put(dest, b"another copy")
+        self.assertEqual((noted(), noted()), (2, 2))
+        at = os.stat(self.paths.to_host(dest))
+        os.utime(self.paths.to_host(dest), (at.st_atime, at.st_mtime + 60))
+        self.assertEqual((noted(), noted()), (3, 3), "as big as the one before, but another")
+        os.remove(self.paths.to_host(dest))
+        self.assertEqual((noted(), noted()), (4, 4), "it went on before the note came: told all the same")
+
     def test_hooks_are_inert_without_nfo(self):
         self.assertIsNone(so.Sorter(FakeQB(), FakeRelay({}), self.store, log=lambda m: None).nfo)
         self.assertIsNone(Mover([self.disk], self.store, log=lambda m: None).nfo)

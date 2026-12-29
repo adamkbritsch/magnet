@@ -750,6 +750,49 @@ class Writer(WriterFixture):
         self.assertEqual((ep.file, ep.covered_by), (f"Season 01/{e1}", "L1"))
         self.assertEqual([ln.infohash for ln in doc.links], [H1])
 
+    def test_an_episode_replaced_under_its_name_follows_the_season_tidy_each_time(self):
+        """Sonarr puts it in "Season 01" once more, and the tidy moves it to "Season 1" once more: the same move, of another file."""
+        self.qb.torrents.update({h: {"hash": h, "name": f"Example.Show.S01E01.1080p.WEB-DL.x264.AAC2.0-{g}", "magnet_uri": f"magnet:?xt=urn:btih:{h}",
+                                     "size": size} for h, g, size in ((H1, "GRP", 10), (H2, "NEW", 12))})
+        e1 = "Example Show - S01E01 [1080p WEB-DL x264 AAC 2.0].mkv"
+        self.lib.answers[e1] = streams(audio="aac", ch=2)
+        hooks = NfoHooks(self.store, lambda: Roots([MOVIES], [TV]), self.paths, self.events.append)
+        for show, looks in ((f"{TV}/Example Show", ()), (f"{TV}/Third Show (2010)", ("there",)), (f"{TV}/Other Show (2011)", ("gone", "gone"))):
+            came, tidy = f"{show}/Season 01/{e1}", f"{show}/Season 1/{e1}"
+
+            def moved(old, new):
+                os.makedirs(os.path.dirname(self.paths.to_host(new)), exist_ok=True)
+                os.replace(self.paths.to_host(old), self.paths.to_host(new))
+
+            def tidied():
+                hooks.season_moved([(self.paths.to_host(came), self.paths.to_host(tidy))])
+
+            def now():
+                self.w.tick()
+                doc = read_doc(self.nfo(show, "tvshow.nfo"))
+                waits = [r["kind"] for r in self.rows().values() if r["state"] in ("queued", "waiting")]
+                return [(e.file, e.size) for s in doc.seasons for e in s.episodes], sorted(ln.infohash for ln in doc.links), waits
+            with self.subTest(looks=looks):
+                self.arrive(came, infohash=H1)
+                moved(came, tidy)
+                tidied()
+                self.assertEqual(now(), ([(f"Season 1/{e1}", 10)], [H1], []))
+                self.arrive(came, infohash=H2, data=b"another copy")
+                if "there" in looks:
+                    self.w.tick()
+                moved(came, tidy)
+                for _ in range(looks.count("gone")):            # the writer looks for it before it hears of the move
+                    self.w.tick()
+                    self.now += 86400
+                tidied()
+                self.assertEqual(now(), ([(f"Season 1/{e1}", 12)], [H1, H2], []))
+                moved(tidy, came)
+                hooks.moved(tidy, came, False)
+                self.assertEqual(now(), ([(f"Season 01/{e1}", 12)], [H1, H2], []))
+                moved(came, tidy)
+                tidied()
+                self.assertEqual(now(), ([(f"Season 1/{e1}", 12)], [H1, H2], []), "moved back and tidied again")
+
     def test_removed_episode_stays_as_not_on_nas(self):
         self.tv_torrent()
         show = f"{TV}/Example Show"

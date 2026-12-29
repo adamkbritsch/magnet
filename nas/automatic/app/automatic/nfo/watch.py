@@ -93,6 +93,15 @@ class NfoHooks:
             out.append((relay, st.st_size, int(st.st_mtime)))
         return out
 
+    def _size_time(self, relay_file):
+        """(size, mtime) of a file; (0, 0) when it isn't there, or is a folder."""
+        try:
+            host = self._host(relay_file)
+            st = os.stat(host) if host and os.path.isfile(host) else None
+        except OSError:
+            st = None
+        return (st.st_size, int(st.st_mtime)) if st else (0, 0)
+
     def _arrival(self, relay_file, size, mtime, via, infohash="", magnet="", release="", replaced=False):
         where = self._where(relay_file)
         if where is None:
@@ -142,10 +151,7 @@ class NfoHooks:
             relay = self.paths.from_sonarr(p) if self.paths else None
             if not relay:
                 continue
-            host = self._host(relay)
-            st = os.stat(host) if host and os.path.isfile(host) else None
-            self._arrival(relay, st.st_size if st else 0, int(st.st_mtime) if st else 0, "sonarr",
-                          infohash=infohash)
+            self._arrival(relay, *self._size_time(relay), "sonarr", infohash=infohash)
 
     @_guarded(lambda: None)
     def mover_done(self, job):
@@ -180,8 +186,9 @@ class NfoHooks:
             if have is None:
                 return 0
             target = have[0]
-        # The same move, made again after one back, is a new row; noted twice it stays one.
-        row = queue.moved(target, src, dest, is_dir, replaced=replaced, mtime=int(at) or self.store.nfo_moved(dest, src))
+        # The same move of another file, or made again after one back, is a new row; noted twice it stays one.
+        size, mtime = self._size_time(dest)
+        row = queue.moved(target, src, dest, is_dir, replaced=replaced, size=size, mtime=int(at) or self.store.nfo_moved(dest, src) or mtime)
         new = self.store.nfo_enqueue(*row)
         if new and target == src:
             self.store.nfo_ahead(*row[:3])       # else the rows before it look for their files in the old folder
