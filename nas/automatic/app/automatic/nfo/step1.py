@@ -50,6 +50,7 @@ AUDIO_CODECS = {
     "wmapro": "WMA", "wmav2": "WMA", "wmav1": "WMA",
 }
 CHANNELS = {8: "7.1", 6: "5.1", 2: "2.0", 1: "1.0"}
+LAYOUTS = {**CHANNELS, 5: "5.0", 7: "6.1"}         # for the .nfo: a film with one of these two gets no word for it in its name
 
 # Groups that are not real release groups: aggregators, uploader handles, parser garbage.
 STRIP_GROUPS = {

@@ -118,6 +118,7 @@ class PlexStreams:
     subtitles: tuple = ()              # every subtitle track's: "en", "en:forced", "en:external"; ("none",) when it has none
     runtime: int | None = None         # the file's length in whole seconds, None while unknown
     hdr10plus: bool = False            # the video stream's HDR10PlusPresent; Plex's titles rarely say it
+    audio_atmos: bool = False          # Plex says that the track of audio_codec and audio_channels has Dolby Atmos; False: it doesn't say
 
 
 _ISO2 = {"eng": "en", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "ita": "it", "spa": "es", "por": "pt",
@@ -149,6 +150,12 @@ def _audio_language(streams):
     """The selected audio stream's language, else the first audio stream's."""
     audio = [s for s in streams if s.get("streamType") == 2]
     return _language(next((s for s in audio if s.get("selected")), audio[0] if audio else {}))
+
+
+def _audio_atmos(media, streams):
+    """Whether the track the file's codec and channels are of has Dolby Atmos. A track's title is its maker's own words."""
+    return any(s.get("streamType") == 2 and (s.get("codec"), s.get("channels")) == (media.get("audioCodec"), media.get("audioChannels"))
+               and "atmos" in f"{s.get('profile')} {s.get('displayTitle')}".lower() for s in streams)
 
 
 def _languages(streams, kind):
@@ -384,5 +391,6 @@ class PlexLibrary:
                 audio_languages=_languages(streams, 2) if streams else (),
                 subtitles=_languages(streams, 3) if streams else (),
                 runtime=_seconds(part.get("duration"), media.get("duration")),
-                hdr10plus=str(video.get("HDR10PlusPresent")).lower() in ("true", "1"))
+                hdr10plus=str(video.get("HDR10PlusPresent")).lower() in ("true", "1"),
+                audio_atmos=_audio_atmos(media, streams))
         return None

@@ -194,6 +194,20 @@ class Library(unittest.TestCase):
         lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
         self.assertEqual(lib.find(self.FILE, "movie").audio_language, "en", "a three-letter code, made two")
 
+    def test_atmos_is_told_by_the_track_whose_codec_and_channels_the_file_has(self):
+        """media() says TrueHD with 8 channels."""
+        atmos, plain = {"profile": "dolby truehd + dolby atmos"}, {"profile": None}
+        for tracks, said in (([{"codec": "truehd", "channels": 8, **atmos}], True),
+                             ([{"codec": "truehd", "channels": 8, "displayTitle": "English (TRUEHD 7.1 + Atmos)"}], True),
+                             ([{"codec": "truehd", "channels": 8, **plain}], False),
+                             ([{"codec": "truehd", "channels": 8, **plain}, {"codec": "eac3", "channels": 6, **atmos}], False),
+                             ([{"codec": "truehd", "channels": 8, **plain, "title": "Atmos, the way it was mixed"}], False),
+                             ([], False)):
+            one = item("77", media(self.PLEX_FILE))
+            one["Media"][0]["Part"][0]["Stream"][1:] = [{"streamType": 2, **t} for t in tracks]
+            lib = self.lib({listing("1", "movie", 0): {"Metadata": [one]}, "/library/metadata/77": {"Metadata": [one]}})
+            self.assertIs(lib.find(self.FILE, "movie").audio_atmos, said, tracks)
+
     def test_a_movies_folders_are_where_its_parts_sit(self):
         same = "/data/disk2/Movies/Quiet Bay (2015)/Quiet Bay (2015) [1080p].mkv"
         apart = "/data/disk2/Movies/Quiet Bay Old/Quiet Bay.mkv"

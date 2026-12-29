@@ -30,7 +30,7 @@ from .doc import (Found, Keep, Link, MadeFrom, MovieDoc, NfoUnreadable, Quality,
 from .queue import NAME
 from .release import SEASONS, parse_release
 from .scoring import rate
-from .step1 import describe, stream_hdr
+from .step1 import AUDIO_CODECS, LAYOUTS, describe, stream_hdr
 from .types import Check
 from .units import awaits_check, chosen_units, covers, episode_key, is_chosen, list_of
 
@@ -234,6 +234,11 @@ def _quality_from(d, plex_used, streams=None):
             q.scan = streams.scan_type if streams.scan_type in ("progressive", "interlaced") else ""
             q.audio_languages, q.subtitles = ", ".join(streams.audio_languages), ", ".join(streams.subtitles)
             q.runtime = str(streams.runtime or "")
+            # What is still open of the sound. Only here: a file's new name is made from the Release.
+            if not q.audio:
+                q.audio = AUDIO_CODECS.get(streams.audio_codec.lower(), "")
+                q.atmos = "true" if q.audio and streams.audio_atmos else q.atmos
+            q.channels = q.channels or LAYOUTS.get(streams.audio_channels, "")
     return q
 
 

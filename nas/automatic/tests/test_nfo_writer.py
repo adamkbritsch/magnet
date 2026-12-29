@@ -21,6 +21,7 @@ from automatic.nfo.magnets import public_magnet
 from automatic.nfo.plexinfo import PlexStreams
 from automatic.nfo.search import SCAN_IDLE_KEY
 from automatic.nfo.service import NfoContext
+from automatic.nfo.step1 import describe
 from automatic.nfo.types import Check
 from automatic.nfo.watch import NfoHooks, Sweep
 from automatic.nfo.writer import READY_WAITS_MIN, NfoWriter
@@ -598,6 +599,42 @@ class Writer(WriterFixture):
         for _ in range(len(READY_WAITS_MIN) + 2):
             self.w.tick()
             self.now += 86400
+        self.assertEqual(out, [])
+
+    def sound(self, file, **plex):
+        """(audio, channels, atmos, source) in the .nfo of this film, which Plex reads like that."""
+        folder = f"{MOVIES}/Quiet Bay (2015)"
+        self.lib.answers[file] = dataclasses.replace(streams(**{k: v for k, v in plex.items() if k != "atmos"}), audio_atmos=plex.get("atmos", False))
+        self.arrive(f"{folder}/{file}")
+        self.w.tick()
+        q = next(v.quality for v in read_doc(self.nfo(folder)).versions if v.file == file)
+        return q.audio, q.channels, q.atmos, q.source
+
+    def test_five_and_seven_channels_are_in_the_nfo_and_in_no_name(self):
+        """The library's names have no word for them; a film that is named right stays so."""
+        out = self.offers()
+        for ch, said in ((5, "5.0"), (7, "6.1")):
+            file = f"Quiet Bay (2015) [1080p BluRay x264 DTS]-G{ch}P.mkv"
+            self.assertEqual(self.sound(file, ch=ch)[:2], ("DTS", said))
+            d = describe(file, "Quiet Bay (2015)", streams(ch=ch), "movie")
+            self.assertEqual((d.release.channels, d.planned_name), (None, file))
+        scene = "Quiet.Bay.2015.1080p.BluRay.x264.DTS-LATE.mkv"
+        self.assertEqual(self.sound(scene, ch=5)[:2], ("DTS", "5.0"))
+        self.assertEqual([a[1:3] for a in out], [(scene, "Quiet Bay (2015) [1080p BluRay x264 DTS]-LATE.mkv")])
+
+    def test_the_sound_a_masters_name_does_not_tell_is_plexs(self):
+        """Its source stays unknown: it is a new encode, whatever its old name was made from."""
+        out, up = self.offers(), " HDR10 DV upscaled.mkv"
+        plex = dict(res="4k", codec="hevc", profile="main 10", dovi=True, width=3840)
+        bare = "Quiet.Bay.2015.2160p.WEB.h265-GRP"
+        self.assertEqual(self.sound(bare + up, audio="eac3", ch=6, atmos=True, **plex), ("DDP", "5.1", "true", ""))
+        self.assertEqual(self.sound(bare + "2" + up, audio="dca-ma", ch=6, **plex), ("DTS-HD MA", "5.1", "", ""),
+                         "Plex doesn't always tell of Atmos: not said is not known")
+        self.assertEqual(self.sound("Quiet Bay (2015) [2160p BluRay HEVC 10bit AAC]" + up, audio="aac", ch=6, **plex),
+                         ("AAC", "5.1", "", "BluRay"))
+        self.assertEqual(self.sound("Quiet Bay (2015) [2160p BluRay HEVC 10bit TrueHD 7.1]" + up, audio="ac3", ch=2, atmos=True, **plex),
+                         ("TrueHD", "7.1", "", "BluRay"), "what its name tells stays")
+        self.assertEqual(self.sound(bare + "3" + up, audio="unheard-of", ch=3, atmos=True, **plex), ("", "", "", ""))
         self.assertEqual(out, [])
 
     def test_a_filtered_edition_is_named_only_when_the_owner_asks(self):
