@@ -41,6 +41,7 @@ TITLE_ENDS = re.compile(r"(?i)[\[{]|\((?!(?:part |pt )?(?:\d{1,2}|[ivx]+)\))|\b(
 YEAR_LAST = re.compile(r"(?<=\S) (?:19|20)\d\d$")       # the title's own, or the release's
 # Which part of its story a title says it is: "(2)", ", Part Two", ": Parts 1 & 2".
 PART = re.compile(r"(?i)[\s,:-]*(?:\((?:\d{1,2}|[ivx]+)\)|\(?\b(?:parts?|pts?)\.? \w+(?:(?: ?[&,-] ?| and )\w+)*\)?)$")
+LAST_NUMBER = re.compile(r"(?i)(?<=\S) (?:\d{1,2}|[ivx]+)$")     # a list's "Title" and "Title II" are two parts, or may be
 
 
 class ListUnavailable(Exception):
@@ -220,7 +221,8 @@ def _split_stories(rows, held, files):
         if PART.search(title):
             parts.setdefault(_plain(PART.sub("", title)), set()).add(h.key)
     for story, mine in parts.items():
-        listed = [i for i, r in enumerate(rows) if story and r.kind != "extra" and _plain(PART.sub("", r.title)) == story]
+        listed = [i for i, r in enumerate(rows) if story and r.kind != "extra"
+                  and story in (_plain(PART.sub("", r.title)), _plain(LAST_NUMBER.sub("", r.title)))]
         if 0 < len(listed) < len(mine):
             at.update(zip(listed, sorted(mine)))
             keys |= mine

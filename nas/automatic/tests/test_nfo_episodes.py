@@ -326,6 +326,14 @@ class Align(unittest.TestCase):
                                      on_nas("S01E02", "Quiet Harbour (2)", "2010-01-11", named="Quiet Harbour (2)")])
         self.assertEqual(list(got.episodes), rows)
 
+    def test_a_bare_number_at_the_end_of_a_listed_title_is_a_part_too(self):
+        for second in ("Quiet Harbour II", "Quiet Harbour 2"):
+            with self.subTest(second=second):
+                rows = [row("S01E09", "Quiet Harbour", "2010-01-04"), row("S02E01", second, "2010-09-06")]
+                got = align(listing(*rows), [on_nas("S01E09", "Quiet Harbour (1)", "2010-01-04", named="Quiet Harbour Part 1"),
+                                             on_nas("S02E01", "Quiet Harbour (2)", "2010-09-06", named="Quiet Harbour Part 2")])
+                self.assertEqual(list(got.episodes), rows)
+
     def test_one_date_for_a_whole_season_does_not_hide_a_shifted_order(self):
         day = "2020-05-01"
         got = align(listing(row("S01E01", "Alpha", day), row("S01E02", "Bravo", day), row("S01E03", "Charlie", day)),
