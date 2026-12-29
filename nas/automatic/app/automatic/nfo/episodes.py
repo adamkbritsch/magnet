@@ -39,6 +39,8 @@ TITLE_ENDS = re.compile(r"(?i)[\[{]|\((?!(?:part |pt )?(?:\d{1,2}|[ivx]+)\))|\b(
                         r"bdrip|brrip|dvd|dvdrip|hdtv|remux|amzn|nf|dsnp|hulu|hmax|atvp|remastered|repack|proper|"
                         r"upscaled|hdr\d*|dv|[xh] ?26[45]|hevc)\b")
 YEAR_LAST = re.compile(r"(?<=\S) (?:19|20)\d\d$")       # the title's own, or the release's
+# Which part of its story a title says it is: "(2)", ", Part Two", ": Parts 1 & 2".
+PART = re.compile(r"(?i)[\s,:-]*(?:\((?:\d{1,2}|[ivx]+)\)|\(?\b(?:parts?|pts?)\.? \w+(?:(?: ?[&,-] ?| and )\w+)*\)?)$")
 
 
 class ListUnavailable(Exception):
@@ -208,6 +210,23 @@ def _plain(title):
     return "" if NO_TITLE.fullmatch(t) else t
 
 
+def _split_stories(rows, held, files):
+    """(row -> the key it sits at, the keys of every part) of the stories the files here have in more parts than the
+    list: which of the list's parts a file is, nobody says."""
+    parts, at, keys = {}, {}, set()
+    for h in held:
+        name = named_title(h.file) if len(files[h.file]) == 1 else ""
+        title = name if PART.search(name) else h.title
+        if PART.search(title):
+            parts.setdefault(_plain(PART.sub("", title)), set()).add(h.key)
+    for story, mine in parts.items():
+        listed = [i for i, r in enumerate(rows) if story and r.kind != "extra" and _plain(PART.sub("", r.title)) == story]
+        if 0 < len(listed) < len(mine):
+            at.update(zip(listed, sorted(mine)))
+            keys |= mine
+    return at, keys
+
+
 def _both_ids(series, doc):
     """[(kind, the document's id, Sonarr's)] for every kind of id both have."""
     ids = {"tvdb": series.get("tvdbId"), "imdb": series.get("imdbId"), "tmdb": series.get("tmdbId")}
@@ -257,7 +276,8 @@ def align(lst, held):
     the title in the file's own name fits it alone (Plex and Sonarr go by the number, which can follow another
     order), else when Sonarr's own record says so, else when title and air date do, else by its number while nothing
     speaks against it, else when the two are alone on their air date. A row no file holds keeps its number, unless a
-    file has that number: then only its air date names it, and it is unsure, as it is when Sonarr has a file for it."""
+    file has that number: then only its air date names it, and it is unsure, as it is when Sonarr has a file for it.
+    A story in more parts here than in the list is here, but its rows say no title and no date: they may be another part's."""
     rows, held = lst.episodes, tuple(held)
     if not held:
         return lst
@@ -269,22 +289,23 @@ def align(lst, held):
             by_date.setdefault(r.aired, []).append(i)
         if titles[i]:
             by_title.setdefault(titles[i], []).append(i)
-    at = {}                                             # row -> the key it sits at
+    files = {}
+    for h in held:
+        files.setdefault(h.file, []).append(h)
+    at, split = _split_stories(rows, held, files)       # row -> the key it sits at
+    vague, clear = set(at), [h for h in held if h.key not in split]
 
     def own(h):
         return by_date.get(h.date, [None])[-1] if h.date else by_number.get((h.season, h.number))
 
     def free(i, h):
         return at.get(i, h.key) == h.key                # two copies of one episode are both it
-    files = {}
-    for h in held:
-        files.setdefault(h.file, []).append(h)
     record = {}                                         # file -> the rows Sonarr has it for
     for i, r in enumerate(rows):
-        if r.file in files:
+        if any(h.key not in split for h in files.get(r.file, ())):
             record.setdefault(r.file, []).append(i)
     placed = set()                                      # (file, key) of what its own name or Sonarr's record places
-    for h in held:
+    for h in clear:
         title = named_title(h.file) if len(files[h.file]) == 1 else ""
         fits = by_title.get(_plain(title)) or by_title.get(_plain(YEAR_LAST.sub("", title)), ())
         if len(fits) == 1 and free(fits[0], h):
@@ -299,7 +320,7 @@ def align(lst, held):
                 at[i] = h.key
                 placed.add((h.file, h.key))
     unsure = []
-    for h in held:                                      # what a title settles comes before a bare number
+    for h in clear:                                     # what a title settles comes before a bare number
         if (h.file, h.key) in placed:
             continue
         i, title = own(h), _plain(h.title)
@@ -333,6 +354,8 @@ def align(lst, held):
             taken = r.number is not None and (r.season, r.number) in numbers
             sure = sure and not taken and not r.file    # with a file, it is here: the .nfo just doesn't have it yet
             key = r.aired if daily or taken else r.key
+        if i in vague:
+            r = replace(r, title="", aired="", abs=None)
         if key:
             out.append(replace(r, key=key, confirmed=sure, listed=r.key if r.number is not None and key != r.key else ""))
     return replace(lst, episodes=tuple(out))

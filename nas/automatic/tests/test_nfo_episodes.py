@@ -300,6 +300,32 @@ class Align(unittest.TestCase):
         self.assertEqual(self.keys(got), [("S01E01", "", True), ("2010-01-11", "S01E02", False)],
                          "its number is taken: known by its date, or left out when it has none")
 
+    def test_a_story_in_more_parts_here_than_in_the_list_gets_no_title_and_no_date(self):
+        """Which half of the list's long part a file is, nobody says. Its number is another story's in the list, and
+        Plex's date for it follows that number."""
+        days = ["2010-01-04", "2010-01-11", "2010-01-18", "2010-01-25"]
+        night = [row("S01E03", "Long Night, Part One", days[2]), row("S01E04", "Long Night, Part Two", days[3])]
+        for rows, said in (([row("S01E01", "Quiet Harbour, Part One", days[0]), row("S01E02", "Quiet Harbour, Part Two", days[1])],
+                            "Quiet Harbour: Part {}"),
+                           ([row("S01E01", "Quiet Harbour", days[0]), row("S01E02", "Quiet Harbour (2)", days[1])], "Harbour {}"),
+                           ([row("S01E01", "Quiet Harbour, Parts 1 & 2", days[0]), row("S01E02", "Quiet Harbour (Parts 3 and 4)", days[1])], "")):
+            with self.subTest(rows=[r.title for r in rows]):
+                files = [on_nas(f"S01E0{n}", said.format(word), day, named=f"Quiet Harbour ({n})")
+                         for n, (word, day) in enumerate(zip(("One", "Two", "Three", "Four"), days), 1)]
+                files += [on_nas("S01E05", "Long Night (1)", days[2], named="Long Night (1)"),
+                          on_nas("S01E06", "Long Night (2)", days[3], named="Long Night (2)")]
+                got = align(listing(*rows, *night), files)
+                self.assertEqual([(r.key, r.title, r.aired) for r in got.episodes],
+                                 [("S01E01", "", ""), ("S01E02", "", ""),
+                                  ("S01E05", "Long Night, Part One", days[2]), ("S01E06", "Long Night, Part Two", days[3])])
+
+    def test_a_story_in_as_many_parts_here_as_in_the_list_keeps_its_titles(self):
+        rows = [row("S01E01", "Quiet Harbour, Part One", "2010-01-04"), row("S01E02", "Quiet Harbour, Part Two", "2010-01-11")]
+        got = align(listing(*rows), [on_nas("S01E01", "Quiet Harbour (1)", "2010-01-04", named="Quiet Harbour (1)"),
+                                     on_nas("S01E01", "Quiet Harbour (1)", "2010-01-04", named="Quiet Harbour (1) (Long Version)"),
+                                     on_nas("S01E02", "Quiet Harbour (2)", "2010-01-11", named="Quiet Harbour (2)")])
+        self.assertEqual(list(got.episodes), rows)
+
     def test_one_date_for_a_whole_season_does_not_hide_a_shifted_order(self):
         day = "2020-05-01"
         got = align(listing(row("S01E01", "Alpha", day), row("S01E02", "Bravo", day), row("S01E03", "Charlie", day)),
