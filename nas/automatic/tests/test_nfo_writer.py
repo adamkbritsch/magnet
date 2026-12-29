@@ -1080,6 +1080,25 @@ class Writer(WriterFixture):
         self.w.tick()
         self.assertTrue(os.path.exists(self.nfo(again)))
 
+    def test_a_film_and_a_show_with_the_same_number_are_two_titles(self):
+        """TMDB counts films and shows apart, so both can have its number 11. Whichever comes first."""
+        from dataclasses import replace
+        ep = "Example Show (2009) - S01E01 - Pilot [1080p WEB-DL x264 AAC 2.0]-GRP.mkv"
+        for n, first in enumerate(("film", "show")):
+            with self.subTest(first=first):
+                film, show = f"{MOVIES}/Quiet Bay {n} (2015)", f"{TV}/Example Show {n} (2009)"
+                video = HD_FILE.replace("Quiet Bay", f"Quiet Bay {n}")
+                part = ep.replace("Example Show", f"Example Show {n}")
+                self.lib.answers[video] = streams(plex_title=f"Quiet Bay {n}", guids=(f"imdb://tt000010{n}", f"tmdb://1{n}"))
+                self.lib.answers[part] = replace(streams(guids=()), show_title=f"Example Show {n}", show_year=2009,
+                                                 show_guids=(f"imdb://tt000020{n}", f"tmdb://1{n}"))
+                todo = [f"{film}/{video}", f"{show}/Season 01/{part}"]
+                for path in todo if first == "film" else todo[::-1]:
+                    self.arrive(path)
+                    self.w.tick()
+                self.assertEqual((os.path.exists(self.nfo(film)), os.path.exists(self.nfo(show, "tvshow.nfo"))), (True, True))
+                self.assertEqual(self.attention("nfo-split-"), [])
+
     def test_an_existing_nfo_keeps_updating_whatever_its_ids(self):
         first = f"{MOVIES}/Quiet Bay (2015)"
         self.lib.answers[HD_FILE] = streams()

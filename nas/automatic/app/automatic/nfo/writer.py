@@ -563,7 +563,7 @@ class NfoWriter:
         name, key = _base(o.target), "nfo-split-" + hashlib.sha1(o.target.encode()).hexdigest()[:8]
         attention_clear(self.store, key.replace("-split-", "-second-"))         # its name before 12-22's rule
         others = sorted({f for f in o.split if f != o.target}
-                        | {t for t in self.store.nfo_ids_elsewhere(ids, o.target) if self._has_nfo(t)})
+                        | {t for t in self.store.nfo_ids_elsewhere(ids, o.target) if self._has_nfo(t, o.kind)})
         ok = not others or o.target in cleared or any(i in cleared for i in ids)
         since = self.store.get(SPLIT_SINCE_KEY) or {}
         why = "" if ok else self._why_hold(o, others, since.get(o.target))
@@ -590,9 +590,10 @@ class NfoWriter:
             self.log(f"nfo: cannot tell whether {o.target} is being moved: {e}")
             return "Magnet cannot tell whether a move is still open"
 
-    def _has_nfo(self, target):
+    def _has_nfo(self, target, kind):
+        """Whether that folder has a .nfo of this kind: TMDB and TVDB count films and shows apart, so a film can have a show's number."""
         disk = self._disk(target)
-        return bool(disk) and any(os.path.exists(os.path.join(disk, n)) for n in (NFO_MOVIE, NFO_SHOW))
+        return bool(disk) and os.path.exists(os.path.join(disk, NFO_SHOW if kind == "show" else NFO_MOVIE))
 
     def _files_of(self, infohash):
         """The file list a check read for a torrent ([[name, size], ...]), else None."""
