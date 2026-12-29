@@ -410,12 +410,16 @@ async def magnet_files_download_to_mac(
         part = target.with_name(target.name + ".part")
         try:
             with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:
+                size, got = r.headers.get("Content-Length"), 0      # the seedbox's files come without it
                 while chunk := r.read(CHUNK):
                     if stop.is_set():
                         raise _Stopped
                     f.write(chunk)
+                    got += len(chunk)
             if stop.is_set():
                 raise _Stopped
+            if size is not None and got != int(size):       # read() doesn't tell a closed connection from the end
+                raise MagnetError(f"the Files relay sent {got} of {size} bytes")
         except urllib.error.HTTPError as e:
             part.unlink(missing_ok=True)
             raise MagnetError(f"the Files relay: {e.read()[:300].decode('utf-8', 'replace') or e.code}") from None

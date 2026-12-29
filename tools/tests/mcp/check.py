@@ -43,8 +43,11 @@ MIB = 1 << 20
 
 
 class SlowRelay(http.server.BaseHTTPRequestHandler):
-    """A Files relay on this Mac that sends and takes 1 MiB at a time, `pause` seconds apart."""
+    """A Files relay on this Mac that sends and takes 1 MiB at a time, `pause` seconds apart. A file
+    of the NAS comes with its length, one of the seedbox in chunks without it, as from the real one."""
+    protocol_version = "HTTP/1.1"
     size, pause = 0, 0.0
+    cut = None                      # a download's connection closes after so many bytes
     moved = 0                       # bytes sent or taken by the last request
     over = threading.Event()        # that request has ended
     whole = False                   # and all of its body went through
@@ -62,15 +65,19 @@ class SlowRelay(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.start()
+        chunked = "path=%2Fseedbox%2F" in self.path
         self.send_response(200)
-        self.send_header("Content-Length", str(self.size))
+        self.send_header(*(("Transfer-Encoding", "chunked") if chunked else ("Content-Length", str(self.size))))
         self.end_headers()
+        size = self.size if self.cut is None else self.cut
         try:
-            while self.moved < self.size:
-                n = min(MIB, self.size - self.moved)
-                self.wfile.write(b"m" * n)
+            while self.moved < size:
+                n = min(MIB, size - self.moved)
+                self.wfile.write((b"%x\r\n" % n + b"m" * n + b"\r\n") if chunked else b"m" * n)
                 SlowRelay.moved += n
                 time.sleep(self.pause)
+            if chunked and self.cut is None:
+                self.wfile.write(b"0\r\n\r\n")
         except OSError:
             pass
         self.end(self.size)
@@ -147,6 +154,29 @@ async def copies(m, home):
           and SlowRelay.got == data and "Transfer-Encoding" not in SlowRelay.headers_seen, f"{got} {SlowRelay.headers_seen}")
     check("and the NAS service hears of it", noted == ["v1/nfo/notes"], noted)
 
+    got = await m.magnet_files_download_to_mac("/seedbox/downloads/Movies/Chunks.mkv", folder)
+    check("one from the seedbox too, which comes without its length",
+          got["bytes"] == SlowRelay.size and sorted(os.listdir(folder)) == ["Chunks.mkv", "Whole.mkv"], got)
+
+    def left(name):
+        return [f for f in os.listdir(folder) if f.startswith(name)]
+
+    async def cut_off(path):
+        """What the tool says of a download whose connection closes after 2 MiB."""
+        SlowRelay.cut = 2 * MIB
+        try:
+            return repr(await m.magnet_files_download_to_mac(path, folder))
+        except Exception as e:
+            return f"{type(e).__name__}: {e}"
+        finally:
+            SlowRelay.cut = None
+
+    said = await cut_off("/queue/Media/Movies/Short.mkv")
+    check("one the relay cuts off isn't called saved", said == f"MagnetError: the Files relay sent {2 * MIB} of {3 * MIB + 5} bytes", said)
+    check("and nothing is left of it", left("Short") == [], left("Short"))
+    said = await cut_off("/seedbox/downloads/Movies/Broken.mkv")
+    check("nor is one from the seedbox", said.startswith("IncompleteRead") and left("Broken") == [], f"{said} {left('Broken')}")
+
     # 48 MiB in about two and a half seconds, so a copy that isn't stopped ends while this waits.
     SlowRelay.size, SlowRelay.pause = 48 * MIB, 0.05
     how, took = await cancelled(m.magnet_files_download_to_mac, "/queue/Media/Movies/Stopped.mkv", folder)
@@ -156,7 +186,7 @@ async def copies(m, home):
     await until(SlowRelay.over.is_set)
     check("the copy stops after a few more MiB", not SlowRelay.whole and SlowRelay.moved <= 12 * MIB, f"{SlowRelay.moved // MIB} of 48 MiB")
     await asyncio.sleep(0.2)
-    check("and the file never appears under its name", os.listdir(folder) == ["Whole.mkv"], os.listdir(folder))
+    check("and the file never appears under its name", left("Stopped") == [], left("Stopped"))
 
     os.truncate(source, 48 * MIB)
     noted.clear()
