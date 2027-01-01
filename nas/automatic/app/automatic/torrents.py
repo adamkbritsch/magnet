@@ -5,7 +5,9 @@ key, so a caller never needs either. Search results are kept here under short id
 grabbed by id: a Prowlarr result's download link carries Prowlarr's key, and it never
 leaves the NAS.
 """
+import html
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -13,6 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from .bencode import BencodeError, torrent_info
 from .qbit import UpstreamError
 
 ACTIONS = ("start", "stop", "recheck", "reannounce", "top_priority", "set_category",
@@ -20,6 +23,10 @@ ACTIONS = ("start", "stop", "recheck", "reannounce", "top_priority", "set_catego
 FIELDS = ("hash", "name", "state", "progress", "size", "category", "content_path", "save_path",
           "added_on", "completion_on", "num_seeds", "num_leechs", "dlspeed", "upspeed", "eta", "ratio",
           "amount_left")
+
+# The first magnet link inside a result's page, which ends at a quote, an angle bracket,
+# a backslash or a space.
+_MAGNET_IN_PAGE = re.compile(rb"magnet:\?xt=[^\"'<>\\\s]+")
 
 
 class _KeepRedirect(urllib.request.HTTPRedirectHandler):
@@ -208,6 +215,16 @@ class Torrents:
         r = hit[1]
         url = r.get("_url") or r.get("_magnet")
         if url:
+            if url.lower().startswith(("http://", "https://")) and not url.lower().endswith(".torrent"):
+                # Some plugins hand back the result's page rather than its torrent, and
+                # qBittorrent drops a page without a word; resolve it here first.
+                data = self._resolve(url)
+                if isinstance(data, bytes):
+                    fields = {}
+                    self._common(fields, category, paused)
+                    self.qbit.add_file(data, "release.torrent", fields)
+                    return {"sent": r.get("title"), "category": category or ""}
+                url = data
             self.add([url], category, paused)
             return {"sent": r.get("title"), "category": category or ""}
         data = self._fetch(r["_download"])
@@ -218,6 +235,30 @@ class Torrents:
             self._common(fields, category, paused)
             self.qbit.add_file(data, "release.torrent", fields)
         return {"sent": r.get("title"), "category": category or ""}
+
+    def _resolve(self, url):
+        """A plugin link that is neither a magnet nor a .torrent file, fetched here because
+        qBittorrent cannot parse it and would drop the grab without a word. Torrent bytes
+        come back as they are; a page stands by its first magnet link."""
+        opener = urllib.request.build_opener(_KeepRedirect())
+        try:
+            with opener.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}),
+                             timeout=60) as resp:
+                data = resp.read()
+        except _Magnet as m:
+            return m.url
+        except urllib.error.HTTPError as e:
+            raise UpstreamError(f"that result's link answered {e.code}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise UpstreamError(f"cannot reach that result's link: {getattr(e, 'reason', e)}") from None
+        try:
+            torrent_info(data)
+        except BencodeError:
+            m = _MAGNET_IN_PAGE.search(data)
+            if not m:
+                raise UpstreamError("that result's link carried neither a torrent nor a magnet link") from None
+            return html.unescape(m.group(0).decode("utf-8", "replace"))
+        return data
 
     def _fetch(self, url):
         """A Prowlarr download: the .torrent's bytes, or the magnet link it redirects to."""

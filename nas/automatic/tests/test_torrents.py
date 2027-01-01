@@ -1,6 +1,8 @@
 import json
 import unittest
+import urllib.request
 
+from automatic.qbit import UpstreamError
 from automatic.torrents import Torrents
 
 
@@ -137,6 +139,70 @@ class TorrentsTest(unittest.TestCase):
         t.grab(rid, category="Movies")
         data, fields = self.qb.added_files[0]
         self.assertEqual((data, fields["category"]), (b"d8:announce...e", "Movies"))
+
+    def _page(self, body):
+        """Run _resolve against canned bytes: no network, whatever the link said."""
+        class Resp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return body
+        real = urllib.request.build_opener
+        urllib.request.build_opener = lambda *a, **k: type(
+            "Opener", (), {"open": lambda self, req, timeout=None: Resp()})()
+        try:
+            return self.t._resolve("https://site/page")
+        finally:
+            urllib.request.build_opener = real
+
+    def test_a_page_stands_by_its_first_magnet(self):
+        page = (b'<html><a href="magnet:?xt=urn:btih:' + b"a" * 40
+                + b'&amp;dn=Show&amp;tr=udp%3A%2F%2Fx">link</a></html>')
+        self.assertEqual(self._page(page), "magnet:?xt=urn:btih:" + "a" * 40 + "&dn=Show&tr=udp%3A%2F%2Fx")
+
+    def test_torrent_bytes_come_back_as_they_are(self):
+        data = b"d8:announce8:http://x4:infod6:lengthi1e4:name1:xee"
+        self.assertEqual(self._page(data), data)
+
+    def test_a_page_with_no_magnet_is_an_error_not_a_silence(self):
+        with self.assertRaisesRegex(UpstreamError, "neither a torrent nor a magnet"):
+            self._page(b"<html>nothing usable</html>")
+
+    def _page_torrents(self, resolve):
+        class PageQB(FakeQB):
+            def get_json(self, path, params=None):
+                if path == "/api/v2/search/results":
+                    return {"results": [
+                        {"fileName": "Show.S01E02.Page", "nbSeeders": 9, "fileSize": 700, "siteUrl": "p",
+                         "descrLink": "page", "fileUrl": "https://site/page.html"}]}
+                return super().get_json(path, params)
+        qb = PageQB()
+        t = Torrents(qb, log=lambda m: None)
+        t._resolve = resolve
+        rid = t.search("Show", wait=5)["results"][0]["id"]
+        t.grab(rid, category="TV")
+        return qb
+
+    def test_a_page_link_is_grabbed_by_its_magnet(self):
+        qb = self._page_torrents(lambda url: "magnet:?xt=urn:btih:" + "f" * 40)
+        path, fields = qb.posts[-1]
+        self.assertEqual((path, fields["urls"], fields["category"]),
+                         ("/api/v2/torrents/add", "magnet:?xt=urn:btih:" + "f" * 40, "TV"))
+
+    def test_a_page_link_that_carries_a_torrent_is_uploaded(self):
+        qb = self._page_torrents(lambda url: b"d8:announce...e")
+        data, fields = qb.added_files[0]
+        self.assertEqual((data, fields["category"], fields["autoTMM"]), (b"d8:announce...e", "TV", "true"))
+
+    def test_a_torrent_link_goes_straight_to_the_seedbox(self):
+        t = Torrents(self.qb, log=lambda m: None)
+        t._resolve = lambda url: self.fail("a .torrent link must not be fetched here")
+        rid = t.search("Show", wait=5)["results"][0]["id"]  # the best-seeded row: a .torrent link
+        t.grab(rid)
+        path, fields = self.qb.posts[-1]
+        self.assertEqual((path, fields["urls"]), ("/api/v2/torrents/add", "https://site/t.torrent"))
 
 
 if __name__ == "__main__":
